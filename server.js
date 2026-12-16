@@ -30,6 +30,10 @@ const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
 // استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
 if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
 const db = openDb(DB_PATH);
+if (!getSetting(db, 'migrateConfirmed20261216')) {
+  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل' WHERE status='مؤكدة'").run();
+  setSetting(db, 'migrateConfirmed20261216', '1');
+}
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
@@ -172,8 +176,8 @@ async function shipOrder(order, params, actor) {
     priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderZoneId: 1, senderSubzoneId: 1, senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
-    description: `${params.productName || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
-    notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
+    description: `${params.productName || order.notes || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
       });
       break;
