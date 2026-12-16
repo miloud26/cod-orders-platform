@@ -13,15 +13,17 @@ export const PERMISSIONS = {
 };
 export const can = (user, perm) => !!user && user.active && (PERMISSIONS[perm] || []).includes(user.role);
 
+const SCRYPT_N = 8192; // أسرع على الخوادم الصغيرة مع بقاء الحماية جيدة
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
-  const hash = scryptSync(String(password), salt, 64).toString('hex');
-  return `scrypt:${salt}:${hash}`;
+  const hash = scryptSync(String(password), salt, 64, { N: SCRYPT_N }).toString('hex');
+  return `scrypt:${SCRYPT_N}:${salt}:${hash}`;
 }
 export function verifyPassword(password, stored) {
   try {
-    const [, salt, hash] = String(stored).split(':');
-    const candidate = scryptSync(String(password), salt, 64);
+    const parts = String(stored).split(':');
+    const [n, salt, hash] = parts.length === 4 ? [Number(parts[1]), parts[2], parts[3]] : [16384, parts[1], parts[2]];
+    const candidate = scryptSync(String(password), salt, 64, { N: n });
     return timingSafeEqual(candidate, Buffer.from(hash, 'hex'));
   } catch { return false; }
 }

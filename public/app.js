@@ -23,14 +23,29 @@ const isAdmin = () => state.user?.role === 'admin';
 
 async function api(path, options = {}) {
   const token = localStorage.sessionToken || '';
-  const res = await fetch(path, {
-    credentials: 'include', ...options,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  let res;
+  try {
+    res = await fetch(path, {
+      credentials: 'include', signal: ctrl.signal, ...options,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'الخادم بطيء ولم يرد خلال 25 ثانية، حاول مجددًا' : 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مجددًا');
+  } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `خطأ ${res.status}`);
   return data;
+}
+// إعادة محاولة للطلبات القرائية عند بدء تشغيل الخادم البارد
+async function apiRetry(path, tries = 4) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try { return await api(path); } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 700 * (i + 1))); }
+  }
+  throw lastErr;
 }
 function toast(msg, isErr = false) {
   const t = document.createElement('div');
@@ -41,7 +56,7 @@ function toast(msg, isErr = false) {
 // ---------- المصادقة ----------
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
-  const me = await api('/api/me');
+  const me = await apiRetry('/api/me');
   state.setupRequired = me.setupRequired; state.user = me.user;
   if (!state.user) return showAuth();
   await loadApp();
@@ -56,13 +71,24 @@ function showAuth() {
 }
 $('#auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = $('#auth-submit');
+  if (btn.disabled) return;
   const username = $('#auth-username').value.trim(), password = $('#auth-password').value;
+  const errEl = $('#auth-error'); errEl.hidden = true;
+  btn.disabled = true;
+  btn.textContent = state.setupRequired ? 'جارٍ إنشاء المدير…' : 'جارٍ تسجيل الدخول…';
   try {
     const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password } });
     if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
-    state.user = data.user; await loadApp();
+    state.user = data.user;
+    btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
+    await loadApp();
   } catch (err) {
-    const el = $('#auth-error'); el.textContent = err.message; el.hidden = false;
+    showAuth();
+    errEl.textContent = err.message; errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    if (!$('#auth').hidden) btn.textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
   }
 });
 $('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); delete localStorage.sessionToken; location.reload(); });
@@ -91,13 +117,13 @@ $('#sync-btn').addEventListener('click', async () => {
 });
 
 async function loadApp() {
+  await refresh(); // البيانات أولًا، ثم التوجيه للوحة مرة واحدة
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
   $('#sync-btn').style.display = canSync() ? '' : 'none';
-  await refresh();
 }
 async function refresh() {
-  const data = await api('/api/bootstrap');
+  const data = await apiRetry('/api/bootstrap');
   Object.assign(state, { orders: data.orders, shipments: data.shipments, products: data.products, settings: data.settings, statuses: data.statuses });
   state.selected.clear();
   renderNav(); render();

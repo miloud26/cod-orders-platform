@@ -148,3 +148,5 @@ body.dark .warn-banner{background:#451A03;color:#FDE68A;border-color:#78350F}
   .order-card{border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--card)}
   .form-grid{grid-template-columns:1fr}
 }
+
+button:disabled{opacity:.55;cursor:wait}
