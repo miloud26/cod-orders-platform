@@ -647,12 +647,6 @@ function renderShipments() {
   $('#content').innerHTML = `
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
-      ${kpi('🚚', 'rgba(124,58,237,.12)', st.shipped, 'شحنات مرفوعة')}
-      ${kpi('✅', 'rgba(101,184,0,.14)', st.delivered, `مسلّمة (${st.deliveryRate}%)`)}
-      ${kpi('↩️', 'rgba(245,158,11,.14)', st.returned, 'مرتجعة')}
-      ${kpi('🧾', 'rgba(15,118,110,.12)', fmt(st.collected), 'محصّل')}
-    </div>
-    <div class="grid kpi">
       ${kpi('🏢', 'rgba(124,58,237,.12)', cs.length, 'كل شحنات حسابك عند الشركة')}
       ${kpi('✅', 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة عند الشركة')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'مرتجعة عند الشركة')}
