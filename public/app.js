@@ -151,6 +151,7 @@ async function refresh() {
   const data = await apiRetry('/api/bootstrap');
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses });
   state.selected.clear();
+  try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
   renderNav(); render();
   // مزامنة الشيت تلقائيًا إن كانت الطلبات فارغة (بعد إعادة نشر)
   if (canSync() && !state.orders.length && !state.autoSyncedSheet) {
