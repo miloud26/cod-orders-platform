@@ -60,7 +60,7 @@ export class Accuratess {
     const d = await this.gql(
       'query Zones($serviceId: Int!) { listZonesDropdown(input: { active: true, service: { serviceId: $serviceId } }) { id name } }',
       { serviceId: Number(serviceId) });
-    return d.listZonesDropdown || [];
+    const seen = new Set(); return (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
   }
   async subzones(zoneId) {
     const d = await this.gql(

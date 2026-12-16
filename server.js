@@ -375,7 +375,29 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { results });
       }
       if (path === '/api/shipments/refresh' && req.method === 'POST') {
-        let changed = 0, checked = 0;
+        let changed = 0, checked = 0, imported = 0;
+        // جلب كل شحنات الحساب من الشركة وربطها بطلبات المنصة عبر refNumber
+        try {
+          for (let page = 1; page <= 20; page++) {
+            const remote = await client.listShipments(page, 100);
+            for (const r of remote?.data || []) {
+              const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
+              if (!m || !r.code) continue;
+              const order = db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]));
+              if (!order) continue;
+              const existing = db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id);
+              if (!existing) {
+                db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
+                  delivered_amount, collected_amount, paid_to_customer, tracking_url, raw_json, created_at, updated_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
+                  r.status?.name || '', r.deliveredAmount ?? null, r.collectedAmount ?? null,
+                  r.paidToCustomer ? 1 : 0, r.trackingUrl || '', JSON.stringify(r), nowIso(), nowIso());
+                imported++;
+              }
+            }
+            if (!remote?.paginatorInfo?.hasMorePages) break;
+          }
+        } catch { /* التحديث المحلي يكمل حتى لو فشل الجلب */ }
         for (const shipment of allShipments()) {
           if (!shipment.code) continue;
           const remote = await client.track(shipment.code);
@@ -388,7 +410,7 @@ const server = createServer(async (req, res) => {
             paidToCustomer: remote.paidToCustomer, trackingUrl: remote.trackingUrl,
           }, 'delivery', user.username);
         }
-        return sendJson(res, 200, { checked, changed, shipments: allShipments() });
+        return sendJson(res, 200, { checked, changed, imported, shipments: allShipments() });
       }
     }
 
