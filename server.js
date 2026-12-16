@@ -155,10 +155,13 @@ async function shipOrder(order, params, actor) {
     recipientMobile: order.phone, recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
-    price: order.total, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
+    price: params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total,
+    priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
+    paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderZoneId: Number(params.senderZoneId || getSetting(db, 'senderZoneId') || 1),
     senderSubzoneId: Number(params.senderSubzoneId || getSetting(db, 'senderSubzoneId') || 1),
-    description: `${order.product} × ${order.quantity}`, notes: order.notes || undefined,
+    description: `${order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
     weight, piecesCount: order.quantity,
   });
   let shippingFee = null;
