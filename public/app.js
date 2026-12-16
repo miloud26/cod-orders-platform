@@ -670,6 +670,7 @@ function renderSettings() {
       <label>مسار ملف Service Account على السيرفر<input id="set-sapath" value="${esc(s.serviceAccountPath)}" placeholder="./service-account.json"></label>
       <p class="muted">شارك الشيت مع بريد حساب الخدمة (client_email) بصلاحية محرر. أو اضبط GOOGLE_SERVICE_ACCOUNT_JSON في البيئة.</p>
       <label>رابط Google Apps Script (Web App /exec)<input id="set-appscript" value="${esc(s.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
+      <label>رابط Apps Script لدفع البيانات (إن كان منفصلًا)<input id="set-appscript-push" value="${esc(s.appsScriptPushUrl)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
       <label>توكن Apps Script السري<input id="set-appscript-token" type="password" placeholder="${s.appsScriptTokenSet ? 'محفوظ — اتركه فارغًا للإبقاء' : 'نفس SECRET_TOKEN في الكود'}"></label>
       <p class="muted">الطريقة الأسهل: الصق كود google-apps-script/Code.gs من الريبو في الشيت (Extensions ← Apps Script) وانشره Web App، ثم الصق رابطه هنا. عند وجوده يُستعمل للمزامنة والكتابة بدل Service Account.</p>
       <button class="btn primary full" type="submit">حفظ إعدادات الشيت</button></form>
@@ -696,7 +697,7 @@ function renderSettings() {
   };
   $('#sheet-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const body = { spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim(), appsScriptUrl: $('#set-appscript').value.trim() };
+    const body = { spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim(), appsScriptUrl: $('#set-appscript').value.trim(), appsScriptPushUrl: $('#set-appscript-push').value.trim() };
     if ($('#set-appscript-token').value) body.appsScriptToken = $('#set-appscript-token').value;
     save(body, 'حُفظت إعدادات الشيت');
   });

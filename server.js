@@ -68,6 +68,7 @@ function sheetConfig() {
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
     appsScriptUrl: getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || '',
     appsScriptToken: getSetting(db, 'appsScriptToken') || process.env.APPS_SCRIPT_TOKEN || '',
+    appsScriptPushUrl: getSetting(db, 'appsScriptPushUrl') || process.env.APPS_SCRIPT_PUSH_URL || '',
   };
 }
 function publicSettings() {
@@ -77,7 +78,7 @@ function publicSettings() {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
-    appsScriptUrl: getSetting(db, 'appsScriptUrl'),
+    appsScriptUrl: getSetting(db, 'appsScriptUrl'), appsScriptPushUrl: getSetting(db, 'appsScriptPushUrl'),
     appsScriptTokenSet: !!getSetting(db, 'appsScriptToken'),
     sheetConfigured: !!(getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
@@ -291,9 +292,9 @@ const server = createServer(async (req, res) => {
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
       let sheetWarning = '';
       const cfg = sheetConfig();
-      if (order.sheet_row && (cfg.appsScriptUrl || (cfg.spreadsheetId && cfg.sa))) {
+      if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {
         try {
-          if (cfg.appsScriptUrl) await pushUpdateViaAppsScript(cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes });
+          if (cfg.appsScriptUrl || cfg.appsScriptPushUrl) await pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes });
           else await writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
         } catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
       }
@@ -429,7 +430,7 @@ const server = createServer(async (req, res) => {
     // --- الإعدادات ---
     if (path === '/api/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
-      const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'appsScriptUrl', 'appsScriptToken', 'accuratessEndpoint',
+      const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'accuratessEndpoint',
         'accuratessUsername', 'senderZoneId', 'senderSubzoneId', 'webhookSecret'];
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
