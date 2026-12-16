@@ -167,8 +167,6 @@ async function shipOrder(order, params, actor) {
     price: params.collectedTotal ? Number(params.collectedTotal) : (params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total),
     priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
-    senderZoneId: Number(params.senderZoneId || getSetting(db, 'senderZoneId') || 1),
-    senderSubzoneId: Number(params.senderSubzoneId || getSetting(db, 'senderSubzoneId') || 1),
     description: `${params.productName || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
