@@ -396,11 +396,11 @@ const server = createServer(async (req, res) => {
         if (cached) {
           sendJson(res, 200, JSON.parse(cached));
           // تحديث في الخلفية دون انتظار
-          (path.endsWith('zones') ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1').then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
+          (path === '/api/delivery/zones' ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1').then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
             : client.subzones(url.searchParams.get('zoneId')).then((subzones) => setSetting(db, 'cache:' + key, JSON.stringify({ subzones })))).catch(() => {});
           return;
         }
-        const data = path.endsWith('zones')
+        const data = path === '/api/delivery/zones'
           ? { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1') }
           : { subzones: await client.subzones(url.searchParams.get('zoneId')) };
         setSetting(db, 'cache:' + key, JSON.stringify(data));
