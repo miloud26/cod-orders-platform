@@ -390,8 +390,22 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
       if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
-      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1') });
-      if (path === '/api/delivery/subzones') return sendJson(res, 200, { subzones: await client.subzones(url.searchParams.get('zoneId')) });
+      if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
+        const key = path + '?' + url.searchParams.toString();
+        const cached = getSetting(db, 'cache:' + key);
+        if (cached) {
+          sendJson(res, 200, JSON.parse(cached));
+          // تحديث في الخلفية دون انتظار
+          (path.endsWith('zones') ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1').then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
+            : client.subzones(url.searchParams.get('zoneId')).then((subzones) => setSetting(db, 'cache:' + key, JSON.stringify({ subzones })))).catch(() => {});
+          return;
+        }
+        const data = path.endsWith('zones')
+          ? { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1') }
+          : { subzones: await client.subzones(url.searchParams.get('zoneId')) };
+        setSetting(db, 'cache:' + key, JSON.stringify(data));
+        return sendJson(res, 200, data);
+      }
       if (path === '/api/delivery/fees' && req.method === 'POST') {
         const fees = await client.fees({
           ...body,
