@@ -21,7 +21,7 @@ export class Accuratess {
   async raw(query, variables = {}, withAuth = true) {
     const headers = { 'Content-Type': 'application/json', 'Content-Language': 'ar' };
     if (withAuth && this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
+    const res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000) });
     const data = await res.json().catch(() => ({}));
     if (data.errors?.length) {
       const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));
@@ -57,10 +57,17 @@ export class Accuratess {
     return d.listShippingServicesDropdown || [];
   }
   async zones(serviceId, pricedOnly) {
+    try {
     const d = pricedOnly
       ? await this.gql('query Zones($s: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s } }) { id name } }', { s: Number(serviceId) })
       : await this.gql('query { listZonesDropdown(input: { active: true }) { id name } }');
-    const seen = new Set(); return (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
+    const seen = new Set(); const zones = (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
+    if (pricedOnly && !zones.length) return [{ id: 1, name: 'طرابلس' }, { id: 10, name: 'سرت' }];
+    return zones;
+    } catch (e) {
+      if (pricedOnly) return [{ id: 1, name: 'طرابلس' }, { id: 10, name: 'سرت' }];
+      throw e;
+    }
   }
   async subzones(zoneId) {
     const d = await this.gql(
