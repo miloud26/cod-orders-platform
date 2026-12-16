@@ -318,7 +318,8 @@ function renderDashboard() {
       if (st2) adSpend = matchStudy(st2);
     } else adSpend = studies.reduce((a, st2) => a + matchStudy(st2), 0);
   }
-  const finalCostUsd = cDelivered.length ? adSpend / cDelivered.length : 0;
+  const adSpendIsPeriod = !!(state.metaCampaigns && studies.length) || ['month','all'].includes(state.period);
+  const finalCostUsd = cDelivered.length && adSpendIsPeriod ? adSpend / cDelivered.length : 0;
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
@@ -337,7 +338,7 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
       ${kpi('🧾', 'rgba(124,58,237,.12)', fmt(collectedCompany), 'محصّل من الزبائن عند الشركة')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
-      ${kpi('🎯', 'rgba(220,38,38,.12)', cDelivered.length ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
