@@ -620,7 +620,13 @@ async function bindZonePicker(prefix) {
   try {
     service.innerHTML = '<option value="1">شحن عادى</option>';
     if (!window._zonesCache) {
-      window._zonesCache = (await api('/api/delivery/zones?serviceId=1')).zones;
+      const [allZ, pricedZ] = await Promise.all([
+        api('/api/delivery/zones?serviceId=1').then((r) => r.zones).catch(() => []),
+        api('/api/delivery/zones?serviceId=1&priced=1').then((r) => r.zones).catch(() => []),
+      ]);
+      const pricedIds = new Set(pricedZ.map((z) => String(z.id)));
+      window._zonesCache = allZ.map((z) => ({ ...z, name: pricedIds.has(String(z.id)) ? z.name + ' ✓' : z.name }))
+        .sort((a, b) => (b.name.endsWith('✓') ? 1 : 0) - (a.name.endsWith('✓') ? 1 : 0));
     }
     fill(zone, window._zonesCache, 'اختر المنطقة');
   } catch (e) { zone.innerHTML = `<option value="">${esc(e.message)}</option>`; }
