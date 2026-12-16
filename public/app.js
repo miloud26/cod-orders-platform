@@ -286,8 +286,17 @@ function renderDashboard() {
   const productOrderIds = new Set(scopedAll.map((o) => `ORD-${o.id}`));
   const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-9);
   const productPhones = new Set(scopedAll.map((o) => normPhone(o.phone)).filter(Boolean));
+  // أسماء المنتجات في نظام شركة التوصيل تختلف عن الشيت
+  const PRODUCT_ALIASES = {
+    'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
+    'حامل تجفيف الملابس': ['منشر الملابس', 'منشر', 'تجفيف'],
+    'جيلي رجالي أنيق': ['فيست', 'جيلي'],
+    'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
+  };
+  const aliases = PRODUCT_ALIASES[state.product] || [state.product || ''];
+  const descMatch = (x) => aliases.some((a) => a && String(x.description || '').includes(a));
   let cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.period));
-  if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number) || productPhones.has(normPhone(x.recipient_mobile)));
+  if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number) || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)));
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cFinished = cDelivered.length + cReturned.length;

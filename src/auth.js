@@ -1,4 +1,4 @@
-import { scryptSync, randomBytes, timingSafeEqual, createHash, createCipheriv, createDecipheriv } from 'node:crypto';
+import { scryptSync, randomBytes, timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv } from 'node:crypto';
 import { nowIso } from './db.js';
 
 export const ROLES = ['admin', 'confirmation', 'shipping', 'viewer'];
@@ -29,21 +29,58 @@ export function verifyPassword(password, stored) {
 }
 
 const SESSION_DAYS = 14;
-export function createSession(db, userId) {
-  const token = randomBytes(32).toString('base64url');
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+// جلسة موقّعة بـ APP_SECRET: تبقى صالحة حتى لو صُفّرت قاعدة البيانات المؤقتة
+// (Vercel /tmp) عند إعادة النشر، فلا يُطلب تسجيل الدخول من جديد بعد كل تحديث.
+// التوقيع يمنع تزوير الهوية/الدور، والانتهاء بعد 14 يومًا كما قبل.
+function signPayload(secret, payloadB64) {
+  return createHmac('sha256', String(secret)).update(payloadB64).digest('base64url');
+}
+export function createSession(db, user, secret = '') {
+  const userId = typeof user === 'object' ? user.id : user;
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
-  db.prepare('INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
+  let token;
+  if (secret && typeof user === 'object' && user.username && ROLES.includes(user.role)) {
+    const payload = Buffer.from(JSON.stringify({ u: user.username, r: user.role, exp: expires })).toString('base64url');
+    token = `v2.${payload}.${signPayload(secret, payload)}`;
+  } else {
+    token = randomBytes(32).toString('base64url');
+  }
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  db.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
     .run(tokenHash, userId, expires, nowIso());
   return { token, expires };
 }
-export function userFromSession(db, token) {
+function userFromSignedToken(db, token, secret) {
+  if (!secret || !String(token).startsWith('v2.')) return null;
+  const [, payload, sig] = String(token).split('.');
+  if (!payload || !sig) return null;
+  const expected = signPayload(secret, payload);
+  if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  let data;
+  try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
+  if (!data.u || !ROLES.includes(data.r) || !data.exp || data.exp < nowIso()) return null;
+  const existing = db.prepare('SELECT id, username, role, active FROM users WHERE username = ?').get(data.u);
+  if (existing) {
+    return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true } : null;
+  }
+  // قاعدة مصفّرة تمامًا (لا مستخدمين): أعد إنشاء حساب صاحب الجلسة الموقّعة
+  // حتى تعمل المنصة دون إعداد أول مدير من جديد. كلمة المرور غير معروفة هنا،
+  // فيُعاد ضبطها من صفحة الأعضاء أو عبر ADMIN_USERNAME/ADMIN_PASSWORD.
+  if (db.prepare('SELECT id FROM users LIMIT 1').get()) return null;
+  const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
+    .run(data.u, 'session-restored', data.r, 1, nowIso());
+  return { id: Number(info.lastInsertRowid), username: data.u, role: data.r, active: true };
+}
+export function userFromSession(db, token, secret = '') {
   if (!token) return null;
   const tokenHash = createHash('sha256').update(token).digest('hex');
   const row = db.prepare(`SELECT u.id, u.username, u.role, u.active, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
-  if (!row || !row.active || row.expires_at < nowIso()) return null;
-  return { id: row.id, username: row.username, role: row.role, active: !!row.active };
+  if (row) {
+    if (!row.active || row.expires_at < nowIso()) return null;
+    return { id: row.id, username: row.username, role: row.role, active: !!row.active };
+  }
+  return userFromSignedToken(db, token, secret);
 }
 export function destroySession(db, token) {
   if (!token) return;

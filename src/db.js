@@ -99,7 +99,7 @@ export function openDb(dbPath) {
       recipient_address TEXT NOT NULL DEFAULT '', recipient_zone TEXT NOT NULL DEFAULT '',
       recipient_subzone TEXT NOT NULL DEFAULT '', service_name TEXT NOT NULL DEFAULT '',
       customer_due REAL, pending_collection_amount REAL, return_fees REAL, all_due_fees REAL,
-      collected_fees REAL, attempts INTEGER,
+      collected_fees REAL, attempts INTEGER, description TEXT NOT NULL DEFAULT '',
       raw_json TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
@@ -113,7 +113,7 @@ for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recip
   ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],
   ['customer_due','REAL'],['pending_collection_amount','REAL'],['return_fees','REAL'],
-  ['all_due_fees','REAL'],['collected_fees','REAL'],['attempts','INTEGER']]) {
+  ['all_due_fees','REAL'],['collected_fees','REAL'],['attempts','INTEGER'],['description',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
   return db;
