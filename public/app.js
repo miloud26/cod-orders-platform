@@ -654,7 +654,7 @@ async function openShipModal(orderIds) {
       <label>المبلغ المحصّل من الزبون (متضمن مصاريف الشحن)<input type="number" id="ship-collected" step="0.01" min="0" value="${orders[0]?.total || 0}"></label>
     </div>
     <label>عنوان الزبون الكامل<input id="ship-address" value="${esc([orders[0]?.commune, orders[0]?.wilaya].filter(Boolean).join(' - '))}"></label>
-    <label>رقم هاتف الزبون<input id="ship-phone" dir="ltr" value="${esc((() => { let ph = String(orders[0]?.phone || '').replace(/[^\d]/g, ''); if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3); ph = ph.replace(/^0+/, ''); return ph ? '+218' + ph.slice(-9) : ''; })())}"></label>
+    <label>رقم هاتف الزبون<input id="ship-phone" dir="ltr" value="${esc((() => { let ph = String(orders[0]?.phone || '').replace(/[^\d]/g, ''); if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3); ph = ph.replace(/^0+/, ''); return ph ? '0' + ph.slice(-9) : ''; })())}"></label>
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
   api('/api/delivery/products').then((r) => {
