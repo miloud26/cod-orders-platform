@@ -86,6 +86,14 @@ function publicSettings() {
   let productWeights = {}, studies = [], adAccounts = [];
   try { studies = JSON.parse(getSetting(db, 'studies', '[]')); } catch { /* */ }
   try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+  if (!studies.length) studies = [
+    { name: 'أداة كويرات اللحم', sheetKeywords: 'كويرات', deliveryKeywords: 'التكوير', adsKeywords: 'Korat' },
+    { name: 'حامل تجفيف الملابس', sheetKeywords: 'تجفيف, حامل', deliveryKeywords: 'منشر', adsKeywords: 'Seche, Leinge' },
+    { name: 'جيلي رجالي أنيق', sheetKeywords: 'جيلي', deliveryKeywords: 'فيست', adsKeywords: 'Jilly, Jili' },
+    { name: 'طقم ليبي ملكي', sheetKeywords: 'طقم ليبي, ملكي', deliveryKeywords: 'عباية, طقم عجل', adsKeywords: 'Abaya' },
+    { name: 'كرسي الصلاة المريح لكبار السن', sheetKeywords: 'كرسي الصلاة', deliveryKeywords: 'كرسي', adsKeywords: 'korsy, salat' },
+  ];
+  if (!adAccounts.length) adAccounts = ['2295736347934484'];
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
   return {
     studies, adAccounts, metaConfigured: !!process.env.MetaToken,
@@ -502,6 +510,7 @@ const server = createServer(async (req, res) => {
       if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
       let accounts = [];
       try { accounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+      if (!accounts.length) accounts = ['2295736347934484'];
       const preset = url.searchParams.get('preset') || 'last_30d';
       const campaigns = [];
       for (const acc of accounts) {
