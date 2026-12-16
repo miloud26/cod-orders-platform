@@ -588,7 +588,10 @@ async function renderFees() {
 
 // ---------- الأعضاء ----------
 async function renderMembers() {
-  const { users } = await api('/api/users');
+  if (!state.usersCache) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الأعضاء…</div>';
+  const { users } = state.usersCache ? { users: state.usersCache } : await api('/api/users');
+  state.usersCache = users;
+  api('/api/users').then((r) => { state.usersCache = r.users; }).catch(() => {});
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span></h3></div>
       <div class="table-scroll"><table style="min-width:520px"><thead><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
@@ -615,11 +618,11 @@ async function renderMembers() {
     e.preventDefault();
     try {
       await api('/api/users', { method: 'POST', body: { username: $('#nu-username').value, password: $('#nu-password').value, role: $('#nu-role').value } });
-      toast('أُضيف العضو'); renderMembers();
+      toast('أُضيف العضو'); state.usersCache=null; renderMembers();
     } catch (err) { toast(err.message, true); }
   });
   const patchUser = async (id, body) => {
-    try { await api(`/api/users/${id}`, { method: 'PATCH', body }); toast('حُفظ'); renderMembers(); }
+    try { await api(`/api/users/${id}`, { method: 'PATCH', body }); toast('حُفظ'); state.usersCache=null; renderMembers(); }
     catch (e) { toast(e.message, true); renderMembers(); }
   };
   document.querySelectorAll('.role-sel').forEach((el) => el.addEventListener('change', () => patchUser(el.dataset.id, { role: el.value })));
@@ -632,7 +635,7 @@ async function renderMembers() {
   }));
   document.querySelectorAll('.del-user').forEach((el) => el.addEventListener('click', async () => {
     if (!confirm('حذف هذا العضو نهائيًا؟')) return;
-    try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); renderMembers(); }
+    try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); state.usersCache=null; renderMembers(); }
     catch (e) { toast(e.message, true); }
   }));
 }
