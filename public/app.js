@@ -303,7 +303,7 @@ function renderDashboard() {
   const deliveryRate = cFinished ? Math.round(cDelivered.length / cFinished * 1000) / 10 : 0;
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   // إنفاق ميتا آخر 30 يومًا (حساب 2295736347934484، جُلب 2026-12-16)
-  const AD_SPEND_USD = { 'أداة كويرات اللحم': 229.12, 'حامل تجفيف الملابس': 41.92, 'طقم ليبي ملكي': 22.00, 'جيلي رجالي أنيق': 27.67, 'كرسي الصلاة المريح لكبار السن': 10.69 };
+  const AD_SPEND_USD = {};
   let adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
     : Object.values(AD_SPEND_USD).reduce((a, b) => a + b, 0);
   const studies = state.settings.studies || [];
