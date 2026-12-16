@@ -30,6 +30,11 @@ const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
 // استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
 if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
 const db = openDb(DB_PATH);
+if (!getSetting(db, 'revertOneConfirmed20261216')) {
+  const one = db.prepare("SELECT id FROM orders WHERE status='مرفوعة لشركة التوصيل' AND id NOT IN (SELECT order_id FROM shipments) ORDER BY id DESC LIMIT 1").get();
+  if (one) db.prepare("UPDATE orders SET status='مؤكدة' WHERE id=?").run(one.id);
+  setSetting(db, 'revertOneConfirmed20261216', '1');
+}
 if (!getSetting(db, 'migrateConfirmed20261216')) {
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل' WHERE status='مؤكدة'").run();
   setSetting(db, 'migrateConfirmed20261216', '1');
