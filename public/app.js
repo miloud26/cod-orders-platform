@@ -14,7 +14,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [],
   view: 'overview', product: null,
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), setupRequired: false,
+  selected: new Set(), setupRequired: false, period: 'month', shipPeriod: 'month',
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -156,11 +156,13 @@ async function refresh() {
 function renderNav() {
   const items = [{ view: 'overview', icon: '▦', label: 'نظرة عامة', count: state.orders.length }];
   let html = items.map(navItem).join('');
-  html += '<div class="nav-section">المنتجات</div>';
-  html += state.products.map((p) => navItem({
-    view: 'product', product: p, icon: '⬢', label: p,
-    count: state.orders.filter((o) => o.product === p).length,
-  })).join('') || '<div class="nav-section">لا منتجات بعد — زامِن الشيت أو استورد CSV</div>';
+  html += `<details class="nav-dropdown" ${state.view === 'product' ? 'open' : ''}>
+    <summary><span class="ic">⬢</span><span class="nav-label">المنتجات</span><span class="nav-count">${state.products.length}</span></summary>
+    ${state.products.map((p) => navItem({
+      view: 'product', product: p, icon: '•', label: p,
+      count: state.orders.filter((o) => o.product === p).length,
+    })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}
+  </details>`;
   html += '<div class="nav-section">التوصيل والإدارة</div>';
   html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
   html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
@@ -196,6 +198,29 @@ function filteredOrders() {
     if (q && !`${o.customer_name} ${o.phone} ${o.commune} ${o.product} ${o.notes}`.toLowerCase().includes(q)) return false;
     return true;
   });
+}
+const PERIODS = [['today','اليوم'],['yesterday','أمس'],['3d','آخر 3 أيام'],['week','آخر أسبوع'],['month','آخر شهر'],['all','الكل']];
+function periodStart(period) {
+  const d = new Date(); d.setHours(0,0,0,0);
+  if (period === 'today') return d;
+  if (period === 'yesterday') { d.setDate(d.getDate()-1); return d; }
+  if (period === '3d') { d.setDate(d.getDate()-2); return d; }
+  if (period === 'week') { d.setDate(d.getDate()-6); return d; }
+  if (period === 'month') { d.setDate(d.getDate()-29); return d; }
+  return null;
+}
+function inPeriod(dateStr, period) {
+  if (period === 'all' || !dateStr) return period === 'all';
+  const start = periodStart(period);
+  const d = new Date(String(dateStr).replace(' ', 'T'));
+  if (isNaN(d)) return false;
+  if (period === 'yesterday') { const end = new Date(start); end.setDate(end.getDate()+1); return d >= start && d < end; }
+  return d >= start;
+}
+function periodBar(current, id) {
+  return `<div class="card" style="margin-bottom:16px"><div class="pill-strip" id="${id}">
+    ${PERIODS.map(([v,l]) => `<button class="status-pill ${current===v?'':'dim'}" style="background:var(--deep)" data-period="${v}">${l}</button>`).join('')}
+  </div></div>`;
 }
 function statsOf(orders) {
   const byStatus = {};
@@ -241,54 +266,60 @@ function donut(pct, color = '#16A34A') {
 }
 
 function renderDashboard() {
-  const scoped = scopedOrders();
-  const orders = filteredOrders();
+  const scopedAll = scopedOrders();
+  const scoped = scopedAll.filter((o) => inPeriod(o.day, state.period));
+  const orders = filteredOrders().filter((o) => inPeriod(o.day, state.period));
   const st = statsOf(scoped);
   const fst = statsOf(orders);
-  // رسم آخر 14 يومًا موجودة في البيانات
-  const days = [...new Set(scoped.map((o) => o.day).filter(Boolean))].sort().slice(-14);
-  const maxDay = Math.max(1, ...days.map((d) => scoped.filter((o) => o.day === d).length));
-  const bars = days.map((d) => {
-    const dayOrders = scoped.filter((o) => o.day === d);
-    const conf = dayOrders.filter((o) => o.status === 'مؤكدة').length;
-    return `<div class="bar-group" title="${d}: واردة ${dayOrders.length}، مؤكدة ${conf}">
-      <div class="bar" style="height:${dayOrders.length / maxDay * 100}%;background:var(--sky)"></div>
-      <div class="bar" style="height:${conf / maxDay * 100}%;background:var(--lime)"></div></div>`;
-  }).join('');
-  const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
-    `<button class="status-pill ${state.filters.status && state.filters.status !== s ? 'dim' : ''}"
-      style="background:${STATUS_COLORS[s] || '#9AA3AB'}" data-status="${esc(s)}">${esc(s)}<span class="n">${n}</span></button>`).join('');
+  // شحنات الشركة في نفس الفترة (وللمنتج: المرتبطة بطلباته)
+  const productOrderIds = new Set(scopedAll.map((o) => `ORD-${o.id}`));
+  let cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.period));
+  if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number));
+  const cDelivered = cs.filter((x) => x.status_code === 'DTR');
+  const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
+  const cFinished = cDelivered.length + cReturned.length;
+  const deliveryRate = cFinished ? Math.round(cDelivered.length / cFinished * 1000) / 10 : 0;
+  const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
+  const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
+  const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
+  const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
+    `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
+      style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
+  const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
+    `<div><span class="dot" style="background:${STATUS_COLORS[k]}"></span>${k} <b>${st.byStatus[k] || 0}</b></div>`).join('');
 
   $('#content').innerHTML = `
-    ${!state.settings.sheetConfigured ? '<div class="warn-banner">Google Sheet غير مربوط بعد. زامِن عبر الإعدادات (Service Account) أو استورد CSV من شريط الجدول.</div>' : ''}
-    ${!state.settings.deliveryConfigured ? '<div class="info-banner">حساب شركة التوصيل غير مربوط بعد: الرفع وأسعار الشحن والتتبع تُفعَّل من الإعدادات باسم المستخدم وكلمة المرور.</div>' : ''}
+    ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
-      ${kpi('📵', 'rgba(245,158,11,.14)', st.noAnswer, 'لم يرد / مغلق / خارج التغطية')}
-      ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة مبيعات مؤكدة (بدون شحن)')}
-      ${kpi('🚚', 'rgba(124,58,237,.12)', `${st.delivered}/${st.shipped}`, `مسلّمة من الشحنات — مرتجعة ${st.returned}`)}
-      ${kpi('🧾', 'rgba(15,118,110,.12)', fmt(st.collected), 'مبالغ محصّلة من شركة التوصيل')}
+      ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
+      ${kpi('↩️', 'rgba(245,158,11,.14)', fmt(returnsCost), `تكلفة المرتجعات (${cReturned.length} مرتجعة)`)}
+      ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
+      ${kpi('🧾', 'rgba(124,58,237,.12)', fmt(collectedCompany), 'محصّل من الزبائن عند الشركة')}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
-      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات بعد</span>'}</div></div>
+      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
     <div class="grid two">
       <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
-        <div class="legend">
-          <div><span class="dot" style="background:var(--lime)"></span>مؤكدة <b>${st.confirmed}</b></div>
-          <div><span class="dot" style="background:var(--rose)"></span>ملغاة <b>${st.cancelled}</b></div>
-          <div><span class="dot" style="background:var(--deep)"></span>لم يرد/مغلق <b>${st.noAnswer}</b></div>
-          <div class="muted">قيمة المؤكدة: <b>${fmt(st.confirmedValue)}</b></div>
+        <div class="legend">${confirmLegend}
+          <div class="muted">من أصل ${st.total} طلبًا في الفترة</div>
         </div></div></div>
-      <div class="card"><h3>الواردة والمؤكدة حسب اليوم</h3>
-        <div class="bars">${bars || '<span class="muted">لا بيانات</span>'}</div>
-        <div class="bar-labels">${days.map((d) => `<span>${d.slice(5)}</span>`).join('')}</div>
-        <div class="legend" style="margin-top:8px"><span><span class="dot" style="background:var(--sky)"></span>واردة</span>
-        <span><span class="dot" style="background:var(--lime)"></span>مؤكدة</span></div></div>
+      <div class="card"><h3>نسبة التوصيل — من بيانات شركة التوصيل</h3><div class="donut-wrap">${donut(deliveryRate, '#7C3AED')}
+        <div class="legend">
+          <div><span class="dot" style="background:#65B800"></span>مسلّمة <b>${cDelivered.length}</b></div>
+          <div><span class="dot" style="background:#F59E0B"></span>مرتجعة <b>${cReturned.length}</b></div>
+          <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل <b>${cs.filter((x) => x.status_code === 'OTD').length}</b></div>
+          <div><span class="dot" style="background:#9AA3AB"></span>كل شحنات الفترة <b>${cs.length}</b></div>
+          ${cs.length ? '' : '<div class="muted">اجلب بيانات الشركة من صفحة الشحنات أولًا</div>'}
+        </div></div></div>
     </div>
     ${ordersTable(orders, fst)}`;
 
-  document.querySelectorAll('.status-pill').forEach((el) => el.addEventListener('click', () => {
+  document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
+    state.period = el.dataset.period; render();
+  }));
+  document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
     render();
   }));
@@ -549,7 +580,7 @@ function renderShipments() {
     </tr>`;
   }).join('');
   const st = statsOf(state.orders);
-  const cs = state.companyShipments || [];
+  const cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.shipPeriod));
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
@@ -567,6 +598,7 @@ function renderShipments() {
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
   $('#content').innerHTML = `
+    ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
       ${kpi('🚚', 'rgba(124,58,237,.12)', st.shipped, 'شحنات مرفوعة')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.delivered, `مسلّمة (${st.deliveryRate}%)`)}
@@ -600,6 +632,9 @@ function renderShipments() {
         <th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<div class="empty"><div class="big">🚚</div><b>لا شحنات بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
     </div>`;
+  document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
+    state.shipPeriod = el.dataset.period; renderShipments();
+  }));
   const doRefresh = async () => {
     try {
       const r = await api('/api/shipments/refresh', { method: 'POST' });
@@ -755,3 +790,19 @@ function renderSettings() {
 }
 
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });
+
+// تحديث آني لحالات الطرود: كل دقيقة وعند عودة التركيز للصفحة
+let autoRefreshing = false;
+async function autoRefreshShipments() {
+  if (!state.user || autoRefreshing || document.hidden) return;
+  autoRefreshing = true;
+  try {
+    await api('/api/shipments/refresh', { method: 'POST' });
+    const data = await apiRetry('/api/bootstrap');
+    Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [] });
+    if (state.view === 'shipments' || state.view === 'overview' || state.view === 'product') render();
+  } catch { /* صامت */ } finally { autoRefreshing = false; }
+}
+setInterval(autoRefreshShipments, 60000);
+window.addEventListener('focus', autoRefreshShipments);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoRefreshShipments(); });

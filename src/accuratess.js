@@ -57,9 +57,9 @@ export class Accuratess {
     return d.listShippingServicesDropdown || [];
   }
   async zones(serviceId) {
+    // كل مناطق الشركة (921 منطقة) لا قائمة الأسعار فقط، حتى تظهر كل المدن في الأسعار والرفع
     const d = await this.gql(
-      'query Zones($serviceId: Int!) { listZonesDropdown(input: { active: true, service: { serviceId: $serviceId } }) { id name } }',
-      { serviceId: Number(serviceId) });
+      'query { listZonesDropdown(input: { active: true }) { id name } }');
     const seen = new Set(); return (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
   }
   async subzones(zoneId) {
