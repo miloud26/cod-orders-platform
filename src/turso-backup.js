@@ -32,6 +32,10 @@ const CREATE = [
   exec('CREATE TABLE IF NOT EXISTS __db_backup_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gen TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, updated_at TEXT NOT NULL)'),
 ];
 const cell = (row, i) => row?.[i]?.value;
+// بصمة آخر نسخة ناجحة في هذه العملية: إن لم تتغير القاعدة منذها،
+// النسخ من جديد هدر لصفوف كتابة Turso ووقت الرد. (بعد استعادة عند الإقلاع
+// تُكتب نسخة واحدة أول مرة، ثم تتوقف النسخ ما لم يتغير شيء.)
+let lastBackedUpHash = null;
 
 export async function tursoRestore(dbPath) {
   if (!tursoConfigured()) return false;
@@ -70,6 +74,8 @@ async function backupOnce(db, dbPath) {
   try {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     const buf = readFileSync(tmp);
+    const hash = createHash('sha256').update(buf).digest('hex');
+    if (hash === lastBackedUpHash) return true; // لا تغيير منذ آخر نسخة ناجحة
     const b64 = buf.toString('base64');
     const chunks = [];
     for (let i = 0; i < b64.length; i += 200000) chunks.push(b64.slice(i, i + 200000));
@@ -80,7 +86,8 @@ async function backupOnce(db, dbPath) {
     // المؤشر يتحرك أخيرًا: حتى هذه اللحظة تبقى النسخة السابقة هي القابلة للاستعادة
     await pipeline([exec(
       'INSERT OR REPLACE INTO __db_backup_meta(id, gen, sha256, size, updated_at) VALUES(1,?,?,?,?)',
-      [gen, createHash('sha256').update(buf).digest('hex'), buf.length, new Date().toISOString()])]);
+      [gen, hash, buf.length, new Date().toISOString()])]);
+    lastBackedUpHash = hash;
     await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen <> ?', [gen])]).catch(() => { /* تنظيف فقط */ });
     console.log(`تم النسخ الاحتياطي إلى Turso (${chunks.length} جزء)`);
     return true;

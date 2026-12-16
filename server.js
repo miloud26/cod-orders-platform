@@ -181,6 +181,14 @@ async function shipOrder(order, params, actor) {
 
 function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmount, collectedAmount, paidToCustomer, trackingUrl }, source, actor = '') {
   const name = statusName || SHIPMENT_STATUS_AR[statusCode] || statusCode;
+  // التحديث التلقائي كل دقيقة: لا كتابة إن لم يتغير شيء فعليًا،
+  // وإلا بدت القاعدة "معدَّلة" كل دقيقة وأُعيد نسخها كاملة إلى Turso.
+  const sameAmount = (a, b) => a == null || Number(a) === Number(b);
+  if (shipment.status_code === statusCode && shipment.status_name === name
+    && sameAmount(deliveredAmount, shipment.delivered_amount)
+    && sameAmount(collectedAmount, shipment.collected_amount)
+    && (paidToCustomer ? 1 : shipment.paid_to_customer) === shipment.paid_to_customer
+    && (!trackingUrl || trackingUrl === shipment.tracking_url)) return;
   db.prepare(`UPDATE shipments SET status_code=?, status_name=?,
     delivered_amount=COALESCE(?, delivered_amount), collected_amount=COALESCE(?, collected_amount),
     paid_to_customer=?, tracking_url=COALESCE(NULLIF(?, ''), tracking_url), updated_at=? WHERE id=?`)
@@ -399,9 +407,14 @@ const server = createServer(async (req, res) => {
           for (let page = 1; page <= 20; page++) {
             const remote = await client.listShipments(page, 100);
             for (const r of remote?.data || []) {
-              if (r.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
+              // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها):
+              // التحديث كل دقيقة كان يغيّر updated_at للجميع فيُعاد نسخ القاعدة كاملة.
+              const rawJson = JSON.stringify(r);
+              const existingCompany = r.code
+                ? db.prepare('SELECT raw_json FROM company_shipments WHERE code = ?').get(r.code) : null;
+              if (r.code && existingCompany?.raw_json !== rawJson) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-                .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', JSON.stringify(r), nowIso());
+                .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', rawJson, nowIso());
               const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
               if (!m || !r.code) continue;
               const order = db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]));
