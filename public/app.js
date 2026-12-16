@@ -302,6 +302,11 @@ function renderDashboard() {
   const cFinished = cDelivered.length + cReturned.length;
   const deliveryRate = cFinished ? Math.round(cDelivered.length / cFinished * 1000) / 10 : 0;
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
+  // إنفاق ميتا آخر 30 يومًا (حساب 2295736347934484، جُلب 2026-12-16)
+  const AD_SPEND_USD = { 'أداة كويرات اللحم': 229.12, 'حامل تجفيف الملابس': 41.92, 'طقم ليبي ملكي': 22.00, 'جيلي رجالي أنيق': 27.67, 'كرسي الصلاة المريح لكبار السن': 10.69 };
+  const adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
+    : Object.values(AD_SPEND_USD).reduce((a, b) => a + b, 0);
+  const finalCostUsd = cDelivered.length ? adSpend / cDelivered.length : 0;
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
@@ -319,6 +324,8 @@ function renderDashboard() {
       ${kpi('↩️', 'rgba(245,158,11,.14)', fmt(returnsCost), `تكلفة المرتجعات (${cReturned.length} مرتجعة)`)}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
       ${kpi('🧾', 'rgba(124,58,237,.12)', fmt(collectedCompany), 'محصّل من الزبائن عند الشركة')}
+      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', cDelivered.length ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
