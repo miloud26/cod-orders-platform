@@ -101,7 +101,7 @@ export class Accuratess {
     const d = await this.gql(
       `query MyShipments($page: Int, $first: Int) { listShipments(first: $first, page: $page) {
          paginatorInfo { currentPage lastPage total hasMorePages }
-         data { id code refNumber status { code name } deliveredAmount collectedAmount collected paidToCustomer trackingUrl } } }`,
+         data { id code refNumber status { code name } price totalAmount deliveryFees deliveredAmount collectedAmount collected paidToCustomer deliveredOrReturnedDate trackingUrl createdAt } } }`,
       { page, first });
     return d.listShipments;
   }

@@ -83,6 +83,21 @@ export function openDb(dbPath) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS company_shipments (
+      code TEXT PRIMARY KEY,
+      ref_number TEXT NOT NULL DEFAULT '',
+      status_code TEXT NOT NULL DEFAULT '',
+      status_name TEXT NOT NULL DEFAULT '',
+      price REAL, total_amount REAL, delivery_fees REAL,
+      delivered_amount REAL, collected_amount REAL,
+      collected INTEGER NOT NULL DEFAULT 0,
+      paid_to_customer INTEGER NOT NULL DEFAULT 0,
+      delivered_or_returned_date TEXT,
+      tracking_url TEXT NOT NULL DEFAULT '',
+      company_created_at TEXT,
+      raw_json TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL DEFAULT ''
