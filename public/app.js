@@ -320,6 +320,17 @@ function renderDashboard() {
   }
   const adSpendIsPeriod = !!(state.metaCampaigns && studies.length) || ['month','all'].includes(state.period);
   const finalCostUsd = cDelivered.length && adSpendIsPeriod ? adSpend / cDelivered.length : 0;
+  // الفايدة الصافية = المحصّل - (سعر الجملة + الكوست×12 + مصاريف 15) × عدد المسلّمة
+  const kw2 = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  let wholesale = 0;
+  if (state.view === 'product') {
+    const stw = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
+      state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
+    wholesale = Number(stw?.wholesale || 0);
+  } else if (studies.length) {
+    wholesale = studies.reduce((a, x) => a + Number(x.wholesale || 0), 0) / studies.length;
+  }
+  const profit = collectedCompany - (wholesale + finalCostUsd * 12 + 15) * cDelivered.length;
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
@@ -339,6 +350,7 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
+      ${kpi('💎', 'rgba(22,163,74,.16)', fmt(Math.round(profit)), 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)')}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
@@ -818,7 +830,7 @@ function renderSettings() {
     <div class="card"><h3>📚 قوالب الدراسة</h3>
       <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
       <div id="studies-list">${(s.studies || []).map((st2, i) => `<div class="order-card" style="margin-bottom:8px">
-        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)}</div>
+        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)} · جملة: ${esc(st2.wholesale || 0)}</div>
         <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
@@ -833,6 +845,7 @@ function renderSettings() {
     <label>كلمات منه في Google Sheet (بفواصل)<input id="st-sheet" placeholder="كويرات, أداة"></label>
     <label>كلمات منه في شركة التوصيل<input id="st-delivery" placeholder="التكوير"></label>
     <label>كلمات منه في الإعلانات Ads<input id="st-ads" dir="ltr" placeholder="Korat, viande"></label>
+    <label>سعر الجملة (دينار ليبي)<input id="st-wholesale" type="number" step="0.01" min="0" placeholder="45"></label>
     <button class="btn primary full" id="st-save">حفظ الدراسة</button>
     <button class="btn full" id="st-cancel">إلغاء</button></div></div>`;
   $('#settings-sync').addEventListener('click', async (e) => {
@@ -855,7 +868,7 @@ function renderSettings() {
   $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });
   $('#st-save').addEventListener('click', async () => {
     const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
-      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim() };
+      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0 };
     if (!study.name) return toast('أدخل اسم الدراسة', true);
     try { await saveSettings({ studies: [...(s.studies || []), study] }); toast('حُفظت الدراسة'); }
     catch (err) { toast(err.message, true); }
