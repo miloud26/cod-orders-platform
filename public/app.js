@@ -18,7 +18,7 @@ const state = {
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'shipments', 'fees', 'members', 'settings'];
+const ROUTES = ['overview', 'shipments', 'fees', 'inventory', 'members', 'settings'];
 function routeFor(view, product) {
   return view === 'product' && product ? `#/product/${encodeURIComponent(product)}` : `#/${view}`;
 }
@@ -311,7 +311,9 @@ function renderDashboard() {
   const AD_SPEND_USD = {};
   let adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
     : Object.values(AD_SPEND_USD).reduce((a, b) => a + b, 0);
-  const studies = state.settings.studies || [];
+  const studies = (state.settings.studies && state.settings.studies.length)
+    ? state.settings.studies
+    : (state.companyProducts || []).map((name) => ({ name, stock: 0, deliveryKeywords: name }));
   if (state.metaCampaigns && studies.length) {
     const kw = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
     const matchStudy = (st2) => state.metaCampaigns.filter((c) =>
@@ -706,7 +708,9 @@ async function openShipModal(orderIds) {
 
 // ---------- المخزون ----------
 function renderInventory() {
-  const studies = state.settings.studies || [];
+  const studies = (state.settings.studies && state.settings.studies.length)
+    ? state.settings.studies
+    : (state.companyProducts || []).map((name) => ({ name, stock: 0, deliveryKeywords: name }));
   const rows = studies.map((st) => {
     const keys = [st.name, ...(st.deliveryKeywords || '').split(',')].map((k) => k.trim()).filter(Boolean);
     const cs = (state.companyShipments || []).filter((x) => keys.some((k) => (x.description || '').includes(k)));
