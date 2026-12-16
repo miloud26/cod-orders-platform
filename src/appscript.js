@@ -19,7 +19,8 @@ export async function fetchRowsViaAppsScript(url, token, sheetName = 'Sheet1') {
   u.searchParams.set('sheet', sheetName);
   if (token) u.searchParams.set('token', token);
   const data = await callAppsScript(u.toString());
-  return data.rows || [];
+  // صيغ شائعة: {rows:[...]} أو {content:[...]} أو مصفوفة مباشرة
+  return data.rows || data.content || data.data || (Array.isArray(data) ? data : []);
 }
 
 // دفع تحديث حالة ما قبل الشحن إلى صف الطلب في الشيت (K حالة، L اتصالات، M ملاحظات)
