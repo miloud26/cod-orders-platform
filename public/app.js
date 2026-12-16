@@ -150,6 +150,11 @@ async function refresh() {
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses });
   state.selected.clear();
   renderNav(); render();
+  // مزامنة الشيت تلقائيًا إن كانت الطلبات فارغة (بعد إعادة نشر)
+  if (canSync() && !state.orders.length && !state.autoSyncedSheet) {
+    state.autoSyncedSheet = true;
+    api('/api/sync/sheet', { method: 'POST' }).then(() => refresh()).catch(() => {});
+  }
   // جلب بيانات شركة التوصيل تلقائيًا عند أول دخول إن كانت فارغة
   if (canShip() && !(state.companyShipments || []).length && !state.autoFetchedCompany) {
     state.autoFetchedCompany = true;
