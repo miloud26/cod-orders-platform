@@ -56,10 +56,14 @@ export class Accuratess {
     const d = await this.gql('query { listShippingServicesDropdown(input: { active: true }) { id name } }');
     return d.listShippingServicesDropdown || [];
   }
-  async zones(serviceId, pricedOnly) {
+  async zones(serviceId, pricedOnly, sender = {}) {
     try {
+    // قائمة الأسعار مسارٌ من منطقة المرسل إلى منطقة الزبون: بدون
+    // fromZoneId/fromSubzoneId يرجع الخادم منطقتين فقط، بينما تطبيق
+    // الهاتف يرسل منطقة المرسل فتظهر كل المدن القابلة للشحن.
     const d = pricedOnly
-      ? await this.gql('query Zones($s: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s } }) { id name } }', { s: Number(serviceId) })
+      ? await this.gql('query Zones($s: Int, $from: Int, $fromSub: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s, fromZoneId: $from, fromSubzoneId: $fromSub, customerTypeCode: MERCHANT } }) { id name } }',
+          { s: Number(serviceId) || 1, from: Number(sender.zoneId) || 1, fromSub: Number(sender.subzoneId) || 1 })
       : await this.gql('query { listZonesDropdown(input: { active: true }) { id name } }');
     const seen = new Set(); const zones = (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
     if (pricedOnly && !zones.length) return [{ id: 1, name: 'طرابلس' }, { id: 10, name: 'سرت' }];

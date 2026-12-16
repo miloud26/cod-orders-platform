@@ -160,6 +160,10 @@ async function shipOrder(order, params, actor) {
     try {
       created = await client.createShipment({ recipientMobile,
     serviceId: Number(serviceId),
+    // منطقة المرسل إلزامية عمليًا: قائمة الأسعار تُحسب من المرسل إلى
+    // الزبون، وبدونها يرفض الخادم مدنًا يقبلها تطبيق الهاتف.
+    senderZoneId: Number(getSetting(db, 'senderZoneId') || 1),
+    senderSubzoneId: Number(getSetting(db, 'senderSubzoneId') || 1),
     recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
     recipientName: order.customer_name,
     recipientAddress: address || '—',
@@ -167,6 +171,7 @@ async function shipOrder(order, params, actor) {
     price: params.collectedTotal ? Number(params.collectedTotal) : (params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total),
     priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
+    senderZoneId: 1, senderSubzoneId: 1, senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${params.productName || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
@@ -398,17 +403,19 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
       if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
-        const key = 'v2:' + path + '?' + url.searchParams.toString();
+        // v3: الكاش القديم كان يحمل منطقتين فقط لغياب منطقة المرسل
+        const key = 'v3:' + path + '?' + url.searchParams.toString();
+        const sender = { zoneId: getSetting(db, 'senderZoneId') || 1, subzoneId: getSetting(db, 'senderSubzoneId') || 1 };
         const cached = getSetting(db, 'cache:' + key);
         if (cached) {
           sendJson(res, 200, JSON.parse(cached));
           // تحديث في الخلفية دون انتظار
-          (path === '/api/delivery/zones' ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1').then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
+          (path === '/api/delivery/zones' ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1', sender).then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
             : client.subzones(url.searchParams.get('zoneId')).then((subzones) => setSetting(db, 'cache:' + key, JSON.stringify({ subzones })))).catch(() => {});
           return;
         }
         const data = path === '/api/delivery/zones'
-          ? { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1') }
+          ? { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1', sender) }
           : { subzones: await client.subzones(url.searchParams.get('zoneId')) };
         setSetting(db, 'cache:' + key, JSON.stringify(data));
         return sendJson(res, 200, data);
