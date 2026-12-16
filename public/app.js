@@ -320,26 +320,56 @@ function renderDashboard() {
   }
   const adSpendIsPeriod = !!(state.metaCampaigns && studies.length) || ['month','all'].includes(state.period);
   const finalCostUsd = cDelivered.length && adSpendIsPeriod ? adSpend / cDelivered.length : 0;
-  // الفايدة الصافية = المحصّل - (سعر الجملة + الكوست×12 + مصاريف 15) × عدد المسلّمة
+  // عدد القطع في الشحنة: piecesCount من الشركة، أو «×N» في الوصف، وإلا قطعة واحدة
+  const piecesOf = (x) => {
+    try {
+      const raw = x.raw_json ? JSON.parse(x.raw_json) : null;
+      const p = Number(raw?.piecesCount);
+      if (p > 0) return p;
+    } catch { /* وصف فقط */ }
+    const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
+    return m ? Math.max(1, Number(m[1])) : 1;
+  };
   const kw2 = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-  let wholesale = 0;
+  // تطبيع عربي للمطابقة: «منشر ملابس» تطابق «منشر الملابس»، وة/ه وي/ى لا تفرّق
+  const normAr = (v) => String(v || '').toLowerCase()
+    .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[إأآ]/g, 'ا')
+    .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
+  const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
+    normAr(x.description).includes(normAr(k))));
+  // الفايدة الصافية = المحصّل - جملة القطع المسلّمة - الكوست×12×المسلّمة - مصاريف 15×المسلّمة
+  // في الرئيسية تُحسب جملة كل منتج على مسلّماته هو، لا متوسط أسعار الجملة
+  let wholesaleCost = 0;
   if (state.view === 'product') {
     const stw = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
-    wholesale = Number(stw?.wholesale || 0);
-  } else if (studies.length) {
-    wholesale = studies.reduce((a, x) => a + Number(x.wholesale || 0), 0) / studies.length;
+    wholesaleCost = Number(stw?.wholesale || 0) * cDelivered.reduce((a, x) => a + piecesOf(x), 0);
+  } else {
+    wholesaleCost = cDelivered.reduce((a, x) =>
+      a + Number(studyOfShipment(x)?.wholesale || 0) * piecesOf(x), 0);
   }
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
-  const profit = collectedCompany - (wholesale + finalCostUsd * 12 + 15) * cDelivered.length;
-  // المخزون المتزامن: الابتدائي - المرفوع لشركة التوصيل + المرتجع إليك (كل الفترات)
+  // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
+  const profitKnown = cDelivered.length > 0 && finalCostUsd > 0;
+  const profit = collectedCompany - wholesaleCost - (finalCostUsd * 12 + 15) * cDelivered.length;
+  // المخزون المتزامن: المخزون الحالي لحظة إدخاله - قطع الشحنات المرفوعة بعده
+  // + قطع ما رجع إليك فعلًا (RTRN/RCV). الشحنات قبل الإدخال لا تُخصم،
+  // لأن الرقم المُدخل هو ما عندك الآن لا ما بدأت به تاريخيًا
   const allCs = state.companyShipments || [];
   const stockOf = (st2) => {
-    const matched = allCs.filter((x) => kw2(st2.deliveryKeywords).some((k) =>
-      String(x.description || '').toLowerCase().includes(k)));
-    const returned = matched.filter((x) => ['RTRN','RCV'].includes(x.status_code)).length;
-    return Math.max(0, Number(st2.stock || 0) - matched.length + returned);
+    const baseline = st2.stockBaselineAt ? Date.parse(st2.stockBaselineAt) : null;
+    const matched = allCs.filter((x) => {
+      if (x.status_code === 'RJCT') return false;
+      if (baseline && Date.parse(x.company_created_at || '') <= baseline) return false;
+      return kw2(st2.deliveryKeywords).some((k) =>
+        normAr(x.description).includes(normAr(k)));
+    });
+    const shippedPieces = matched.reduce((a, x) => a + piecesOf(x), 0);
+    const returnedPieces = matched
+      .filter((x) => ['RTRN','RCV'].includes(x.status_code))
+      .reduce((a, x) => a + piecesOf(x), 0);
+    return Math.max(0, Number(st2.stock || 0) - shippedPieces + returnedPieces);
   };
   let stockLeft = 0;
   if (state.view === 'product') {
@@ -356,6 +386,7 @@ function renderDashboard() {
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
+      ${kpi('🚚', 'rgba(124,58,237,.14)', cs.length, 'طلبات مرفوعة لشركة التوصيل حسب الفترة')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
       ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
@@ -364,7 +395,7 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
-      ${kpi('💎', 'rgba(22,163,74,.16)', fmt(Math.round(profit)), 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)')}
+      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', profitKnown ? 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)' : 'الفايدة الصافية (تظهر بعد وصول كوست الإعلانات)')}
       ${kpi('📦', 'rgba(245,158,11,.16)', stockLeft, 'المخزون المتبقي (متزامن مع الشحنات والمرتجعات)')}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
@@ -861,7 +892,8 @@ function renderSettings() {
     <label>كلمات منه في شركة التوصيل<input id="st-delivery" placeholder="التكوير"></label>
     <label>كلمات منه في الإعلانات Ads<input id="st-ads" dir="ltr" placeholder="Korat, viande"></label>
     <label>سعر الجملة (دينار ليبي)<input id="st-wholesale" type="number" step="0.01" min="0" placeholder="45"></label>
-    <label>المخزون الابتدائي (قطعة)<input id="st-stock" type="number" step="1" min="0" placeholder="200"></label>
+    <label>المخزون الحالي عندك الآن (قطعة)<input id="st-stock" type="number" step="1" min="0" placeholder="200"></label>
+    <p class="muted">يُخصم منه فقط ما يُرفع لشركة التوصيل بعد حفظ هذا الرقم، ويُضاف ما يرجع إليك مرتجعًا. الشحنات القديمة لا تُخصم.</p>
     <button class="btn primary full" id="st-save">حفظ الدراسة</button>
     <button class="btn full" id="st-cancel">إلغاء</button></div></div>`;
   $('#settings-sync').addEventListener('click', async (e) => {
@@ -894,8 +926,13 @@ function renderSettings() {
   }));
   $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });
   $('#st-save').addEventListener('click', async () => {
+    const prevStudy = editingStudy >= 0 ? (s.studies || [])[editingStudy] : null;
+    const stockVal = Number($('#st-stock').value) || 0;
     const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
-      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0, stock: Number($('#st-stock').value) || 0 };
+      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0, stock: stockVal,
+      // لحظة ضبط المخزون الحالي: تتجدد فقط إن تغيّر الرقم، حتى لا يُعاد ضبط التزامن عند تعديل آخر
+      stockBaselineAt: (prevStudy && Number(prevStudy.stock || 0) === stockVal && prevStudy.stockBaselineAt)
+        ? prevStudy.stockBaselineAt : new Date().toISOString() };
     if (!study.name) return toast('أدخل اسم الدراسة', true);
     const studies = [...(s.studies || [])];
     if (editingStudy >= 0) studies[editingStudy] = study; else studies.push(study);
