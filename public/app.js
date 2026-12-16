@@ -720,16 +720,10 @@ function renderInventory() {
     return m ? Math.max(1, Number(m[1])) : 1;
   };
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
-  // صف لكل دراسة (بمخزونها وجملتها) + صف لكل منتج عند الشركة لا تغطيه دراسة
-  const rowsData = (state.settings.studies || []).map((st) => ({
-    name: st.name, keys: kw(st.deliveryKeywords).length ? kw(st.deliveryKeywords) : [st.name],
-    stock: Number(st.stock || 0), baselineAt: st.stockBaselineAt || null, hasStock: Number(st.stock || 0) > 0,
-  }));
-  for (const name of state.companyProducts || []) {
-    if (!rowsData.some((r) => matches(r.keys, { description: name }) || normAr(name).includes(normAr(r.name)))) {
-      rowsData.push({ name, keys: [name], stock: 0, baselineAt: null, hasStock: false });
-    }
-  }
+  const rowsData = (state.companyProducts || []).map((name) => {
+    const st = (state.settings.studies || []).find((x) => matches(kw(x.deliveryKeywords).length ? kw(x.deliveryKeywords) : [x.name], { description: name }));
+    return { name, keys: [name], stock: Number(st?.stock || 0), baselineAt: st?.stockBaselineAt || null, hasStock: Number(st?.stock || 0) > 0 };
+  });
   const allCs = state.companyShipments || [];
   const rows = rowsData.map((st) => {
     const cs = allCs.filter((x) => x.status_code !== 'RJCT' && matches(st.keys, x));
