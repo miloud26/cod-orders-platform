@@ -7,3 +7,7 @@ data/.app-secret
 google-credentials*.json
 *.log
 .DS_Store
+
+/app.db
+/app.db-*
+/.app-secret

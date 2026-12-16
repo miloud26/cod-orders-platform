@@ -23,7 +23,7 @@ const PORT = Number(process.env.PORT || 3000);
 // (مؤقتة: تُفقد عند إعادة النشر/تبديل النسخة — للإنتاج الدائم استخدم سيرفرًا بقرص دائم)
 const IS_VERCEL = !!process.env.VERCEL;
 const DATA_DIR = process.env.DB_PATH ? dirname(resolve(process.env.DB_PATH))
-  : IS_VERCEL ? '/tmp/cod-orders-platform-data' : join(ROOT, 'data');
+  : IS_VERCEL ? '/tmp/cod-orders-platform-data' : ROOT;
 mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(process.env.DB_PATH || join(DATA_DIR, 'app.db'));
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
