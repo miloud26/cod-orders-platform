@@ -379,6 +379,11 @@ const server = createServer(async (req, res) => {
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
       if (!need('ship')) return;
       const client = deliveryClient();
+      if (path === '/api/delivery/products') {
+        const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
+        const products = [...new Set(rows.map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
+        return sendJson(res, 200, { products });
+      }
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
       if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });

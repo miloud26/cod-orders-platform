@@ -647,17 +647,17 @@ async function openShipModal(orderIds) {
     <div class="info-banner">${orders.map((o) => `#${o.id} ${esc(o.customer_name)} — ${esc(o.commune)} — سعر بيع ${fmt(o.total)}`).join('<br>')}
     <br><b>الشحن يُضاف عند الإدخال (EXCLD) والدفع عند الاستلام.</b></div>
     ${zonePickerHtml('ship')}
-    <label>الوزن (كغ)<input type="number" id="ship-weight" step="0.1" min="0.1" value="${state.settings.productWeights?.[orders[0]?.product] || 1}"></label>
     <div class="form-grid">
-      <label>الشحن<select id="ship-free"><option value="">شحن مدفوع</option><option value="1">شحن مجاني</option></select></label>
-      <label>المبلغ يشمل المصاريف<select id="ship-expenses"><option value="">لا — الشحن يُضاف</option><option value="1">Expenses Included</option></select></label>
-      <label>سعر الشحن (إن شملته المصاريف)<input type="number" id="ship-fee" step="0.01" min="0" value="0"></label>
-      <label>الأبعاد طول×عرض×ارتفاع<input id="ship-dims" dir="ltr" placeholder="30x20x10"></label>
-      <label>صلاحية فتح الطرد<select id="ship-openable"><option value="Y">مسموح بالفتح</option><option value="N">غير مسموح</option></select></label>
+      <label>المنتج (من شركة التوصيل)<select id="ship-product"><option value="">جارٍ الجلب من الشركة…</option></select></label>
+      <label>المبلغ المحصّل من الزبون (متضمن مصاريف الشحن)<input type="number" id="ship-collected" step="0.01" min="0" value="${orders[0]?.total || 0}"></label>
     </div>
-    <p class="muted">الافتراضي مثل التطبيق: شحن عادي، Package Fully Delivered، Due Collection، فتح الطرد مسموح.</p>
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
+  api('/api/delivery/products').then((r) => {
+    const sel = $('#ship-product');
+    if (sel) sel.innerHTML = (r.products || []).map((pr) => `<option value="${esc(pr)}">${esc(pr)}</option>`).join('')
+      || `<option value="${esc(orders[0]?.product || '')}">${esc(orders[0]?.product || '')}</option>`;
+  }).catch(() => {});
   const getZone = await bindZonePicker('ship');
   $('#ship-cancel').addEventListener('click', closeModal);
   $('#ship-go').addEventListener('click', async () => {
@@ -666,10 +666,10 @@ async function openShipModal(orderIds) {
     $('#ship-go').disabled = true;
     try {
       if (orderIds.length === 1) {
-        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: $('#ship-weight').value, freeShipping: !!$('#ship-free').value, expensesIncluded: !!$('#ship-expenses').value, shippingFee: Number($('#ship-fee').value) || 0, dimensions: $('#ship-dims').value.trim(), openableCode: $('#ship-openable').value } });
+        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
       } else {
-        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: $('#ship-weight').value, freeShipping: !!$('#ship-free').value, expensesIncluded: !!$('#ship-expenses').value, shippingFee: Number($('#ship-fee').value) || 0, dimensions: $('#ship-dims').value.trim(), openableCode: $('#ship-openable').value } });
+        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         const ok = r.results.filter((x) => x.ok).length;
         toast(`رُفع ${ok} من ${r.results.length}` + (ok < r.results.length ? ' — راجع الأخطاء في الشحنات' : ''), ok < r.results.length);
         r.results.filter((x) => !x.ok).forEach((x) => toast(`طلب ${x.orderId}: ${x.error}`, true));
