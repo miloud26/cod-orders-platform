@@ -618,15 +618,13 @@ async function bindZonePicker(prefix) {
     sel.innerHTML = `<option value="">${placeholder}</option>` + items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
   };
   try {
-    const { services } = await api('/api/delivery/services');
-    fill(service, services, 'اختر الخدمة');
-    const normal = services.find((x) => String(x.id) === '1') || services[0];
-    if (normal) {
-      service.value = normal.id;
-      if (!window._zonesCache) window._zonesCache = (await api(`/api/delivery/zones?serviceId=${normal.id}&priced=1`)).zones;
-      fill(zone, window._zonesCache, 'اختر المنطقة');
+    service.innerHTML = '<option value="1">شحن عادى</option>';
+    if (!window._zonesCache) {
+      try { window._zonesCache = (await api('/api/delivery/zones?serviceId=1&priced=1')).zones; }
+      catch { window._zonesCache = (await api('/api/delivery/zones?serviceId=1')).zones; }
     }
-  } catch (e) { service.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+    fill(zone, window._zonesCache, 'اختر المنطقة');
+  } catch (e) { zone.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   service.addEventListener('change', async () => {
     fill(zone, [], 'جارٍ التحميل…'); fill(subzone, [], 'اختر المنطقة أولًا');
     if (!service.value) return;
