@@ -180,6 +180,7 @@ function renderNav() {
   html += '<div class="nav-section">التوصيل والإدارة</div>';
   html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
   html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
+  html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
   if (isAdmin()) {
     html += navItem({ view: 'members', icon: '👥', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: '⚙', label: 'الإعدادات' });
@@ -265,6 +266,7 @@ function render() {
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'shipments') return renderShipments();
   if (state.view === 'fees') return renderFees();
+  if (state.view === 'inventory') return renderInventory();
   if (state.view === 'members') return renderMembers();
   if (state.view === 'settings') return renderSettings();
   renderDashboard();
@@ -700,6 +702,25 @@ async function openShipModal(orderIds) {
       closeModal(); await refresh();
     } catch (e) { toast(e.message, true); $('#ship-go').disabled = false; }
   });
+}
+
+// ---------- المخزون ----------
+function renderInventory() {
+  const studies = state.settings.studies || [];
+  const rows = studies.map((st) => {
+    const keys = [st.name, ...(st.deliveryKeywords || '').split(',')].map((k) => k.trim()).filter(Boolean);
+    const cs = (state.companyShipments || []).filter((x) => keys.some((k) => (x.description || '').includes(k)));
+    const delivered = cs.filter((x) => x.status_code === 'DTR').length;
+    const returned = cs.filter((x) => x.status_code === 'RTRN').length;
+    const inTransit = cs.length - delivered - returned;
+    return `<tr><td><div class="cell-main">${esc(st.name)}</div></td>
+      <td><b>${st.stock || 0}</b></td><td>${cs.length}</td><td>${delivered}</td><td>${returned}</td><td>${inTransit}</td></tr>`;
+  }).join('');
+  $('#view').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>المخزون</h3>
+    <span class="chip grey">من بيانات شركة التوصيل عبر API</span></div>
+    <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الحالي</th>
+    <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6">لا دراسات منتجات بعد — أضفها من الإعدادات</td></tr>'}</tbody></table></div></div>`;
 }
 
 // ---------- الشحنات ----------
