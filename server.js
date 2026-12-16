@@ -491,7 +491,7 @@ const server = createServer(async (req, res) => {
         } catch { /* التحديث المحلي يكمل حتى لو فشل الجلب */ }
         for (const shipment of allShipments()) {
           if (!shipment.code) continue;
-          const remote = await client.track(shipment.code);
+          let remote = null; try { remote = await client.track(shipment.code); } catch { continue; }
           if (!remote?.status?.code) continue;
           checked++;
           if (remote.status.code !== shipment.status_code) changed++;
