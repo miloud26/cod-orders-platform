@@ -260,6 +260,3 @@ td .cell-main,td .cell-sub{overflow-wrap:anywhere}
   .order-card{border-radius:16px}
   .btn{border-radius:12px}
 }
-
-#ship-service{display:none}
-label:has(>#ship-service){display:none}
