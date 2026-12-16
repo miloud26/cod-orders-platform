@@ -662,6 +662,7 @@ async function openShipModal(orderIds) {
     <div class="form-grid">
       <label>المبلغ المحصّل من الزبون (متضمن مصاريف الشحن)<input type="number" id="ship-collected" step="0.01" min="0" value="${orders[0]?.total || 0}"></label>
     </div>
+    <div class="info-banner" id="ship-fee-plaque">تكلفة الشحن: اختر المنطقة والمنطقة الفرعية</div>
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
   api('/api/delivery/products').then((r) => {
@@ -670,6 +671,17 @@ async function openShipModal(orderIds) {
       || `<option value="${esc(orders[0]?.product || '')}">${esc(orders[0]?.product || '')}</option>`;
   }).catch(() => {});
   const getZone = await bindZonePicker('ship');
+  const updateFee = async () => {
+    const z = getZone(); const plaque = $('#ship-fee-plaque');
+    if (!plaque || !z.zoneId || !z.subzoneId) return;
+    plaque.textContent = 'تكلفة الشحن: جارٍ الحساب…';
+    try {
+      const r = await api('/api/delivery/fees', { method: 'POST', body: { serviceId: 1, weight: 1, recipientZoneId: Number(z.zoneId), recipientSubzoneId: Number(z.subzoneId), price: orders[0]?.total || 0 } });
+      plaque.innerHTML = `<b>تكلفة الشحن: ${fmt(r.shippingFee)}</b> — المجموع مع سعر البيع: ${fmt(r.collectedTotal)}`;
+    } catch (e) { plaque.textContent = 'تكلفة الشحن: ' + e.message; }
+  };
+  $('#ship-zone')?.addEventListener('change', updateFee);
+  $('#ship-subzone')?.addEventListener('change', updateFee);
   $('#ship-cancel').addEventListener('click', closeModal);
   $('#ship-go').addEventListener('click', async () => {
     const z = getZone();
