@@ -1,0 +1,108 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+
+export function openDb(dbPath) {
+  const path = resolve(dbPath);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'viewer',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key TEXT NOT NULL UNIQUE,
+      sheet_row INTEGER,
+      date_raw TEXT NOT NULL DEFAULT '',
+      day TEXT NOT NULL DEFAULT '',
+      hour INTEGER,
+      product TEXT NOT NULL DEFAULT '',
+      customer_name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      wilaya TEXT NOT NULL DEFAULT '',
+      commune TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL DEFAULT 1,
+      offer TEXT NOT NULL DEFAULT '',
+      total REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT '',
+      calls TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      signals TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'sheet',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_orders_product ON orders(product);
+    CREATE INDEX IF NOT EXISTS idx_orders_day ON orders(day);
+    CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+    CREATE TABLE IF NOT EXISTS order_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      from_value TEXT NOT NULL DEFAULT '',
+      to_value TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT '',
+      actor TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
+    CREATE TABLE IF NOT EXISTS shipments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+      code TEXT NOT NULL DEFAULT '',
+      ref_number TEXT NOT NULL DEFAULT '',
+      service_id INTEGER,
+      zone_id INTEGER,
+      subzone_id INTEGER,
+      zone_name TEXT NOT NULL DEFAULT '',
+      subzone_name TEXT NOT NULL DEFAULT '',
+      status_code TEXT NOT NULL DEFAULT '',
+      status_name TEXT NOT NULL DEFAULT '',
+      price REAL NOT NULL DEFAULT 0,
+      shipping_fee REAL,
+      delivered_amount REAL,
+      collected_amount REAL,
+      paid_to_customer INTEGER NOT NULL DEFAULT 0,
+      tracking_url TEXT NOT NULL DEFAULT '',
+      raw_json TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  return db;
+}
+
+export const nowIso = () => new Date().toISOString();
+
+export function getSetting(db, key, fallback = '') {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : fallback;
+}
+export function setSetting(db, key, value) {
+  db.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(value ?? ''));
+}
+
+export function addEvent(db, orderId, { type, from = '', to = '', source = '', actor = '', note = '' }) {
+  db.prepare(`INSERT INTO order_events(order_id, type, from_value, to_value, source, actor, note, created_at)
+    VALUES(?,?,?,?,?,?,?,?)`).run(orderId, type, from, to, source, actor, note, nowIso());
+}

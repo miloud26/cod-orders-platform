@@ -1,0 +1,661 @@
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('ar-LY-u-nu-latn');
+const ROLE_AR = { admin: 'مدير', confirmation: 'عامل تأكيد', shipping: 'عامل شحن', viewer: 'مشاهدة' };
+const STATUS_COLORS = {
+  'مؤكدة': '#65B800', 'ملغاة': '#F43F5E', 'مغلق': '#9AA3AB', 'لم يتم الرد': '#0B4F9E',
+  'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
+};
+const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
+const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
+
+const state = {
+  user: null, orders: [], shipments: [], products: [], settings: {}, statuses: [],
+  view: 'overview', product: null,
+  filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
+  selected: new Set(), setupRequired: false,
+};
+const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
+const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
+const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
+const isAdmin = () => state.user?.role === 'admin';
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' }, ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `خطأ ${res.status}`);
+  return data;
+}
+function toast(msg, isErr = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (isErr ? ' err' : ''); t.textContent = msg;
+  $('#toast-root').append(t); setTimeout(() => t.remove(), 4200);
+}
+
+// ---------- المصادقة ----------
+async function init() {
+  if (localStorage.theme === 'dark') document.body.classList.add('dark');
+  const me = await api('/api/me');
+  state.setupRequired = me.setupRequired; state.user = me.user;
+  if (!state.user) return showAuth();
+  await loadApp();
+}
+function showAuth() {
+  $('#auth').hidden = false; $('#app').hidden = true;
+  $('#auth-title').textContent = state.setupRequired ? 'إعداد أول مدير' : 'تسجيل الدخول';
+  $('#auth-subtitle').textContent = state.setupRequired
+    ? 'لا يوجد مستخدمون بعد. أنشئ حساب المدير الأول للمنصة.'
+    : 'لوحة تحكم طلبات الدفع عند الاستلام';
+  $('#auth-submit').textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
+}
+$('#auth-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = $('#auth-username').value.trim(), password = $('#auth-password').value;
+  try {
+    const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password } });
+    state.user = data.user; await loadApp();
+  } catch (err) {
+    const el = $('#auth-error'); el.textContent = err.message; el.hidden = false;
+  }
+});
+$('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.reload(); });
+$('#theme-btn').addEventListener('click', () => {
+  document.body.classList.toggle('dark');
+  localStorage.theme = document.body.classList.contains('dark') ? 'dark' : 'light';
+});
+$('#menu-btn').addEventListener('click', () => {
+  if (innerWidth <= 820) { $('#sidebar').classList.toggle('open'); $('#scrim').hidden = !$('#sidebar').classList.contains('open'); }
+  else $('#sidebar').classList.toggle('collapsed');
+});
+$('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+    e.preventDefault(); $('#global-search').focus();
+  }
+});
+$('#global-search').addEventListener('input', (e) => {
+  state.filters.search = e.target.value.trim();
+  if (!['overview', 'product'].includes(state.view)) state.view = state.product ? 'product' : 'overview';
+  render();
+});
+$('#sync-btn').addEventListener('click', async () => {
+  try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
+  catch (e) { toast(e.message, true); }
+});
+
+async function loadApp() {
+  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
+  $('#sync-btn').style.display = canSync() ? '' : 'none';
+  await refresh();
+}
+async function refresh() {
+  const data = await api('/api/bootstrap');
+  Object.assign(state, { orders: data.orders, shipments: data.shipments, products: data.products, settings: data.settings, statuses: data.statuses });
+  state.selected.clear();
+  renderNav(); render();
+}
+
+// ---------- التنقل ----------
+function renderNav() {
+  const items = [{ view: 'overview', icon: '▦', label: 'نظرة عامة', count: state.orders.length }];
+  let html = items.map(navItem).join('');
+  html += '<div class="nav-section">المنتجات</div>';
+  html += state.products.map((p) => navItem({
+    view: 'product', product: p, icon: '⬢', label: p,
+    count: state.orders.filter((o) => o.product === p).length,
+  })).join('') || '<div class="nav-section">لا منتجات بعد — زامِن الشيت أو استورد CSV</div>';
+  html += '<div class="nav-section">التوصيل والإدارة</div>';
+  html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
+  html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
+  if (isAdmin()) {
+    html += navItem({ view: 'members', icon: '👥', label: 'الأعضاء والعمال' });
+    html += navItem({ view: 'settings', icon: '⚙', label: 'الإعدادات' });
+  }
+  $('#nav').innerHTML = html;
+  document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
+    state.view = el.dataset.view;
+    state.product = el.dataset.product || null;
+    state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+    $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
+    renderNav(); render();
+  }));
+}
+function navItem({ view, product = '', icon, label, count }) {
+  const active = state.view === view && (view !== 'product' || state.product === product);
+  return `<button class="nav-item ${active ? 'active' : ''}" data-view="${view}" data-product="${esc(product)}">
+    <span class="ic">${icon}</span><span class="nav-label">${esc(label)}</span>
+    ${count !== undefined ? `<span class="nav-count">${count}</span>` : ''}</button>`;
+}
+
+// ---------- حسابات العرض ----------
+function scopedOrders() {
+  return state.view === 'product' && state.product
+    ? state.orders.filter((o) => o.product === state.product) : state.orders;
+}
+function filteredOrders() {
+  const f = state.filters, q = f.search.toLowerCase();
+  return scopedOrders().filter((o) => {
+    if (f.status && (o.status || 'بدون حالة') !== f.status) return false;
+    if (f.from && o.day < f.from) return false;
+    if (f.to && o.day > f.to) return false;
+    if (f.hourFrom !== '' && (o.hour === null || o.hour < Number(f.hourFrom))) return false;
+    if (f.hourTo !== '' && (o.hour === null || o.hour > Number(f.hourTo))) return false;
+    if (q && !`${o.customer_name} ${o.phone} ${o.commune} ${o.product} ${o.notes}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function statsOf(orders) {
+  const byStatus = {};
+  orders.forEach((o) => { const k = o.status || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; });
+  const confirmed = orders.filter((o) => o.status === 'مؤكدة');
+  const ids = new Set(orders.map((o) => o.id));
+  const ships = state.shipments.filter((s) => ids.has(s.order_id));
+  const delivered = ships.filter((s) => s.status_code === 'DTR');
+  const returned = ships.filter((s) => ['RTRN', 'RCV', 'OTR', 'RTS'].includes(s.status_code));
+  return {
+    total: orders.length, confirmed: confirmed.length, byStatus,
+    rate: orders.length ? Math.round(confirmed.length / orders.length * 1000) / 10 : 0,
+    cancelled: byStatus['ملغاة'] || 0,
+    noAnswer: orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length,
+    confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),
+    shipped: ships.length, delivered: delivered.length, returned: returned.length,
+    deliveryRate: ships.length ? Math.round(delivered.length / ships.length * 1000) / 10 : 0,
+    collected: ships.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
+    pendingUpload: confirmed.filter((o) => !state.shipments.some((s) => s.order_id === o.id)).length,
+  };
+}
+const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === orderId);
+
+// ---------- العرض الرئيسي ----------
+function render() {
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  $('#page-title').textContent = titles[state.view] || '';
+  if (state.view === 'shipments') return renderShipments();
+  if (state.view === 'fees') return renderFees();
+  if (state.view === 'members') return renderMembers();
+  if (state.view === 'settings') return renderSettings();
+  renderDashboard();
+}
+
+function donut(pct, color = '#16A34A') {
+  const r = 52, c = 2 * Math.PI * r, filled = c * Math.min(100, pct) / 100;
+  return `<div class="donut"><svg width="128" height="128">
+    <circle cx="64" cy="64" r="${r}" fill="none" stroke="#F43F5E" stroke-width="15" opacity=".85"/>
+    <circle cx="64" cy="64" r="${r}" fill="none" stroke="${color}" stroke-width="15"
+      stroke-dasharray="${filled} ${c}" stroke-linecap="round"/></svg>
+    <div class="donut-center">${pct}%</div></div>`;
+}
+
+function renderDashboard() {
+  const scoped = scopedOrders();
+  const orders = filteredOrders();
+  const st = statsOf(scoped);
+  const fst = statsOf(orders);
+  // رسم آخر 14 يومًا موجودة في البيانات
+  const days = [...new Set(scoped.map((o) => o.day).filter(Boolean))].sort().slice(-14);
+  const maxDay = Math.max(1, ...days.map((d) => scoped.filter((o) => o.day === d).length));
+  const bars = days.map((d) => {
+    const dayOrders = scoped.filter((o) => o.day === d);
+    const conf = dayOrders.filter((o) => o.status === 'مؤكدة').length;
+    return `<div class="bar-group" title="${d}: واردة ${dayOrders.length}، مؤكدة ${conf}">
+      <div class="bar" style="height:${dayOrders.length / maxDay * 100}%;background:var(--sky)"></div>
+      <div class="bar" style="height:${conf / maxDay * 100}%;background:var(--lime)"></div></div>`;
+  }).join('');
+  const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
+    `<button class="status-pill ${state.filters.status && state.filters.status !== s ? 'dim' : ''}"
+      style="background:${STATUS_COLORS[s] || '#9AA3AB'}" data-status="${esc(s)}">${esc(s)}<span class="n">${n}</span></button>`).join('');
+
+  $('#content').innerHTML = `
+    ${!state.settings.sheetConfigured ? '<div class="warn-banner">Google Sheet غير مربوط بعد. زامِن عبر الإعدادات (Service Account) أو استورد CSV من شريط الجدول.</div>' : ''}
+    ${!state.settings.deliveryConfigured ? '<div class="info-banner">حساب شركة التوصيل غير مربوط بعد: الرفع وأسعار الشحن والتتبع تُفعَّل من الإعدادات باسم المستخدم وكلمة المرور.</div>' : ''}
+    <div class="grid kpi">
+      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
+      ${kpi('📵', 'rgba(245,158,11,.14)', st.noAnswer, 'لم يرد / مغلق / خارج التغطية')}
+      ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة مبيعات مؤكدة (بدون شحن)')}
+      ${kpi('🚚', 'rgba(124,58,237,.12)', `${st.delivered}/${st.shipped}`, `مسلّمة من الشحنات — مرتجعة ${st.returned}`)}
+      ${kpi('🧾', 'rgba(15,118,110,.12)', fmt(st.collected), 'مبالغ محصّلة من شركة التوصيل')}
+    </div>
+    <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
+      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات بعد</span>'}</div></div>
+    <div class="grid two">
+      <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
+        <div class="legend">
+          <div><span class="dot" style="background:var(--lime)"></span>مؤكدة <b>${st.confirmed}</b></div>
+          <div><span class="dot" style="background:var(--rose)"></span>ملغاة <b>${st.cancelled}</b></div>
+          <div><span class="dot" style="background:var(--deep)"></span>لم يرد/مغلق <b>${st.noAnswer}</b></div>
+          <div class="muted">قيمة المؤكدة: <b>${fmt(st.confirmedValue)}</b></div>
+        </div></div></div>
+      <div class="card"><h3>الواردة والمؤكدة حسب اليوم</h3>
+        <div class="bars">${bars || '<span class="muted">لا بيانات</span>'}</div>
+        <div class="bar-labels">${days.map((d) => `<span>${d.slice(5)}</span>`).join('')}</div>
+        <div class="legend" style="margin-top:8px"><span><span class="dot" style="background:var(--sky)"></span>واردة</span>
+        <span><span class="dot" style="background:var(--lime)"></span>مؤكدة</span></div></div>
+    </div>
+    ${ordersTable(orders, fst)}`;
+
+  document.querySelectorAll('.status-pill').forEach((el) => el.addEventListener('click', () => {
+    state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
+    render();
+  }));
+  bindTable(orders);
+}
+function kpi(icon, bg, num, label, extra = '') {
+  return `<div class="card kpi-card"><div class="kpi-chip" style="background:${bg}">${icon}</div>
+    <div><div class="kpi-num">${num}</div><div class="kpi-label">${label}</div>${extra}</div></div>`;
+}
+
+function ordersTable(orders, fst) {
+  const rows = orders.map((o) => {
+    const ship = shipmentOf(o.id);
+    return `<tr>
+      <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
+      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
+      <td><div class="cell-main" dir="ltr" style="text-align:right">${esc(o.phone)}</div><div class="cell-sub">#${o.id}${o.signals ? ' · ' + esc(o.signals) : ''}</div></td>
+      <td><div class="cell-main"><span class="chip">${esc(o.commune) || '—'}</span></div><div class="cell-sub">${esc(o.wilaya)}</div></td>
+      <td><div class="cell-main">${esc(o.day || o.date_raw)}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? o.hour + ':00' : ''} · ${esc(o.date_raw)}</div></td>
+      <td><div class="cell-main">${fmt(o.total)}</div><div class="cell-sub">سعر بيع بدون شحن</div></td>
+      <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
+            <option value="">بدون حالة</option>
+            ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}</td>
+      <td>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</td>
+      <td>${canConfirm() ? `<input type="text" class="notes-inp" data-id="${o.id}" value="${esc(o.notes)}" placeholder="ملاحظات">` : esc(o.notes)}</td>
+      <td>${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name || ship.status_code)}</span>
+            <div class="cell-sub">${esc(ship.code)}</div>`
+        : '<span class="muted">لم يُشحن</span>'}</td>
+      <td><div class="row-actions">
+        <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''}
+      </div></td>
+    </tr>`;
+  }).join('');
+  const cards = orders.map((o) => {
+    const ship = shipmentOf(o.id);
+    return `<div class="order-card">
+      <div style="display:flex;justify-content:space-between;gap:8px">
+        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}</div></div>
+        <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
+      <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(o.phone)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b>${fmt(o.total)}</b><span class="muted">${esc(o.day)}</span>
+        ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
+        <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''}
+      </div></div>`;
+  }).join('');
+
+  return `<div class="card table-card">
+    <div class="toolbar">
+      <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().length})</span></h3>
+      <span class="chip grey">مؤكدة بالفلتر: ${fst.confirmed}</span>
+      <div class="spacer"></div>
+      ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
+      <a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>
+      <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
+      ${canShip() ? `<button class="btn primary" id="bulk-ship" ${state.selected.size ? '' : 'disabled'}>رفع المحددة (${state.selected.size})</button>` : ''}
+    </div>
+    ${orders.length ? `<div class="table-scroll"><table><thead><tr>
+      <th></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المدينة</th><th>التاريخ</th><th>الإجمالي</th>
+      <th>حالة الطلب</th><th>الاتصالات</th><th>ملاحظات</th><th>التوصيل</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
+    : '<div class="empty"><div class="big">📭</div><b>لا طلبات مطابقة</b><div>زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
+  </div>`;
+}
+
+function bindTable() {
+  const patch = async (id, body) => {
+    try {
+      const r = await api(`/api/orders/${id}`, { method: 'PATCH', body });
+      const idx = state.orders.findIndex((o) => o.id === id);
+      if (idx >= 0) state.orders[idx] = r.order;
+      if (r.sheetWarning) toast(r.sheetWarning, true); else toast('حُفظ التغيير');
+      renderNav(); render();
+    } catch (e) { toast(e.message, true); }
+  };
+  document.querySelectorAll('.status-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { status: el.value })));
+  document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
+  document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
+  document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
+    const id = Number(el.dataset.id);
+    el.checked ? state.selected.add(id) : state.selected.delete(id);
+    render();
+  }));
+  document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
+  document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
+  $('#bulk-ship')?.addEventListener('click', () => openShipModal([...state.selected]));
+  $('#filter-btn')?.addEventListener('click', openFilterModal);
+  $('#csv-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const r = await api('/api/import/csv', { method: 'POST', body: { csv: await file.text() } });
+      toast(r.message); await refresh();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+function openFilterModal() {
+  const f = state.filters;
+  openModal(`<h2>فلاتر الطلبات</h2>
+    <label>حالة ما قبل الشحن</label>
+    <div class="chip-select">${['', ...state.statuses, 'بدون حالة'].map((s) =>
+      `<button data-fstatus="${esc(s)}" style="border-color:${STATUS_COLORS[s] || '#9AA3AB'};color:${f.status === s ? '#fff' : (STATUS_COLORS[s] || '#334155')};background:${f.status === s ? (STATUS_COLORS[s] || '#9AA3AB') : 'transparent'}">${s || 'الكل'}</button>`).join('')}</div>
+    <div class="form-grid">
+      <label>من يوم<input type="date" id="f-from" value="${f.from}"></label>
+      <label>إلى يوم<input type="date" id="f-to" value="${f.to}"></label>
+      <label>من ساعة<input type="number" id="f-hfrom" min="0" max="23" value="${f.hourFrom}"></label>
+      <label>إلى ساعة<input type="number" id="f-hto" min="0" max="23" value="${f.hourTo}"></label>
+    </div>
+    <div class="modal-foot"><button class="btn" id="f-reset">إعادة تعيين</button>
+    <button class="btn primary" id="f-apply">تطبيق</button></div>`);
+  let chosen = f.status;
+  document.querySelectorAll('[data-fstatus]').forEach((el) => el.addEventListener('click', () => {
+    chosen = el.dataset.fstatus;
+    document.querySelectorAll('[data-fstatus]').forEach((b) => {
+      const s = b.dataset.fstatus, on = s === chosen;
+      b.style.background = on ? (STATUS_COLORS[s] || '#9AA3AB') : 'transparent';
+      b.style.color = on ? '#fff' : (STATUS_COLORS[s] || '#334155');
+    });
+  }));
+  $('#f-reset').addEventListener('click', () => {
+    state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+    closeModal(); render();
+  });
+  $('#f-apply').addEventListener('click', () => {
+    Object.assign(state.filters, {
+      status: chosen, from: $('#f-from').value, to: $('#f-to').value,
+      hourFrom: $('#f-hfrom').value, hourTo: $('#f-hto').value,
+    });
+    closeModal(); render();
+  });
+}
+
+// ---------- تفاصيل الطلب ودورة الحياة ----------
+async function openOrderDetail(id) {
+  const o = state.orders.find((x) => x.id === id);
+  const { events, shipment } = await api(`/api/orders/${id}/events`);
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="drawer-scrim" id="drawer-scrim"></div><aside class="drawer">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2>طلب #${o.id}</h2><button class="icon-btn" id="drawer-close">✕</button></div>
+    <dl class="kv">
+      <dt>الزبون</dt><dd>${esc(o.customer_name)}</dd>
+      <dt>الهاتف</dt><dd dir="ltr" style="text-align:right">${esc(o.phone)}</dd>
+      <dt>المنتج</dt><dd>${esc(o.product)} × ${o.quantity}</dd>
+      <dt>المدينة</dt><dd>${esc(o.commune)} ${esc(o.wilaya)}</dd>
+      <dt>التاريخ</dt><dd>${esc(o.date_raw)} (${esc(o.day)})</dd>
+      <dt>سعر البيع</dt><dd>${fmt(o.total)} (بدون شحن)</dd>
+      <dt>حالة ما قبل الشحن</dt><dd><span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></dd>
+      <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
+      <dt>ملاحظات</dt><dd>${esc(o.notes || '—')}</dd>
+      ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
+        ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total + shipment.shipping_fee)}` : ''}
+        ${shipment.tracking_url ? `<br><a href="${esc(shipment.tracking_url)}" target="_blank" rel="noopener">رابط التتبع</a>` : ''}</dd>` : ''}
+    </dl>
+    <h3>دورة حياة الطلب</h3>
+    <div class="timeline">${events.map((e) => `<div class="timeline-item">
+      <div><b>${esc(eventLabel(e))}</b></div>
+      <div class="cell-sub">${esc(e.from_value)} ${e.from_value && e.to_value ? '←' : ''} ${esc(e.to_value)} ${e.note ? '· ' + esc(e.note) : ''}</div>
+      <div class="when">${new Date(e.created_at).toLocaleString('ar-LY-u-nu-latn')} · المصدر: ${esc(sourceLabel(e.source))}${e.actor ? ' · ' + esc(e.actor) : ''}</div>
+    </div>`).join('') || '<span class="muted">لا أحداث بعد</span>'}</div>
+  </aside>`;
+  const close = () => { root.innerHTML = ''; };
+  $('#drawer-close').addEventListener('click', close);
+  $('#drawer-scrim').addEventListener('click', close);
+}
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'ملاحظات', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل' }[e.type] || e.type);
+const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
+
+// ---------- مودال عام ----------
+function openModal(html) {
+  $('#modal-root').innerHTML = `<div class="modal-scrim" id="modal-scrim"><div class="modal">${html}</div></div>`;
+  $('#modal-scrim').addEventListener('click', (e) => { if (e.target.id === 'modal-scrim') closeModal(); });
+}
+function closeModal() { $('#modal-root').innerHTML = ''; }
+
+// ---------- اختيار خدمة/منطقة/فرعية (مشترك) ----------
+function zonePickerHtml(prefix) {
+  return `<label>خدمة الشحن<select id="${prefix}-service"><option value="">جارٍ التحميل…</option></select></label>
+    <div class="form-grid">
+      <label>المنطقة<select id="${prefix}-zone"><option value="">اختر الخدمة أولًا</option></select></label>
+      <label>المنطقة الفرعية<select id="${prefix}-subzone"><option value="">اختر المنطقة أولًا</option></select></label>
+    </div>`;
+}
+async function bindZonePicker(prefix) {
+  const service = $(`#${prefix}-service`), zone = $(`#${prefix}-zone`), subzone = $(`#${prefix}-subzone`);
+  const fill = (sel, items, placeholder) => {
+    sel.innerHTML = `<option value="">${placeholder}</option>` + items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+  };
+  try {
+    const { services } = await api('/api/delivery/services');
+    fill(service, services, 'اختر الخدمة');
+    if (services.length === 1) { service.value = services[0].id; service.dispatchEvent(new Event('change')); }
+  } catch (e) { service.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+  service.addEventListener('change', async () => {
+    fill(zone, [], 'جارٍ التحميل…'); fill(subzone, [], 'اختر المنطقة أولًا');
+    if (!service.value) return;
+    try { fill(zone, (await api(`/api/delivery/zones?serviceId=${service.value}`)).zones, 'اختر المنطقة'); }
+    catch (e) { toast(e.message, true); }
+  });
+  zone.addEventListener('change', async () => {
+    fill(subzone, [], 'جارٍ التحميل…');
+    if (!zone.value) return;
+    try { fill(subzone, (await api(`/api/delivery/subzones?zoneId=${zone.value}`)).subzones, 'اختر المنطقة الفرعية'); }
+    catch (e) { toast(e.message, true); }
+  });
+  return () => ({
+    serviceId: service.value, zoneId: zone.value, subzoneId: subzone.value,
+    zoneName: zone.selectedOptions[0]?.textContent || '', subzoneName: subzone.selectedOptions[0]?.textContent || '',
+  });
+}
+
+// ---------- رفع لشركة التوصيل ----------
+async function openShipModal(orderIds) {
+  const orders = state.orders.filter((o) => orderIds.includes(o.id));
+  openModal(`<h2>رفع ${orders.length} طلب مؤكد لشركة التوصيل</h2>
+    <div class="info-banner">${orders.map((o) => `#${o.id} ${esc(o.customer_name)} — ${esc(o.commune)} — سعر بيع ${fmt(o.total)}`).join('<br>')}
+    <br><b>الشحن يُضاف عند الإدخال (EXCLD) والدفع عند الاستلام.</b></div>
+    ${zonePickerHtml('ship')}
+    <label>الوزن (كغ)<input type="number" id="ship-weight" step="0.1" min="0.1" value="${state.settings.productWeights?.[orders[0]?.product] || 1}"></label>
+    <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
+    <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
+  const getZone = await bindZonePicker('ship');
+  $('#ship-cancel').addEventListener('click', closeModal);
+  $('#ship-go').addEventListener('click', async () => {
+    const z = getZone();
+    if (!z.serviceId || !z.zoneId || !z.subzoneId) return toast('اختر الخدمة والمنطقة والمنطقة الفرعية', true);
+    $('#ship-go').disabled = true;
+    try {
+      if (orderIds.length === 1) {
+        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: $('#ship-weight').value } });
+        toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
+      } else {
+        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: $('#ship-weight').value } });
+        const ok = r.results.filter((x) => x.ok).length;
+        toast(`رُفع ${ok} من ${r.results.length}` + (ok < r.results.length ? ' — راجع الأخطاء في الشحنات' : ''), ok < r.results.length);
+        r.results.filter((x) => !x.ok).forEach((x) => toast(`طلب ${x.orderId}: ${x.error}`, true));
+      }
+      closeModal(); await refresh();
+    } catch (e) { toast(e.message, true); $('#ship-go').disabled = false; }
+  });
+}
+
+// ---------- الشحنات ----------
+function renderShipments() {
+  const rows = state.shipments.map((s) => {
+    const o = state.orders.find((x) => x.id === s.order_id) || {};
+    return `<tr>
+      <td><div class="cell-main">${esc(s.code)}</div><div class="cell-sub">${esc(s.ref_number)}</div></td>
+      <td><div class="cell-main">${esc(o.customer_name || '')}</div><div class="cell-sub">${esc(o.product || '')} · ${esc(s.zone_name)} / ${esc(s.subzone_name)}</div></td>
+      <td><span class="pill" style="background:${SHIP_COLORS[s.status_code] || '#9AA3AB'}">${esc(s.status_name || s.status_code)}</span></td>
+      <td><div class="cell-main">${fmt(s.price)}</div><div class="cell-sub">شحن: ${s.shipping_fee === null || s.shipping_fee === undefined ? '—' : fmt(s.shipping_fee)}</div></td>
+      <td>${fmt(s.collected_amount || s.delivered_amount || 0)}</td>
+      <td>${s.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
+      <td>${s.tracking_url ? `<a href="${esc(s.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
+    </tr>`;
+  }).join('');
+  const st = statsOf(state.orders);
+  $('#content').innerHTML = `
+    <div class="grid kpi">
+      ${kpi('🚚', 'rgba(124,58,237,.12)', st.shipped, 'شحنات مرفوعة')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.delivered, `مسلّمة (${st.deliveryRate}%)`)}
+      ${kpi('↩️', 'rgba(245,158,11,.14)', st.returned, 'مرتجعة')}
+      ${kpi('🧾', 'rgba(15,118,110,.12)', fmt(st.collected), 'محصّل')}
+    </div>
+    <div class="card table-card"><div class="toolbar"><h3>الشحنات <span class="count">(${state.shipments.length})</span></h3>
+      <div class="spacer"></div>
+      ${canShip() ? '<button class="btn primary" id="refresh-shipments">↻ تحديث الحالات من الشركة</button>' : ''}</div>
+      ${state.shipments.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>
+        <th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<div class="empty"><div class="big">🚚</div><b>لا شحنات بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
+    </div>`;
+  $('#refresh-shipments')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/shipments/refresh', { method: 'POST' });
+      toast(`تم فحص ${r.checked} شحنة، تغيّرت ${r.changed} حالة`);
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
+// ---------- أسعار الشحن ----------
+async function renderFees() {
+  $('#content').innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
+    <h3>💰 معرفة سعر الشحن بسرعة</h3>
+    <p class="muted">الأسعار من شركة التوصيل مباشرة. المحصّل من الزبون = سعر البيع + الشحن.</p>
+    ${zonePickerHtml('fee')}
+    <div class="form-grid">
+      <label>الوزن (كغ)<input type="number" id="fee-weight" step="0.1" min="0.1" value="1"></label>
+      <label>سعر البيع (بدون شحن)<input type="number" id="fee-price" min="0" value="0"></label>
+    </div>
+    <button class="btn primary full" id="fee-go" ${canShip() ? '' : 'disabled'}>احسب سعر الشحن</button>
+    ${canShip() ? '' : '<p class="muted">حساب الأسعار متاح للمدير وعامل الشحن.</p>'}
+    <div id="fee-result"></div></div>`;
+  const getZone = await bindZonePicker('fee');
+  $('#fee-go')?.addEventListener('click', async () => {
+    const z = getZone();
+    if (!z.serviceId || !z.zoneId || !z.subzoneId) return toast('اختر الخدمة والمنطقة والمنطقة الفرعية', true);
+    try {
+      const price = Number($('#fee-price').value) || 0;
+      const r = await api('/api/delivery/fees', {
+        method: 'POST',
+        body: { ...z, recipientZoneId: z.zoneId, recipientSubzoneId: z.subzoneId, weight: $('#fee-weight').value, price },
+      });
+      const f = r.fees || {};
+      $('#fee-result').innerHTML = `<div class="fee-result">
+        <div class="fee-box" style="background:rgba(227,6,19,.07)"><div class="v">${fmt(r.shippingFee)}</div><div class="l">إجمالي رسوم الشحن</div></div>
+        <div class="fee-box" style="background:rgba(14,165,233,.08)"><div class="v">${fmt(f.delivery)}</div><div class="l">توصيل</div></div>
+        <div class="fee-box" style="background:rgba(245,158,11,.1)"><div class="v">${fmt(f.collection)}</div><div class="l">تحصيل</div></div>
+        <div class="fee-box" style="background:rgba(101,184,0,.12)"><div class="v">${fmt(r.collectedTotal)}</div><div class="l">المحصّل من الزبون (${fmt(price)} + ${fmt(r.shippingFee)})</div></div>
+      </div>`;
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
+// ---------- الأعضاء ----------
+async function renderMembers() {
+  const { users } = await api('/api/users');
+  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+    <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span></h3></div>
+      <div class="table-scroll"><table style="min-width:520px"><thead><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
+      <tbody>${users.map((u) => `<tr>
+        <td><div class="cell-main">${esc(u.username)}</div><div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}</div></td>
+        <td><select class="role-sel" data-id="${u.id}">${Object.entries(ROLE_AR).map(([k, v]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+        <td>${u.active ? '<span class="chip">نشط</span>' : '<span class="chip red">موقوف</span>'}</td>
+        <td><div class="row-actions">
+          <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
+          <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
+          <button class="btn danger del-user" data-id="${u.id}">حذف</button>
+        </div></td></tr>`).join('')}</tbody></table></div></div>
+    <form class="card" id="add-user"><h3>إضافة عامل جديد</h3>
+      <label>اسم المستخدم<input id="nu-username" required></label>
+      <label>كلمة المرور<input id="nu-password" type="password" required minlength="6"></label>
+      <label>الدور<select id="nu-role">
+        <option value="confirmation">عامل تأكيد — حالات ما قبل الشحن والملاحظات</option>
+        <option value="shipping">عامل شحن — الرفع والأسعار والتتبع</option>
+        <option value="viewer">مشاهدة — قراءة وإحصائيات فقط</option>
+        <option value="admin">مدير — كل شيء</option></select></label>
+      <button class="btn green full" type="submit">إضافة العضو</button></form>
+  </div>`;
+  $('#add-user').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/users', { method: 'POST', body: { username: $('#nu-username').value, password: $('#nu-password').value, role: $('#nu-role').value } });
+      toast('أُضيف العضو'); renderMembers();
+    } catch (err) { toast(err.message, true); }
+  });
+  const patchUser = async (id, body) => {
+    try { await api(`/api/users/${id}`, { method: 'PATCH', body }); toast('حُفظ'); renderMembers(); }
+    catch (e) { toast(e.message, true); renderMembers(); }
+  };
+  document.querySelectorAll('.role-sel').forEach((el) => el.addEventListener('change', () => patchUser(el.dataset.id, { role: el.value })));
+  document.querySelectorAll('.toggle-user').forEach((el) => el.addEventListener('click', () => patchUser(el.dataset.id, { active: el.dataset.active !== '1' })));
+  document.querySelectorAll('.pass-user').forEach((el) => el.addEventListener('click', () => {
+    openModal(`<h2>كلمة مرور جديدة</h2><label>كلمة المرور<input type="password" id="np" minlength="6"></label>
+      <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إلغاء</button>
+      <button class="btn primary" id="np-go">حفظ</button></div>`);
+    $('#np-go').addEventListener('click', async () => { closeModal(); patchUser(el.dataset.id, { password: $('#np').value }); });
+  }));
+  document.querySelectorAll('.del-user').forEach((el) => el.addEventListener('click', async () => {
+    if (!confirm('حذف هذا العضو نهائيًا؟')) return;
+    try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); renderMembers(); }
+    catch (e) { toast(e.message, true); }
+  }));
+}
+
+// ---------- الإعدادات ----------
+function renderSettings() {
+  const s = state.settings;
+  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+    <form class="card" id="sheet-form"><h3>📗 Google Sheet</h3>
+      <label>Spreadsheet ID<input id="set-spreadsheet" value="${esc(s.spreadsheetId)}" placeholder="من رابط الشيت"></label>
+      <label>اسم الورقة<input id="set-sheetname" value="${esc(s.sheetName)}"></label>
+      <label>مسار ملف Service Account على السيرفر<input id="set-sapath" value="${esc(s.serviceAccountPath)}" placeholder="./service-account.json"></label>
+      <p class="muted">شارك الشيت مع بريد حساب الخدمة (client_email) بصلاحية محرر. أو اضبط GOOGLE_SERVICE_ACCOUNT_JSON في البيئة.</p>
+      <button class="btn primary full" type="submit">حفظ إعدادات الشيت</button></form>
+    <form class="card" id="delivery-form"><h3>🚚 شركة التوصيل Accuratess</h3>
+      <label>Endpoint<input id="set-endpoint" value="${esc(s.accuratessEndpoint)}"></label>
+      <label>اسم المستخدم<input id="set-duser" value="${esc(s.accuratessUsername)}" autocomplete="off"></label>
+      <label>كلمة المرور<input id="set-dpass" type="password" placeholder="${s.deliveryConfigured ? 'محفوظة مشفرة — اتركها فارغة للإبقاء' : ''}" autocomplete="new-password"></label>
+      <div class="form-grid">
+        <label>منطقة المرسل ID<input id="set-szone" value="${esc(s.senderZoneId)}"></label>
+        <label>فرعية المرسل ID<input id="set-ssub" value="${esc(s.senderSubzoneId)}"></label>
+      </div>
+      <button class="btn primary full" type="submit">حفظ إعدادات الشركة</button></form>
+    <form class="card" id="weights-form"><h3>⚖️ أوزان المنتجات (كغ)</h3>
+      ${state.products.map((p) => `<label>${esc(p)}<input type="number" step="0.1" min="0.1" class="weight-inp" data-product="${esc(p)}" value="${s.productWeights?.[p] || 1}"></label>`).join('') || '<p class="muted">لا منتجات بعد</p>'}
+      <button class="btn primary full" type="submit">حفظ الأوزان</button></form>
+    <div class="card"><h3>حالة الربط</h3>
+      <p>Google Sheet: ${s.sheetConfigured ? '<span class="chip">مضبوط</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
+      <p>شركة التوصيل: ${s.deliveryConfigured ? '<span class="chip">مضبوطة</span>' : '<span class="chip red">غير مضبوطة</span>'}</p>
+      <p class="muted">قاعدة البيانات ملف SQLite داخل المشروع: data/app.db — انسخه احتياطيًا بانتظام.</p></div>
+  </div>`;
+  const save = async (body, msg) => {
+    try { const r = await api('/api/settings', { method: 'PUT', body }); state.settings = r.settings; toast(msg); renderSettings(); }
+    catch (e) { toast(e.message, true); }
+  };
+  $('#sheet-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    save({ spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim() }, 'حُفظت إعدادات الشيت');
+  });
+  $('#delivery-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    save({
+      accuratessEndpoint: $('#set-endpoint').value.trim(), accuratessUsername: $('#set-duser').value.trim(),
+      accuratessPassword: $('#set-dpass').value, senderZoneId: $('#set-szone').value.trim(), senderSubzoneId: $('#set-ssub').value.trim(),
+    }, 'حُفظت إعدادات شركة التوصيل');
+  });
+  $('#weights-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const productWeights = {};
+    document.querySelectorAll('.weight-inp').forEach((el) => { productWeights[el.dataset.product] = Number(el.value) || 1; });
+    save({ productWeights }, 'حُفظت الأوزان');
+  });
+}
+
+init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });

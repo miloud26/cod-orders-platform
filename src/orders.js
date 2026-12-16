@@ -1,0 +1,154 @@
+import { createHash } from 'node:crypto';
+import { nowIso, addEvent } from './db.js';
+
+export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر'];
+export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
+
+// صيغة تاريخ الشيت: 15/12 - 14H : 11M (يوم/شهر - ساعة:دقيقة، بلا سنة)
+export function parseSheetDate(raw, ref = new Date()) {
+  const m = String(raw || '').match(/(\d{1,2})\/(\d{1,2})(?:\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M)?/);
+  if (!m) return { day: '', hour: null };
+  const [, d, mo, h] = m;
+  let year = ref.getFullYear();
+  const candidate = new Date(year, Number(mo) - 1, Number(d));
+  // تاريخ في المستقبل بأكثر من شهر يعني غالبًا من السنة الماضية
+  if (candidate.getTime() - ref.getTime() > 31 * 864e5) year -= 1;
+  const day = `${year}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return { day, hour: h === undefined ? null : Number(h) };
+}
+
+const clean = (v) => String(v ?? '').trim();
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
+
+// صف الشيت: A Date, B Product, C name, D Phone, E Wilaya, F Commune, G -, H Quantity,
+// I Offre, J Total, K حالة الطلب, L عدد الاتصالات, M ملاحظات, N حالة التوصيل (تُتجاهل), O/P إشارات
+export function rowToOrder(row, sheetRow) {
+  const { day, hour } = parseSheetDate(row[0]);
+  const signals = [clean(row[14]), clean(row[15])].filter(Boolean).join(' / ');
+  return {
+    sheet_row: sheetRow,
+    date_raw: clean(row[0]), day, hour,
+    product: clean(row[1]), customer_name: clean(row[2]), phone: clean(row[3]),
+    wilaya: clean(row[4]), commune: clean(row[5]),
+    quantity: Math.max(1, Math.round(num(row[7])) || 1), offer: clean(row[8]),
+    total: num(row[9]), status: clean(row[10]), calls: clean(row[11]),
+    notes: clean(row[12]), signals,
+  };
+}
+
+export function dedupeKey(o) {
+  return createHash('sha256')
+    .update(`${o.sheet_row ?? ''}|${o.phone}|${o.date_raw}|${o.product}`).digest('hex');
+}
+
+// إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
+export function upsertOrders(db, orders, { source = 'sheet', actor = '' } = {}) {
+  let inserted = 0, updated = 0, statusChanged = 0;
+  const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
+  const insert = db.prepare(`INSERT INTO orders
+    (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
+     quantity, offer, total, status, calls, notes, signals, source, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
+    customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, offer=?, total=?, status=?,
+    calls=?, notes=?, signals=?, updated_at=? WHERE id=?`);
+  db.exec('BEGIN');
+  try {
+    for (const o of orders) {
+      if (!o.date_raw && !o.phone && !o.product) continue;
+      const key = dedupeKey(o);
+      const existing = find.get(key);
+      if (!existing) {
+        const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
+          o.phone, o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
+          o.signals, source, nowIso(), nowIso());
+        addEvent(db, Number(info.lastInsertRowid), {
+          type: 'created', to: o.status || 'جديد', source, actor,
+          note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
+        });
+        inserted++;
+      } else {
+        update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
+          o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
+          o.signals, nowIso(), existing.id);
+        if (existing.status !== o.status) {
+          addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor });
+          statusChanged++;
+        }
+        updated++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { inserted, updated, statusChanged, total: orders.length };
+}
+
+// --- CSV (استيراد/تصدير بديل عن الشيت) ---
+export function parseCsv(text) {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  const s = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inQuotes) {
+      if (c === '"') { if (s[i + 1] === '"') { field += '"'; i++; } else inQuotes = false; }
+      else field += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && s[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((f) => f.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some((f) => f.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+export function csvToOrders(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return [];
+  // تخطي صف العناوين إن وُجد
+  const start = /date|product|حالة/i.test(rows[0].join(',')) ? 1 : 0;
+  return rows.slice(start).map((r, i) => rowToOrder(r, start + i + 1));
+}
+
+export function ordersToCsv(orders) {
+  const head = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', '', 'Quantity', 'Offre', 'Total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
+  const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lines = orders.map((o) => [o.date_raw, o.product, o.customer_name, o.phone, o.wilaya, o.commune, '',
+    o.quantity, o.offer, o.total, o.status, o.calls, o.notes].map(esc).join(','));
+  return '\uFEFF' + [head.join(','), ...lines].join('\n');
+}
+
+// --- إحصائيات ---
+export const DELIVERED_CODES = ['DTR'];
+export const RETURNED_CODES = ['RTRN', 'RCV', 'OTR', 'RTS'];
+export function computeStats(orders, shipments) {
+  const byStatus = {};
+  for (const o of orders) byStatus[o.status || 'بدون حالة'] = (byStatus[o.status || 'بدون حالة'] || 0) + 1;
+  const confirmed = orders.filter((o) => o.status === 'مؤكدة');
+  const noAnswer = orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length;
+  const orderIds = new Set(orders.map((o) => o.id));
+  const rel = shipments.filter((s) => orderIds.has(s.order_id));
+  const delivered = rel.filter((s) => DELIVERED_CODES.includes(s.status_code));
+  const returned = rel.filter((s) => RETURNED_CODES.includes(s.status_code));
+  return {
+    total: orders.length,
+    confirmed: confirmed.length,
+    confirmationRate: orders.length ? Math.round((confirmed.length / orders.length) * 1000) / 10 : 0,
+    cancelled: byStatus['ملغاة'] || 0,
+    noAnswer,
+    byStatus,
+    confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),
+    totalValue: orders.reduce((a, o) => a + o.total, 0),
+    shipped: rel.length,
+    delivered: delivered.length,
+    returned: returned.length,
+    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : 0,
+    collected: rel.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
+    paidToCustomer: rel.filter((s) => s.paid_to_customer).length,
+  };
+}

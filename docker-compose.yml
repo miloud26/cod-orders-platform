@@ -1,0 +1,12 @@
+services:
+  platform:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      # ضع سرًا طويلًا عشوائيًا هنا أو في ملف .env بجانب هذا الملف
+      APP_SECRET: ${APP_SECRET:-change-me-to-a-long-random-secret}
+    volumes:
+      # قاعدة البيانات تبقى هنا حتى بعد إعادة بناء الحاوية
+      - ./data:/app/data
+    restart: unless-stopped

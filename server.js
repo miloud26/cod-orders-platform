@@ -1,0 +1,426 @@
+import { createServer } from 'node:http';
+import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, dirname, extname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { openDb, nowIso, getSetting, setSetting, addEvent } from './src/db.js';
+import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats } from './src/orders.js';
+import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
+import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+// تحميل .env بسيط دون تبعيات
+if (existsSync(join(ROOT, '.env'))) {
+  for (const line of readFileSync(join(ROOT, '.env'), 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/i);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+}
+const PORT = Number(process.env.PORT || 3000);
+const db = openDb(process.env.DB_PATH || join(ROOT, 'data', 'app.db'));
+
+// سر التشفير: من env أو ملف محلي داخل data/ (مستبعد من Git)
+let APP_SECRET = process.env.APP_SECRET || '';
+if (!APP_SECRET) {
+  const secretFile = join(ROOT, 'data', '.app-secret');
+  mkdirSync(join(ROOT, 'data'), { recursive: true });
+  if (existsSync(secretFile)) APP_SECRET = readFileSync(secretFile, 'utf8').trim();
+  else { APP_SECRET = randomBytes(32).toString('hex'); writeFileSync(secretFile, APP_SECRET, { mode: 0o600 }); }
+  console.warn('تنبيه: لم يُضبط APP_SECRET، تم توليد سر محلي في data/.app-secret');
+}
+
+// إعدادات افتراضية من env عند أول تشغيل
+for (const [key, env] of [['spreadsheetId', 'SPREADSHEET_ID'], ['sheetName', 'SHEET_NAME'],
+  ['serviceAccountPath', 'GOOGLE_SERVICE_ACCOUNT_PATH'], ['accuratessEndpoint', 'ACCURATESS_ENDPOINT'],
+  ['accuratessUsername', 'ACCURATESS_USERNAME']]) {
+  if (process.env[env] && !getSetting(db, key)) setSetting(db, key, process.env[env]);
+}
+if (process.env.ACCURATESS_PASSWORD && !getSetting(db, 'accuratessPasswordEnc')) {
+  setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, process.env.ACCURATESS_PASSWORD));
+}
+// أول مدير من env
+if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
+    !db.prepare('SELECT id FROM users LIMIT 1').get()) {
+  db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
+    .run(process.env.ADMIN_USERNAME, hashPassword(process.env.ADMIN_PASSWORD), 'admin', 1, nowIso());
+  console.log('تم إنشاء أول مدير من متغيرات البيئة');
+}
+
+function deliveryClient() {
+  return new Accuratess({
+    endpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
+    username: getSetting(db, 'accuratessUsername'),
+    password: decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc')),
+  });
+}
+function sheetConfig() {
+  return {
+    spreadsheetId: getSetting(db, 'spreadsheetId'),
+    sheetName: getSetting(db, 'sheetName', 'Sheet1'),
+    sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
+  };
+}
+function publicSettings() {
+  let productWeights = {};
+  try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
+  return {
+    spreadsheetId: getSetting(db, 'spreadsheetId'),
+    sheetName: getSetting(db, 'sheetName', 'Sheet1'),
+    serviceAccountPath: getSetting(db, 'serviceAccountPath'),
+    sheetConfigured: !!(getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH)),
+    accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
+    accuratessUsername: getSetting(db, 'accuratessUsername'),
+    deliveryConfigured: !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')),
+    senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
+    productWeights,
+  };
+}
+
+// ---------- أدوات HTTP ----------
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+const fail = (res, status, message) => sendJson(res, status, { error: message });
+function readBody(req) {
+  return new Promise((resolveBody, reject) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 10 * 1024 * 1024) reject(new Error('الطلب كبير جدًا')); });
+    req.on('end', () => {
+      if (!data) return resolveBody({});
+      try { resolveBody(JSON.parse(data)); } catch { resolveBody({ raw: data }); }
+    });
+    req.on('error', reject);
+  });
+}
+function cookieToken(req) {
+  const m = String(req.headers.cookie || '').match(/(?:^|;\s*)session=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function setSessionCookie(req, res, token, expires) {
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Expires=${new Date(expires).toUTCString()}${secure}`);
+}
+
+const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
+const allShipments = () => db.prepare('SELECT * FROM shipments ORDER BY id DESC').all();
+
+// ---------- منطق الشحن ----------
+async function shipOrder(order, params, actor) {
+  if (order.status !== 'مؤكدة') throw new Error(`الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  if (db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id)) {
+    throw new Error(`الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+  }
+  const { serviceId, zoneId, subzoneId, zoneName = '', subzoneName = '' } = params;
+  if (!serviceId || !zoneId || !subzoneId) throw new Error('اختر خدمة الشحن والمنطقة والمنطقة الفرعية');
+  if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
+  const weights = publicSettings().productWeights;
+  const weight = Number(params.weight || weights[order.product] || 1);
+  const client = deliveryClient();
+  const address = [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
+  const created = await client.createShipment({
+    serviceId: Number(serviceId),
+    recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
+    recipientMobile: order.phone, recipientName: order.customer_name,
+    recipientAddress: address || '—',
+    refNumber: `ORD-${order.id}`,
+    price: order.total, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC',
+    description: `${order.product} × ${order.quantity}`, notes: order.notes || undefined,
+    weight, piecesCount: order.quantity,
+  });
+  let shippingFee = null;
+  try {
+    const fees = await client.fees({
+      serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: order.total,
+      senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
+    });
+    shippingFee = fees?.total ?? fees?.delivery ?? null;
+  } catch { /* الرسوم اختيارية عند الرفع */ }
+  const statusCode = created?.status?.code || 'PKR';
+  db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
+    subzone_name, status_code, status_name, price, shipping_fee, tracking_url, raw_json, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
+    Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
+    created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
+    created?.trackingUrl || '', JSON.stringify(created || {}), nowIso(), nowIso());
+  addEvent(db, order.id, {
+    type: 'shipment', to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
+    source: 'delivery', actor, note: 'رُفع لشركة التوصيل',
+  });
+  return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
+}
+
+function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmount, collectedAmount, paidToCustomer, trackingUrl }, source, actor = '') {
+  const name = statusName || SHIPMENT_STATUS_AR[statusCode] || statusCode;
+  db.prepare(`UPDATE shipments SET status_code=?, status_name=?,
+    delivered_amount=COALESCE(?, delivered_amount), collected_amount=COALESCE(?, collected_amount),
+    paid_to_customer=?, tracking_url=COALESCE(NULLIF(?, ''), tracking_url), updated_at=? WHERE id=?`)
+    .run(statusCode, name, deliveredAmount ?? null, collectedAmount ?? null,
+      paidToCustomer ? 1 : shipment.paid_to_customer, trackingUrl || '', nowIso(), shipment.id);
+  if (shipment.status_code !== statusCode) {
+    addEvent(db, shipment.order_id, {
+      type: 'delivery_status', from: shipment.status_name || shipment.status_code,
+      to: name, source, actor,
+    });
+  }
+}
+
+// ---------- الخادم ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.pathname;
+  try {
+    if (!path.startsWith('/api/')) {
+      const file = path === '/' ? 'index.html' : path.slice(1);
+      const full = resolve(join(ROOT, 'public', file));
+      if (!full.startsWith(join(ROOT, 'public')) || !existsSync(full)) {
+        res.writeHead(404); return res.end('Not found');
+      }
+      res.writeHead(200, { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' });
+      return res.end(readFileSync(full));
+    }
+
+    const user = userFromSession(db, cookieToken(req));
+    const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
+    const need = (perm) => {
+      if (!user) { fail(res, 401, 'سجّل الدخول أولًا'); return false; }
+      if (!can(user, perm)) { fail(res, 403, 'ليست لديك صلاحية لهذا الإجراء'); return false; }
+      return true;
+    };
+
+    // --- المصادقة والإعداد الأول ---
+    if (path === '/api/me' && req.method === 'GET') {
+      const hasUsers = !!db.prepare('SELECT id FROM users LIMIT 1').get();
+      return sendJson(res, 200, { setupRequired: !hasUsers, user });
+    }
+    if (path === '/api/setup' && req.method === 'POST') {
+      if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
+      const { username, password } = body;
+      if (!username || String(password || '').length < 6) return fail(res, 400, 'اسم مستخدم وكلمة مرور من 6 أحرف على الأقل');
+      const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
+        .run(String(username).trim(), hashPassword(password), 'admin', 1, nowIso());
+      const s = createSession(db, Number(info.lastInsertRowid));
+      setSessionCookie(req, res, s.token, s.expires);
+      return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role: 'admin', active: true } });
+    }
+    if (path === '/api/login' && req.method === 'POST') {
+      const row = db.prepare('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
+      if (!row || !row.active || !verifyPassword(body.password || '', row.password_hash)) {
+        return fail(res, 401, 'اسم المستخدم أو كلمة المرور غير صحيحة');
+      }
+      const s = createSession(db, row.id);
+      setSessionCookie(req, res, s.token, s.expires);
+      return sendJson(res, 200, { user: { id: row.id, username: row.username, role: row.role, active: true } });
+    }
+    if (path === '/api/logout' && req.method === 'POST') {
+      destroySession(db, cookieToken(req));
+      res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // --- Webhook شركة التوصيل (بدون جلسة، بسر اختياري) ---
+    if (path === '/api/webhooks/accuratess' && req.method === 'POST') {
+      const secret = getSetting(db, 'webhookSecret');
+      if (secret && req.headers['x-webhook-secret'] !== secret) return fail(res, 401, 'سر webhook غير صحيح');
+      const shipment = db.prepare('SELECT * FROM shipments WHERE code = ? OR id = ?')
+        .get(String(body.shipmentCode || ''), Number(body.shipmentId) || -1);
+      if (shipment && body.shipmentStatusCode) {
+        updateShipmentStatus(shipment, {
+          statusCode: body.shipmentStatusCode,
+          deliveredAmount: body.deliveredAmount, collectedAmount: body.deliveredAmount,
+        }, 'webhook');
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // --- البيانات ---
+    if (path === '/api/bootstrap' && req.method === 'GET') {
+      if (!need('read')) return;
+      const orders = allOrders(), shipments = allShipments();
+      return sendJson(res, 200, {
+        user, orders, shipments, settings: publicSettings(),
+        products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
+        stats: computeStats(orders, shipments),
+        statuses: PRE_SHIPMENT_STATUSES,
+      });
+    }
+    if (path === '/api/stats' && req.method === 'GET') {
+      if (!need('read')) return;
+      const product = url.searchParams.get('product') || '';
+      const orders = allOrders().filter((o) => !product || o.product === product);
+      return sendJson(res, 200, computeStats(orders, allShipments()));
+    }
+    const eventsMatch = path.match(/^\/api\/orders\/(\d+)\/events$/);
+    if (eventsMatch && req.method === 'GET') {
+      if (!need('read')) return;
+      const events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(Number(eventsMatch[1]));
+      const shipment = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
+      return sendJson(res, 200, { events, shipment });
+    }
+    const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
+    if (orderMatch && req.method === 'PATCH') {
+      if (!need('confirm')) return;
+      const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderMatch[1]));
+      if (!order) return fail(res, 404, 'الطلب غير موجود');
+      const status = body.status !== undefined ? String(body.status) : order.status;
+      if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
+      const calls = body.calls !== undefined ? String(body.calls) : order.calls;
+      const notes = body.notes !== undefined ? String(body.notes) : order.notes;
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, nowIso(), order.id);
+      if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });
+      if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user.username });
+      if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
+      let sheetWarning = '';
+      const cfg = sheetConfig();
+      if (cfg.spreadsheetId && cfg.sa && order.sheet_row) {
+        try { await writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes }); }
+        catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
+      }
+      return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id), sheetWarning });
+    }
+
+    // --- مزامنة واستيراد/تصدير ---
+    if (path === '/api/sync/sheet' && req.method === 'POST') {
+      if (!need('sync')) return;
+      const cfg = sheetConfig();
+      if (!cfg.spreadsheetId) return fail(res, 400, 'اضبط Spreadsheet ID في الإعدادات أولًا');
+      if (!cfg.sa) return fail(res, 400, 'حساب خدمة Google غير مضبوط (مسار ملف أو GOOGLE_SERVICE_ACCOUNT_JSON)');
+      const rows = await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
+      const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
+      const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username });
+      return sendJson(res, 200, { ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث` });
+    }
+    if (path === '/api/import/csv' && req.method === 'POST') {
+      if (!need('sync')) return;
+      if (!body.csv) return fail(res, 400, 'أرسل محتوى CSV');
+      const orders = csvToOrders(body.csv).filter((o) => o.date_raw || o.phone);
+      const result = upsertOrders(db, orders, { source: 'csv', actor: user.username });
+      return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد، ${result.updated} محدّث` });
+    }
+    if (path === '/api/export/csv' && req.method === 'GET') {
+      if (!need('read')) return;
+      const product = url.searchParams.get('product') || '';
+      const orders = allOrders().filter((o) => !product || o.product === product);
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' });
+      return res.end(ordersToCsv(orders));
+    }
+
+    // --- شركة التوصيل ---
+    if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
+      if (!need('ship')) return;
+      const client = deliveryClient();
+      if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
+      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: await client.zones(url.searchParams.get('serviceId')) });
+      if (path === '/api/delivery/subzones') return sendJson(res, 200, { subzones: await client.subzones(url.searchParams.get('zoneId')) });
+      if (path === '/api/delivery/fees' && req.method === 'POST') {
+        const fees = await client.fees({
+          ...body,
+          senderZoneId: body.senderZoneId || getSetting(db, 'senderZoneId'),
+          senderSubzoneId: body.senderSubzoneId || getSetting(db, 'senderSubzoneId'),
+        });
+        const fee = fees?.total ?? fees?.delivery ?? 0;
+        return sendJson(res, 200, { fees, shippingFee: fee, collectedTotal: (Number(body.price) || 0) + fee });
+      }
+      const shipMatch = path.match(/^\/api\/orders\/(\d+)\/ship$/);
+      if (shipMatch && req.method === 'POST') {
+        const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(shipMatch[1]));
+        if (!order) return fail(res, 404, 'الطلب غير موجود');
+        return sendJson(res, 201, { shipment: await shipOrder(order, body, user.username) });
+      }
+      if (path === '/api/orders/ship-bulk' && req.method === 'POST') {
+        const results = [];
+        for (const id of body.orderIds || []) {
+          const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
+          try {
+            if (!order) throw new Error('الطلب غير موجود');
+            const shipment = await shipOrder(order, body, user.username);
+            results.push({ orderId: id, ok: true, code: shipment.code });
+          } catch (e) { results.push({ orderId: id, ok: false, error: e.message }); }
+        }
+        return sendJson(res, 200, { results });
+      }
+      if (path === '/api/shipments/refresh' && req.method === 'POST') {
+        let changed = 0, checked = 0;
+        for (const shipment of allShipments()) {
+          if (!shipment.code) continue;
+          const remote = await client.track(shipment.code);
+          if (!remote?.status?.code) continue;
+          checked++;
+          if (remote.status.code !== shipment.status_code) changed++;
+          updateShipmentStatus(shipment, {
+            statusCode: remote.status.code, statusName: remote.status.name,
+            deliveredAmount: remote.deliveredAmount, collectedAmount: remote.collectedAmount,
+            paidToCustomer: remote.paidToCustomer, trackingUrl: remote.trackingUrl,
+          }, 'delivery', user.username);
+        }
+        return sendJson(res, 200, { checked, changed, shipments: allShipments() });
+      }
+    }
+
+    // --- الأعضاء ---
+    if (path === '/api/users' && req.method === 'GET') {
+      if (!need('admin')) return;
+      return sendJson(res, 200, { users: db.prepare('SELECT id, username, role, active, created_at FROM users ORDER BY id').all() });
+    }
+    if (path === '/api/users' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const { username, password, role } = body;
+      if (!username || String(password || '').length < 6) return fail(res, 400, 'اسم مستخدم وكلمة مرور من 6 أحرف على الأقل');
+      if (!ROLES.includes(role)) return fail(res, 400, 'دور غير معروف');
+      try {
+        const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
+          .run(String(username).trim(), hashPassword(password), role, 1, nowIso());
+        return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role, active: 1 } });
+      } catch { return fail(res, 409, 'اسم المستخدم موجود مسبقًا'); }
+    }
+    const userMatch = path.match(/^\/api\/users\/(\d+)$/);
+    if (userMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      if (!need('admin')) return;
+      const target = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(userMatch[1]));
+      if (!target) return fail(res, 404, 'العضو غير موجود');
+      const adminCount = db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin' AND active=1").get().c;
+      if (req.method === 'DELETE') {
+        if (target.id === user.id) return fail(res, 400, 'لا يمكنك حذف نفسك');
+        if (target.role === 'admin' && adminCount <= 1) return fail(res, 400, 'لا يمكن حذف آخر مدير');
+        db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
+        return sendJson(res, 200, { ok: true });
+      }
+      const role = body.role !== undefined ? body.role : target.role;
+      if (!ROLES.includes(role)) return fail(res, 400, 'دور غير معروف');
+      const active = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
+      if (target.role === 'admin' && adminCount <= 1 && (role !== 'admin' || !active)) {
+        return fail(res, 400, 'لا يمكن إيقاف أو تخفيض آخر مدير');
+      }
+      db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
+      if (body.password) {
+        if (String(body.password).length < 6) return fail(res, 400, 'كلمة المرور 6 أحرف على الأقل');
+        db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.password), target.id);
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+      }
+      return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
+    }
+
+    // --- الإعدادات ---
+    if (path === '/api/settings' && req.method === 'PUT') {
+      if (!need('admin')) return;
+      const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'accuratessEndpoint',
+        'accuratessUsername', 'senderZoneId', 'senderSubzoneId', 'webhookSecret'];
+      for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
+      if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
+      if (body.productWeights !== undefined) setSetting(db, 'productWeights', JSON.stringify(body.productWeights || {}));
+      return sendJson(res, 200, { settings: publicSettings() });
+    }
+
+    return fail(res, 404, 'مسار غير موجود');
+  } catch (e) {
+    console.error(e);
+    return fail(res, 500, e.message || 'خطأ داخلي');
+  }
+});
+
+server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));

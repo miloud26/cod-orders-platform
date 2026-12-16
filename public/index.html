@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم البزنس — طلبات COD</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="auth" class="auth-wrap" hidden>
+  <form id="auth-form" class="auth-card">
+    <div class="auth-logo">COD</div>
+    <h1 id="auth-title">تسجيل الدخول</h1>
+    <p id="auth-subtitle" class="muted">لوحة تحكم طلبات الدفع عند الاستلام</p>
+    <label>اسم المستخدم<input id="auth-username" autocomplete="username" required></label>
+    <label>كلمة المرور<input id="auth-password" type="password" autocomplete="current-password" required></label>
+    <p id="auth-error" class="error" hidden></p>
+    <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <aside id="sidebar">
+    <div class="brand"><span class="brand-mark">COD</span><span class="brand-text">لوحة تحكم البزنس</span></div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot">
+      <div id="user-box"></div>
+      <button id="logout" class="btn ghost-light full">تسجيل الخروج</button>
+    </div>
+  </aside>
+  <div id="scrim" hidden></div>
+  <main id="main">
+    <header id="topbar">
+      <button id="menu-btn" class="icon-btn" aria-label="القائمة">☰</button>
+      <h1 id="page-title">نظرة عامة</h1>
+      <div class="top-search">
+        <input id="global-search" placeholder="بحث: اسم، هاتف، مدينة، منتج…  ( / )">
+      </div>
+      <button id="theme-btn" class="icon-btn" title="الوضع الداكن">🌙</button>
+      <button id="sync-btn" class="btn outline">↻ مزامنة الشيت</button>
+    </header>
+    <section id="content"></section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+// عميل Accuratess GraphQL لشركة التوصيل
+// الوثائق: https://accuratess.github.io/lg-api/
+
+export const SHIPMENT_STATUS_AR = {
+  PKR: 'طلب شحن', PKM: 'جارٍ الاستلام', PKH: 'تأجيل الاستلام', PKD: 'تم الاستلام',
+  RJCT: 'مرفوضة', RITS: 'في المخزن', PRP: 'جارٍ التحضير', PRPD: 'جاهزة',
+  BMT: 'مرسلة لفرع آخر', BMR: 'وصلت الفرع', STD: 'تسليم للمندوب', OTD: 'خارجة للتوصيل',
+  DTR: 'تم التسليم', DEX: 'فشل التسليم', HTR: 'بانتظار إعادة التوصيل', RTS: 'جارٍ الإرجاع',
+  RCV: 'مرتجع في المخزن', OTR: 'خارجة للإرجاع', RTRN: 'تم الإرجاع',
+};
+
+export class Accuratess {
+  constructor({ endpoint, username, password }) {
+    this.endpoint = endpoint || 'https://forsan.lg.accuratess.com:8443/graphql';
+    this.username = username || '';
+    this.password = password || '';
+    this.token = '';
+  }
+  get configured() { return !!(this.username && this.password); }
+
+  async raw(query, variables = {}, withAuth = true) {
+    const headers = { 'Content-Type': 'application/json', 'Content-Language': 'ar' };
+    if (withAuth && this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
+    const data = await res.json().catch(() => ({}));
+    if (data.errors?.length) {
+      const err = new Error(data.errors.map((e) => e.message).join('؛ '));
+      err.graphqlErrors = data.errors;
+      throw err;
+    }
+    if (!res.ok) throw new Error(`شركة التوصيل: HTTP ${res.status}`);
+    return data.data;
+  }
+
+  async login() {
+    if (!this.configured) throw new Error('بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات');
+    const data = await this.raw(
+      'mutation Login($input: LoginInput!) { login(input: $input) { token } }',
+      { input: { username: this.username, password: this.password, rememberMe: true } }, false);
+    this.token = data?.login?.token || '';
+    if (!this.token) throw new Error('فشل تسجيل الدخول لشركة التوصيل');
+    return true;
+  }
+
+  async gql(query, variables = {}) {
+    if (!this.token) await this.login();
+    try {
+      return await this.raw(query, variables);
+    } catch (e) {
+      if (/unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
+      throw e;
+    }
+  }
+
+  async services() {
+    const d = await this.gql('query { listShippingServicesDropdown(input: { active: true }) { id name } }');
+    return d.listShippingServicesDropdown || [];
+  }
+  async zones(serviceId) {
+    const d = await this.gql(
+      'query Zones($serviceId: Int!) { listZonesDropdown(input: { active: true, service: { serviceId: $serviceId } }) { id name } }',
+      { serviceId: Number(serviceId) });
+    return d.listZonesDropdown || [];
+  }
+  async subzones(zoneId) {
+    const d = await this.gql(
+      'query Subzones($zoneId: Int!) { listZonesDropdown(input: { active: true, parentId: $zoneId }) { id name } }',
+      { zoneId: Number(zoneId) });
+    return d.listZonesDropdown || [];
+  }
+  async fees({ serviceId, weight, recipientZoneId, recipientSubzoneId, price, senderZoneId, senderSubzoneId }) {
+    const input = {
+      serviceId: Number(serviceId), weight: Number(weight) || 1,
+      recipientZoneId: Number(recipientZoneId), recipientSubzoneId: Number(recipientSubzoneId),
+      price: Number(price) || 0, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC', customerTypeCode: 'MERCHANT',
+    };
+    if (senderZoneId) input.senderZoneId = Number(senderZoneId);
+    if (senderSubzoneId) input.senderSubzoneId = Number(senderSubzoneId);
+    const d = await this.gql(
+      `query Fees($input: CalculateShipmentFeesInput!) {
+         calculateShipmentFees(input: $input) { amount delivery weight collection return total } }`,
+      { input });
+    return d.calculateShipmentFees;
+  }
+  async createShipment(input) {
+    const d = await this.gql(
+      `mutation CreateShipment($input: ShipmentInput!) {
+         saveShipment(input: $input) { id code trackingUrl status { code name } } }`,
+      { input });
+    return d.saveShipment;
+  }
+  async track(code) {
+    const d = await this.gql(
+      `query Track($code: String) { shipment(code: $code) {
+         id code refNumber status { code name } deliveredOrReturnedDate deliveredAmount
+         collectedAmount collected paidToCustomer trackingUrl deliveryFees totalAmount } }`,
+      { code });
+    return d.shipment;
+  }
+  async listShipments(page = 1, first = 50) {
+    const d = await this.gql(
+      `query MyShipments($page: Int, $first: Int) { listShipments(first: $first, page: $page) {
+         paginatorInfo { currentPage lastPage total hasMorePages }
+         data { id code refNumber status { code name } deliveredAmount collectedAmount collected paidToCustomer trackingUrl } } }`,
+      { page, first });
+    return d.listShipments;
+  }
+}
