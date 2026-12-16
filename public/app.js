@@ -648,8 +648,10 @@ async function openShipModal(orderIds) {
     <br><b>الشحن يُضاف عند الإدخال (EXCLD) والدفع عند الاستلام.</b></div>
     ${zonePickerHtml('ship')}
     <div class="form-grid">
-      <label>المبلغ يشمل المصاريف<select id="ship-expenses"><option value="">لا — الشحن يُضاف</option><option value="1">Expenses Included</option></select></label>
-      <label>سعر الشحن (إن شملته المصاريف)<input type="number" id="ship-fee" step="0.01" min="0" value="0"></label>
+      <label>المنتج<select id="ship-product">${(state.settings.studies || []).map((st2) =>
+        `<option value="${esc(st2.name)}" ${orders[0]?.product === st2.name ? 'selected' : ''}>${esc(st2.name)}</option>`).join('')
+        || state.products.map((pr) => `<option value="${esc(pr)}" ${orders[0]?.product === pr ? 'selected' : ''}>${esc(pr)}</option>`).join('')}</select></label>
+      <label>المبلغ المحصّل كاملًا من الزبون<input type="number" id="ship-collected" step="0.01" min="0" value="${orders[0]?.total || 0}"></label>
     </div>
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
@@ -661,10 +663,10 @@ async function openShipModal(orderIds) {
     $('#ship-go').disabled = true;
     try {
       if (orderIds.length === 1) {
-        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: 1, expensesIncluded: !!$('#ship-expenses').value, shippingFee: Number($('#ship-fee').value) || 0, dimensions: '30x20x10', openableCode: 'Y' } });
+        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
       } else {
-        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: 1, expensesIncluded: !!$('#ship-expenses').value, shippingFee: Number($('#ship-fee').value) || 0, dimensions: '30x20x10', openableCode: 'Y' } });
+        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         const ok = r.results.filter((x) => x.ok).length;
         toast(`رُفع ${ok} من ${r.results.length}` + (ok < r.results.length ? ' — راجع الأخطاء في الشحنات' : ''), ok < r.results.length);
         r.results.filter((x) => !x.ok).forEach((x) => toast(`طلب ${x.orderId}: ${x.error}`, true));
