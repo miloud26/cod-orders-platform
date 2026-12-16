@@ -333,6 +333,20 @@ function renderDashboard() {
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const profit = collectedCompany - (wholesale + finalCostUsd * 12 + 15) * cDelivered.length;
+  // المخزون المتزامن: الابتدائي - المرفوع لشركة التوصيل + المرتجع إليك (كل الفترات)
+  const allCs = state.companyShipments || [];
+  const stockOf = (st2) => {
+    const matched = allCs.filter((x) => kw2(st2.deliveryKeywords).some((k) =>
+      String(x.description || '').toLowerCase().includes(k)));
+    const returned = matched.filter((x) => ['RTRN','RCV'].includes(x.status_code)).length;
+    return Math.max(0, Number(st2.stock || 0) - matched.length + returned);
+  };
+  let stockLeft = 0;
+  if (state.view === 'product') {
+    const sts = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
+      state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
+    stockLeft = sts ? stockOf(sts) : 0;
+  } else stockLeft = studies.reduce((a, x) => a + stockOf(x), 0);
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
@@ -351,6 +365,7 @@ function renderDashboard() {
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
       ${kpi('💎', 'rgba(22,163,74,.16)', fmt(Math.round(profit)), 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)')}
+      ${kpi('📦', 'rgba(245,158,11,.16)', stockLeft, 'المخزون المتبقي (متزامن مع الشحنات والمرتجعات)')}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
@@ -830,7 +845,7 @@ function renderSettings() {
     <div class="card"><h3>📚 قوالب الدراسة</h3>
       <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
       <div id="studies-list">${(s.studies || []).map((st2, i) => `<div class="order-card" style="margin-bottom:8px">
-        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)} · جملة: ${esc(st2.wholesale || 0)}</div>
+        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)} · جملة: ${esc(st2.wholesale || 0)} · مخزون: ${esc(st2.stock || 0)}</div>
         <button class="btn small" data-edit-study="${i}">✏️ تعديل</button> <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
@@ -846,6 +861,7 @@ function renderSettings() {
     <label>كلمات منه في شركة التوصيل<input id="st-delivery" placeholder="التكوير"></label>
     <label>كلمات منه في الإعلانات Ads<input id="st-ads" dir="ltr" placeholder="Korat, viande"></label>
     <label>سعر الجملة (دينار ليبي)<input id="st-wholesale" type="number" step="0.01" min="0" placeholder="45"></label>
+    <label>المخزون الابتدائي (قطعة)<input id="st-stock" type="number" step="1" min="0" placeholder="200"></label>
     <button class="btn primary full" id="st-save">حفظ الدراسة</button>
     <button class="btn full" id="st-cancel">إلغاء</button></div></div>`;
   $('#settings-sync').addEventListener('click', async (e) => {
@@ -866,20 +882,20 @@ function renderSettings() {
   };
   let editingStudy = -1;
   $('#add-study').addEventListener('click', () => { editingStudy = -1;
-    ['st-name','st-sheet','st-delivery','st-ads','st-wholesale'].forEach((id) => { $('#' + id).value = ''; });
+    ['st-name','st-sheet','st-delivery','st-ads','st-wholesale','st-stock'].forEach((id) => { $('#' + id).value = ''; });
     $('#study-modal').hidden = false; });
   document.querySelectorAll('[data-edit-study]').forEach((el) => el.addEventListener('click', () => {
     editingStudy = Number(el.dataset.editStudy);
     const st2 = (s.studies || [])[editingStudy] || {};
     $('#st-name').value = st2.name || ''; $('#st-sheet').value = st2.sheetKeywords || '';
     $('#st-delivery').value = st2.deliveryKeywords || ''; $('#st-ads').value = st2.adsKeywords || '';
-    $('#st-wholesale').value = st2.wholesale || '';
+    $('#st-wholesale').value = st2.wholesale || ''; $('#st-stock').value = st2.stock || '';
     $('#study-modal').hidden = false;
   }));
   $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });
   $('#st-save').addEventListener('click', async () => {
     const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
-      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0 };
+      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0, stock: Number($('#st-stock').value) || 0 };
     if (!study.name) return toast('أدخل اسم الدراسة', true);
     const studies = [...(s.studies || [])];
     if (editingStudy >= 0) studies[editingStudy] = study; else studies.push(study);
