@@ -361,7 +361,7 @@ function renderDashboard() {
   if ((state.settings.adAccounts || []).length && state.metaPeriod !== state.period) {
     state.metaPeriod = state.period;
     const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
-    api(`/api/meta/spend?preset=${preset}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch(() => {});
+    api(`/api/meta/spend?preset=${preset}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
   }
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.period = el.dataset.period; render();
@@ -855,7 +855,7 @@ function renderSettings() {
   });
   const saveSettings = async (patch) => {
     const r = await api('/api/settings', { method: 'PUT', body: patch });
-    state.settings = r.settings; state.metaCampaigns = null; state.metaPeriod = null; renderSettings();
+    state.settings = r.settings; state.metaCampaigns = null; state.metaPeriod = null; renderSettings(); toast('تحدّثت المعلومات فورًا');
   };
   $('#add-study').addEventListener('click', () => { $('#study-modal').hidden = false; });
   $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });

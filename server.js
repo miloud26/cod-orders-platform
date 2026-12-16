@@ -73,7 +73,7 @@ const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3o
 const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbyPTE4YYFIrfl6nsYBBz9rSbEnbGv2gAZZDlGQfYLOQHDonFOEm0JnIoRj4RhvIju7yAg/exec';
 function sheetConfig() {
   return {
-    studies, adAccounts, metaConfigured: !!process.env.MetaToken,
+    studies, adAccounts, metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
@@ -88,7 +88,7 @@ function publicSettings() {
   try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
   return {
-    studies, adAccounts, metaConfigured: !!process.env.MetaToken,
+    studies, adAccounts, metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
@@ -498,7 +498,7 @@ const server = createServer(async (req, res) => {
     // --- إنفاق ميتا عبر التوكن في متغير البيئة MetaToken ---
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('view')) return;
-      const token = process.env.MetaToken;
+      const token = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
       if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
       let accounts = [];
       try { accounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
