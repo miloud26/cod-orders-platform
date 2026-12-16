@@ -150,6 +150,12 @@ async function refresh() {
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses });
   state.selected.clear();
   renderNav(); render();
+  // جلب بيانات شركة التوصيل تلقائيًا عند أول دخول إن كانت فارغة
+  if (canShip() && !(state.companyShipments || []).length && !state.autoFetchedCompany) {
+    state.autoFetchedCompany = true;
+    api('/api/shipments/refresh', { method: 'POST' })
+      .then(() => refresh()).catch(() => {});
+  }
 }
 
 // ---------- التنقل ----------
