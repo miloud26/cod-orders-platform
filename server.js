@@ -149,17 +149,19 @@ async function shipOrder(order, params, actor) {
   const weight = Number(params.weight || weights[order.product] || 1);
   const client = deliveryClient();
   const address = params.address || [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
-  const created = await client.createShipment({
+  const phoneFormats = (() => {
+    let ph = String(order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
+    if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
+    ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
+    return ['0' + ph, '+218' + ph, '218' + ph, ph];
+  })();
+  let created = null; let lastErr = null;
+  for (const recipientMobile of phoneFormats) {
+    try {
+      created = await client.createShipment({ recipientMobile,
     serviceId: Number(serviceId),
     recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
-    recipientMobile: (() => {
-      let ph = String(order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
-      if (ph.startsWith('00218')) ph = ph.slice(5);
-      else if (ph.startsWith('218')) ph = ph.slice(3);
-      ph = ph.replace(/^0+/, '');
-      if (ph.length > 9) ph = ph.slice(-9);
-      return '0' + ph;
-    })(), recipientName: order.customer_name,
+    recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
     price: params.collectedTotal ? Number(params.collectedTotal) : (params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total),
@@ -170,7 +172,14 @@ async function shipOrder(order, params, actor) {
     description: `${params.productName || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
-  });
+      });
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (!/recipient ?mobile|رقم هاتف/i.test(e.message)) throw e;
+    }
+  }
+  if (!created) throw lastErr || new Error('فشل إنشاء الشحنة');
   let shippingFee = null;
   try {
     const fees = await client.fees({
@@ -391,7 +400,7 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
       if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
-        const key = path + '?' + url.searchParams.toString();
+        const key = 'v2:' + path + '?' + url.searchParams.toString();
         const cached = getSetting(db, 'cache:' + key);
         if (cached) {
           sendJson(res, 200, JSON.parse(cached));
