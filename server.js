@@ -18,16 +18,22 @@ if (existsSync(join(ROOT, '.env'))) {
   }
 }
 const PORT = Number(process.env.PORT || 3000);
-const db = openDb(process.env.DB_PATH || join(ROOT, 'data', 'app.db'));
+// على Vercel نظام الملفات للقراءة فقط عدا /tmp، فتذهب قاعدة البيانات هناك
+// (مؤقتة: تُفقد عند إعادة النشر/تبديل النسخة — للإنتاج الدائم استخدم سيرفرًا بقرص دائم)
+const IS_VERCEL = !!process.env.VERCEL;
+const DATA_DIR = process.env.DB_PATH ? dirname(resolve(process.env.DB_PATH))
+  : IS_VERCEL ? '/tmp/cod-orders-platform-data' : join(ROOT, 'data');
+mkdirSync(DATA_DIR, { recursive: true });
+const db = openDb(process.env.DB_PATH || join(DATA_DIR, 'app.db'));
+if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
-// سر التشفير: من env أو ملف محلي داخل data/ (مستبعد من Git)
+// سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
 let APP_SECRET = process.env.APP_SECRET || '';
 if (!APP_SECRET) {
-  const secretFile = join(ROOT, 'data', '.app-secret');
-  mkdirSync(join(ROOT, 'data'), { recursive: true });
+  const secretFile = join(DATA_DIR, '.app-secret');
   if (existsSync(secretFile)) APP_SECRET = readFileSync(secretFile, 'utf8').trim();
   else { APP_SECRET = randomBytes(32).toString('hex'); writeFileSync(secretFile, APP_SECRET, { mode: 0o600 }); }
-  console.warn('تنبيه: لم يُضبط APP_SECRET، تم توليد سر محلي في data/.app-secret');
+  console.warn('تنبيه: لم يُضبط APP_SECRET، تم توليد سر محلي في مجلد البيانات');
 }
 
 // إعدادات افتراضية من env عند أول تشغيل
@@ -423,4 +429,6 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));
+// على Vercel تُصدَّر الدالة ولا نستمع لمنفذ؛ محليًا وعلى السيرفرات نستمع كالمعتاد
+if (!IS_VERCEL) server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));
+export default server;
