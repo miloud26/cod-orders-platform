@@ -501,7 +501,7 @@ const server = createServer(async (req, res) => {
             paidToCustomer: remote.paidToCustomer, trackingUrl: remote.trackingUrl,
           }, 'delivery', user.username);
         }
-        return sendJson(res, 200, { checked, changed, imported, shipments: allShipments() });
+        return sendJson(res, 200, { checked, changed, imported, shipments: allShipments(), companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c });
       }
     }
 
