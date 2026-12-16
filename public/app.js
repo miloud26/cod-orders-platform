@@ -331,6 +331,7 @@ function renderDashboard() {
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
+      ${kpi('💰', 'rgba(22,163,74,.16)', fmt(collectedCompany), 'المبلغ المحصّل حسب الفترة المحددة')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
       ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
