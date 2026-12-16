@@ -54,10 +54,13 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
 
+// شركة التوصيل مدمجة في الكود: الرابط واسم المستخدم افتراضيان،
+// وكلمة المرور من متغير بيئة الخادم ACCURATESS_PASSWORD فقط (لا تُكتب في الكود العام).
+const ACCURATESS_DEFAULT_USERNAME = '0930502850';
 function deliveryClient() {
   return new Accuratess({
     endpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
-    username: getSetting(db, 'accuratessUsername'),
+    username: getSetting(db, 'accuratessUsername') || process.env.ACCURATESS_USERNAME || ACCURATESS_DEFAULT_USERNAME,
     password: decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc')),
   });
 }
@@ -86,7 +89,7 @@ function publicSettings() {
     sheetConfigured: !!(APPS_SCRIPT_FETCH_URL || getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
-    deliveryConfigured: !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')),
+    deliveryConfigured: !!((getSetting(db, 'accuratessUsername') || ACCURATESS_DEFAULT_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
     productWeights,
   };
