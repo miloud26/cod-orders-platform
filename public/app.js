@@ -132,7 +132,7 @@ $('#global-search').addEventListener('input', (e) => {
   state.filters.search = e.target.value.trim();
   if (!['overview', 'product'].includes(state.view)) { location.hash = routeFor(state.product ? 'product' : 'overview', state.product); return; }
   render();
-  api('/api/delivery/zones?serviceId=1&priced=1').then((r) => { window._zonesCache = r.zones; }).catch(() => {});
+  api('/api/delivery/zones?serviceId=1').then((r) => { window._zonesCache = r.zones; }).catch(() => {});
 });
 $('#sync-btn').addEventListener('click', async () => {
   try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
@@ -620,15 +620,14 @@ async function bindZonePicker(prefix) {
   try {
     service.innerHTML = '<option value="1">شحن عادى</option>';
     if (!window._zonesCache) {
-      try { window._zonesCache = (await api('/api/delivery/zones?serviceId=1&priced=1')).zones; }
-      catch { window._zonesCache = (await api('/api/delivery/zones?serviceId=1')).zones; }
+      window._zonesCache = (await api('/api/delivery/zones?serviceId=1')).zones;
     }
     fill(zone, window._zonesCache, 'اختر المنطقة');
   } catch (e) { zone.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   service.addEventListener('change', async () => {
     fill(zone, [], 'جارٍ التحميل…'); fill(subzone, [], 'اختر المنطقة أولًا');
     if (!service.value) return;
-    try { fill(zone, (await api(`/api/delivery/zones?serviceId=${service.value}&priced=1`)).zones, 'اختر المنطقة'); }
+    try { fill(zone, (await api(`/api/delivery/zones?serviceId=${service.value}`)).zones, 'اختر المنطقة'); }
     catch (e) { toast(e.message, true); }
   });
   zone.addEventListener('change', async () => {
