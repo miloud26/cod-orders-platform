@@ -61,14 +61,17 @@ function deliveryClient() {
     password: decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc')),
   });
 }
+// روابط Apps Script الافتراضية: جلب البيانات GET ودفعها POST (يمكن تجاوزها من الإعدادات/البيئة)
+const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3oAYOnCGf3dzkpqjG65fQdjREPFerr2gzCYlqu12IcQptP_vSVYMv39GACDv5A/exec';
+const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbyPTE4YYFIrfl6nsYBBz9rSbEnbGv2gAZZDlGQfYLOQHDonFOEm0JnIoRj4RhvIju7yAg/exec';
 function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
-    appsScriptUrl: getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || '',
+    appsScriptUrl: getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || APPS_SCRIPT_FETCH_URL,
     appsScriptToken: getSetting(db, 'appsScriptToken') || process.env.APPS_SCRIPT_TOKEN || '',
-    appsScriptPushUrl: getSetting(db, 'appsScriptPushUrl') || process.env.APPS_SCRIPT_PUSH_URL || '',
+    appsScriptPushUrl: getSetting(db, 'appsScriptPushUrl') || process.env.APPS_SCRIPT_PUSH_URL || APPS_SCRIPT_PUSH_URL,
   };
 }
 function publicSettings() {
@@ -80,7 +83,7 @@ function publicSettings() {
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
     appsScriptUrl: getSetting(db, 'appsScriptUrl'), appsScriptPushUrl: getSetting(db, 'appsScriptPushUrl'),
     appsScriptTokenSet: !!getSetting(db, 'appsScriptToken'),
-    sheetConfigured: !!(getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
+    sheetConfigured: !!(APPS_SCRIPT_FETCH_URL || getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
     deliveryConfigured: !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')),
