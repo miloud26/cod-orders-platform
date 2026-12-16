@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nowIso, addEvent } from './db.js';
-
+//ok bro/*
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
