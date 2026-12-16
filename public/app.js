@@ -740,7 +740,8 @@ function renderInventory() {
       : null;
     const remColor = remaining === null ? '#9AA3AB' : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
     return `<tr><td><div class="cell-main">📦 ${esc(st.name)}</div></td>
-      <td><span class="pill" style="background:${remColor}">${remaining === null ? '—' : remaining}</span></td>
+      <td><span class="pill" style="background:${remColor}">${remaining === null ? '—' : remaining}</span>
+        <input type="number" class="stock-inp" data-name="${esc(st.name)}" min="0" value="${st.stock || 0}" style="width:72px" title="المخزون الحالي عندك"></td>
       <td><span class="chip">${cs.length}</span></td>
       <td><span class="pill" style="background:#16A34A">${delivered.length}</span></td>
       <td><span class="pill" style="background:#E11D48">${returned.length}</span></td>
@@ -752,6 +753,16 @@ function renderInventory() {
     <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
     <tbody>${rows || '<tr><td colspan="6">لا منتجات بعد — اجلب بيانات شركة التوصيل من صفحة الشحنات، أو أضف دراسة من الإعدادات</td></tr>'}</tbody></table></div></div>`;
+  document.querySelectorAll('.stock-inp').forEach((el) => el.addEventListener('change', async () => {
+    const studies = [...(state.settings.studies || [])];
+    let st = studies.find((x) => x.name === el.dataset.name);
+    if (!st) { st = { name: el.dataset.name, deliveryKeywords: el.dataset.name }; studies.push(st); }
+    st.stock = Number(el.value) || 0; st.stockBaselineAt = new Date().toISOString();
+    try {
+      const r = await api('/api/settings', { method: 'PUT', body: { studies } });
+      state.settings = r.settings; toast('حُفظ المخزون'); render();
+    } catch (e) { toast(e.message, true); }
+  }));
   $('#inv-refresh')?.addEventListener('click', async () => {
     try { await api('/api/shipments/refresh', { method: 'POST' }); await refresh(); toast('حُدّث المخزون من شركة التوصيل'); }
     catch (e) { toast(e.message, true); }
