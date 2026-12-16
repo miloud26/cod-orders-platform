@@ -133,6 +133,7 @@ $('#global-search').addEventListener('input', (e) => {
   if (!['overview', 'product'].includes(state.view)) { location.hash = routeFor(state.product ? 'product' : 'overview', state.product); return; }
   render();
   api('/api/delivery/zones?serviceId=1').then((r) => { window._zonesCache = r.zones; }).catch(() => {});
+  api('/api/delivery/products').then((r) => { state.companyProducts = r.products || []; render(); }).catch(() => {});
 });
 $('#sync-btn').addEventListener('click', async () => {
   try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
@@ -451,7 +452,8 @@ function ordersTable(orders, fst) {
             ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}</td>
       <td>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</td>
-      <td>${canConfirm() ? `<input type="text" class="notes-inp" data-id="${o.id}" value="${esc(o.notes)}" placeholder="ملاحظات">` : esc(o.notes)}</td>
+      <td>${canConfirm() ? `<select class="notes-inp" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
+      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:64px">` : o.quantity}</td>
       <td>${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name || ship.status_code)}</span>
             <div class="cell-sub">${esc(ship.code)}</div>`
         : '<span class="muted">لم يُشحن</span>'}</td>
@@ -488,7 +490,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المدينة</th><th>التاريخ</th><th>الإجمالي</th>
-      <th>حالة الطلب</th><th>الاتصالات</th><th>ملاحظات</th><th>التوصيل</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>الاتصالات</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th>التوصيل</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات مطابقة</b><div>زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -507,6 +509,7 @@ function bindTable() {
   document.querySelectorAll('.status-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { status: el.value })));
   document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
+  document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
     const id = Number(el.dataset.id);
     el.checked ? state.selected.add(id) : state.selected.delete(id);
@@ -665,7 +668,7 @@ async function openShipModal(orderIds) {
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
   api('/api/delivery/products').then((r) => {
     const sel = $('#ship-product');
-    if (sel) sel.innerHTML = (r.products || []).map((pr) => `<option value="${esc(pr)}">${esc(pr)}</option>`).join('')
+    if (sel) sel.innerHTML = (r.products || []).map((pr) => `<option value="${esc(pr)}" ${pr === orders[0]?.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')
       || `<option value="${esc(orders[0]?.product || '')}">${esc(orders[0]?.product || '')}</option>`;
   }).catch(() => {});
   const getZone = await bindZonePicker('ship');

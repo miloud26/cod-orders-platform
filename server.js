@@ -343,8 +343,9 @@ const server = createServer(async (req, res) => {
       if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
       const calls = body.calls !== undefined ? String(body.calls) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, nowIso(), order.id);
+      const quantity = body.quantity !== undefined ? Math.max(1, Number(body.quantity) || 1) : order.quantity;
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, quantity, nowIso(), order.id);
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });
       if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user.username });
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
