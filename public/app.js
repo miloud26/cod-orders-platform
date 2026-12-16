@@ -337,7 +337,6 @@ function renderDashboard() {
       ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', fmt(returnsCost), `تكلفة المرتجعات (${cReturned.length} مرتجعة)`)}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
-      ${kpi('🧾', 'rgba(124,58,237,.12)', fmt(collectedCompany), 'محصّل من الزبائن عند الشركة')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
     </div>
