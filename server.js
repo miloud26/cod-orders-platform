@@ -102,6 +102,9 @@ function readBody(req) {
   });
 }
 function cookieToken(req) {
+  // الكوكي أولًا، وتوكن Bearer احتياطيًا إذا حجب المتصفح الكوكيز
+  const auth = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
+  if (auth) return auth[1].trim();
   const m = String(req.headers.cookie || '').match(/(?:^|;\s*)session=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : '';
 }
@@ -211,7 +214,7 @@ const server = createServer(async (req, res) => {
         .run(String(username).trim(), hashPassword(password), 'admin', 1, nowIso());
       const s = createSession(db, Number(info.lastInsertRowid));
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role: 'admin', active: true } });
+      return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role: 'admin', active: true }, sessionToken: s.token });
     }
     if (path === '/api/login' && req.method === 'POST') {
       const row = db.prepare('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
@@ -220,7 +223,7 @@ const server = createServer(async (req, res) => {
       }
       const s = createSession(db, row.id);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 200, { user: { id: row.id, username: row.username, role: row.role, active: true } });
+      return sendJson(res, 200, { user: { id: row.id, username: row.username, role: row.role, active: true }, sessionToken: s.token });
     }
     if (path === '/api/logout' && req.method === 'POST') {
       destroySession(db, cookieToken(req));

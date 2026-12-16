@@ -22,8 +22,10 @@ const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?
 const isAdmin = () => state.user?.role === 'admin';
 
 async function api(path, options = {}) {
+  const token = localStorage.sessionToken || '';
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' }, ...options,
+    credentials: 'include', ...options,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -57,12 +59,13 @@ $('#auth-form').addEventListener('submit', async (e) => {
   const username = $('#auth-username').value.trim(), password = $('#auth-password').value;
   try {
     const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password } });
+    if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user; await loadApp();
   } catch (err) {
     const el = $('#auth-error'); el.textContent = err.message; el.hidden = false;
   }
 });
-$('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.reload(); });
+$('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); delete localStorage.sessionToken; location.reload(); });
 $('#theme-btn').addEventListener('click', () => {
   document.body.classList.toggle('dark');
   localStorage.theme = document.body.classList.contains('dark') ? 'dark' : 'light';
