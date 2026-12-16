@@ -311,10 +311,11 @@ function renderDashboard() {
   const AD_SPEND_USD = {};
   let adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
     : Object.values(AD_SPEND_USD).reduce((a, b) => a + b, 0);
-  const studies = (state.companyProducts || []).map((name) => {
-    const st = (state.settings.studies || []).find((x) => name.includes(x.name) || x.name.includes(name));
-    return { name, stock: st?.stock || 0, deliveryKeywords: name };
-  });
+  // الدراسات كاملة بكل حقولها (جملة/مخزون/كلمات الشيت والتوصيل والإعلانات)؛
+  // منتجات الشركة وحدها لا تحمل هذه البيانات، فلا تحل محل الدراسات
+  const studies = (state.settings.studies || []).length
+    ? state.settings.studies
+    : (state.companyProducts || []).map((name) => ({ name, stock: 0, deliveryKeywords: name, sheetKeywords: '', adsKeywords: '', wholesale: 0 }));
   if (state.metaCampaigns && studies.length) {
     const kw = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
     const matchStudy = (st2) => state.metaCampaigns.filter((c) =>
@@ -709,24 +710,57 @@ async function openShipModal(orderIds) {
 
 // ---------- المخزون ----------
 function renderInventory() {
-  const studies = (state.companyProducts || []).map((name) => {
-    const st = (state.settings.studies || []).find((x) => name.includes(x.name) || x.name.includes(name));
-    return { name, stock: st?.stock || 0, deliveryKeywords: name };
-  });
-  const rows = studies.map((st) => {
-    const keys = [st.name, ...(st.deliveryKeywords || '').split(',')].map((k) => k.trim()).filter(Boolean);
-    const cs = (state.companyShipments || []).filter((x) => keys.some((k) => (x.description || '').includes(k)));
-    const delivered = cs.filter((x) => x.status_code === 'DTR').length;
-    const returned = cs.filter((x) => x.status_code === 'RTRN').length;
-    const inTransit = cs.length - delivered - returned;
-    return `<tr><td><div class="cell-main">${esc(st.name)}</div></td>
-      <td><b>${st.stock || 0}</b></td><td>${cs.length}</td><td>${delivered}</td><td>${returned}</td><td>${inTransit}</td></tr>`;
+  const kw = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim()).filter(Boolean);
+  const normAr = (v) => String(v || '').toLowerCase()
+    .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[إأآ]/g, 'ا')
+    .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
+  const piecesOf = (x) => {
+    try { const p = Number(JSON.parse(x.raw_json || 'null')?.piecesCount); if (p > 0) return p; } catch { /* وصف فقط */ }
+    const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
+    return m ? Math.max(1, Number(m[1])) : 1;
+  };
+  const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
+  // صف لكل دراسة (بمخزونها وجملتها) + صف لكل منتج عند الشركة لا تغطيه دراسة
+  const rowsData = (state.settings.studies || []).map((st) => ({
+    name: st.name, keys: kw(st.deliveryKeywords).length ? kw(st.deliveryKeywords) : [st.name],
+    stock: Number(st.stock || 0), baselineAt: st.stockBaselineAt || null, hasStock: Number(st.stock || 0) > 0,
+  }));
+  for (const name of state.companyProducts || []) {
+    if (!rowsData.some((r) => matches(r.keys, { description: name }) || normAr(name).includes(normAr(r.name)))) {
+      rowsData.push({ name, keys: [name], stock: 0, baselineAt: null, hasStock: false });
+    }
+  }
+  const allCs = state.companyShipments || [];
+  const rows = rowsData.map((st) => {
+    const cs = allCs.filter((x) => x.status_code !== 'RJCT' && matches(st.keys, x));
+    const delivered = cs.filter((x) => x.status_code === 'DTR');
+    const returned = cs.filter((x) => ['RTRN', 'RCV'].includes(x.status_code));
+    const inTransit = cs.filter((x) => !['DTR', 'RTRN', 'RCV'].includes(x.status_code));
+    // الباقي = المخزون لحظة إدخاله - قطع ما رُفع بعده + قطع ما رجع فعلًا
+    const baseline = st.baselineAt ? Date.parse(st.baselineAt) : null;
+    const after = cs.filter((x) => !baseline || Date.parse(x.company_created_at || '') > baseline);
+    const remaining = st.hasStock
+      ? Math.max(0, st.stock - after.reduce((a, x) => a + piecesOf(x), 0)
+          + after.filter((x) => ['RTRN', 'RCV'].includes(x.status_code)).reduce((a, x) => a + piecesOf(x), 0))
+      : null;
+    const remColor = remaining === null ? '#9AA3AB' : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
+    return `<tr><td><div class="cell-main">📦 ${esc(st.name)}</div></td>
+      <td><span class="pill" style="background:${remColor}">${remaining === null ? '—' : remaining}</span></td>
+      <td><span class="chip">${cs.length}</span></td>
+      <td><span class="pill" style="background:#16A34A">${delivered.length}</span></td>
+      <td><span class="pill" style="background:#E11D48">${returned.length}</span></td>
+      <td><span class="pill" style="background:#2563EB">${inTransit.length}</span></td></tr>`;
   }).join('');
-  $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>المخزون</h3>
-    <span class="chip grey">من بيانات شركة التوصيل عبر API</span></div>
-    <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الحالي</th>
+  $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>📦 المخزون</h3>
+    <span class="chip grey">المنتجات والشحنات من بيانات شركة التوصيل عبر API، والباقي من مخزونك المُدخل</span>
+    <div class="spacer"></div><button class="btn primary" id="inv-refresh">🔄 تحديث من الشركة</button></div>
+    <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">لا دراسات منتجات بعد — أضفها من الإعدادات</td></tr>'}</tbody></table></div></div>`;
+    <tbody>${rows || '<tr><td colspan="6">لا منتجات بعد — اجلب بيانات شركة التوصيل من صفحة الشحنات، أو أضف دراسة من الإعدادات</td></tr>'}</tbody></table></div></div>`;
+  $('#inv-refresh')?.addEventListener('click', async () => {
+    try { await api('/api/shipments/refresh', { method: 'POST' }); await refresh(); toast('حُدّث المخزون من شركة التوصيل'); }
+    catch (e) { toast(e.message, true); }
+  });
 }
 
 // ---------- الشحنات ----------
