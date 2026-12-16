@@ -555,8 +555,10 @@ function renderShipments() {
   const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const cPaid = cs.filter((x) => x.paid_to_customer).reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const cDue = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
-  const cRows = cs.map((x) => `<tr>
-      <td><div class="cell-main">${esc(x.code)}</div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
+  const cFilter = state.companyFilter || 'all'; const cSearch = (state.companySearch || '').trim();
+  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter || (cFilter === 'paid' && x.paid_to_customer) || (cFilter === 'unpaid' && !x.paid_to_customer && x.status_code === 'DTR')) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone].join(' ').includes(cSearch)));
+  const cRows = csShown.map((x) => `<tr>
+      <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span></td>
       <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
@@ -580,8 +582,15 @@ function renderShipments() {
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
+      <select id="company-filter">
+        <option value="all">كل الحالات</option>
+        ${[...new Map(cs.map((x) => [x.status_code, x.status_name])).entries()].map(([c, n]) => `<option value="${c}" ${cFilter === c ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+        <option value="unpaid" ${cFilter === 'unpaid' ? 'selected' : ''}>مسلّمة غير مدفوعة لك</option>
+        <option value="paid" ${cFilter === 'paid' ? 'selected' : ''}>مدفوعة لك</option>
+      </select>
+      <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة" value="${esc(cSearch)}">
       ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
-      ${cs.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
+      ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : '<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>اضغط زر الجلب لعرض كل الشحنات والمبالغ</div></div>'}
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة <span class="count">(${state.shipments.length})</span></h3>
@@ -599,6 +608,27 @@ function renderShipments() {
     } catch (e) { toast(e.message, true); }
   };
   $('#refresh-company')?.addEventListener('click', doRefresh);
+  $('#company-filter')?.addEventListener('change', (e) => { state.companyFilter = e.target.value; renderShipments(); });
+  $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; renderShipments(); const el = $('#company-search'); el.focus(); el.setSelectionRange(v.length, v.length); });
+  document.querySelectorAll('.company-detail').forEach((a) => a.addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      const { shipment: d } = await api(`/api/delivery/shipment?code=${encodeURIComponent(a.dataset.code)}`);
+      const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
+      openModal(`<h3>شحنة ${esc(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
+        ${row('الزبون', d.recipientName)}${row('الهاتف', d.recipientMobile)}${row('العنوان', d.recipientAddress)}
+        ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
+        ${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
+        ${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
+        ${row('المحصّل', fmt(d.collectedAmount))}${row('المستحق لك', fmt(d.customerDue))}
+        ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
+        ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}
+        ${row('ملاحظات', d.notes)}${row('ملاحظات الإدارة', d.adminNotes)}
+      </dl>
+      ${d.history?.length ? `<h4>سجل الحالات</h4><div class="timeline">${d.history.map((h) => `<div class="timeline-item"><b>${esc(h.status?.name || '')}</b><div class="muted">${esc(h.createdAt || '')} ${esc(h.notes || '')}</div></div>`).join('')}</div>` : ''}
+      <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إغلاق</button></div>`);
+    } catch (err) { toast(err.message, true); }
+  }));
   $('#refresh-shipments')?.addEventListener('click', async () => {
     try {
       const r = await api('/api/shipments/refresh', { method: 'POST' });

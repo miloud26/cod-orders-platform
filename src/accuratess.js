@@ -99,6 +99,21 @@ export class Accuratess {
       { input });
     return d.saveShipment;
   }
+  async shipmentDetail(code) {
+    const d = await this.gql(`query Detail($code: String) { shipment(code: $code) {
+      id code refNumber status { code name } returnStatus { code name } type { code name } openable { code name }
+      paymentType { code name } priceType { code name } deliveryType { code name } returnType { code name }
+      customerType { code name } service { id name days } branch { name } originBranch { name }
+      date createdAt updatedAt deliveryDate deliveredOrReturnedDate description notes
+      weight piecesCount returnPiecesCount attempts editable deletable cancellable cancelled inWarehouse unpacked hasProducts
+      price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount collectedFees
+      customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax deliveryCommission
+      collected paidToCustomer paidToDeliveryAgent trackingUrl hasDeliveryOtp
+      recipientName recipientPhone recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
+      senderName senderPhone senderMobile senderAddress senderZone { id name } senderSubzone { id name }
+    } }`, { code });
+    return d.shipment;
+  }
   async track(code) {
     const d = await this.gql(
       `query Track($code: String) { shipment(code: $code) {

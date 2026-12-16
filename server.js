@@ -346,6 +346,7 @@ const server = createServer(async (req, res) => {
       const client = deliveryClient();
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
+      if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
       if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: await client.zones(url.searchParams.get('serviceId')) });
       if (path === '/api/delivery/subzones') return sendJson(res, 200, { subzones: await client.subzones(url.searchParams.get('zoneId')) });
       if (path === '/api/delivery/fees' && req.method === 'POST') {
