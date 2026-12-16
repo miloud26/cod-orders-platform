@@ -261,7 +261,7 @@ const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === order
 
 // ---------- العرض الرئيسي ----------
 function render() {
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'shipments') return renderShipments();
@@ -720,7 +720,7 @@ function renderInventory() {
     return `<tr><td><div class="cell-main">${esc(st.name)}</div></td>
       <td><b>${st.stock || 0}</b></td><td>${cs.length}</td><td>${delivered}</td><td>${returned}</td><td>${inTransit}</td></tr>`;
   }).join('');
-  $('#view').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>المخزون</h3>
+  $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>المخزون</h3>
     <span class="chip grey">من بيانات شركة التوصيل عبر API</span></div>
     <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الحالي</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
