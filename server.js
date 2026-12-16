@@ -147,7 +147,9 @@ async function shipOrder(order, params, actor) {
     recipientMobile: order.phone, recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
-    price: order.total, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC',
+    price: order.total, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
+    senderZoneId: Number(params.senderZoneId || getSetting(db, 'senderZoneId') || zoneId),
+    senderSubzoneId: Number(params.senderSubzoneId || getSetting(db, 'senderSubzoneId') || subzoneId),
     description: `${order.product} × ${order.quantity}`, notes: order.notes || undefined,
     weight, piecesCount: order.quantity,
   });
@@ -155,9 +157,9 @@ async function shipOrder(order, params, actor) {
   try {
     const fees = await client.fees({
       serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: order.total,
-      senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
+      senderZoneId: getSetting(db, 'senderZoneId') || zoneId, senderSubzoneId: getSetting(db, 'senderSubzoneId') || subzoneId,
     });
-    shippingFee = fees?.total ?? fees?.delivery ?? null;
+    shippingFee = fees ? (fees.delivery || 0) + (fees.weight || 0) + (fees.collection || 0) : null;
   } catch { /* الرسوم اختيارية عند الرفع */ }
   const statusCode = created?.status?.code || 'PKR';
   db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
@@ -348,10 +350,10 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/fees' && req.method === 'POST') {
         const fees = await client.fees({
           ...body,
-          senderZoneId: body.senderZoneId || getSetting(db, 'senderZoneId'),
-          senderSubzoneId: body.senderSubzoneId || getSetting(db, 'senderSubzoneId'),
+          senderZoneId: body.senderZoneId || getSetting(db, 'senderZoneId') || body.recipientZoneId,
+          senderSubzoneId: body.senderSubzoneId || getSetting(db, 'senderSubzoneId') || body.recipientSubzoneId,
         });
-        const fee = fees?.total ?? fees?.delivery ?? 0;
+        const fee = (fees?.delivery || 0) + (fees?.weight || 0) + (fees?.collection || 0);
         return sendJson(res, 200, { fees, shippingFee: fee, collectedTotal: (Number(body.price) || 0) + fee });
       }
       const shipMatch = path.match(/^\/api\/orders\/(\d+)\/ship$/);

@@ -24,7 +24,7 @@ export class Accuratess {
     const res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
     const data = await res.json().catch(() => ({}));
     if (data.errors?.length) {
-      const err = new Error(data.errors.map((e) => e.message).join('؛ '));
+      const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));
       err.graphqlErrors = data.errors;
       throw err;
     }
