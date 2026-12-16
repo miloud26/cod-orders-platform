@@ -664,55 +664,27 @@ async function renderMembers() {
 function renderSettings() {
   const s = state.settings;
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
-    <form class="card" id="sheet-form"><h3>📗 Google Sheet</h3>
-      <label>Spreadsheet ID<input id="set-spreadsheet" value="${esc(s.spreadsheetId)}" placeholder="من رابط الشيت"></label>
-      <label>اسم الورقة<input id="set-sheetname" value="${esc(s.sheetName)}"></label>
-      <label>مسار ملف Service Account على السيرفر<input id="set-sapath" value="${esc(s.serviceAccountPath)}" placeholder="./service-account.json"></label>
-      <p class="muted">شارك الشيت مع بريد حساب الخدمة (client_email) بصلاحية محرر. أو اضبط GOOGLE_SERVICE_ACCOUNT_JSON في البيئة.</p>
-      <label>رابط Google Apps Script (Web App /exec)<input id="set-appscript" value="${esc(s.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
-      <label>رابط Apps Script لدفع البيانات (إن كان منفصلًا)<input id="set-appscript-push" value="${esc(s.appsScriptPushUrl)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
-      <label>توكن Apps Script السري<input id="set-appscript-token" type="password" placeholder="${s.appsScriptTokenSet ? 'محفوظ — اتركه فارغًا للإبقاء' : 'نفس SECRET_TOKEN في الكود'}"></label>
-      <p class="muted">الطريقة الأسهل: الصق كود google-apps-script/Code.gs من الريبو في الشيت (Extensions ← Apps Script) وانشره Web App، ثم الصق رابطه هنا. عند وجوده يُستعمل للمزامنة والكتابة بدل Service Account.</p>
-      <button class="btn primary full" type="submit">حفظ إعدادات الشيت</button></form>
-    <form class="card" id="delivery-form"><h3>🚚 شركة التوصيل Accuratess</h3>
-      <label>Endpoint<input id="set-endpoint" value="${esc(s.accuratessEndpoint)}"></label>
-      <label>اسم المستخدم<input id="set-duser" value="${esc(s.accuratessUsername)}" autocomplete="off"></label>
-      <label>كلمة المرور<input id="set-dpass" type="password" placeholder="${s.deliveryConfigured ? 'محفوظة مشفرة — اتركها فارغة للإبقاء' : ''}" autocomplete="new-password"></label>
-      <div class="form-grid">
-        <label>منطقة المرسل ID<input id="set-szone" value="${esc(s.senderZoneId)}"></label>
-        <label>فرعية المرسل ID<input id="set-ssub" value="${esc(s.senderSubzoneId)}"></label>
-      </div>
-      <button class="btn primary full" type="submit">حفظ إعدادات الشركة</button></form>
+    <div class="card"><h3>⚙️ إعدادات عامة</h3>
+      <p>Google Sheet: ${s.sheetConfigured ? '<span class="chip">مربوط</span>' : '<span class="chip red">غير مربوط</span>'}</p>
+      <p>شركة التوصيل: ${s.deliveryConfigured ? '<span class="chip">مربوطة</span>' : '<span class="chip red">غير مربوطة</span>'}</p>
+      <p class="muted">روابط الربط مدمجة في الكود مباشرة، لا حاجة لإدخال أي شيء هنا.</p>
+      <p class="muted">قاعدة البيانات ملف SQLite داخل المشروع: data/app.db — انسخه احتياطيًا بانتظام.</p>
+      <button class="btn primary full" id="settings-sync">↻ مزامنة الشيت الآن</button></div>
     <form class="card" id="weights-form"><h3>⚖️ أوزان المنتجات (كغ)</h3>
-      ${state.products.map((p) => `<label>${esc(p)}<input type="number" step="0.1" min="0.1" class="weight-inp" data-product="${esc(p)}" value="${s.productWeights?.[p] || 1}"></label>`).join('') || '<p class="muted">لا منتجات بعد</p>'}
+      ${state.products.map((p) => `<label>${esc(p)}<input type="number" step="0.1" min="0.1" class="weight-inp" data-product="${esc(p)}" value="${s.productWeights?.[p] || 1}"></label>`).join('') || '<p class="muted">لا منتجات بعد — زامِن الشيت أولًا</p>'}
       <button class="btn primary full" type="submit">حفظ الأوزان</button></form>
-    <div class="card"><h3>حالة الربط</h3>
-      <p>Google Sheet: ${s.sheetConfigured ? '<span class="chip">مضبوط</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
-      <p>شركة التوصيل: ${s.deliveryConfigured ? '<span class="chip">مضبوطة</span>' : '<span class="chip red">غير مضبوطة</span>'}</p>
-      <p class="muted">قاعدة البيانات ملف SQLite داخل المشروع: data/app.db — انسخه احتياطيًا بانتظام.</p></div>
   </div>`;
-  const save = async (body, msg) => {
-    try { const r = await api('/api/settings', { method: 'PUT', body }); state.settings = r.settings; toast(msg); renderSettings(); }
-    catch (e) { toast(e.message, true); }
-  };
-  $('#sheet-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const body = { spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim(), appsScriptUrl: $('#set-appscript').value.trim(), appsScriptPushUrl: $('#set-appscript-push').value.trim() };
-    if ($('#set-appscript-token').value) body.appsScriptToken = $('#set-appscript-token').value;
-    save(body, 'حُفظت إعدادات الشيت');
+  $('#settings-sync').addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'جارٍ المزامنة…';
+    try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
+    catch (err) { toast(err.message, true); renderSettings(); }
   });
-  $('#delivery-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    save({
-      accuratessEndpoint: $('#set-endpoint').value.trim(), accuratessUsername: $('#set-duser').value.trim(),
-      accuratessPassword: $('#set-dpass').value, senderZoneId: $('#set-szone').value.trim(), senderSubzoneId: $('#set-ssub').value.trim(),
-    }, 'حُفظت إعدادات شركة التوصيل');
-  });
-  $('#weights-form').addEventListener('submit', (e) => {
+  $('#weights-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const productWeights = {};
     document.querySelectorAll('.weight-inp').forEach((el) => { productWeights[el.dataset.product] = Number(el.value) || 1; });
-    save({ productWeights }, 'حُفظت الأوزان');
+    try { const r = await api('/api/settings', { method: 'PUT', body: { productWeights } }); state.settings = r.settings; toast('حُفظت الأوزان'); }
+    catch (err) { toast(err.message, true); }
   });
 }
 
