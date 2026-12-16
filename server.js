@@ -9,6 +9,7 @@ import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToC
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
+import { tursoRestore, tursoBackupSoon, tursoConfigured, localDbHasData } from './src/turso-backup.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // تحميل .env بسيط دون تبعيات
@@ -25,7 +26,10 @@ const IS_VERCEL = !!process.env.VERCEL;
 const DATA_DIR = process.env.DB_PATH ? dirname(resolve(process.env.DB_PATH))
   : IS_VERCEL ? '/tmp/cod-orders-platform-data' : ROOT;
 mkdirSync(DATA_DIR, { recursive: true });
-const db = openDb(process.env.DB_PATH || join(DATA_DIR, 'app.db'));
+const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
+// استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
+if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
+const db = openDb(DB_PATH);
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
@@ -207,6 +211,7 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(full));
     }
 
+    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) res.on('finish', () => tursoBackupSoon(db, DB_PATH));
     const user = userFromSession(db, cookieToken(req), APP_SECRET);
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const need = (perm) => {
