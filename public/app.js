@@ -132,6 +132,7 @@ $('#global-search').addEventListener('input', (e) => {
   state.filters.search = e.target.value.trim();
   if (!['overview', 'product'].includes(state.view)) { location.hash = routeFor(state.product ? 'product' : 'overview', state.product); return; }
   render();
+  api('/api/delivery/zones?serviceId=1&priced=1').then((r) => { window._zonesCache = r.zones; }).catch(() => {});
 });
 $('#sync-btn').addEventListener('click', async () => {
   try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
@@ -607,7 +608,7 @@ function closeModal() { $('#modal-root').innerHTML = ''; }
 function zonePickerHtml(prefix) {
   return `<label>خدمة الشحن<select id="${prefix}-service"><option value="">جارٍ التحميل…</option></select></label>
     <div class="form-grid">
-      <label>المنطقة<select id="${prefix}-zone"><option value="">اختر الخدمة أولًا</option></select></label>
+      <label>المنطقة<select id="${prefix}-zone"><option value="">جارٍ تحميل المناطق…</option></select></label>
       <label>المنطقة الفرعية<select id="${prefix}-subzone"><option value="">اختر المنطقة أولًا</option></select></label>
     </div>`;
 }
@@ -622,7 +623,8 @@ async function bindZonePicker(prefix) {
     const normal = services.find((x) => String(x.id) === '1') || services[0];
     if (normal) {
       service.value = normal.id;
-      fill(zone, (await api(`/api/delivery/zones?serviceId=${normal.id}&priced=1`)).zones, 'اختر المنطقة');
+      if (!window._zonesCache) window._zonesCache = (await api(`/api/delivery/zones?serviceId=${normal.id}&priced=1`)).zones;
+      fill(zone, window._zonesCache, 'اختر المنطقة');
     }
   } catch (e) { service.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   service.addEventListener('change', async () => {
