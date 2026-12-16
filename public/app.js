@@ -36,7 +36,7 @@ function applyRoute() {
 }
 window.addEventListener('hashchange', () => {
   if (!state.user || $('#app').hidden) return;
-  applyRoute(); renderNav(); render();
+  applyRoute(); renderNav(); render(); window.scrollTo(0,0);
 });
 const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
 const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
@@ -273,8 +273,10 @@ function renderDashboard() {
   const fst = statsOf(orders);
   // شحنات الشركة في نفس الفترة (وللمنتج: المرتبطة بطلباته)
   const productOrderIds = new Set(scopedAll.map((o) => `ORD-${o.id}`));
+  const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-9);
+  const productPhones = new Set(scopedAll.map((o) => normPhone(o.phone)).filter(Boolean));
   let cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.period));
-  if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number));
+  if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number) || productPhones.has(normPhone(x.recipient_mobile)));
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cFinished = cDelivered.length + cReturned.length;

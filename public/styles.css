@@ -216,3 +216,13 @@ button:disabled{opacity:.55;cursor:wait}
   .donut{width:92px;height:92px}
   .donut svg{width:92px;height:92px}
 }
+
+/* إصلاحات فحص العرض */
+.grid.kpi{grid-template-columns:repeat(3,1fr)}
+@media(max-width:1100px){.grid.kpi{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:820px){.grid.kpi{grid-template-columns:1fr 1fr}}
+table{min-width:760px}
+td .cell-main,td .cell-sub{overflow-wrap:anywhere}
+#sidebar.collapsed .nav-count,#sidebar.collapsed .nav-section,#sidebar.collapsed .nav-dropdown summary .nav-label{display:none}
+#sidebar.collapsed #nav{overflow-x:hidden}
+#sidebar.collapsed .nav-item{justify-content:center;padding:10px 0}
