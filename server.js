@@ -9,7 +9,7 @@ import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToC
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
-import { tursoRestore, tursoBackupSoon, tursoConfigured, localDbHasData } from './src/turso-backup.js';
+import { tursoRestore, tursoBackupNow, tursoConfigured, localDbHasData } from './src/turso-backup.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // تحميل .env بسيط دون تبعيات
@@ -211,7 +211,18 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(full));
     }
 
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) res.on('finish', () => tursoBackupSoon(db, DB_PATH));
+    // على Vercel قد تتجمد النسخة فور إرسال الرد، فلا مؤقّت مؤجل: ننتظر اكتمال
+    // النسخ الاحتياطي إلى Turso قبل إنهاء رد أي طلب معدِّل.
+    if (['POST','PUT','PATCH','DELETE'].includes(req.method) && tursoConfigured()) {
+      const end = res.end.bind(res);
+      let ended = false;
+      res.end = (...args) => {
+        if (ended) return res;
+        ended = true;
+        tursoBackupNow(db, DB_PATH).catch(() => {}).finally(() => end(...args));
+        return res;
+      };
+    }
     const user = userFromSession(db, cookieToken(req), APP_SECRET);
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const need = (perm) => {
