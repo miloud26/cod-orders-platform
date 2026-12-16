@@ -622,13 +622,13 @@ async function bindZonePicker(prefix) {
     const normal = services.find((x) => String(x.id) === '1') || services[0];
     if (normal) {
       service.value = normal.id;
-      fill(zone, (await api(`/api/delivery/zones?serviceId=${normal.id}`)).zones, 'اختر المنطقة');
+      fill(zone, (await api(`/api/delivery/zones?serviceId=${normal.id}&priced=1`)).zones, 'اختر المنطقة');
     }
   } catch (e) { service.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   service.addEventListener('change', async () => {
     fill(zone, [], 'جارٍ التحميل…'); fill(subzone, [], 'اختر المنطقة أولًا');
     if (!service.value) return;
-    try { fill(zone, (await api(`/api/delivery/zones?serviceId=${service.value}`)).zones, 'اختر المنطقة'); }
+    try { fill(zone, (await api(`/api/delivery/zones?serviceId=${service.value}&priced=1`)).zones, 'اختر المنطقة'); }
     catch (e) { toast(e.message, true); }
   });
   zone.addEventListener('change', async () => {
