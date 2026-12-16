@@ -148,7 +148,7 @@ async function shipOrder(order, params, actor) {
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
   const client = deliveryClient();
-  const address = [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
+  const address = params.address || [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
   const created = await client.createShipment({
     serviceId: Number(serviceId),
     recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
@@ -169,7 +169,7 @@ async function shipOrder(order, params, actor) {
     senderSubzoneId: Number(params.senderSubzoneId || getSetting(db, 'senderSubzoneId') || 1),
     description: `${params.productName || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: [order.notes, params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' - ') || undefined,
-    weight, piecesCount: order.quantity,
+    weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
   });
   let shippingFee = null;
   try {
