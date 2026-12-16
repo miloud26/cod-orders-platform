@@ -620,7 +620,10 @@ async function bindZonePicker(prefix) {
     const { services } = await api('/api/delivery/services');
     fill(service, services, 'اختر الخدمة');
     const normal = services.find((x) => String(x.id) === '1') || services[0];
-    if (normal) { service.value = normal.id; service.dispatchEvent(new Event('change')); }
+    if (normal) {
+      service.value = normal.id;
+      fill(zone, (await api(`/api/delivery/zones?serviceId=${normal.id}`)).zones, 'اختر المنطقة');
+    }
   } catch (e) { service.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   service.addEventListener('change', async () => {
     fill(zone, [], 'جارٍ التحميل…'); fill(subzone, [], 'اختر المنطقة أولًا');
