@@ -554,11 +554,13 @@ function renderShipments() {
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const cPaid = cs.filter((x) => x.paid_to_customer).reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
+  const cDue = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const cRows = cs.map((x) => `<tr>
       <td><div class="cell-main">${esc(x.code)}</div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
+      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span></td>
       <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
-      <td>${fmt(x.collected_amount || x.delivered_amount || 0)}</td>
+      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(x.customer_due || 0)}</div></td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
@@ -574,12 +576,12 @@ function renderShipments() {
       ${kpi('✅', 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة عند الشركة')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'مرتجعة عند الشركة')}
       ${kpi('💵', 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}
-      ${kpi('🧾', 'rgba(227,6,19,.1)', fmt(cCollected - cPaid), 'مبلغك عند الشركة غير المدفوع')}
+      ${kpi('🧾', 'rgba(227,6,19,.1)', fmt(cDue), 'إجمالي المستحق لك عند الشركة')}
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
       ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
-      ${cs.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
+      ${cs.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : '<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>اضغط زر الجلب لعرض كل الشحنات والمبالغ</div></div>'}
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة <span class="count">(${state.shipments.length})</span></h3>

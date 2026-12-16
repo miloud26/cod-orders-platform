@@ -68,6 +68,16 @@ export class Accuratess {
       { zoneId: Number(zoneId) });
     return d.listZonesDropdown || [];
   }
+  async dropdowns() {
+    const d = await this.gql(`query {
+      paymentTypes: listPaymentTypesDropdown { id code name }
+      shipmentTypes: listShipmentTypesDropdown { id code name }
+      priceTypes: listLookupEntriesDropdown(input: { code: "SHP_PRICE_TYPE" }) { id code name }
+      openable: listLookupEntriesDropdown(input: { code: "SHP_OPEN_PACKAGE" }) { id code name }
+      countries: listCountriesDropdown { id code name }
+    }`);
+    return d;
+  }
   async fees({ serviceId, weight, recipientZoneId, recipientSubzoneId, price, senderZoneId, senderSubzoneId }) {
     const input = {
       serviceId: Number(serviceId), weight: Number(weight) || 1,
@@ -78,7 +88,7 @@ export class Accuratess {
     if (senderSubzoneId) input.senderSubzoneId = Number(senderSubzoneId);
     const d = await this.gql(
       `query Fees($input: CalculateShipmentFeesInput!) {
-         calculateShipmentFees(input: $input) { amount delivery weight collection return total } }`,
+         calculateShipmentFees(input: $input) { amount delivery weight collection post tax return total } }`,
       { input });
     return d.calculateShipmentFees;
   }
@@ -101,7 +111,13 @@ export class Accuratess {
     const d = await this.gql(
       `query MyShipments($page: Int, $first: Int) { listShipments(first: $first, page: $page) {
          paginatorInfo { currentPage lastPage total hasMorePages }
-         data { id code refNumber status { code name } price totalAmount deliveryFees deliveredAmount collectedAmount collected paidToCustomer deliveredOrReturnedDate trackingUrl createdAt } } }`,
+         data { id code refNumber status { code name } type { code name } paymentType { code name } priceType { code name }
+         deliveryType { code name } returnType { code name } service { id name } branch { name }
+         price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount
+         collectedFees customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax
+         collected paidToCustomer attempts description notes weight piecesCount
+         recipientName recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
+         senderName senderMobile deliveredOrReturnedDate deliveryDate trackingUrl createdAt updatedAt } } }`,
       { page, first });
     return d.listShipments;
   }

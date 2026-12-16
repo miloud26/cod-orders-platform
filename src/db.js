@@ -95,6 +95,11 @@ export function openDb(dbPath) {
       delivered_or_returned_date TEXT,
       tracking_url TEXT NOT NULL DEFAULT '',
       company_created_at TEXT,
+      recipient_name TEXT NOT NULL DEFAULT '', recipient_mobile TEXT NOT NULL DEFAULT '',
+      recipient_address TEXT NOT NULL DEFAULT '', recipient_zone TEXT NOT NULL DEFAULT '',
+      recipient_subzone TEXT NOT NULL DEFAULT '', service_name TEXT NOT NULL DEFAULT '',
+      customer_due REAL, pending_collection_amount REAL, return_fees REAL, all_due_fees REAL,
+      collected_fees REAL, attempts INTEGER,
       raw_json TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
@@ -103,6 +108,14 @@ export function openDb(dbPath) {
       value TEXT NOT NULL DEFAULT ''
     );
   `);
+// ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
+for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
+  ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
+  ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],
+  ['customer_due','REAL'],['pending_collection_amount','REAL'],['return_fees','REAL'],
+  ['all_due_fees','REAL'],['collected_fees','REAL'],['attempts','INTEGER']]) {
+  try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
   return db;
 }
 
@@ -121,3 +134,4 @@ export function addEvent(db, orderId, { type, from = '', to = '', source = '', a
   db.prepare(`INSERT INTO order_events(order_id, type, from_value, to_value, source, actor, note, created_at)
     VALUES(?,?,?,?,?,?,?,?)`).run(orderId, type, from, to, source, actor, note, nowIso());
 }
+
