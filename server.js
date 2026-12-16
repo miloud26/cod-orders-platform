@@ -497,7 +497,7 @@ const server = createServer(async (req, res) => {
 
     // --- إنفاق ميتا عبر التوكن في متغير البيئة MetaToken ---
     if (path === '/api/meta/spend' && req.method === 'GET') {
-      if (!need('view')) return;
+      if (!need('read')) return;
       const token = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
       if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
       let accounts = [];
