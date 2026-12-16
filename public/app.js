@@ -654,6 +654,7 @@ async function openShipModal(orderIds) {
       <label>المبلغ المحصّل من الزبون (متضمن مصاريف الشحن)<input type="number" id="ship-collected" step="0.01" min="0" value="${orders[0]?.total || 0}"></label>
     </div>
     <label>عنوان الزبون الكامل<input id="ship-address" value="${esc([orders[0]?.commune, orders[0]?.wilaya].filter(Boolean).join(' - '))}"></label>
+    <label>رقم هاتف الزبون<input id="ship-phone" dir="ltr" value="${esc(orders[0]?.phone || '')}"></label>
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go">رفع الآن 🚚</button></div>`);
   api('/api/delivery/products').then((r) => {
@@ -669,10 +670,10 @@ async function openShipModal(orderIds) {
     $('#ship-go').disabled = true;
     try {
       if (orderIds.length === 1) {
-        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, address: $('#ship-address').value.trim(), productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
+        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { ...z, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, address: $('#ship-address').value.trim(), phone: $('#ship-phone').value.trim(), productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
       } else {
-        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, address: $('#ship-address').value.trim(), productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
+        const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { ...z, orderIds, weight: 1, expensesIncluded: true, shippingFee: 0, collectedTotal: Number($('#ship-collected').value) || 0, address: $('#ship-address').value.trim(), phone: $('#ship-phone').value.trim(), productName: $('#ship-product').value, dimensions: '30x20x10', openableCode: 'Y' } });
         const ok = r.results.filter((x) => x.ok).length;
         toast(`رُفع ${ok} من ${r.results.length}` + (ok < r.results.length ? ' — راجع الأخطاء في الشحنات' : ''), ok < r.results.length);
         r.results.filter((x) => !x.ok).forEach((x) => toast(`طلب ${x.orderId}: ${x.error}`, true));

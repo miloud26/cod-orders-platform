@@ -150,7 +150,7 @@ async function shipOrder(order, params, actor) {
   const client = deliveryClient();
   const address = params.address || [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
   const phoneFormats = (() => {
-    let ph = String(order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
+    let ph = String(params.phone || order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
     if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
     ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
     return ['0' + ph, '+218' + ph, '218' + ph, ph];
