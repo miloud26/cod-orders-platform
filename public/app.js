@@ -720,7 +720,8 @@ function renderInventory() {
     return m ? Math.max(1, Number(m[1])) : 1;
   };
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
-  const rowsData = (state.companyProducts || []).map((name) => {
+  const rowsData = [...new Set([...(state.companyProducts || []),
+    ...(state.settings.studies || []).filter((x) => Number(x.stock || 0) > 0).map((x) => x.name)])].map((name) => {
     const st = (state.settings.studies || []).find((x) => matches(kw(x.deliveryKeywords).length ? kw(x.deliveryKeywords) : [x.name], { description: name }));
     return { name, keys: [name], stock: Number(st?.stock || 0), baselineAt: st?.stockBaselineAt || null, hasStock: Number(st?.stock || 0) > 0 };
   });
