@@ -380,7 +380,7 @@ function ordersTable(orders, fst) {
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
       ${canShip() ? `<button class="btn primary" id="bulk-ship" ${state.selected.size ? '' : 'disabled'}>رفع المحددة (${state.selected.size})</button>` : ''}
     </div>
-    ${orders.length ? `<div class="table-scroll"><table><thead><tr>
+    ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المدينة</th><th>التاريخ</th><th>الإجمالي</th>
       <th>حالة الطلب</th><th>الاتصالات</th><th>ملاحظات</th><th>التوصيل</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
