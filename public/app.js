@@ -11,7 +11,7 @@ const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F5
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
 const state = {
-  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [],
+  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
   view: 'overview', product: null,
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
   selected: new Set(), setupRequired: false, period: 'month', shipPeriod: 'month',
@@ -304,8 +304,20 @@ function renderDashboard() {
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   // إنفاق ميتا آخر 30 يومًا (حساب 2295736347934484، جُلب 2026-12-16)
   const AD_SPEND_USD = { 'أداة كويرات اللحم': 229.12, 'حامل تجفيف الملابس': 41.92, 'طقم ليبي ملكي': 22.00, 'جيلي رجالي أنيق': 27.67, 'كرسي الصلاة المريح لكبار السن': 10.69 };
-  const adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
+  let adSpend = state.view === 'product' ? (AD_SPEND_USD[state.product] || 0)
     : Object.values(AD_SPEND_USD).reduce((a, b) => a + b, 0);
+  const studies = state.settings.studies || [];
+  if (state.metaCampaigns && studies.length) {
+    const kw = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const matchStudy = (st2) => state.metaCampaigns.filter((c) =>
+      kw(st2.adsKeywords).some((k) => c.name.toLowerCase().includes(k)))
+      .reduce((a, c) => a + c.spend, 0);
+    if (state.view === 'product') {
+      const st2 = studies.find((x) => kw(x.sheetKeywords).some((k) =>
+        state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
+      if (st2) adSpend = matchStudy(st2);
+    } else adSpend = studies.reduce((a, st2) => a + matchStudy(st2), 0);
+  }
   const finalCostUsd = cDelivered.length ? adSpend / cDelivered.length : 0;
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
@@ -345,6 +357,11 @@ function renderDashboard() {
     </div>
     ${ordersTable(orders, fst)}`;
 
+  if ((state.settings.adAccounts || []).length && state.metaPeriod !== state.period) {
+    state.metaPeriod = state.period;
+    const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
+    api(`/api/meta/spend?preset=${preset}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch(() => {});
+  }
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.period = el.dataset.period; render();
   }));
@@ -803,7 +820,26 @@ function renderSettings() {
     <form class="card" id="weights-form"><h3>⚖️ أوزان المنتجات (كغ)</h3>
       ${state.products.map((p) => `<label>${esc(p)}<input type="number" step="0.1" min="0.1" class="weight-inp" data-product="${esc(p)}" value="${s.productWeights?.[p] || 1}"></label>`).join('') || '<p class="muted">لا منتجات بعد — زامِن الشيت أولًا</p>'}
       <button class="btn primary full" type="submit">حفظ الأوزان</button></form>
-  </div>`;
+    <div class="card"><h3>📚 قوالب الدراسة</h3>
+      <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
+      <div id="studies-list">${(s.studies || []).map((st2, i) => `<div class="order-card" style="margin-bottom:8px">
+        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)}</div>
+        <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
+      <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
+    <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
+      <p>التوكن MetaToken: ${s.metaConfigured ? '<span class="chip">مضبوط في Vercel</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
+      <div>${(s.adAccounts || []).map((a, i) => `<div class="order-card" style="margin-bottom:8px"><b dir="ltr">${esc(a)}</b>
+        <button class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات بعد</p>'}</div>
+      <label>معرف الحساب الإعلاني<input id="acc-id" dir="ltr" placeholder="2295736347934484"></label>
+      <button class="btn primary full" id="add-acc">+ إضافة حساب</button></div>
+  </div>
+  <div class="modal-scrim" id="study-modal" hidden><div class="modal"><h3>إضافة دراسة</h3>
+    <label>اسم المنتج / الدراسة<input id="st-name" placeholder="أداة كويرات اللحم"></label>
+    <label>كلمات منه في Google Sheet (بفواصل)<input id="st-sheet" placeholder="كويرات, أداة"></label>
+    <label>كلمات منه في شركة التوصيل<input id="st-delivery" placeholder="التكوير"></label>
+    <label>كلمات منه في الإعلانات Ads<input id="st-ads" dir="ltr" placeholder="Korat, viande"></label>
+    <button class="btn primary full" id="st-save">حفظ الدراسة</button>
+    <button class="btn full" id="st-cancel">إلغاء</button></div></div>`;
   $('#settings-sync').addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'جارٍ المزامنة…';
     try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
@@ -816,6 +852,33 @@ function renderSettings() {
     try { const r = await api('/api/settings', { method: 'PUT', body: { productWeights } }); state.settings = r.settings; toast('حُفظت الأوزان'); }
     catch (err) { toast(err.message, true); }
   });
+  const saveSettings = async (patch) => {
+    const r = await api('/api/settings', { method: 'PUT', body: patch });
+    state.settings = r.settings; state.metaCampaigns = null; state.metaPeriod = null; renderSettings();
+  };
+  $('#add-study').addEventListener('click', () => { $('#study-modal').hidden = false; });
+  $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });
+  $('#st-save').addEventListener('click', async () => {
+    const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
+      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim() };
+    if (!study.name) return toast('أدخل اسم الدراسة', true);
+    try { await saveSettings({ studies: [...(s.studies || []), study] }); toast('حُفظت الدراسة'); }
+    catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-del-study]').forEach((el) => el.addEventListener('click', async () => {
+    const studies = [...(s.studies || [])]; studies.splice(Number(el.dataset.delStudy), 1);
+    try { await saveSettings({ studies }); } catch (err) { toast(err.message, true); }
+  }));
+  $('#add-acc').addEventListener('click', async () => {
+    const id = $('#acc-id').value.trim().replace(/^act_/, '');
+    if (!/^\d+$/.test(id)) return toast('معرف حساب غير صحيح', true);
+    try { await saveSettings({ adAccounts: [...new Set([...(s.adAccounts || []), id])] }); toast('أُضيف الحساب'); }
+    catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-del-acc]').forEach((el) => el.addEventListener('click', async () => {
+    const adAccounts = [...(s.adAccounts || [])]; adAccounts.splice(Number(el.dataset.delAcc), 1);
+    try { await saveSettings({ adAccounts }); } catch (err) { toast(err.message, true); }
+  }));
 }
 
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });

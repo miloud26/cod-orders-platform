@@ -73,6 +73,7 @@ const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3o
 const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbyPTE4YYFIrfl6nsYBBz9rSbEnbGv2gAZZDlGQfYLOQHDonFOEm0JnIoRj4RhvIju7yAg/exec';
 function sheetConfig() {
   return {
+    studies, adAccounts, metaConfigured: !!process.env.MetaToken,
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
@@ -82,9 +83,12 @@ function sheetConfig() {
   };
 }
 function publicSettings() {
-  let productWeights = {};
+  let productWeights = {}, studies = [], adAccounts = [];
+  try { studies = JSON.parse(getSetting(db, 'studies', '[]')); } catch { /* */ }
+  try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
   return {
+    studies, adAccounts, metaConfigured: !!process.env.MetaToken,
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
@@ -491,6 +495,29 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
     }
 
+    // --- إنفاق ميتا عبر التوكن في متغير البيئة MetaToken ---
+    if (path === '/api/meta/spend' && req.method === 'GET') {
+      if (!need('view')) return;
+      const token = process.env.MetaToken;
+      if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
+      let accounts = [];
+      try { accounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+      const preset = url.searchParams.get('preset') || 'last_30d';
+      const campaigns = [];
+      for (const acc of accounts) {
+        const id = String(acc).replace(/^act_/, '');
+        const u = `https://graph.facebook.com/v21.0/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200&access_token=${encodeURIComponent(token)}`;
+        const r = await fetch(u); const j = await r.json().catch(() => ({}));
+        if (j.error) return fail(res, 502, `ميتا (${id}): ${j.error.message || 'خطأ'}`);
+        for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
+          name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
+          clicks: Number(row.clicks || 0),
+          purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
+            .reduce((a, x) => a + Number(x.value || 0), 0) });
+      }
+      return sendJson(res, 200, { campaigns, preset });
+    }
+
     // --- الإعدادات ---
     if (path === '/api/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
@@ -499,6 +526,8 @@ const server = createServer(async (req, res) => {
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
       if (body.productWeights !== undefined) setSetting(db, 'productWeights', JSON.stringify(body.productWeights || {}));
+      if (body.studies !== undefined) setSetting(db, 'studies', JSON.stringify(body.studies || []));
+      if (body.adAccounts !== undefined) setSetting(db, 'adAccounts', JSON.stringify(body.adAccounts || []));
       return sendJson(res, 200, { settings: publicSettings() });
     }
 
