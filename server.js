@@ -152,8 +152,9 @@ async function shipOrder(order, params, actor) {
   const created = await client.createShipment({
     serviceId: Number(serviceId),
     recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
-    recipientMobile: (() => { let ph = String(order.phone || '').replace(/[^\d+]/g, '');
-      if (ph.startsWith('+218')) ph = '0' + ph.slice(4);
+    recipientMobile: (() => { let ph = String(order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d+]/g, '');
+      if (ph.startsWith('00218')) ph = '0' + ph.slice(5);
+      else if (ph.startsWith('+218')) ph = '0' + ph.slice(4);
       else if (ph.startsWith('218')) ph = '0' + ph.slice(3);
       else if (/^9\d{8}$/.test(ph)) ph = '0' + ph;
       return ph; })(), recipientName: order.customer_name,
