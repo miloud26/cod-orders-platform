@@ -7,6 +7,7 @@ import { openDb, nowIso, getSetting, setSetting, addEvent } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats } from './src/orders.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
+import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,8 @@ function sheetConfig() {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
+    appsScriptUrl: getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || '',
+    appsScriptToken: getSetting(db, 'appsScriptToken') || process.env.APPS_SCRIPT_TOKEN || '',
   };
 }
 function publicSettings() {
@@ -74,7 +77,9 @@ function publicSettings() {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
-    sheetConfigured: !!(getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH)),
+    appsScriptUrl: getSetting(db, 'appsScriptUrl'),
+    appsScriptTokenSet: !!getSetting(db, 'appsScriptToken'),
+    sheetConfigured: !!(getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
     deliveryConfigured: !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')),
@@ -286,9 +291,11 @@ const server = createServer(async (req, res) => {
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
       let sheetWarning = '';
       const cfg = sheetConfig();
-      if (cfg.spreadsheetId && cfg.sa && order.sheet_row) {
-        try { await writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes }); }
-        catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
+      if (order.sheet_row && (cfg.appsScriptUrl || (cfg.spreadsheetId && cfg.sa))) {
+        try {
+          if (cfg.appsScriptUrl) await pushUpdateViaAppsScript(cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes });
+          else await writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
+        } catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
       }
       return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id), sheetWarning });
     }
@@ -297,9 +304,14 @@ const server = createServer(async (req, res) => {
     if (path === '/api/sync/sheet' && req.method === 'POST') {
       if (!need('sync')) return;
       const cfg = sheetConfig();
-      if (!cfg.spreadsheetId) return fail(res, 400, 'اضبط Spreadsheet ID في الإعدادات أولًا');
-      if (!cfg.sa) return fail(res, 400, 'حساب خدمة Google غير مضبوط (مسار ملف أو GOOGLE_SERVICE_ACCOUNT_JSON)');
-      const rows = await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
+      let rows;
+      if (cfg.appsScriptUrl) {
+        rows = await fetchRowsViaAppsScript(cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName);
+      } else {
+        if (!cfg.spreadsheetId) return fail(res, 400, 'اضبط رابط Apps Script أو Spreadsheet ID في الإعدادات أولًا');
+        if (!cfg.sa) return fail(res, 400, 'حساب خدمة Google غير مضبوط (مسار ملف أو GOOGLE_SERVICE_ACCOUNT_JSON)');
+        rows = await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
+      }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username });
       return sendJson(res, 200, { ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث` });
@@ -417,7 +429,7 @@ const server = createServer(async (req, res) => {
     // --- الإعدادات ---
     if (path === '/api/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
-      const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'accuratessEndpoint',
+      const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'appsScriptUrl', 'appsScriptToken', 'accuratessEndpoint',
         'accuratessUsername', 'senderZoneId', 'senderSubzoneId', 'webhookSecret'];
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));

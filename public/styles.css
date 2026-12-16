@@ -151,3 +151,4 @@ body.dark .warn-banner{background:#451A03;color:#FDE68A;border-color:#78350F}
 
 button:disabled{opacity:.55;cursor:wait}
 [hidden]{display:none!important}
+.nav-item{text-decoration:none;box-sizing:border-box}

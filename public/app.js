@@ -16,6 +16,28 @@ const state = {
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
   selected: new Set(), setupRequired: false,
 };
+
+// ---------- التوجيه: رابط خاص لكل تبويب ----------
+const ROUTES = ['overview', 'shipments', 'fees', 'members', 'settings'];
+function routeFor(view, product) {
+  return view === 'product' && product ? `#/product/${encodeURIComponent(product)}` : `#/${view}`;
+}
+function parseRoute() {
+  const parts = location.hash.replace(/^#\//, '').split('/');
+  if (parts[0] === 'product' && parts[1]) return { view: 'product', product: decodeURIComponent(parts.slice(1).join('/')) };
+  if (ROUTES.includes(parts[0])) return { view: parts[0], product: null };
+  return { view: 'overview', product: null };
+}
+function applyRoute() {
+  const r = parseRoute();
+  if ((r.view === 'members' || r.view === 'settings') && !isAdmin()) { state.view = 'overview'; state.product = null; }
+  else { state.view = r.view; state.product = r.product; }
+  state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+}
+window.addEventListener('hashchange', () => {
+  if (!state.user || $('#app').hidden) return;
+  applyRoute(); renderNav(); render();
+});
 const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
 const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
@@ -108,7 +130,7 @@ document.addEventListener('keydown', (e) => {
 });
 $('#global-search').addEventListener('input', (e) => {
   state.filters.search = e.target.value.trim();
-  if (!['overview', 'product'].includes(state.view)) state.view = state.product ? 'product' : 'overview';
+  if (!['overview', 'product'].includes(state.view)) { location.hash = routeFor(state.product ? 'product' : 'overview', state.product); return; }
   render();
 });
 $('#sync-btn').addEventListener('click', async () => {
@@ -117,6 +139,7 @@ $('#sync-btn').addEventListener('click', async () => {
 });
 
 async function loadApp() {
+  applyRoute();
   await refresh(); // البيانات أولًا، ثم التوجيه للوحة مرة واحدة
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
@@ -147,18 +170,14 @@ function renderNav() {
   }
   $('#nav').innerHTML = html;
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
-    state.view = el.dataset.view;
-    state.product = el.dataset.product || null;
-    state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
-    renderNav(); render();
   }));
 }
 function navItem({ view, product = '', icon, label, count }) {
   const active = state.view === view && (view !== 'product' || state.product === product);
-  return `<button class="nav-item ${active ? 'active' : ''}" data-view="${view}" data-product="${esc(product)}">
+  return `<a class="nav-item ${active ? 'active' : ''}" href="${routeFor(view, product)}">
     <span class="ic">${icon}</span><span class="nav-label">${esc(label)}</span>
-    ${count !== undefined ? `<span class="nav-count">${count}</span>` : ''}</button>`;
+    ${count !== undefined ? `<span class="nav-count">${count}</span>` : ''}</a>`;
 }
 
 // ---------- حسابات العرض ----------
@@ -204,6 +223,7 @@ const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === order
 function render() {
   const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
+  document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'shipments') return renderShipments();
   if (state.view === 'fees') return renderFees();
   if (state.view === 'members') return renderMembers();
@@ -649,6 +669,9 @@ function renderSettings() {
       <label>اسم الورقة<input id="set-sheetname" value="${esc(s.sheetName)}"></label>
       <label>مسار ملف Service Account على السيرفر<input id="set-sapath" value="${esc(s.serviceAccountPath)}" placeholder="./service-account.json"></label>
       <p class="muted">شارك الشيت مع بريد حساب الخدمة (client_email) بصلاحية محرر. أو اضبط GOOGLE_SERVICE_ACCOUNT_JSON في البيئة.</p>
+      <label>رابط Google Apps Script (Web App /exec)<input id="set-appscript" value="${esc(s.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
+      <label>توكن Apps Script السري<input id="set-appscript-token" type="password" placeholder="${s.appsScriptTokenSet ? 'محفوظ — اتركه فارغًا للإبقاء' : 'نفس SECRET_TOKEN في الكود'}"></label>
+      <p class="muted">الطريقة الأسهل: الصق كود google-apps-script/Code.gs من الريبو في الشيت (Extensions ← Apps Script) وانشره Web App، ثم الصق رابطه هنا. عند وجوده يُستعمل للمزامنة والكتابة بدل Service Account.</p>
       <button class="btn primary full" type="submit">حفظ إعدادات الشيت</button></form>
     <form class="card" id="delivery-form"><h3>🚚 شركة التوصيل Accuratess</h3>
       <label>Endpoint<input id="set-endpoint" value="${esc(s.accuratessEndpoint)}"></label>
@@ -673,7 +696,9 @@ function renderSettings() {
   };
   $('#sheet-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    save({ spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim() }, 'حُفظت إعدادات الشيت');
+    const body = { spreadsheetId: $('#set-spreadsheet').value.trim(), sheetName: $('#set-sheetname').value.trim(), serviceAccountPath: $('#set-sapath').value.trim(), appsScriptUrl: $('#set-appscript').value.trim() };
+    if ($('#set-appscript-token').value) body.appsScriptToken = $('#set-appscript-token').value;
+    save(body, 'حُفظت إعدادات الشيت');
   });
   $('#delivery-form').addEventListener('submit', (e) => {
     e.preventDefault();
