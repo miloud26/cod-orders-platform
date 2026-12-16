@@ -153,7 +153,7 @@ async function shipOrder(order, params, actor) {
     let ph = String(params.phone || order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
     if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
     ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
-    return ['0' + ph, '+218' + ph, '218' + ph, ph];
+    return ['+218' + ph, '0' + ph, '218' + ph, ph];
   })();
   let created = null; let lastErr = null;
   for (const recipientMobile of phoneFormats) {
