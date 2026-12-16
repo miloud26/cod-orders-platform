@@ -342,11 +342,11 @@ function renderDashboard() {
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
-      ${kpi('💰', 'rgba(22,163,74,.16)', fmt(collectedCompany), 'المبلغ المحصّل حسب الفترة المحددة')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
       ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', fmt(returnsCost), `تكلفة المرتجعات (${cReturned.length} مرتجعة)`)}
+      ${kpi('💰', 'rgba(22,163,74,.16)', fmt(collectedCompany), 'المبلغ المحصّل حسب الفترة المحددة')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
