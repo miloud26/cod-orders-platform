@@ -831,7 +831,7 @@ function renderSettings() {
       <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
       <div id="studies-list">${(s.studies || []).map((st2, i) => `<div class="order-card" style="margin-bottom:8px">
         <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)} · جملة: ${esc(st2.wholesale || 0)}</div>
-        <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
+        <button class="btn small" data-edit-study="${i}">✏️ تعديل</button> <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
       <p>التوكن MetaToken: ${s.metaConfigured ? '<span class="chip">مضبوط في Vercel</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
@@ -864,13 +864,26 @@ function renderSettings() {
     const r = await api('/api/settings', { method: 'PUT', body: patch });
     state.settings = r.settings; state.metaCampaigns = null; state.metaPeriod = null; renderSettings(); toast('تحدّثت المعلومات فورًا');
   };
-  $('#add-study').addEventListener('click', () => { $('#study-modal').hidden = false; });
+  let editingStudy = -1;
+  $('#add-study').addEventListener('click', () => { editingStudy = -1;
+    ['st-name','st-sheet','st-delivery','st-ads','st-wholesale'].forEach((id) => { $('#' + id).value = ''; });
+    $('#study-modal').hidden = false; });
+  document.querySelectorAll('[data-edit-study]').forEach((el) => el.addEventListener('click', () => {
+    editingStudy = Number(el.dataset.editStudy);
+    const st2 = (s.studies || [])[editingStudy] || {};
+    $('#st-name').value = st2.name || ''; $('#st-sheet').value = st2.sheetKeywords || '';
+    $('#st-delivery').value = st2.deliveryKeywords || ''; $('#st-ads').value = st2.adsKeywords || '';
+    $('#st-wholesale').value = st2.wholesale || '';
+    $('#study-modal').hidden = false;
+  }));
   $('#st-cancel').addEventListener('click', () => { $('#study-modal').hidden = true; });
   $('#st-save').addEventListener('click', async () => {
     const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
       deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0 };
     if (!study.name) return toast('أدخل اسم الدراسة', true);
-    try { await saveSettings({ studies: [...(s.studies || []), study] }); toast('حُفظت الدراسة'); }
+    const studies = [...(s.studies || [])];
+    if (editingStudy >= 0) studies[editingStudy] = study; else studies.push(study);
+    try { await saveSettings({ studies }); toast('حُفظت الدراسة'); }
     catch (err) { toast(err.message, true); }
   });
   document.querySelectorAll('[data-del-study]').forEach((el) => el.addEventListener('click', async () => {
