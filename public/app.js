@@ -330,9 +330,9 @@ function renderDashboard() {
   } else if (studies.length) {
     wholesale = studies.reduce((a, x) => a + Number(x.wholesale || 0), 0) / studies.length;
   }
-  const profit = collectedCompany - (wholesale + finalCostUsd * 12 + 15) * cDelivered.length;
   const fromCompany = cs.reduce((a, x) => a + (x.customer_due || 0), 0);
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
+  const profit = collectedCompany - (wholesale + finalCostUsd * 12 + 15) * cDelivered.length;
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
