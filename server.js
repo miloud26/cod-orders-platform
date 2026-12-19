@@ -612,6 +612,10 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
       if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
+        // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة
+        if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
+        const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
+        return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
         // v3: الكاش القديم كان يحمل منطقتين فقط لغياب منطقة المرسل
         const key = 'v3:' + path + '?' + url.searchParams.toString();
         const sender = { zoneId: getSetting(db, 'senderZoneId') || 1, subzoneId: getSetting(db, 'senderSubzoneId') || 1 };

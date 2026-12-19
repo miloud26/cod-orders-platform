@@ -520,7 +520,7 @@ function ordersTable(orders, fst) {
       <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(o.phone)}</div><div class="cell-sub">#${o.id}</div></td>
-      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span></div></td>
+      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || o.commune) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
       <td>${canConfirm() ? `<input type="number" class="price-inp" data-id="${o.id}" min="0" step="0.01" value="${o.total}" style="width:84px">` : `<div class="cell-main">${fmt(o.total)}</div>`}</td>
