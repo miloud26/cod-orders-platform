@@ -698,7 +698,7 @@ async function bindZonePicker(prefix) {
   };
   try {
     service.innerHTML = '<option value="1">شحن عادى</option>';
-    if (!window._zonesCache) {
+    if (!window._zonesCache?.length) {
       const [allZ, pricedZ] = await Promise.all([
         api('/api/delivery/zones?serviceId=1').then((r) => r.zones).catch(() => []),
         api('/api/delivery/zones?serviceId=1&priced=1').then((r) => r.zones).catch(() => []),
@@ -750,7 +750,7 @@ async function openZoneEditModal(id, patch) {
     } catch (e) { toast(e.message, true); }
   };
   try {
-    if (!window._zonesCache) {
+    if (!window._zonesCache?.length) {
       const [allZ, pricedZ] = await Promise.all([
         api('/api/delivery/zones?serviceId=1').then((r) => r.zones).catch(() => []),
         api('/api/delivery/zones?serviceId=1&priced=1').then((r) => r.zones).catch(() => []),
