@@ -770,8 +770,9 @@ async function openZoneEditModal(id, patch) {
     if (!zoneSel.value || !subSel.value) return toast('اختر المنطقة والمنطقة الفرعية', true);
     closeModal();
     await patch(id, {
-      commune: zoneSel.selectedOptions[0].textContent.replace(/ ✓$/, ''),
-      subzone_name: subSel.selectedOptions[0].textContent,
+      wilaya: zoneSel.selectedOptions[0].textContent.replace(/ ✓$/, ''),
+      commune: subSel.selectedOptions[0].textContent.replace(/ ✓$/, ''),
+      subzone_name: subSel.selectedOptions[0].textContent.replace(/ ✓$/, ''),
       zone_id: Number(zoneSel.value), subzone_id: Number(subSel.value),
     });
   });

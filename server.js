@@ -498,12 +498,13 @@ const server = createServer(async (req, res) => {
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
       const quantity = body.quantity !== undefined ? Math.max(1, Number(body.quantity) || 1) : order.quantity;
       const total = body.total !== undefined ? Math.max(0, Number(body.total) || 0) : order.total;
+      const wilaya = body.wilaya !== undefined ? String(body.wilaya) : order.wilaya;
       const commune = body.commune !== undefined ? String(body.commune) : order.commune;
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
       const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, total=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, quantity, total, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, quantity, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
       if (total !== order.total) addEvent(db, order.id, { type: 'price', from: String(order.total), to: String(total), source: 'manual', actor: user.username });
       if (commune !== order.commune || subzoneName !== (order.subzone_name || '')) addEvent(db, order.id, { type: 'zone', from: `${order.commune} / ${order.subzone_name || ''}`, to: `${commune} / ${subzoneName}`, source: 'manual', actor: user.username });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });
