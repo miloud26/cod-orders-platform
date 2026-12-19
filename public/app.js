@@ -1190,27 +1190,12 @@ function renderSettings() {
 
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });
 
-// تحديث آني لحالات الطرود: كل دقيقة وعند عودة التركيز للصفحة
-let autoRefreshing = false;
-async function autoRefreshShipments() {
-  if (!state.user || autoRefreshing || document.hidden) return;
-  autoRefreshing = true;
-  try {
-    await api('/api/shipments/refresh', { method: 'POST' });
-    const data = await apiRetry('/api/bootstrap');
-    Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [] });
-    if (state.view === 'shipments' || state.view === 'overview' || state.view === 'product') render();
-  } catch { /* صامت */ } finally { autoRefreshing = false; }
-}
-setInterval(autoRefreshShipments, 60000);
 // سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)
 setInterval(async () => {
-  if (!state.user || document.hidden || !(state.channels || []).some((c) => c.active)) return;
+  if (!state.user) return;
   try {
     const r = await api('/api/channels/sync-all', { method: 'POST' });
     if (r.results.some((x) => x.inserted > 0)) await refresh();
     else state.channels = r.channels || state.channels;
   } catch { /* صامت */ }
 }, 3 * 60 * 1000);
-window.addEventListener('focus', autoRefreshShipments);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) autoRefreshShipments(); });
