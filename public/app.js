@@ -140,6 +140,7 @@ $('#sync-btn').addEventListener('click', async () => {
 });
 
 async function loadApp() {
+  fetch('/zones.json').then((r) => r.json()).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   applyRoute();
   await refresh(); // البيانات أولًا، ثم التوجيه للوحة مرة واحدة
   $('#auth').hidden = true; $('#app').hidden = false;
