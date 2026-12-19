@@ -151,7 +151,7 @@ async function loadApp() {
 }
 async function refresh() {
   const data = await apiRetry('/api/bootstrap');
-  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses, channels: data.channels || [] });
+  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses, channels: data.channels || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
   state.selected.clear();
   try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
   renderNav(); render();
@@ -742,7 +742,7 @@ async function openZoneEditModal(id, patch, kind = 'zone') {
     fill(subSel, [], 'جارٍ التحميل…');
     if (!zoneSel.value) return;
     try {
-      const subs = (await api(`/api/delivery/subzones?zoneId=${zoneSel.value}`)).subzones;
+      const subs = window._zonesCache?.find((z) => String(z.id) === String(zoneSel.value))?.subzones || (await api(`/api/delivery/subzones?zoneId=${zoneSel.value}`)).subzones;
       fill(subSel, subs, 'اختر المنطقة الفرعية');
       const cur = subs.find((x) => String(x.id) === String(o.subzone_id)) || subs.find((x) => x.name === o.subzone_name);
       if (cur) subSel.value = cur.id;

@@ -463,7 +463,7 @@ const server = createServer(async (req, res) => {
         user, orders, shipments, companyShipments: db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), settings: publicSettings(),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: computeStats(orders, shipments),
-        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(),
+        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), zones: deliveryZonesStatic.zones,
       });
     }
     if (path === '/api/stats' && req.method === 'GET') {
