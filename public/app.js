@@ -300,7 +300,9 @@ function renderDashboard() {
   };
   const aliases = PRODUCT_ALIASES[state.product] || [state.product || ''];
   const descMatch = (x) => aliases.some((a) => a && String(x.description || '').includes(a));
-  let cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.period));
+  let cs = (state.companyShipments || []).filter((x) =>
+    inPeriod(x.company_created_at, state.period) ||
+    (['DTR','RTRN','RCV'].includes(x.status_code) && inPeriod(x.delivered_or_returned_date, state.period)));
   if (state.view === 'product') cs = cs.filter((x) => productOrderIds.has(x.ref_number) || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)));
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
@@ -852,7 +854,9 @@ function renderShipments() {
     </tr>`;
   }).join('');
   const st = statsOf(state.orders);
-  const cs = (state.companyShipments || []).filter((x) => inPeriod(x.company_created_at, state.shipPeriod));
+  const cs = (state.companyShipments || []).filter((x) =>
+    inPeriod(x.company_created_at, state.shipPeriod) ||
+    (['DTR','RTRN','RCV'].includes(x.status_code) && inPeriod(x.delivered_or_returned_date, state.shipPeriod)));
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
