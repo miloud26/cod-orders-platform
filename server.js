@@ -599,6 +599,12 @@ const server = createServer(async (req, res) => {
       return res.end(ordersToCsv(orders));
     }
 
+    if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
+      if (!need('read')) return;
+      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
+      const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
+      return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
+    }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
       if (!need('ship')) return;
