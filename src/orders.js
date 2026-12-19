@@ -102,10 +102,67 @@ export function dedupeKey(o) {
     .update(`${o.sheet_row ?? ''}|${o.phone}|${o.date_raw}|${o.product}`).digest('hex');
 }
 
+// شواهد الحذف (tombstone): عند حذف طلبية تُمسح نهائيًا من orders/events/shipments،
+// ويبقى فقط بصمة مفتاحها (hash) هنا حتى لا يعيد سحب قنوات البيع إدخالها من الشيت.
+// لا تُحفظ أي بيانات زبون في الشاهد.
+export function ensureDeletedOrdersTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS deleted_orders (
+    dedupe_key TEXT PRIMARY KEY,
+    channel_id INTEGER,
+    sheet_row INTEGER,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL
+  )`);
+}
+
+// بصمة ثانوية بلا قناة ولا رقم صف: تمنع عودة المحذوفة حتى لو تغيّر موضع صفها
+// في الشيت أو حُذفت القناة وأُعيد ربطها بمعرّف جديد (حينها يتغيّر مفتاح dedupe).
+export function orderFingerprint(o) {
+  let phone = String(o.phone || '').replace(/[^\d]/g, '');
+  if (phone.startsWith('00218')) phone = phone.slice(5);
+  else if (phone.startsWith('218')) phone = phone.slice(3);
+  phone = phone.replace(/^0+/, '').slice(-9);
+  if (!phone || !o.product || !o.date_raw) return '';
+  return 'fp:' + createHash('sha256')
+    .update(`${phone}|${String(o.product).trim()}|${String(o.date_raw).trim()}`).digest('hex');
+}
+
+// حذف فعلي نهائي: شاهد بمفتاح dedupe + مسح الطلبية وأحداثها وشحنتها في transaction واحدة.
+// يرجع عدد ما حُذف فعلًا (المعرّفات غير الموجودة أو المكررة لا تُحتسب).
+export function deleteOrders(db, ids, actor = '') {
+  ensureDeletedOrdersTable(db);
+  const unique = [...new Set((ids || []).map(Number).filter(Boolean))];
+  if (!unique.length) return 0;
+  const find = db.prepare('SELECT id, dedupe_key, channel_id, sheet_row, phone, product, date_raw FROM orders WHERE id = ?');
+  const tombstone = db.prepare(`INSERT INTO deleted_orders(dedupe_key, channel_id, sheet_row, deleted_by, deleted_at)
+    VALUES(?,?,?,?,?) ON CONFLICT(dedupe_key) DO UPDATE SET deleted_by=excluded.deleted_by, deleted_at=excluded.deleted_at`);
+  const delEvents = db.prepare('DELETE FROM order_events WHERE order_id = ?');
+  const delShipments = db.prepare('DELETE FROM shipments WHERE order_id = ?');
+  const delOrder = db.prepare('DELETE FROM orders WHERE id = ?');
+  let deleted = 0;
+  db.exec('BEGIN');
+  try {
+    for (const id of unique) {
+      const order = find.get(id);
+      if (!order) continue;
+      if (order.dedupe_key) tombstone.run(order.dedupe_key, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      const fp = orderFingerprint(order);
+      if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      delEvents.run(id);
+      delShipments.run(id);
+      deleted += Number(delOrder.run(id).changes || 0);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return deleted;
+}
+
 // إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
-  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0;
+  ensureDeletedOrdersTable(db);
+  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0;
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
+  const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
      quantity, offer, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at)
@@ -118,6 +175,19 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     for (const o of orders) {
       if (!o.date_raw && !o.phone && !o.product) continue;
       const key = o.dedupe_key || dedupeKey(o);
+      // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب القنوات أو إعادة الاستيراد،
+      // وإن وُجدت نسخة منها رغم الشاهد (استعادة قديمة مثلًا) تُمسح فورًا.
+      const fp = orderFingerprint(o);
+      if (findDeleted.get(key) || (fp && findDeleted.get(fp))) {
+        const ghost = find.get(key);
+        if (ghost) {
+          db.prepare('DELETE FROM order_events WHERE order_id = ?').run(ghost.id);
+          db.prepare('DELETE FROM shipments WHERE order_id = ?').run(ghost.id);
+          db.prepare('DELETE FROM orders WHERE id = ?').run(ghost.id);
+        }
+        deletedSkipped++;
+        continue;
+      }
       const existing = find.get(key);
       if (!existing) {
         const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
@@ -143,7 +213,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, statusChanged, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, statusChanged, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

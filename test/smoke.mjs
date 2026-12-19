@@ -92,6 +92,50 @@ try {
   check('الجلب اليدوي الكامل لعامل الشحن فقط', r.status === 403);
   r = await call('/api/bootstrap', { cookie: admin });
   check('آخر جلب لشحنات الشركة في البيانات', 'companyLastSyncAt' in r.data);
+  // الحذف نهائي من قاعدة البيانات ولا تعود الطلبية مع إعادة الاستيراد/سحب القنوات
+  r = await call('/api/orders/bulk-delete', { method: 'POST', cookie: admin, body: { orderIds: [target.id] } });
+  check('حذف جماعي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
+  r = await call(`/api/orders/${target.id}/events`, { cookie: admin });
+  check('أحداث المحذوفة اختفت من القاعدة', r.data.events.length === 0 && r.data.shipment === null);
+  r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
+  check('المحذوفة لا تعود عند إعادة الاستيراد', r.data.inserted === 0 && r.data.deletedSkipped === 1,
+    `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المحذوفة غائبة من البيانات', r.data.orders.length === 4 && !r.data.orders.some((o) => o.id === target.id),
+    `orders=${r.data.orders.length}`);
+  const another = r.data.orders[0];
+  r = await call(`/api/orders/${another.id}`, { method: 'DELETE', cookie: admin });
+  check('حذف فردي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
+  r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
+  check('المحذوفة فرديًا لا تعود أيضًا', r.data.inserted === 0 && r.data.deletedSkipped === 2,
+    `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
+  // محاكاة سحب قناة بيع: نفس الصفوف بعد الحذف لا تُدخل من جديد، وصف جديد يدخل
+  const { openDb } = await import('../src/db.js');
+  const { channelRowsToOrders, upsertOrders, deleteOrders } = await import('../src/orders.js');
+  const chDb = openDb(join(tmp, 'channel.db'));
+  const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
+  const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', '', 'Quantity', 'Offre', 'Total', 'حالة الطلب'];
+  const row1 = ['19/12 - 10H: 00M', 'منتج', 'زبون وهمي', '0911111111', 'طرابلس', 'طرابلس', '', 1, '', 100, 'مؤكدة'];
+  const pull1 = upsertOrders(chDb, channelRowsToOrders([header, row1], channel), { source: 'channel', insertOnly: true });
+  const chOrder = chDb.prepare('SELECT id FROM orders').get();
+  const removed = deleteOrders(chDb, [chOrder.id], 'admin');
+  const pull2 = upsertOrders(chDb, channelRowsToOrders([header, row1], channel), { source: 'channel', insertOnly: true });
+  const left = chDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  const tombstones = chDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
+  check('سحب القناة لا يعيد المحذوفة', pull1.inserted === 1 && removed === 1 && pull2.inserted === 0
+    && pull2.deletedSkipped === 1 && left === 0 && tombstones === 2,
+    `pull2.inserted=${pull2.inserted} deletedSkipped=${pull2.deletedSkipped} left=${left} tombstones=${tombstones}`);
+  const row2 = ['19/12 - 11H: 00M', 'منتج', 'زبون آخر', '0922222222', 'طرابلس', 'طرابلس', '', 1, '', 120, 'مؤكدة'];
+  const pull3 = upsertOrders(chDb, channelRowsToOrders([header, row1, row2], channel), { source: 'channel', insertOnly: true });
+  check('طلبية جديدة من القناة تدخل عاديًا', pull3.inserted === 1 && pull3.deletedSkipped === 1,
+    `inserted=${pull3.inserted} deletedSkipped=${pull3.deletedSkipped}`);
+  const pull4 = upsertOrders(chDb,
+    channelRowsToOrders([header, row2, row1], { id: 99, name: 'قناة معاد ربطها', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  const ghostBack = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0911111111'").get().n;
+  check('المحذوفة لا تعود بتغيّر الصف أو إعادة ربط القناة', pull4.deletedSkipped === 1 && ghostBack === 0,
+    `deletedSkipped=${pull4.deletedSkipped} ghostBack=${ghostBack}`);
+  chDb.close();
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

@@ -114,6 +114,13 @@ export function openDb(dbPath) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS deleted_orders (
+      dedupe_key TEXT PRIMARY KEY,
+      channel_id INTEGER,
+      sheet_row INTEGER,
+      deleted_by TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL DEFAULT ''

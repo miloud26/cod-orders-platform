@@ -30,7 +30,7 @@ async function accessToken(sa) {
   const signer = createSign('RSA-SHA256');
   signer.update(`${header}.${claims}`);
   const jwt = `${header}.${claims}.${signer.sign(sa.private_key).toString('base64url')}`;
-  const res = await fetch('https://oauth2.googleapis.com/token', {
+  const res = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000),
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }),
@@ -46,6 +46,7 @@ async function accessToken(sa) {
 async function sheetsFetch(sa, url, options = {}) {
   const token = await accessToken(sa);
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(20000),
     ...options,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) },
   });

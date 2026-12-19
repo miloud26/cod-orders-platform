@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
@@ -160,7 +160,8 @@ function publicSettings() {
     accuratessUsername: getSetting(db, 'accuratessUsername'),
     deliveryConfigured: !!((getSetting(db, 'accuratessUsername') || ACCURATESS_DEFAULT_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
-    productWeights,
+    productWeights, studies, adAccounts,
+    metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
   };
 }
 
@@ -173,13 +174,23 @@ function sendJson(res, status, obj) {
 const fail = (res, status, message) => sendJson(res, status, { error: message });
 function readBody(req) {
   return new Promise((resolveBody, reject) => {
-    let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 10 * 1024 * 1024) reject(new Error('الطلب كبير جدًا')); });
+    let data = ''; let settled = false;
+    const failBody = (status, message) => {
+      if (settled) return; settled = true;
+      const err = new Error(message); err.status = status; reject(err);
+    };
+    req.on('data', (c) => { data += c; if (data.length > 10 * 1024 * 1024) { failBody(413, 'الطلب كبير جدًا'); req.destroy(); } });
     req.on('end', () => {
+      if (settled) return; settled = true;
       if (!data) return resolveBody({});
-      try { resolveBody(JSON.parse(data)); } catch { resolveBody({ raw: data }); }
+      let parsed;
+      try { parsed = JSON.parse(data); } catch { const e = new Error('جسم الطلب ليس JSON صالحًا'); e.status = 400; return reject(e); }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        const e = new Error('جسم الطلب يجب أن يكون كائن JSON'); e.status = 400; return reject(e);
+      }
+      resolveBody(parsed);
     });
-    req.on('error', reject);
+    req.on('error', (e) => failBody(400, 'تعذر قراءة جسم الطلب: ' + e.message));
   });
 }
 function cookieToken(req) {
@@ -399,7 +410,8 @@ async function syncChannel(channel, actor = 'auto') {
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
-  const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`;
+  const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`
+    + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
   return { ...result, message: `قناة ${channel.name}: ${msg}` };
@@ -446,7 +458,7 @@ setTimeout(() => { void runAutomaticChannelSync(); }, 5000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 
 // ---------- الخادم ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
 
 let lastSyncCheckAt = 0;
 const server = createServer(async (req, res) => {
@@ -577,7 +589,8 @@ const server = createServer(async (req, res) => {
 
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
       if (!need('confirm')) return;
-      const ids = (body.orderIds || []).map(Number).filter(Boolean);
+      if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
+      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
       const status = String(body.status || '');
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
@@ -589,27 +602,19 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/orders/bulk-delete' && req.method === 'POST') {
       if (!need('admin')) return;
-      const ids = (body.orderIds || []).map(Number).filter(Boolean);
+      if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
+      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
-      db.exec('BEGIN');
-      try {
-        for (const id of ids) {
-          db.prepare('DELETE FROM order_events WHERE order_id=?').run(id);
-          db.prepare('DELETE FROM shipments WHERE order_id=?').run(id);
-          db.prepare('DELETE FROM orders WHERE id=?').run(id);
-        }
-        db.exec('COMMIT');
-      } catch (e) { db.exec('ROLLBACK'); throw e; }
-      return sendJson(res, 200, { ok: true, count: ids.length });
+      // حذف نهائي من قاعدة البيانات مع شاهد يمنع عودتها عند سحب قنوات البيع
+      const count = deleteOrders(db, ids, user.username);
+      return sendJson(res, 200, { ok: true, count });
     }
     const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
     if (orderMatch && req.method === 'DELETE') {
       if (!need('admin')) return;
       const id = Number(orderMatch[1]);
-      db.prepare('DELETE FROM order_events WHERE order_id=?').run(id);
-      db.prepare('DELETE FROM shipments WHERE order_id=?').run(id);
-      db.prepare('DELETE FROM orders WHERE id=?').run(id);
-      return sendJson(res, 200, { ok: true });
+      const count = deleteOrders(db, [id], user.username);
+      return sendJson(res, 200, { ok: true, count });
     }
     if (orderMatch && req.method === 'PATCH') {
       if (!need('confirm')) return;
@@ -619,8 +624,10 @@ const server = createServer(async (req, res) => {
       if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
       const calls = body.calls !== undefined ? String(body.calls) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
-      const quantity = body.quantity !== undefined ? Math.max(1, Number(body.quantity) || 1) : order.quantity;
-      const total = body.total !== undefined ? Math.max(0, Number(body.total) || 0) : order.total;
+      if (body.quantity !== undefined && (!Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1)) return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
+      if (body.total !== undefined && (!Number.isFinite(Number(body.total)) || Number(body.total) < 0)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
+      const quantity = body.quantity !== undefined ? Math.max(1, Math.round(Number(body.quantity))) : order.quantity;
+      const total = body.total !== undefined ? Math.max(0, Number(body.total)) : order.total;
       const wilaya = body.wilaya !== undefined ? String(body.wilaya) : order.wilaya;
       const commune = body.commune !== undefined ? String(body.commune) : order.commune;
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
@@ -679,6 +686,7 @@ const server = createServer(async (req, res) => {
       }
       if (req.method === 'PATCH') {
         if (!need('admin')) return;
+        if (body.fetchUrl !== undefined && !/^https:\/\//.test(String(body.fetchUrl).trim())) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
         db.prepare('UPDATE sales_channels SET name=?, fetch_url=?, start_row=?, active=?, updated_at=? WHERE id=?')
           .run(String(body.name ?? channel.name).trim() || channel.name,
             String(body.fetchUrl ?? channel.fetch_url).trim() || channel.fetch_url,
@@ -711,7 +719,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;
-      if (!body.csv) return fail(res, 400, 'أرسل محتوى CSV');
+      if (!body.csv || typeof body.csv !== 'string') return fail(res, 400, 'أرسل محتوى CSV');
       const orders = csvToOrders(body.csv).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'csv', actor: user.username });
       return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد، ${result.updated} محدّث` });
@@ -732,7 +740,8 @@ const server = createServer(async (req, res) => {
     }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
-      if (path !== '/api/shipments/refresh' && !need('ship')) return;
+      if (path === '/api/delivery/products') { if (!need('read')) return; }
+      else if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
         const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
@@ -741,30 +750,19 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
       if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
-      if (path === '/api/delivery/shipment') return sendJson(res, 200, { shipment: await client.shipmentDetail(url.searchParams.get('code')) });
+      if (path === '/api/delivery/shipment') {
+        const code = String(url.searchParams.get('code') || '').trim();
+        if (!code) return fail(res, 400, 'أدخل كود الشحنة');
+        return sendJson(res, 200, { shipment: await client.shipmentDetail(code) });
+      }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة
         if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
         const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
         return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
-        // v3: الكاش القديم كان يحمل منطقتين فقط لغياب منطقة المرسل
-        const key = 'v3:' + path + '?' + url.searchParams.toString();
-        const sender = { zoneId: getSetting(db, 'senderZoneId') || 1, subzoneId: getSetting(db, 'senderSubzoneId') || 1 };
-        const cached = getSetting(db, 'cache:' + key);
-        if (cached) {
-          sendJson(res, 200, JSON.parse(cached));
-          // تحديث في الخلفية دون انتظار
-          (path === '/api/delivery/zones' ? client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1', sender).then((zones) => setSetting(db, 'cache:' + key, JSON.stringify({ zones })))
-            : client.subzones(url.searchParams.get('zoneId')).then((subzones) => setSetting(db, 'cache:' + key, JSON.stringify({ subzones })))).catch(() => {});
-          return;
-        }
-        const data = path === '/api/delivery/zones'
-          ? { zones: await client.zones(url.searchParams.get('serviceId'), url.searchParams.get('priced') === '1', sender) }
-          : { subzones: await client.subzones(url.searchParams.get('zoneId')) };
-        setSetting(db, 'cache:' + key, JSON.stringify(data));
-        return sendJson(res, 200, data);
       }
       if (path === '/api/delivery/fees' && req.method === 'POST') {
+        if (!Number(body.recipientZoneId) || !Number(body.recipientSubzoneId)) return fail(res, 400, 'اختر المنطقة والمنطقة الفرعية أولًا');
         const fees = await client.fees({
           ...body,
           senderZoneId: body.senderZoneId || getSetting(db, 'senderZoneId') || 1,
@@ -780,8 +778,9 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 201, { shipment: await shipOrder(order, body, user.username) });
       }
       if (path === '/api/orders/ship-bulk' && req.method === 'POST') {
+        if (!Array.isArray(body.orderIds) || !body.orderIds.length) return fail(res, 400, 'لم تُحدد طلبات للرفع');
         const results = [];
-        for (const id of body.orderIds || []) {
+        for (const id of [...new Set(body.orderIds.map(Number).filter(Boolean))]) {
           const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
           try {
             if (!order) throw new Error('الطلب غير موجود');
@@ -835,9 +834,9 @@ const server = createServer(async (req, res) => {
       if (target.role === 'admin' && adminCount <= 1 && (role !== 'admin' || !active)) {
         return fail(res, 400, 'لا يمكن إيقاف أو تخفيض آخر مدير');
       }
+      if (body.password && String(body.password).length < 6) return fail(res, 400, 'كلمة المرور 6 أحرف على الأقل');
       db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
       if (body.password) {
-        if (String(body.password).length < 6) return fail(res, 400, 'كلمة المرور 6 أحرف على الأقل');
         db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.password), target.id);
         db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
       }
@@ -851,12 +850,16 @@ const server = createServer(async (req, res) => {
       if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
       let accounts = [];
       try { accounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
-      const preset = url.searchParams.get('preset') || 'last_30d';
+      const PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
+      const preset = PRESETS.includes(url.searchParams.get('preset')) ? url.searchParams.get('preset') : 'last_30d';
       const campaigns = [];
       for (const acc of accounts) {
         const id = String(acc).replace(/^act_/, '');
-        const u = `https://graph.facebook.com/v21.0/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200&access_token=${encodeURIComponent(token)}`;
-        const r = await fetch(u); const j = await r.json().catch(() => ({}));
+        const u = `https://graph.facebook.com/v21.0/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
+        let r;
+        try { r = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) }); }
+        catch { return fail(res, 502, 'ميتا: تعذر الاتصال أو انتهت المهلة، حاول مجددًا'); }
+        const j = await r.json().catch(() => ({}));
         if (j.error) return fail(res, 502, `ميتا (${id}): ${j.error.message || 'خطأ'}`);
         for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
           name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
@@ -874,16 +877,27 @@ const server = createServer(async (req, res) => {
         'accuratessUsername', 'senderZoneId', 'senderSubzoneId', 'webhookSecret'];
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
-      if (body.productWeights !== undefined) setSetting(db, 'productWeights', JSON.stringify(body.productWeights || {}));
-      if (body.studies !== undefined) setSetting(db, 'studies', JSON.stringify(body.studies || []));
-      if (body.adAccounts !== undefined) setSetting(db, 'adAccounts', JSON.stringify(body.adAccounts || []));
+      if (body.productWeights !== undefined) {
+        if (!body.productWeights || typeof body.productWeights !== 'object' || Array.isArray(body.productWeights)) return fail(res, 400, 'productWeights يجب أن تكون كائنًا');
+        setSetting(db, 'productWeights', JSON.stringify(body.productWeights));
+      }
+      if (body.studies !== undefined) {
+        if (!Array.isArray(body.studies)) return fail(res, 400, 'studies يجب أن تكون مصفوفة');
+        setSetting(db, 'studies', JSON.stringify(body.studies));
+      }
+      if (body.adAccounts !== undefined) {
+        if (!Array.isArray(body.adAccounts)) return fail(res, 400, 'adAccounts يجب أن تكون مصفوفة');
+        setSetting(db, 'adAccounts', JSON.stringify(body.adAccounts.map((a) => String(a).replace(/^act_/, '').trim()).filter(Boolean)));
+      }
       return sendJson(res, 200, { settings: publicSettings() });
     }
 
     return fail(res, 404, 'مسار غير موجود');
   } catch (e) {
-    console.error(e);
-    return fail(res, 500, e.message || 'خطأ داخلي');
+    const status = Number(e.status) >= 400 && Number(e.status) < 600 ? Number(e.status) : 500;
+    if (status >= 500) console.error(e);
+    if (res.headersSent) return res.end();
+    return fail(res, status, e.message || 'خطأ داخلي');
   }
 });
 

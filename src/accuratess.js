@@ -21,7 +21,9 @@ export class Accuratess {
   async raw(query, variables = {}, withAuth = true) {
     const headers = { 'Content-Type': 'application/json', 'Content-Language': 'ar' };
     if (withAuth && this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000) });
+    let res;
+    try { res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }); }
+    catch (e) { throw new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message); }
     const data = await res.json().catch(() => ({}));
     if (data.errors?.length) {
       const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));

@@ -2,7 +2,9 @@
 // الكود الذي يُلصق في الشيت موجود في google-apps-script/Code.gs
 
 async function callAppsScript(url, options = {}) {
-  const res = await fetch(url, { redirect: 'follow', ...options });
+  let res;
+  try { res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30000), ...options }); }
+  catch (e) { throw new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'Apps Script لم يرد خلال 30 ثانية' : 'تعذر الاتصال بـ Apps Script: ' + e.message); }
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch {

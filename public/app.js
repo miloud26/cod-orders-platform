@@ -45,27 +45,43 @@ const isAdmin = () => state.user?.role === 'admin';
 
 async function api(path, options = {}) {
   const token = localStorage.sessionToken || '';
+  const method = String(options.method || 'GET').toUpperCase();
+  // مهلة أطول للعمليات الثقيلة (رفع/مزامنة/جلب شركة) حتى لا تنقطع وهي تعمل
+  const timeoutMs = options.timeoutMs || (method === 'GET' ? 25000 : 90000);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
     res = await fetch(path, {
-      credentials: 'include', signal: ctrl.signal, ...options,
+      credentials: 'include', signal: ctrl.signal, method,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? 'الخادم بطيء ولم يرد خلال 25 ثانية، حاول مجددًا' : 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مجددًا');
+    const err = new Error(e.name === 'AbortError'
+      ? `الخادم لم يرد خلال ${Math.round(timeoutMs / 1000)} ثانية، تحقق ثم حاول مجددًا`
+      : 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مجددًا');
+    err.network = true; err.timeout = e.name === 'AbortError';
+    throw err;
   } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `خطأ ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `خطأ الخادم (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
-// إعادة محاولة للطلبات القرائية عند بدء تشغيل الخادم البارد
+// إعادة محاولة آمنة للطلبات القرائية فقط (GET) عند انقطاع الشبكة أو خطأ خادم
+// مؤقت (5xx/429) — لا تُعاد أخطاء 4xx ولا أي عملية كتابة حتى لا تتكرر
 async function apiRetry(path, tries = 4) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
-    try { return await api(path); } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 700 * (i + 1))); }
+    try { return await api(path); } catch (e) {
+      lastErr = e;
+      if (!(e.network || e.status === 429 || e.status >= 500)) throw e;
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
   }
   throw lastErr;
 }
@@ -122,7 +138,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (!$('#auth').hidden) btn.textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
   }
 });
-$('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); delete localStorage.sessionToken; location.reload(); });
+$('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch { /* الخروج محليًا على أي حال */ } delete localStorage.sessionToken; location.reload(); });
 $('#theme-btn').addEventListener('click', () => {
   document.body.classList.toggle('dark');
   localStorage.theme = document.body.classList.contains('dark') ? 'dark' : 'light';
@@ -149,7 +165,7 @@ $('#sync-btn').addEventListener('click', async () => {
 });
 
 async function loadApp() {
-  fetch('/zones.json').then((r) => r.json()).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
+  fetch('/zones.json').then((r) => { if (!r.ok) throw new Error('zones ' + r.status); return r.json(); }).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   applyRoute();
   await refresh(); // البيانات أولًا، ثم التوجيه للوحة مرة واحدة
   $('#auth').hidden = true; $('#app').hidden = false;
@@ -616,7 +632,7 @@ function renderDashboard() {
   if ((state.settings.adAccounts || []).length && state.metaPeriod !== state.period) {
     state.metaPeriod = state.period;
     const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
-    api(`/api/meta/spend?preset=${preset}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
+    api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
   }
   document.querySelectorAll('[data-kpi]').forEach((el) => {
     el.addEventListener('click', () => openKpiDetails(el.dataset.kpi));
