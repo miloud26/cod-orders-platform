@@ -718,30 +718,26 @@ function kpi(icon, bg, num, label, extra = '', key = '') {
 }
 
 function ordersTable(orders, fst) {
-  // التصميم القديم: الزبون فوق المنتج، الهاتف، المنطقة والفرعية، التاريخ،
-  // سعر المنتج فوق وسعر الشحن تحته، الحالة مع الاتصالات، الملاحظات، الكمية
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    const pp = orderPriceParts(o);
-    const dateParts = String(o.date_raw || o.day || '').split(' - ');
     return `<tr>
       <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
-      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product) || '—'}${orderVariant(o) ? ' · ' + esc(orderVariant(o)) : ''} · #${o.id}</div></td>
-      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div></td>
+      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)}${orderVariant(o) ? ' · ' + esc(orderVariant(o)) : ''} <span class="chip red">×${o.quantity}</span></div></td>
+      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
-      <td style="white-space:nowrap"><div class="cell-main">${esc(dateParts[0] || '') || '—'}</div><div class="cell-sub">${esc(dateParts[1] || '')}</div></td>
-      <td>${canConfirm()
+      <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
+      <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
         ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="سعر المنتج وحده" style="width:84px">`
         : `<div class="cell-main" title="سعر المنتج وحده">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
-        <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div></td>
+        <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
             <option value="">بدون حالة</option>
-            ${state.statuses.map((st) => `<option ${st === o.status ? 'selected' : ''}>${st}</option>`).join('')}
+            ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${canConfirm() ? `<select class="notes-inp" style="max-width:150px" data-id="${o.id}" title="منتج شركة التوصيل (ملاحظات)"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes || '—')}</td>
-      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:52px">` : o.quantity}</td>
+      <td>${canConfirm() ? `<select class="notes-inp" style="max-width:150px" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
+      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
         ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
@@ -750,14 +746,13 @@ function ordersTable(orders, fst) {
   }).join('');
   const cards = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    const pp = orderPriceParts(o);
     return `<div class="order-card">
       <div style="display:flex;justify-content:space-between;gap:8px">
-        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity}${orderVariant(o) ? ' · ' + esc(orderVariant(o)) : ''} · ${esc(o.wilaya || o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : (o.wilaya && o.commune ? ' / ' + esc(o.commune) : '')}</div></div>
+        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <span><b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div></span><span class="muted">${esc(o.date_raw || o.day)}</span>
+        <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
         ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
@@ -778,7 +773,8 @@ function ordersTable(orders, fst) {
       ${isAdmin() ? '<button class="btn danger" id="bulk-delete">حذف المحددة 🗑</button>' : ''}` : ''}
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
-      <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th><th>حالة الطلب</th><th>ملاحظات</th><th>الكمية</th><th></th></tr></thead>
+      <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
+      <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
