@@ -448,7 +448,7 @@ function renderDashboard() {
         </button>`).join('')}</div>`
       : '<div class="muted">لا شيء يحتاج متابعة الآن في هذه الفترة: لا مؤكدة بانتظار الرفع، لا إعادة اتصال، لا طرود متأخرة، ولا مستحق غير مدفوع.</div>'}
     </div>`;
-  const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
+  const statusStrip = Object.entries(st.byStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
   const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
