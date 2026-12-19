@@ -455,17 +455,15 @@ function renderDashboard() {
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
-      ${kpi('🚚', 'rgba(124,58,237,.14)', cs.length, 'الطلبات المرفوعة')}
-      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'طلبات واردة', `<div class="kpi-inset" style="background:rgba(101,184,0,.12);color:#3f6212">مؤكدة بانتظار الرفع: ${st.pendingUpload}</div>`)}
-      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `مؤكدة (${st.rate}%)`)}
-      ${kpi('💵', 'rgba(22,163,74,.12)', fmt(st.confirmedValue), 'قيمة المبيعات المؤكدة (بدون شحن)')}
-      ${kpi('↩️', 'rgba(245,158,11,.14)', fmt(returnsCost), `تكلفة المرتجعات (${cReturned.length} مرتجعة)`)}
-      ${kpi('💰', 'rgba(22,163,74,.16)', fmt(collectedCompany), 'المبلغ المحصّل')}
-      ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'المستحق لك من شركة التوصيل')}
-      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا (30 يومًا)')}
-      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', `الكوست النهائي بعد التسليم (${cDelivered.length} مسلّمة)`)}
-      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', profitKnown ? 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)' : 'الفايدة الصافية (تظهر بعد وصول كوست الإعلانات)')}
-      ${kpi('📦', 'rgba(245,158,11,.16)', stockLeft, 'المخزون المتبقي (متزامن مع الشحنات والمرتجعات)')}
+      ${kpi('🚚', 'rgba(124,58,237,.14)', cs.length, 'الطلبات المرفوعة إلى شركة التوصيل')}
+      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة حسب الفترة')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة حسب الفترة (${st.rate}%)`)}
+      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, 'الطلبات المسلّمة حسب الفترة')}
+      ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)')}
+      ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`)}
+      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا حسب الفترة')}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم')}
+      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية حسب الفترة')}
     </div>
     ${followPanel}
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
