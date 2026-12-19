@@ -312,3 +312,54 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .kpi-detail-table{min-width:0}
 .kpi-detail-table tfoot td{font-weight:800;color:var(--ink);background:var(--head-bg)}
 .kpi-detail-note{font-size:12.5px;line-height:1.7;margin:12px 0 0}
+
+/* خانات KPI في نصف الصفحة + مربع أفضل المنتجات في النصف الآخر */
+.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin-bottom:16px}
+.dashboard-top .grid.kpi{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:0;height:100%}
+.dashboard-top .kpi-card{gap:8px;padding:11px 12px;min-width:0}
+.dashboard-top .kpi-chip{width:34px;height:34px;border-radius:10px;font-size:17px}
+.dashboard-top .kpi-num{font-size:20px;overflow-wrap:anywhere}
+.dashboard-top .kpi-label{font-size:11.5px;line-height:1.5}
+.dashboard-top .kpi-hint{font-size:10px}
+.best-products{display:flex;flex-direction:column;min-width:0;padding:16px}
+.best-products-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.best-products-head h3{margin-bottom:0;font-size:17px}
+.best-products-note{font-size:12px;line-height:1.7;margin:6px 0 12px}
+.best-products-list{display:flex;flex-direction:column;gap:9px;overflow-y:auto;min-height:0;padding-inline-end:2px}
+.best-product-row{display:flex;gap:11px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:11px 12px;background:var(--card)}
+.best-product-row.is-best{border-color:rgba(245,158,11,.65);background:linear-gradient(135deg,rgba(245,158,11,.13),rgba(101,184,0,.08));box-shadow:0 3px 12px rgba(245,158,11,.14)}
+.best-rank{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;background:var(--head-bg);color:var(--ink);font-weight:800}
+.is-best .best-rank{background:#F59E0B;color:#fff}
+.best-product-main{flex:1;min-width:0}
+.best-product-name{color:var(--ink);font-weight:800;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.best-flag{display:inline-block;background:#F59E0B;color:#fff;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:800;vertical-align:middle}
+.best-product-counts{color:var(--muted);font-size:12px;line-height:1.8}
+.best-product-counts b{color:var(--ink)}
+.best-rate{display:grid;grid-template-columns:82px 52px minmax(0,1fr);align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:3px}
+.best-rate b{color:var(--ink)}
+.best-bar{height:7px;border-radius:99px;background:var(--head-bg);overflow:hidden}
+.best-bar i{display:block;height:100%;border-radius:99px}
+.best-products-empty{flex:1;display:grid;place-content:center}
+@media(max-width:1100px){
+  .dashboard-top{grid-template-columns:1fr}
+  .dashboard-top .grid.kpi{height:auto}
+  .best-products-list{max-height:520px}
+}
+@media(max-width:820px){
+  .dashboard-top{gap:12px;margin-bottom:12px}
+  .dashboard-top .grid.kpi{grid-template-columns:1fr 1fr;gap:10px}
+  .dashboard-top .kpi-card{gap:9px;padding:13px 12px;border-radius:16px}
+  .dashboard-top .kpi-chip{width:38px;height:38px;font-size:19px}
+  .dashboard-top .kpi-num{font-size:20px}
+  .dashboard-top .kpi-label{font-size:11.5px}
+  .best-products{padding:15px 14px;border-radius:16px}
+  .best-products-list{max-height:none;overflow:visible}
+}
+@media(max-width:420px){
+  .dashboard-top .grid.kpi{grid-template-columns:1fr 1fr;gap:8px}
+  .dashboard-top .kpi-card{padding:11px 10px;gap:7px}
+  .dashboard-top .kpi-chip{width:30px;height:30px;font-size:15px;border-radius:9px}
+  .dashboard-top .kpi-num{font-size:17px}
+  .dashboard-top .kpi-label{font-size:10.5px;line-height:1.45}
+  .best-rate{grid-template-columns:74px 46px minmax(0,1fr);gap:6px;font-size:11.5px}
+}

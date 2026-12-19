@@ -115,6 +115,22 @@ try {
     serverJs.includes('اختر المنتج في خانة «المنتج» أولًا')
       && serverJs.includes('description: `${order.notes} × ${order.quantity}')
       && appJs.includes('const noProduct = orders.filter'));
+  const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
+  check('خانات KPI في نصف الصفحة وأفضل المنتجات في النصف الآخر',
+    appJs.includes('<div class="dashboard-top">')
+      && appJs.includes('<div class="grid kpi kpi-half">')
+      && appJs.includes('${bestProductsPanel}')
+      && stylesCss.includes('.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)')
+      && stylesCss.includes('@media(max-width:820px)')
+      && stylesCss.includes('.dashboard-top .grid.kpi{grid-template-columns:1fr 1fr'));
+  check('أفضل المنتجات: الواردة أولًا ثم التأكيد ثم التوصيل والأول بعلامة الأفضل',
+    appJs.includes('const bestProducts = [...bestProductMap.values()]')
+      && appJs.includes('.sort((a, b) => b.incoming - a.incoming')
+      && appJs.includes('|| (b.confirmationRate ?? -1) - (a.confirmationRate ?? -1)')
+      && appJs.includes('|| (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)')
+      && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
+      && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
+      && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
   check('خانة المنتج فيها منتجات شركة التوصيل فقط',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const products = [...new Set(state.companyProducts || [])]')

@@ -556,6 +556,51 @@ function renderDashboard() {
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
       status: x.status_name || x.status_code || '—', value }; };
   const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
+  // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
+  // ثم نسبة التأكيد (المؤكدة ÷ الواردة)، ثم نسبة التوصيل (المسلّمة ÷ المرفوعة
+  // من بيانات شركة التوصيل في الفترة نفسها). الأول في الترتيب يُعرض أولًا بعلامة «الأفضل».
+  const bestProductMap = new Map();
+  const bestProductOf = (name) => {
+    const key = String(name || '').trim() || 'غير مصنّف';
+    if (!bestProductMap.has(key)) bestProductMap.set(key, { name: key, incoming: 0, confirmed: 0, uploaded: 0, delivered: 0 });
+    return bestProductMap.get(key);
+  };
+  scoped.forEach((o) => {
+    const row = bestProductOf(o.product);
+    row.incoming++;
+    if (['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status)) row.confirmed++;
+  });
+  cUploaded.forEach((x) => { bestProductOf(shipmentProductName(x)).uploaded++; });
+  cDelivered.forEach((x) => { bestProductOf(shipmentProductName(x)).delivered++; });
+  const rate1 = (a, b) => b ? Math.round(a / b * 1000) / 10 : null;
+  const bestProducts = [...bestProductMap.values()]
+    .filter((row) => row.incoming > 0)
+    .map((row) => ({ ...row,
+      confirmationRate: rate1(row.confirmed, row.incoming),
+      deliveryRate: rate1(row.delivered, row.uploaded) }))
+    .sort((a, b) => b.incoming - a.incoming
+      || (b.confirmationRate ?? -1) - (a.confirmationRate ?? -1)
+      || (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)
+      || a.name.localeCompare(b.name, 'ar'));
+  const bestRateBar = (label, value, color) => `<div class="best-rate">
+      <span>${label}</span><b>${value === null ? '—' : value + '%'}</b>
+      <span class="best-bar"><i style="width:${value === null ? 0 : Math.min(100, value)}%;background:${color}"></i></span>
+    </div>`;
+  const bestProductsPanel = `<div class="card best-products">
+      <div class="best-products-head"><h3>🏆 أفضل المنتجات</h3><span class="chip">${esc(periodLabel)}</span></div>
+      <div class="muted best-products-note">الترتيب حسب عدد الطلبيات الواردة أولًا، ثم نسبة التأكيد، ثم نسبة التوصيل في الفترة المحددة.</div>
+      ${bestProducts.length ? `<div class="best-products-list">${bestProducts.map((row, i) => `
+        <div class="best-product-row${i === 0 ? ' is-best' : ''}">
+          <div class="best-rank">${i + 1}</div>
+          <div class="best-product-main">
+            <div class="best-product-name">${esc(row.name)}${i === 0 ? ' <span class="best-flag">⭐ الأفضل</span>' : ''}</div>
+            <div class="best-product-counts">واردة <b>${row.incoming}</b> · مؤكدة <b>${row.confirmed}</b> · مرفوعة <b>${row.uploaded}</b> · مسلّمة <b>${row.delivered}</b></div>
+            ${bestRateBar('نسبة التأكيد', row.confirmationRate, '#65B800')}
+            ${bestRateBar('نسبة التوصيل', row.deliveryRate, '#7C3AED')}
+          </div>
+        </div>`).join('')}</div>`
+      : '<div class="empty best-products-empty"><div class="big">📭</div><b>لا منتجات واردة في الفترة المختارة</b></div>'}
+    </div>`;
   const kpiDetails = {
     uploaded: { title: '🚚 الطلبات المرفوعة إلى شركة التوصيل', total: String(cUploaded.length),
       rows: cUploaded.map((x) => shipRow(x, fmt(x.price || 0))),
@@ -703,7 +748,8 @@ function renderDashboard() {
 
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
-    <div class="grid kpi">
+    <div class="dashboard-top">
+    <div class="grid kpi kpi-half">
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
@@ -713,6 +759,8 @@ function renderDashboard() {
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا', '', 'spend')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', 'finalCost')}
       ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit')}
+    </div>
+    ${bestProductsPanel}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
