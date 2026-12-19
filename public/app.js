@@ -760,7 +760,7 @@ async function openZoneEditModal(id, patch, kind = 'zone') {
     }
     fill(zoneSel, window._zonesCache, 'اختر المنطقة');
     const cur = window._zonesCache.find((z) => String(z.id) === String(o.zone_id))
-      || window._zonesCache.find((z) => z.name.replace(/ ✓$/, '') === o.commune);
+      || window._zonesCache.find((z) => z.name.replace(/ ✓$/, '') === (o.wilaya || o.commune));
     if (cur) { zoneSel.value = cur.id; await loadSubs(); }
   } catch (e) { toast(e.message, true); }
   zoneSel.addEventListener('change', loadSubs);
