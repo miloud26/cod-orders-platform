@@ -812,9 +812,16 @@ async function openZoneEditModal(id, patch, kind = 'zone') {
 // ---------- رفع لشركة التوصيل: تأكيد فقط ----------
 async function openShipModal(orderIds) {
   const orders = state.orders.filter((o) => orderIds.includes(o.id));
+  orders.forEach((o) => {
+    const z = window._zonesCache?.find((x) => String(x.id) === String(o.zone_id))
+      || window._zonesCache?.find((x) => x.name.replace(/ ✓$/, '').trim() === String(o.wilaya || o.commune || '').trim());
+    if (z) { o.zone_id = z.id; const sub = z.subzones?.find((x) => String(x.id) === String(o.subzone_id))
+      || z.subzones?.find((x) => x.name.trim() === String(o.subzone_name || o.commune || '').trim());
+      if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
+  });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id);
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
-    <div class="info-banner">${orders.map((o) => `#${o.id} ${esc(o.customer_name)} — ${esc(o.commune)} / ${esc(o.subzone_name || '؟')} — السعر النهائي للعميل: <b>${fmt(o.total)}</b>`).join('<br>')}
+    <div class="info-banner">${orders.map((o) => `#${o.id} ${esc(o.customer_name)} — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — السعر النهائي للعميل: <b>${fmt(o.total)}</b>`).join('<br>')}
     <br>السعر يُرسل كما هو مضمّنًا مستحقات الشركة، دون أي إضافات.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
