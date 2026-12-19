@@ -85,6 +85,16 @@ try {
   ], []);
   check('المؤكدة تشمل المرفوعة بعد التأكيد', cs.confirmed === 2 && cs.confirmationRate === 50,
     `confirmed=${cs.confirmed} rate=${cs.confirmationRate}%`);
+  const cs2 = computeStats([
+    { id: 1, status: 'مؤكدة', total: 100 }, { id: 2, status: 'مرفوعة لشركة التوصيل', total: 100 },
+    { id: 3, status: 'مؤكدة', total: 100 }, { id: 4, status: 'مؤكدة', total: 100 },
+    { id: 5, status: 'لم يتم الرد', total: 100 },
+  ], [
+    { order_id: 2, status_code: 'DTR' }, { order_id: 3, status_code: 'RTRN' },
+  ]);
+  check('نسبة التوصيل = المسلّمة ÷ المؤكدة', cs2.confirmed === 4 && cs2.confirmationRate === 80
+    && cs2.delivered === 1 && cs2.deliveryRate === 25,
+    `confirmed=${cs2.confirmed} confirmRate=${cs2.confirmationRate}% delivered=${cs2.delivered} deliveryRate=${cs2.deliveryRate}%`);
   // الجلب المستحق لشحنات الشركة (كل ساعة) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
   check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);

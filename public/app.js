@@ -282,7 +282,8 @@ function statsOf(orders) {
     noAnswer: orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length,
     confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),
     shipped: ships.length, delivered: delivered.length, returned: returned.length,
-    deliveryRate: ships.length ? Math.round(delivered.length / ships.length * 1000) / 10 : 0,
+    // نسبة التوصيل = المسلّمة ÷ المؤكدة
+    deliveryRate: confirmed.length ? Math.round(delivered.length / confirmed.length * 1000) / 10 : 0,
     collected: ships.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
     pendingUpload: confirmed.filter((o) => !state.shipments.some((s) => s.order_id === o.id)).length,
   };
@@ -345,8 +346,8 @@ function renderDashboard() {
     || (!x.delivered_or_returned_date && periodIncludesToday && RETURNED_CODES.includes(x.status_code));
   const cDelivered = companyScoped.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.period));
   const cReturned = companyScoped.filter((x) => RETURNED_CODES.includes(x.status_code) && finishedInPeriod(x));
-  const cFinished = cDelivered.length + cReturned.length;
-  const deliveryRate = cReturned.length ? Math.round(cDelivered.length / cFinished * 1000) / 10 : (cUploaded.length ? Math.round(cDelivered.length / cUploaded.length * 1000) / 10 : 0);
+  // نسبة التوصيل = المسلّمة ÷ المؤكدة في الفترة المحددة (المؤكدة شاملة المرفوعة بعد تأكيدها)
+  const deliveryRate = st.confirmed ? Math.round(cDelivered.length / st.confirmed * 1000) / 10 : 0;
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   // الدراسات كاملة بكل حقولها (جملة/مخزون/كلمات الشيت والتوصيل والإعلانات)؛
   // منتجات الشركة وحدها لا تحمل هذه البيانات، فلا تحل محل الدراسات
@@ -462,10 +463,10 @@ function renderDashboard() {
       note: 'ما دخل المنصة من كل قنوات البيع المتاحة في الفترة المختارة.' },
     confirmed: { title: '✅ الطلبات المؤكدة', total: `${st.confirmed} (${st.rate}%)`,
       rows: confirmedOrders.map((o) => orderRow(o, fmt(o.total || 0))),
-      note: 'ما تم تأكيده من أصل الواردة فعليًا للمنصة في الفترة، ويشمل من رُفعت بعد تأكيدها.' },
-    delivered: { title: '📦 الطلبات المسلّمة', total: String(cDelivered.length),
+      note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
+    delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
-      note: 'من بيانات شركة التوصيل، وتُحسب بتاريخ التسليم في الفترة المختارة. القيمة هي المحصّل.' },
+      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المؤكدة في الفترة. القيمة هي المحصّل.' },
     due: { title: '🏦 المستحق لك', total: fmt(fromCompany),
       rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(x.customer_due || 0))),
       note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك) لكل شحنة.' },
@@ -604,7 +605,7 @@ function renderDashboard() {
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
-      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, 'الطلبات المسلّمة', '', 'delivered')}
+      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المسلّمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)', '', 'due')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
       ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا', '', 'spend')}
@@ -616,7 +617,7 @@ function renderDashboard() {
     <div class="grid two">
       <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
         <div class="legend">${confirmLegend}
-          <div class="muted">من أصل ${st.total} طلبًا في الفترة</div>
+          <div class="muted">نسبة التأكيد = المؤكدة (${st.confirmed}) ÷ الواردة (${st.total}) في الفترة</div>
         </div></div></div>
       <div class="card"><h3>نسبة التوصيل — من بيانات شركة التوصيل</h3><div class="donut-wrap">${donut(deliveryRate, '#7C3AED')}
         <div class="legend">
@@ -624,6 +625,7 @@ function renderDashboard() {
           <div><span class="dot" style="background:#F59E0B"></span>مرتجعة <b>${cReturned.length}</b></div>
           <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل <b>${cUploaded.filter((x) => x.status_code === 'OTD').length}</b></div>
           <div><span class="dot" style="background:#9AA3AB"></span>المرفوعة في الفترة <b>${cUploaded.length}</b></div>
+          <div class="muted">نسبة التوصيل = المسلّمة (${cDelivered.length}) ÷ المؤكدة (${st.confirmed}) في الفترة</div>
           ${companyScoped.length ? '' : '<div class="muted">تُجلب بيانات الشركة تلقائيًا كل ساعة</div>'}
         </div></div></div>
     </div>

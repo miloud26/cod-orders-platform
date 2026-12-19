@@ -281,7 +281,8 @@ export function computeStats(orders, shipments) {
     shipped: rel.length,
     delivered: delivered.length,
     returned: returned.length,
-    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : 0,
+    // نسبة التوصيل = المسلّمة ÷ المؤكدة (شاملة المرفوعة بعد تأكيدها)
+    deliveryRate: confirmed.length ? Math.round((delivered.length / confirmed.length) * 1000) / 10 : 0,
     collected: rel.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
     paidToCustomer: rel.filter((s) => s.paid_to_customer).length,
   };
