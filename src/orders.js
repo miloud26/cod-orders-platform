@@ -282,7 +282,7 @@ export function computeStats(orders, shipments) {
     delivered: delivered.length,
     returned: returned.length,
     // نسبة التوصيل = المسلّمة ÷ المرفوعة (شاملة المرفوعة بعد تأكيدها)
-    deliveryRate: rel.length ? Math.round((delivered.length / shippedCount) * 1000) / 10 : 0,
+    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : 0,
     collected: rel.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
     paidToCustomer: rel.filter((s) => s.paid_to_customer).length,
   };
