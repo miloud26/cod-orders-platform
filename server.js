@@ -461,6 +461,14 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { events, shipment });
     }
     const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
+    if (orderMatch && req.method === 'DELETE') {
+      if (!need('admin')) return;
+      const id = Number(orderMatch[1]);
+      db.prepare('DELETE FROM order_events WHERE order_id=?').run(id);
+      db.prepare('DELETE FROM shipments WHERE order_id=?').run(id);
+      db.prepare('DELETE FROM orders WHERE id=?').run(id);
+      return sendJson(res, 200, { ok: true });
+    }
     if (orderMatch && req.method === 'PATCH') {
       if (!need('confirm')) return;
       const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderMatch[1]));

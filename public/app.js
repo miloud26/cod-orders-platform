@@ -535,7 +535,7 @@ function ordersTable(orders, fst) {
         : '<span class="muted">لم يُشحن</span>'}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''}
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="btn danger del-btn" data-id="${o.id}" style="height:34px">حذف 🗑</button>` : ''}
       </div></td>
     </tr>`;
   }).join('');
@@ -550,7 +550,7 @@ function ordersTable(orders, fst) {
         <b>${fmt(o.total)}</b><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''}
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="btn danger del-btn" data-id="${o.id}" style="height:34px">حذف 🗑</button>` : ''}
       </div></div>`;
   }).join('');
 
@@ -1191,7 +1191,12 @@ function renderSettings() {
   }));
 }
 
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
+  const del = e.target.closest('.del-btn');
+  if (del && confirm('حذف هذه الطلبية نهائيًا من قاعدة البيانات؟')) {
+    await api(`/api/orders/${del.dataset.id}`, { method: 'DELETE' });
+    toast('حُذفت الطلبية'); await refresh();
+  }
   const btn = e.target.closest('button');
   if (!btn || btn.disabled) return;
   btn.classList.add('loading');
