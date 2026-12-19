@@ -353,22 +353,6 @@ const server = createServer(async (req, res) => {
     }
 
 
-    if (path === '/api/extract-zones-temp' && url.searchParams.get('t') === '0dbbce7228eeed77d2438d171479b0ae') {
-      const client = deliveryClient();
-      const zones = await client.zones(1, true, { zoneId: 1, subzoneId: 1 });
-      const out = [];
-      for (const z of zones) {
-        const subs = await client.subzones(z.id);
-        const subzones = [];
-        for (const sub of subs) {
-          let fee = null;
-          try { const f = await client.fees({ serviceId: 1, weight: 1, price: 199, recipientZoneId: z.id, recipientSubzoneId: sub.id, senderZoneId: 1, senderSubzoneId: 1 }); fee = (f?.delivery||0)+(f?.weight||0)+(f?.collection||0); } catch {}
-          subzones.push({ id: sub.id, name: sub.name, fee });
-        }
-        out.push({ id: z.id, name: z.name, subzones });
-      }
-      return sendJson(res, 200, { zones: out });
-    }
     // --- Webhook شركة التوصيل (بدون جلسة، بسر اختياري) ---
     if (path === '/api/webhooks/accuratess' && req.method === 'POST') {
       const secret = getSetting(db, 'webhookSecret');
