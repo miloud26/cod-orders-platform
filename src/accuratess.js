@@ -61,7 +61,7 @@ export class Accuratess {
     // fromZoneId/fromSubzoneId يرجع الخادم منطقتين فقط، بينما تطبيق
     // الهاتف يرسل منطقة المرسل فتظهر كل المدن القابلة للشحن.
     const d = pricedOnly
-      ? await this.gql('query Zones($s: Int, $from: Int, $fromSub: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s, fromZoneId: $from, fromSubzoneId: $fromSub, customerTypeCode: MERCHANT } }) { id name } }',
+      ? await this.gql('query Zones($s: Int!, $from: Int, $fromSub: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s, fromZoneId: $from, fromSubzoneId: $fromSub, customerTypeCode: MERCHANT } }) { id name } }',
           { s: Number(serviceId) || 1, from: Number(sender.zoneId) || 1, fromSub: Number(sender.subzoneId) || 1 })
       : await this.gql('query { listZonesDropdown(input: { active: true }) { id name } }');
     const seen = new Set();
