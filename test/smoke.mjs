@@ -97,11 +97,11 @@ try {
       && appJs.includes("const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));"));
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
-  check('الجدول بأعمدة الشيت مرتبة: Date…Variant/price/delevery/total ثم الحالة',
-    appJs.includes('<th>Date</th><th>Product</th><th>full name</th><th>Phone</th><th>Wilaya</th><th>Commune</th><th>Quantity</th><th>Variant</th><th>price</th><th>delevery</th><th>total</th>')
+  check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
+    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th><th>حالة الطلب</th>')
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
-      && appJs.includes('title="سعر الشحن"'));
+      && appJs.includes('شحن:'));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
