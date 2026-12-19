@@ -111,6 +111,16 @@ if (!getSetting(db, 'clearLegacyProductField20261219')) {
     bootMigrated = true;
   }
 }
+// حذف كامل مرة واحدة (2026-12-19): بدء العمل الحقيقي — الطلبيات فقط.
+// يمسح orders وorder_events وshipments وdeleted_orders، ويبقي المستخدمين
+// والإعدادات والدراسات وقنوات البيع وشحنات الشركة كما هي.
+if (!getSetting(db, 'wipeOrdersRealWork20261219')) {
+  db.exec(`DELETE FROM order_events; DELETE FROM shipments;
+    DELETE FROM deleted_orders; DELETE FROM orders;
+    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
+  setSetting(db, 'wipeOrdersRealWork20261219', '1');
+  bootMigrated = true;
+}
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
