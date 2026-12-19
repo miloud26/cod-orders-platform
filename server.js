@@ -63,6 +63,11 @@ const bootChanges = totalChanges(db);
 let bootMigrated = false;
 // محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
 // يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
+if (!getSetting(db, 'deleteOrders20261219b')) {
+  db.exec(`DELETE FROM order_events; DELETE FROM shipments; DELETE FROM orders;
+    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
+  setSetting(db, 'deleteOrders20261219b', '1');
+}
 if (!getSetting(db, 'wipeForChannels20261219')) {
   db.exec(`DELETE FROM shipments; DELETE FROM company_shipments;
     DELETE FROM order_events; DELETE FROM orders;
