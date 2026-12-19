@@ -403,7 +403,7 @@ function renderDashboard() {
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
   const profitKnown = cDelivered.length > 0 && finalCostUsd > 0;
   const profit = collectedCompany - wholesaleCost - (finalCostUsd * 12 + 15) * cDelivered.length;
-  // ---------- تفاصيل المنتجات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
+  // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
   const productsByPhone = new Map();
@@ -428,121 +428,68 @@ function renderDashboard() {
     const desc = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
     return desc || 'غير مصنّف';
   };
-  const aggregateByProduct = (items, nameFn, addFn) => {
-    const map = new Map();
-    items.forEach((item) => {
-      const name = nameFn(item) || 'غير مصنّف';
-      if (!map.has(name)) map.set(name, { name, count: 0, amount: 0, cost: 0, collected: 0, delivered: 0, profit: 0 });
-      addFn(map.get(name), item);
-    });
-    return [...map.values()];
-  };
-  const sortByAbs = (rows, key) => rows.sort((a, b) =>
-    Math.abs(b[key]) - Math.abs(a[key]) || a.name.localeCompare(b.name, 'ar'));
-  const shareText = (value, total) => total
-    ? `${Math.round(value / total * 1000) / 10}% من الإجمالي` : '—';
-  const incomingAgg = sortByAbs(aggregateByProduct(scoped, (o) => o.product, (r) => { r.count += 1; }), 'count');
-  const incomingByProduct = new Map(incomingAgg.map((r) => [r.name, r.count]));
-  const confirmedAgg = sortByAbs(aggregateByProduct(
-    scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status)), (o) => o.product, (r) => { r.count += 1; }), 'count');
-  const uploadedAgg = sortByAbs(aggregateByProduct(cUploaded, shipmentProductName, (r) => { r.count += 1; }), 'count');
-  const deliveredAgg = sortByAbs(aggregateByProduct(cDelivered, shipmentProductName, (r) => { r.count += 1; }), 'count');
-  const dueAgg = sortByAbs(aggregateByProduct([...cDelivered, ...cReturned], shipmentProductName, (r, x) => {
-    r.amount += x.customer_due || 0;
-    if (x.status_code === 'DTR') r.delivered += 1;
-  }), 'amount');
-  const returnedAgg = sortByAbs(aggregateByProduct(cReturned, shipmentProductName, (r, x) => {
-    r.count += 1; r.cost += x.return_fees || 0;
-  }), 'count');
-  const profitAgg = aggregateByProduct(cDelivered, shipmentProductName, (r, x) => {
-    const collected = x.collected_amount || x.delivered_amount || 0;
-    const wholesale = (state.view === 'product'
-      ? productWholesaleRate : Number(studyOfShipment(x)?.wholesale || 0)) * piecesOf(x);
-    r.count += 1; r.collected += collected;
-    r.profit += collected - wholesale - (finalCostUsd * 12 + 15);
-  });
-  sortByAbs(profitAgg, profitKnown ? 'profit' : 'count');
-  let spendRows = spendByProduct.map((r) => ({ ...r }));
-  if (!spendRows.length) {
-    const names = state.view === 'product' ? [state.product]
-      : [...new Set(studies.map((st2) => canonicalStudyName(st2)).filter(Boolean))];
-    spendRows = names.map((name) => ({ name, amount: 0 }));
-  }
-  spendRows.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'ar'));
-  const deliveredByProduct = new Map(deliveredAgg.map((r) => [r.name, r.count]));
-  const spendByName = new Map(spendRows.map((r) => [r.name, r.amount]));
-  const finalCostNames = [...new Set([
-    ...spendRows.filter((r) => r.amount > 0).map((r) => r.name),
-    ...deliveredAgg.map((r) => r.name),
-  ])];
-  const finalCostRows = finalCostNames.map((name) => ({
-    name, spend: spendByName.get(name), delivered: deliveredByProduct.get(name) || 0,
-  })).sort((a, b) => b.delivered - a.delivered || (b.spend || 0) - (a.spend || 0)
-    || a.name.localeCompare(b.name, 'ar'));
+  const orderRow = (o, value) => ({ num: '#' + o.id, customer: o.customer_name || '—', product: o.product || '—',
+    zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
+    status: o.status || '—', value });
+  const shipRow = (x, value) => { const ord = orderByRef.get(x.ref_number);
+    return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
+      product: shipmentProductName(x),
+      zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
+      status: x.status_name || x.status_code || '—', value }; };
+  const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
   const kpiDetails = {
-    uploaded: { title: '🚚 الطلبات المرفوعة إلى شركة التوصيل — حسب المنتج', total: String(cUploaded.length),
-      rows: uploadedAgg.map((r) => ({ name: r.name, value: String(r.count), detail: shareText(r.count, cUploaded.length) })),
+    uploaded: { title: '🚚 الطلبات المرفوعة إلى شركة التوصيل', total: String(cUploaded.length),
+      rows: cUploaded.map((x) => shipRow(x, fmt(x.price || 0))),
       note: 'كل ما رُفع لشركة التوصيل في الفترة بتاريخ إنشاء الشحنة، من المنصة أو خارجها، وتُجلب شحنات الشركة كل ساعة.' },
-    incoming: { title: '📥 الطلبات الواردة — حسب المنتج', total: String(st.total),
-      rows: incomingAgg.map((r) => ({ name: r.name, value: String(r.count), detail: shareText(r.count, st.total) })),
+    incoming: { title: '📥 الطلبات الواردة', total: String(st.total),
+      rows: scoped.map((o) => orderRow(o, fmt(o.total || 0))),
       note: 'ما دخل المنصة من كل قنوات البيع المتاحة في الفترة المختارة.' },
-    confirmed: { title: '✅ الطلبات المؤكدة — حسب المنتج', total: `${st.confirmed} (${st.rate}%)`,
-      rows: confirmedAgg.map((r) => ({ name: r.name, value: String(r.count),
-        detail: `نسبة تأكيد المنتج ${incomingByProduct.get(r.name) ? Math.round(r.count / incomingByProduct.get(r.name) * 1000) / 10 : 0}% من ${incomingByProduct.get(r.name) || 0} واردة` })),
+    confirmed: { title: '✅ الطلبات المؤكدة', total: `${st.confirmed} (${st.rate}%)`,
+      rows: confirmedOrders.map((o) => orderRow(o, fmt(o.total || 0))),
       note: 'ما تم تأكيده من أصل الواردة فعليًا للمنصة في الفترة، ويشمل من رُفعت بعد تأكيدها.' },
-    delivered: { title: '📦 الطلبات المسلّمة — حسب المنتج', total: String(cDelivered.length),
-      rows: deliveredAgg.map((r) => ({ name: r.name, value: String(r.count), detail: shareText(r.count, cDelivered.length) })),
-      note: 'من بيانات شركة التوصيل، وتُحسب بتاريخ التسليم في الفترة المختارة.' },
-    due: { title: '🏦 المستحق لك — حسب المنتج', total: fmt(fromCompany),
-      rows: dueAgg.map((r) => ({ name: r.name, value: fmt(r.amount),
-        detail: `${shareText(r.amount, fromCompany)} · ${r.delivered} مسلّمة` })),
-      note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)، موزعة حسب منتج الشحنة.' },
-    returned: { title: '↩️ الطلبات المرتجعة — حسب المنتج',
+    delivered: { title: '📦 الطلبات المسلّمة', total: String(cDelivered.length),
+      rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
+      note: 'من بيانات شركة التوصيل، وتُحسب بتاريخ التسليم في الفترة المختارة. القيمة هي المحصّل.' },
+    due: { title: '🏦 المستحق لك', total: fmt(fromCompany),
+      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(x.customer_due || 0))),
+      note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك) لكل شحنة.' },
+    returned: { title: '↩️ الطلبات المرتجعة',
       total: `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
-      rows: returnedAgg.map((r) => ({ name: r.name, value: String(r.count),
-        detail: `تكلفة مرتجعاته ${fmt(r.cost)}` })),
-      note: 'من بيانات شركة التوصيل، وتُحسب بتاريخ الرجوع في الفترة المختارة.' },
-    spend: { title: '📣 إنفاق إعلانات ميتا — حسب المنتج', total: '$' + adSpend.toFixed(2),
-      rows: spendRows.map((r) => ({ name: r.name, value: '$' + r.amount.toFixed(2),
-        detail: shareText(r.amount, adSpend) })),
+      rows: cReturned.map((x) => shipRow(x, fmt(x.return_fees || 0))),
+      note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع.' },
+    spend: { title: '📣 إنفاق إعلانات ميتا', total: '$' + adSpend.toFixed(2),
+      rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),
       note: state.metaCampaigns
-        ? 'حسب حملات ميتا المرتبطة بكلمات إعلانات كل منتج/دراسة في الفترة المختارة.'
-        : ((state.settings.adAccounts || []).length
-          ? 'بيانات إنفاق ميتا لم تُجلب بعد لهذه الفترة، لذلك تظهر القيم المتاحة حاليًا.'
-          : 'لا حساب إعلانات ميتا مسجل أو لا إنفاق متاح حاليًا.') },
-    finalCost: { title: '🎯 الكوست النهائي بعد التسليم — حسب المنتج', totalLabel: 'الإجمالي العام',
+        ? 'الإنفاق الإجمالي في الفترة موزعًا على الطلبيات المسلّمة: قيمة كل طلبية هي حصتها من الإنفاق (الكوست النهائي).'
+        : 'بيانات إنفاق ميتا غير متاحة حاليًا لهذه الفترة؛ تظهر الطلبيات المسلّمة في الفترة.' },
+    finalCost: { title: '🎯 الكوست النهائي بعد التسليم', totalLabel: 'الإجمالي العام',
       total: finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—',
-      rows: finalCostRows.map((r) => ({
-        name: r.name,
-        value: finalCostUsd && r.spend !== undefined && r.delivered
-          ? '$' + (r.spend / r.delivered).toFixed(2) : '—',
-        detail: r.spend === undefined
-          ? `${r.delivered} مسلّمة · لا إنفاق إعلانات مرتبط بهذا المنتج`
-          : `إنفاق $${r.spend.toFixed(2)} ÷ ${r.delivered} مسلّمة`,
-      })),
+      rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),
       note: finalCostUsd
-        ? 'كوست كل منتج = إنفاق إعلاناته مقسومًا على عدد مسلّماته في الفترة المختارة.'
-        : 'لا يمكن حساب الكوست النهائي حاليًا لعدم توفر إنفاق إعلانات حقيقي أو مسلّمات في الفترة المختارة.' },
-    profit: { title: '💎 الفايدة الصافية — حسب المنتج',
+        ? 'الكوست النهائي = إنفاق إعلانات ميتا في الفترة ÷ عدد الطلبيات المسلّمة أدناه.'
+        : 'لا يمكن حساب الكوست النهائي حاليًا لعدم توفر إنفاق إعلانات حقيقي أو مسلّمات في الفترة.' },
+    profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
-      rows: profitAgg.map((r) => ({ name: r.name,
-        value: profitKnown ? fmt(Math.round(r.profit)) : '—',
-        detail: `${r.count} مسلّمة · محصّل ${fmt(r.collected)}` })),
+      rows: cDelivered.map((x) => { const collected = x.collected_amount || x.delivered_amount || 0;
+        const wholesale = (state.view === 'product' ? productWholesaleRate
+          : Number(studyOfShipment(x)?.wholesale || 0)) * piecesOf(x);
+        return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - (finalCostUsd * 12 + 15))) : '—'); }),
       note: profitKnown
-        ? 'محسوبة بنفس معادلة الخانة، مع توزيع الكوست النهائي العام على مسلّمات كل منتج.'
-        : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي أو مسلّمات في الفترة المختارة؛ تظهر المنتجات المسلّمة والمحصّل المتاح.' },
+        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: المحصّل − الجملة − الكوست×12 − 15.'
+        : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي؛ تظهر الطلبيات المسلّمة في الفترة.' },
   };
   const openKpiDetails = (key) => {
     const d = kpiDetails[key];
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
-      <div class="info-banner">الفترة: <b>${esc(periodLabel)}</b>${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b></div>
+      <div class="info-banner">الفترة: <b>${esc(periodLabel)}</b>${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
       ${d.rows.length ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table">
-        <thead><tr><th>المنتج</th><th>القيمة في الخانة</th><th>تفاصيل</th></tr></thead>
-        <tbody>${d.rows.map((r) => `<tr><td><div class="cell-main">${esc(r.name)}</div></td>
-          <td><b>${esc(r.value)}</b></td><td class="muted">${esc(r.detail)}</td></tr>`).join('')}</tbody>
-        <tfoot><tr><td>${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td><td></td></tr></tfoot>
-      </table></div>` : '<div class="empty"><div class="big">📭</div><b>لا منتجات داخل هذه الخانة في الفترة المختارة</b></div>'}
+        <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th><th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
+        <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
+          <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}</td>
+          <td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
+      </table></div>` : '<div class="empty"><div class="big">📭</div><b>لا طلبيات داخل هذه الخانة في الفترة المختارة</b></div>'}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
       <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`);
     $('#kpi-detail-close').addEventListener('click', closeModal);
@@ -697,9 +644,9 @@ function renderDashboard() {
 }
 function kpi(icon, bg, num, label, extra = '', key = '') {
   const clickable = key
-    ? ` data-kpi="${esc(key)}" role="button" tabindex="0" title="اضغط لعرض تفاصيل المنتجات" aria-label="${esc(label)} — اضغط لعرض تفاصيل المنتجات"` : '';
+    ? ` data-kpi="${esc(key)}" role="button" tabindex="0" title="اضغط لعرض الطلبيات" aria-label="${esc(label)} — اضغط لعرض الطلبيات"` : '';
   return `<div class="card kpi-card${key ? ' kpi-clickable' : ''}"${clickable}><div class="kpi-chip" style="background:${bg}">${icon}</div>
-    <div><div class="kpi-num">${num}</div><div class="kpi-label">${label}</div>${extra}${key ? '<div class="kpi-hint">اضغط للتفاصيل حسب المنتج</div>' : ''}</div></div>`;
+    <div><div class="kpi-num">${num}</div><div class="kpi-label">${label}</div>${extra}${key ? '<div class="kpi-hint">اضغط لعرض الطلبيات</div>' : ''}</div></div>`;
 }
 
 function ordersTable(orders, fst) {
