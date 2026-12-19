@@ -290,3 +290,10 @@ label:has(>#ship-service){display:none}
 .study-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
 .study-keys{display:flex;flex-direction:column;gap:2px;color:var(--muted);font-size:13px;margin-bottom:8px}
 .study-actions{display:flex;gap:8px}
+
+button{transition:transform .08s,opacity .15s,filter .15s}
+button:active{transform:scale(.96);filter:brightness(1.15)}
+button:disabled{opacity:.55;cursor:wait}
+button.loading{opacity:.65;pointer-events:none}
+button.loading::after{content:' ⏳';animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3}}

@@ -1192,6 +1192,12 @@ function renderSettings() {
   }));
 }
 
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn || btn.disabled) return;
+  btn.classList.add('loading');
+  setTimeout(() => btn.classList.remove('loading'), 1200);
+});
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });
 
 // سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)
