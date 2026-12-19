@@ -763,7 +763,8 @@ async function openZoneEditModal(id, patch, kind = 'zone') {
   const o = state.orders.find((x) => x.id === id);
   openModal(`<h2>✏️ منطقة الطلب #${id}</h2>
     <div class="form-grid">
-      ${kind === 'zone' ? '<label>المنطقة<select id="ze-zone"><option value="">جارٍ تحميل المناطق…</option></select></label><select id="ze-subzone" style="display:none"></select>' : '<select id="ze-zone" style="display:none"></select><label>المنطقة الفرعية<select id="ze-subzone"><option value="">جارٍ التحميل…</option></select></label>'}
+      <label>المنطقة<select id="ze-zone"><option value="">جارٍ تحميل المناطق…</option></select></label>
+      <label>المنطقة الفرعية<select id="ze-subzone"><option value="">اختر المنطقة أولًا</option></select></label>
     </div>
     <div class="modal-foot"><button class="btn" id="ze-cancel">إلغاء</button>
     <button class="btn primary" id="ze-save">حفظ</button></div>`);
