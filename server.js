@@ -30,6 +30,7 @@ const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
 // استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
 if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
 const db = openDb(DB_PATH);
+let bootMigrated = false;
 // محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
 // يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
 if (!getSetting(db, 'wipeForChannels20261219')) {
@@ -39,18 +40,23 @@ if (!getSetting(db, 'wipeForChannels20261219')) {
   setSetting(db, 'wipeForChannels20261219', '1');
   setSetting(db, 'revertOneConfirmed20261216', '1');
   setSetting(db, 'migrateConfirmed20261216', '1');
+  bootMigrated = true;
 }
-// حفظ فوري في Turso حتى لا يتكرر المحو/الترحيل عند كل إقلاع بارد على Vercel
-if (tursoConfigured()) { try { await tursoBackupNow(db, DB_PATH); } catch { /* */ } }
 if (!getSetting(db, 'revertOneConfirmed20261216')) {
   const one = db.prepare("SELECT id FROM orders WHERE status='مرفوعة لشركة التوصيل' AND id NOT IN (SELECT order_id FROM shipments) ORDER BY id DESC LIMIT 1").get();
   if (one) db.prepare("UPDATE orders SET status='مؤكدة' WHERE id=?").run(one.id);
   setSetting(db, 'revertOneConfirmed20261216', '1');
+  bootMigrated = true;
 }
 if (!getSetting(db, 'migrateConfirmed20261216')) {
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل' WHERE status='مؤكدة'").run();
   setSetting(db, 'migrateConfirmed20261216', '1');
+  bootMigrated = true;
 }
+// حفظ فوري في Turso فقط إن جرى محو/ترحيل فعلًا، حتى لا يتكرر عند إقلاع بارد.
+// لا نسخ عند كل إقلاع: نسخة مستعادة قديمة قد تكتب فوق داتا أحدث حفظتها نسخة
+// خادم أخرى، فتختفي الطلبات الجديدة — وهذا سبب اختفاء الداتا مع التحديث.
+if (bootMigrated && tursoConfigured()) { try { await tursoBackupNow(db, DB_PATH); } catch { /* */ } }
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
