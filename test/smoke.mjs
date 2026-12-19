@@ -77,13 +77,31 @@ try {
   check('المشاهد يرى الإحصائيات', r.status === 200 && r.data.confirmed === 3, `confirmed=${r.data.confirmed}`);
   r = await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'wrong' } });
   check('رفض كلمة مرور خاطئة', r.status === 401);
+  // المرفوعة تختفي من صفوف الجدول فقط: تبقى في قاعدة البيانات وفي الواردة/المؤكدة
+  r = await call('/api/bootstrap', { cookie: admin });
+  const uploadedCandidate = r.data.orders.find((o) => !['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
+  const totalBeforeUpload = r.data.stats.total;
+  const confirmedBeforeUpload = r.data.stats.confirmed;
+  r = await call(`/api/orders/${uploadedCandidate.id}`, { method: 'PATCH', cookie: admin, body: { status: 'مرفوعة لشركة التوصيل' } });
+  check('تعليم طلبية كمرفوعة لشركة التوصيل', r.status === 200 && r.data.order.status === 'مرفوعة لشركة التوصيل');
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المرفوعة باقية في قاعدة البيانات والواردة والمؤكدة',
+    r.data.orders.some((o) => o.id === uploadedCandidate.id)
+      && r.data.stats.total === totalBeforeUpload
+      && r.data.stats.confirmed === confirmedBeforeUpload + 1,
+    `total=${r.data.stats.total} confirmed=${r.data.stats.confirmed}`);
+  const appJs = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  check('المرفوعة مخفية من صفوف جدول الطلبات فقط',
+    /function filteredOrders\(\) \{[\s\S]*?if \(isUploadedOrder\(o\)\) return false;/.test(appJs)
+      && appJs.includes("rows: scoped.map((o) => orderRow(o, fmt(o.total || 0)))")
+      && appJs.includes("const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));"));
   // المؤكدة من أصل الواردة تشمل من رُفعت للشركة بعد تأكيدها
   const { computeStats } = await import('../src/orders.js');
   const cs = computeStats([
     { id: 1, status: 'مؤكدة', total: 100 }, { id: 2, status: 'مرفوعة لشركة التوصيل', total: 100 },
     { id: 3, status: 'لم يتم الرد', total: 100 }, { id: 4, status: 'ملغاة', total: 100 },
   ], []);
-  check('المؤكدة تشمل المرفوعة بعد التأكيد', cs.confirmed === 2 && cs.confirmationRate === 50,
+  check('المؤكدة تشمل المرفوعة بعد التأكيد', cs.total === 4 && cs.confirmed === 2 && cs.confirmationRate === 50,
     `confirmed=${cs.confirmed} rate=${cs.confirmationRate}%`);
   const cs2 = computeStats([
     { id: 1, status: 'مؤكدة', total: 100 }, { id: 2, status: 'مرفوعة لشركة التوصيل', total: 100 },

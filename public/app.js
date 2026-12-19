@@ -228,9 +228,17 @@ function scopedOrders() {
   return state.view === 'product' && state.product
     ? state.orders.filter((o) => o.product === state.product) : state.orders;
 }
+// المرفوعة لشركة التوصيل تختفي من صفوف جدول الطلبات مباشرة، لكنها تبقى
+// في قاعدة البيانات وفي حسابات الخانات (الواردة والمؤكدة والمرفوعة).
+function isUploadedOrder(o) {
+  return o.status === 'مرفوعة لشركة التوصيل'
+    || (state.shipments || []).some((x) => x.order_id === o.id)
+    || (state.companyShipments || []).some((x) => x.ref_number === `ORD-${o.id}`);
+}
 function filteredOrders() {
   const f = state.filters, q = f.search.toLowerCase();
   return scopedOrders().filter((o) => {
+    if (isUploadedOrder(o)) return false;
     if (f.status && (o.status || 'بدون حالة') !== f.status) return false;
     if (f.from && o.day < f.from) return false;
     if (f.to && o.day > f.to) return false;
@@ -319,6 +327,11 @@ function renderDashboard() {
   const incomingDate = (o) => o.day || o.created_at;
   const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));
   const orders = filteredOrders().filter((o) => inPeriod(incomingDate(o), state.period));
+  // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
+  state.selected.forEach((id) => {
+    const o = state.orders.find((x) => x.id === id);
+    if (!o || isUploadedOrder(o)) state.selected.delete(id);
+  });
   const st = statsOf(scoped);
   const fst = statsOf(orders);
   // شحنات الشركة في نفس الفترة (وللمنتج: المرتبطة بطلباته)
@@ -708,7 +721,7 @@ function ordersTable(orders, fst) {
 
   return `<div class="card table-card">
     <div class="toolbar">
-      <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().length})</span></h3>
+      <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().filter((o) => !isUploadedOrder(o)).length} ظاهرة)</span></h3>
       <span class="chip grey">مؤكدة بالفلتر: ${fst.confirmed}</span>
       <div class="spacer"></div>
       ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
@@ -723,7 +736,7 @@ function ordersTable(orders, fst) {
       <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
       <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
-    : '<div class="empty"><div class="big">📭</div><b>لا طلبات مطابقة</b><div>زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
+    : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
 }
 
