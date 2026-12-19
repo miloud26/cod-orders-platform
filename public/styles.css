@@ -299,3 +299,5 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.3}}
 
 .grid.kpi{gap:10px}.grid.kpi .card{padding:12px 14px}.grid.kpi .kpi-num{font-size:24px}
+
+.orders-scroll table{width:100%;font-size:14px}.orders-scroll td,.orders-scroll th{padding:10px 12px;vertical-align:middle}

@@ -309,7 +309,7 @@ function renderDashboard() {
   const cDelivered = cs.filter((x) => x.status_code === 'DTR');
   const cReturned = cs.filter((x) => ['RTRN','RTS','RCV','OTR'].includes(x.status_code));
   const cFinished = cDelivered.length + cReturned.length;
-  const deliveryRate = cFinished ? Math.round(cDelivered.length / cFinished * 1000) / 10 : 0;
+  const deliveryRate = cReturned.length ? Math.round(cDelivered.length / cFinished * 1000) / 10 : (cs.length ? Math.round(cDelivered.length / cs.length * 1000) / 10 : 0);
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   // إنفاق ميتا آخر 30 يومًا (حساب 2295736347934484، جُلب 2026-12-16)
   const AD_SPEND_USD = {};
@@ -458,14 +458,14 @@ function renderDashboard() {
     ${periodBar(state.period, 'period-bar')}
     <div class="grid kpi">
       ${kpi('🚚', 'rgba(124,58,237,.14)', cs.length, 'الطلبات المرفوعة إلى شركة التوصيل')}
-      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة حسب الفترة')}
-      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة حسب الفترة (${st.rate}%)`)}
-      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, 'الطلبات المسلّمة حسب الفترة')}
+      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`)}
+      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, 'الطلبات المسلّمة')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(fromCompany), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`)}
-      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا حسب الفترة')}
+      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم')}
-      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية حسب الفترة')}
+      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية')}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
@@ -519,24 +519,21 @@ function ordersTable(orders, fst) {
     return `<tr>
       <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td><div class="cell-main" dir="ltr" style="text-align:right">${esc(o.phone)}</div><div class="cell-sub">#${o.id}${o.signals ? ' · ' + esc(o.signals) : ''}</div></td>
-      <td><div class="cell-main"><span class="chip">${esc(o.commune) || '—'}</span></div></td>
-      <td><div class="cell-main">${esc(o.subzone_name) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
-      <td><div class="cell-main">${esc(o.day || o.date_raw)}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? o.hour + ':00' : ''} · ${esc(o.date_raw)}</div></td>
-      <td>${canConfirm() ? `<input type="number" class="price-inp" data-id="${o.id}" min="0" step="0.01" value="${o.total}" style="width:84px">` : `<div class="cell-main">${fmt(o.total)}</div>`}<div class="cell-sub">السعر النهائي للعميل</div></td>
+      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(o.phone)}</div><div class="cell-sub">#${o.id}</div></td>
+      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span></div></td>
+      <td><div class="cell-main">${esc(o.subzone_name || o.commune) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
+      <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
+      <td>${canConfirm() ? `<input type="number" class="price-inp" data-id="${o.id}" min="0" step="0.01" value="${o.total}" style="width:84px">` : `<div class="cell-main">${fmt(o.total)}</div>`}</td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
             <option value="">بدون حالة</option>
             ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
-          </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}</td>
-      <td>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</td>
-      <td>${canConfirm() ? `<select class="notes-inp" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
-      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:64px">` : o.quantity}</td>
-      <td>${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name || ship.status_code)}</span>
-            <div class="cell-sub">${esc(ship.code)}</div>`
-        : '<span class="muted">لم يُشحن</span>'}</td>
+          </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
+        <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
+      <td>${canConfirm() ? `<select class="notes-inp" style="max-width:150px" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
+      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="btn danger del-btn" data-id="${o.id}" style="height:34px">حذف 🗑</button>` : ''}
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
       </div></td>
     </tr>`;
   }).join('');
@@ -551,7 +548,7 @@ function ordersTable(orders, fst) {
         <b>${fmt(o.total)}</b><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="btn danger del-btn" data-id="${o.id}" style="height:34px">حذف 🗑</button>` : ''}
+        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
       </div></div>`;
   }).join('');
 
@@ -567,7 +564,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>الاتصالات</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th>التوصيل</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات مطابقة</b><div>زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
