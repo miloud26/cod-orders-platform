@@ -334,6 +334,54 @@ function orderVariant(o) {
   const size = (notes.match(/المقاس:\s*([^|]+)/) || [])[1]?.trim() || '';
   return [color, size].filter(Boolean).join('/');
 }
+const variantList = (value) => [...new Set((Array.isArray(value) ? value : String(value || '').split(/[,،\n]/))
+  .map((x) => String(x || '').trim()).filter(Boolean))];
+// خيارات المقاسات والألوان: قيمة الشيت كما هي أولًا، ثم ألوان/مقاسات دراسة
+// المنتج، ثم القيم المعروفة من طلبات المنتج نفسه (مع توليد تركيباتها).
+function variantOptions(o) {
+  const current = orderVariant(o);
+  const options = [];
+  const add = (value) => { const v = String(value || '').trim(); if (v && !options.includes(v)) options.push(v); };
+  const addCombos = (colors, sizes) => {
+    if (colors.length && sizes.length) colors.forEach((color) => sizes.forEach((size) => add(`${color}/${size}`)));
+    else [...colors, ...sizes].forEach(add);
+  };
+  add(current);
+  const product = String(o.product || '').trim().toLowerCase();
+  const companyProduct = String(o.notes || '').trim().toLowerCase();
+  const studyMatches = (study) => {
+    const keys = [study.name, ...variantList(study.sheetKeywords), ...variantList(study.deliveryKeywords)]
+      .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+    return keys.some((k) => (product && (product.includes(k) || k.includes(product)))
+      || (companyProduct && (companyProduct.includes(k) || k.includes(companyProduct))));
+  };
+  (state.settings.studies || []).filter(studyMatches)
+    .forEach((study) => addCombos(variantList(study.colors), variantList(study.sizes)));
+  const known = (state.orders || [])
+    .filter((x) => String(x.product || '').trim().toLowerCase() === product)
+    .map(orderVariant).filter(Boolean);
+  known.forEach(add);
+  const colors = [...new Set(known.map((v) => v.split('/')[0]?.trim()).filter(Boolean))];
+  const sizes = [...new Set(known.map((v) => v.split('/').slice(1).join('/').trim()).filter(Boolean))];
+  if (colors.length && sizes.length) addCombos(colors, sizes);
+  return options;
+}
+function variantSelect(o, style = 'max-width:150px') {
+  const current = orderVariant(o);
+  if (!canConfirm()) return esc(current) || '—';
+  return `<select class="variant-inp" style="${style}" data-id="${o.id}" title="المقاسات والألوان">
+    <option value="">اختر اللون/المقاس</option>
+    ${variantOptions(o).map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+    <option value="__create__">+ إنشاء لون/مقاس</option></select>`;
+}
+// خانة «المنتج»: منتجات شركة التوصيل فقط، دون أي قيمة أخرى في القائمة
+function companyProductSelect(o, style = 'max-width:150px') {
+  const products = [...new Set(state.companyProducts || [])];
+  if (!canConfirm()) return products.includes(o.notes) ? esc(o.notes) : '—';
+  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="منتج شركة التوصيل">
+    <option value="">اختر المنتج</option>
+    ${products.map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}</select>`;
+}
 
 // ---------- العرض الرئيسي ----------
 function render() {
@@ -722,7 +770,7 @@ function ordersTable(orders, fst) {
     const ship = shipmentOf(o.id);
     return `<tr>
       <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
-      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)}${orderVariant(o) ? ' · ' + esc(orderVariant(o)) : ''} <span class="chip red">×${o.quantity}</span></div></td>
+      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
@@ -736,7 +784,8 @@ function ordersTable(orders, fst) {
             ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${canConfirm() ? `<select class="notes-inp" style="max-width:150px" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
+      <td>${companyProductSelect(o)}</td>
+      <td>${variantSelect(o)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
@@ -751,6 +800,10 @@ function ordersTable(orders, fst) {
         <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
+        <label class="cell-sub">المنتج${companyProductSelect(o, 'width:100%')}</label>
+        <label class="cell-sub">المقاسات والألوان${variantSelect(o, 'width:100%')}</label>
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
@@ -774,7 +827,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>المنتج</th><th>المقاسات والألوان</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -792,7 +845,18 @@ function bindTable() {
   };
   document.querySelectorAll('.status-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { status: el.value })));
   document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
-  document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
+  document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => {
+    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
+    // variant القديم قد يكون مشتقًا من الملاحظات: يُحفظ في عموده قبل استبدالها بمنتج الشركة
+    patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
+  }));
+  document.querySelectorAll('.variant-inp').forEach((el) => el.addEventListener('change', () => {
+    if (el.value !== '__create__') return patch(Number(el.dataset.id), { variant: el.value });
+    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
+    const created = prompt('اكتب اللون/المقاس الجديد، مثل: أسود/xl', order ? orderVariant(order) : '');
+    if (created === null || !created.trim()) { render(); return; }
+    patch(Number(el.dataset.id), { variant: created.trim() });
+  }));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
   document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => {
@@ -893,7 +957,8 @@ async function openOrderDetail(id) {
       <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
       <dt>حالة ما قبل الشحن</dt><dd><span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></dd>
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
-      <dt>ملاحظات</dt><dd>${esc(o.notes || '—')}</dd>
+      <dt>المنتج</dt><dd>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</dd>
+      <dt>المقاسات والألوان</dt><dd>${esc(orderVariant(o)) || '—'}</dd>
       ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
         ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن الشركة: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total)}` : ''}
         ${shipment.tracking_url ? `<br><a href="${esc(shipment.tracking_url)}" target="_blank" rel="noopener">رابط التتبع</a>` : ''}</dd>` : ''}
@@ -909,7 +974,7 @@ async function openOrderDetail(id) {
   $('#drawer-close').addEventListener('click', close);
   $('#drawer-scrim').addEventListener('click', close);
 }
-const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'ملاحظات', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل' }[e.type] || e.type);
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل' }[e.type] || e.type);
 const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
 
 // ---------- مودال عام ----------
@@ -1393,7 +1458,9 @@ function renderSettings() {
         <div class="study-keys">
           <span>🟢 شيت: ${esc(st2.sheetKeywords || '—')}</span>
           <span>🚚 توصيل: ${esc(st2.deliveryKeywords || '—')}</span>
-          <span>📣 إعلانات: ${esc(st2.adsKeywords || '—')}</span></div>
+          <span>📣 إعلانات: ${esc(st2.adsKeywords || '—')}</span>
+          <span>🎨 ألوان: ${esc(variantList(st2.colors).join('، ') || '—')}</span>
+          <span>📐 مقاسات: ${esc(variantList(st2.sizes).join('، ') || '—')}</span></div>
         <div class="study-actions"><button class="btn small" data-edit-study="${i}">✏️ تعديل</button>
         <button class="btn danger small" data-del-study="${i}">حذف</button></div></div>`).join('') || '<p class="muted">لا دراسات بعد — أضف أول منتج</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
@@ -1409,6 +1476,8 @@ function renderSettings() {
     <label>كلمات منه في Google Sheet (بفواصل)<input id="st-sheet" placeholder="كويرات, أداة"></label>
     <label>كلمات منه في شركة التوصيل<input id="st-delivery" placeholder="التكوير"></label>
     <label>كلمات منه في الإعلانات Ads<input id="st-ads" dir="ltr" placeholder="Korat, viande"></label>
+    <label>الألوان (بفواصل)<input id="st-colors" placeholder="أسود, أزرق ليلي"></label>
+    <label>المقاسات (بفواصل)<input id="st-sizes" placeholder="1, 2, 3, 4"></label>
     <label>سعر الجملة (دينار ليبي)<input id="st-wholesale" type="number" step="0.01" min="0" placeholder="45"></label>
     <label>المخزون الحالي عندك الآن (قطعة)<input id="st-stock" type="number" step="1" min="0" placeholder="200"></label>
     <p class="muted">يُخصم منه فقط ما يُرفع لشركة التوصيل بعد حفظ هذا الرقم، ويُضاف ما يرجع إليك مرتجعًا. الشحنات القديمة لا تُخصم.</p>
@@ -1432,13 +1501,14 @@ function renderSettings() {
   };
   let editingStudy = -1;
   $('#add-study').addEventListener('click', () => { editingStudy = -1;
-    ['st-name','st-sheet','st-delivery','st-ads','st-wholesale','st-stock'].forEach((id) => { $('#' + id).value = ''; });
+    ['st-name','st-sheet','st-delivery','st-ads','st-colors','st-sizes','st-wholesale','st-stock'].forEach((id) => { $('#' + id).value = ''; });
     $('#study-modal').hidden = false; });
   document.querySelectorAll('[data-edit-study]').forEach((el) => el.addEventListener('click', () => {
     editingStudy = Number(el.dataset.editStudy);
     const st2 = (s.studies || [])[editingStudy] || {};
     $('#st-name').value = st2.name || ''; $('#st-sheet').value = st2.sheetKeywords || '';
     $('#st-delivery').value = st2.deliveryKeywords || ''; $('#st-ads').value = st2.adsKeywords || '';
+    $('#st-colors').value = variantList(st2.colors).join(', '); $('#st-sizes').value = variantList(st2.sizes).join(', ');
     $('#st-wholesale').value = st2.wholesale || ''; $('#st-stock').value = st2.stock || '';
     $('#study-modal').hidden = false;
   }));
@@ -1447,7 +1517,9 @@ function renderSettings() {
     const prevStudy = editingStudy >= 0 ? (s.studies || [])[editingStudy] : null;
     const stockVal = Number($('#st-stock').value) || 0;
     const study = { name: $('#st-name').value.trim(), sheetKeywords: $('#st-sheet').value.trim(),
-      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(), wholesale: Number($('#st-wholesale').value) || 0, stock: stockVal,
+      deliveryKeywords: $('#st-delivery').value.trim(), adsKeywords: $('#st-ads').value.trim(),
+      colors: $('#st-colors').value.trim(), sizes: $('#st-sizes').value.trim(),
+      wholesale: Number($('#st-wholesale').value) || 0, stock: stockVal,
       // لحظة ضبط المخزون الحالي: تتجدد فقط إن تغيّر الرقم، حتى لا يُعاد ضبط التزامن عند تعديل آخر
       stockBaselineAt: (prevStudy && Number(prevStudy.stock || 0) === stockVal && prevStudy.stockBaselineAt)
         ? prevStudy.stockBaselineAt : new Date().toISOString() };

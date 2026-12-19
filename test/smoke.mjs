@@ -98,10 +98,21 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المنتج (ملاحظات)</th>')
+    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المنتج</th><th>المقاسات والألوان</th><th>الكمية</th>')
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
+  check('خانة المقاسات والألوان بجانب المنتج: قيمة الشيت والدراسة والمعروف وإنشاء جديد',
+    appJs.includes('function variantOptions(o)')
+      && appJs.includes('variantList(study.colors)')
+      && appJs.includes('variantList(study.sizes)')
+      && appJs.includes('class="variant-inp"')
+      && appJs.includes("patch(Number(el.dataset.id), { variant: created.trim() })")
+      && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
+  check('خانة المنتج فيها منتجات شركة التوصيل فقط',
+    appJs.includes('function companyProductSelect(o')
+      && appJs.includes('const products = [...new Set(state.companyProducts || [])]')
+      && !appJs.includes("!(state.companyProducts || []).includes(o.notes)"));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
@@ -144,6 +155,9 @@ try {
   check('المحذوفة غائبة من البيانات', r.data.orders.length === 4 && !r.data.orders.some((o) => o.id === target.id),
     `orders=${r.data.orders.length}`);
   const another = r.data.orders[0];
+  r = await call(`/api/orders/${another.id}`, { method: 'PATCH', cookie: admin, body: { variant: 'أسود/xl' } });
+  check('اختيار المقاس/اللون يُحفظ في الطلبية', r.status === 200 && r.data.order.variant === 'أسود/xl',
+    `variant=${r.data.order?.variant}`);
   r = await call(`/api/orders/${another.id}`, { method: 'DELETE', cookie: admin });
   check('حذف فردي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
