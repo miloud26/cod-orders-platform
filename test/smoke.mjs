@@ -92,8 +92,8 @@ try {
   ], [
     { order_id: 2, status_code: 'DTR' }, { order_id: 3, status_code: 'RTRN' },
   ]);
-  check('نسبة التوصيل = المسلّمة ÷ المؤكدة', cs2.confirmed === 4 && cs2.confirmationRate === 80
-    && cs2.delivered === 1 && cs2.deliveryRate === 25,
+  check('نسبة التوصيل = المسلّمة ÷ المرفوعة', cs2.confirmed === 4 && cs2.confirmationRate === 80
+    && cs2.delivered === 1 && cs2.deliveryRate === 50,
     `confirmed=${cs2.confirmed} confirmRate=${cs2.confirmationRate}% delivered=${cs2.delivered} deliveryRate=${cs2.deliveryRate}%`);
   // الجلب المستحق لشحنات الشركة (كل ساعة) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
