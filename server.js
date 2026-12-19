@@ -10,6 +10,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
+import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // تحميل .env بسيط دون تبعيات
