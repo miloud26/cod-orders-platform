@@ -119,6 +119,10 @@ try {
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const products = [...new Set(state.companyProducts || [])]')
       && appJs.includes('<option value="">اختر المنتج</option>'));
+  check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض غير منتج الشركة',
+    serverJs.includes('clearLegacyProductField20261219')
+      && serverJs.includes('knownCompanyProducts.includes(String(order.notes).trim())')
+      && appJs.includes("المنتج المختار: <b>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</b>"));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")

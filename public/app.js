@@ -1096,7 +1096,7 @@ async function openShipModal(orderIds) {
   const noProduct = orders.filter((o) => !(state.companyProducts || []).includes(o.notes));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
     <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
-      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(o.notes) || '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
+      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
     <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
     ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا منتج مختار في خانة «المنتج» — اختر منتج شركة التوصيل أولًا في جدول الطلبات، فهو الذي يُرسل للشركة.</div>` : ''}

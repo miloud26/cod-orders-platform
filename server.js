@@ -89,6 +89,28 @@ if (!getSetting(db, 'migrateConfirmed20261216')) {
   setSetting(db, 'migrateConfirmed20261216', '1');
   bootMigrated = true;
 }
+// تنظيف مرة واحدة (2026-12-19): خانة «المنتج» فارغة دائمًا حتى يملأها شخص
+// بمنتج من شركة التوصيل. الطلبات القديمة غير المرفوعة التي تحمل لونًا/مقاسًا
+// في الخانة: تُحفظ القيمة في «المقاسات والألوان» إن كانت فارغة، ثم تُفرغ الخانة.
+// المنتج المختار يدويًا من منتجات الشركة يبقى، والمرفوعة لا تُمسّ.
+// إن لم تكن منتجات الشركة معروفة بعد لا يعمل التنظيف ولا يُعلَّم، فيُعاد لاحقًا.
+if (!getSetting(db, 'clearLegacyProductField20261219')) {
+  const companyProducts = [...new Set(db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
+    .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
+  if (companyProducts.length) {
+    const legacy = db.prepare(`SELECT id, notes, variant FROM orders
+      WHERE TRIM(COALESCE(notes, '')) <> '' AND status <> 'مرفوعة لشركة التوصيل'
+        AND id NOT IN (SELECT order_id FROM shipments)`).all()
+      .filter((o) => !companyProducts.includes(String(o.notes).trim()));
+    for (const o of legacy) {
+      const keepVariant = String(o.variant || '').trim() ? o.variant : String(o.notes).trim();
+      db.prepare('UPDATE orders SET notes=\'\', variant=?, updated_at=? WHERE id=?').run(keepVariant, nowIso(), o.id);
+      addEvent(db, o.id, { type: 'notes', from: o.notes, to: '', source: 'system', actor: 'system', note: 'أُفرغت خانة المنتج: القيمة القديمة لون/مقاس وليست منتج شركة توصيل' });
+    }
+    setSetting(db, 'clearLegacyProductField20261219', '1');
+    bootMigrated = true;
+  }
+}
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
@@ -239,6 +261,11 @@ async function shipOrder(order, params, actor) {
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
   if (!String(order.notes || '').trim()) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
+  const knownCompanyProducts = [...new Set(db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
+    .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
+  if (knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
+    throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
+  }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
