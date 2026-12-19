@@ -520,8 +520,8 @@ function ordersTable(orders, fst) {
       <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
-      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
-      <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
+      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
+      <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
       <td>${canConfirm() ? `<input type="number" class="price-inp" data-id="${o.id}" min="0" step="0.01" value="${o.total}" style="width:84px">` : `<div class="cell-main">${fmt(o.total)}</div>`}</td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
@@ -585,7 +585,7 @@ function bindTable() {
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { total: Number(el.value) || 0 })));
-  document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch)));
+  document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
     const id = Number(el.dataset.id);
     el.checked ? state.selected.add(id) : state.selected.delete(id);
@@ -728,12 +728,11 @@ async function bindZonePicker(prefix) {
 }
 
 // ---------- تعديل المنطقة والمنطقة الفرعية ----------
-async function openZoneEditModal(id, patch) {
+async function openZoneEditModal(id, patch, kind = 'zone') {
   const o = state.orders.find((x) => x.id === id);
   openModal(`<h2>✏️ منطقة الطلب #${id}</h2>
     <div class="form-grid">
-      <label>المنطقة<select id="ze-zone"><option value="">جارٍ تحميل المناطق…</option></select></label>
-      <label>المنطقة الفرعية<select id="ze-subzone"><option value="">اختر المنطقة أولًا</option></select></label>
+      ${kind === 'zone' ? '<label>المنطقة<select id="ze-zone"><option value="">جارٍ تحميل المناطق…</option></select></label><select id="ze-subzone" style="display:none"></select>' : '<select id="ze-zone" style="display:none"></select><label>المنطقة الفرعية<select id="ze-subzone"><option value="">جارٍ التحميل…</option></select></label>'}
     </div>
     <div class="modal-foot"><button class="btn" id="ze-cancel">إلغاء</button>
     <button class="btn primary" id="ze-save">حفظ</button></div>`);
