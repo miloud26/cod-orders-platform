@@ -14,7 +14,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
   view: 'overview', product: null,
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), setupRequired: false, period: 'month', shipPeriod: 'month', channels: [],
+  selected: new Set(), setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [],
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -492,7 +492,7 @@ function renderDashboard() {
     api(`/api/meta/spend?preset=${preset}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
   }
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
-    state.period = el.dataset.period; render();
+    state.period = el.dataset.period; localStorage.setItem('period', state.period); render();
   }));
   document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
@@ -903,7 +903,7 @@ function renderShipments() {
       : '<div class="empty"><div class="big">🚚</div><b>لا شحنات بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
     </div>`;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
-    state.shipPeriod = el.dataset.period; renderShipments();
+    state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
   }));
   const doRefresh = async () => {
     try {

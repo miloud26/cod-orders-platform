@@ -40,6 +40,8 @@ if (!getSetting(db, 'wipeForChannels20261219')) {
   setSetting(db, 'revertOneConfirmed20261216', '1');
   setSetting(db, 'migrateConfirmed20261216', '1');
 }
+// حفظ فوري في Turso حتى لا يتكرر المحو/الترحيل عند كل إقلاع بارد على Vercel
+if (tursoConfigured()) { try { await tursoBackupNow(db, DB_PATH); } catch { /* */ } }
 if (!getSetting(db, 'revertOneConfirmed20261216')) {
   const one = db.prepare("SELECT id FROM orders WHERE status='مرفوعة لشركة التوصيل' AND id NOT IN (SELECT order_id FROM shipments) ORDER BY id DESC LIMIT 1").get();
   if (one) db.prepare("UPDATE orders SET status='مؤكدة' WHERE id=?").run(one.id);
