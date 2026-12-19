@@ -133,7 +133,7 @@ function deliveryClient() {
 }
 // روابط Apps Script الافتراضية: جلب البيانات GET ودفعها POST (يمكن تجاوزها من الإعدادات/البيئة)
 const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3oAYOnCGf3dzkpqjG65fQdjREPFerr2gzCYlqu12IcQptP_vSVYMv39GACDv5A/exec';
-const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbxVwBGBtw_oE7Y8bG0TngS4DAsaYAnf4mkq9_0Wl9FzESm5LBrlqB_CMK1JwhKfKkFSkw/exec';
+const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbxsOMuP8E35jl3UyRn9Hk6h-mR9-oOe4PXwz7ALb4b1E_Ym-ZKGJvwKrszW5me2q5tFwQ/exec';
 function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
