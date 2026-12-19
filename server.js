@@ -204,8 +204,14 @@ async function shipOrder(order, params, actor) {
     throw new Error(`الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
   }
   const serviceId = params.serviceId || 1;
-  const zoneId = params.zoneId || order.zone_id;
-  const subzoneId = params.subzoneId || order.subzone_id;
+  let zoneId = params.zoneId || order.zone_id;
+  let subzoneId = params.subzoneId || order.subzone_id;
+  if (!zoneId || !subzoneId) {
+    const z = deliveryZonesStatic.zones.find((x) => x.name.trim() === String(order.wilaya || order.commune || '').trim());
+    if (z) { zoneId = zoneId || z.id;
+      const sub = z.subzones.find((x) => x.name.trim() === String(order.subzone_name || order.commune || '').trim());
+      if (sub) subzoneId = subzoneId || sub.id; }
+  }
   const zoneName = params.zoneName || order.commune || '';
   const subzoneName = params.subzoneName || order.subzone_name || '';
   if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بقلم التعديل ✏️ في جدول الطلبات`);
