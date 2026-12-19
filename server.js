@@ -238,6 +238,7 @@ async function shipOrder(order, params, actor) {
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
+  if (!String(order.notes || '').trim()) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
@@ -266,7 +267,7 @@ async function shipOrder(order, params, actor) {
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
-    description: `${params.productName || order.notes || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    description: `${order.notes} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
       });
@@ -299,7 +300,7 @@ async function shipOrder(order, params, actor) {
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
       created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
-      `${params.productName || order.notes || order.product} × ${order.quantity}`,
+      `${order.notes} × ${order.quantity}`,
       JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {

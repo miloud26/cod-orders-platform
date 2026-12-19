@@ -38,7 +38,7 @@ export function rowToOrder(row, sheetRow) {
     variant: clean(row[7]), offer: '',
     price, delevery, total,
     status: clean(row[11]), calls: clean(row[12]),
-    notes: clean(row[13]), signals: '',
+    notes: '', signals: '', // خانة «المنتج» فارغة دائمًا حتى يملأها شخص ما
   };
 }
 
@@ -96,17 +96,14 @@ export function channelRowsToOrders(rows, channel) {
       // variant من عموده، أو من اللون/المقاس إن جاءا منفصلين من المتجر
       const variant = clean(get('variant',''))
         || [clean(get('color','')), clean(get('size',''))].filter(Boolean).join('/');
-      const [vColor, vSize] = variant.split('/').map((x) => (x || '').trim());
       o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
         product: clean(get('product','')), customer_name: clean(get('customer_name','')),
         phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
         quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1),
         variant, offer: clean(get('offer','')), price, delevery, total,
         status: clean(get('status','')), calls: clean(get('calls','')),
-        // اللون والمقاس يُحفظان في الملاحظات حتى لا يضيعا عند التأكيد والرفع وإعادة الإرسال للشيت
-        notes: [clean(get('notes','')),
-          (clean(get('color','')) || vColor) ? `اللون: ${clean(get('color','')) || vColor}` : '',
-          (clean(get('size','')) || vSize) ? `المقاس: ${clean(get('size','')) || vSize}` : ''].filter(Boolean).join(' | '),
+        // خانة «المنتج» فارغة دائمًا حتى يملأها شخص ما؛ اللون/المقاس في variant فقط
+        notes: '',
         signals: '' };
     } else o = rowToOrder(row, r + 1);
     if (!o.date_raw && !o.phone && !o.product) continue;
@@ -190,7 +187,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
-    calls=?, notes=?, signals=?, updated_at=? WHERE id=?`);
+    calls=?, signals=?, updated_at=? WHERE id=?`);
   db.exec('BEGIN');
   try {
     for (const o of orders) {
@@ -223,7 +220,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         skipped++;
       } else {
         update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
-          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,
+          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls,
           o.signals, nowIso(), existing.id);
         if (existing.status !== o.status) {
           addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor });

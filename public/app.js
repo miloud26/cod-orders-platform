@@ -368,11 +368,15 @@ function variantOptions(o) {
 }
 function variantSelect(o, style = 'max-width:150px') {
   const current = orderVariant(o);
+  const options = variantOptions(o);
   if (!canConfirm()) return esc(current) || '—';
+  // منتج بلا مقاسات/ألوان (لا قيمة من الشيت ولا دراسة ولا قيم معروفة): الخانة disabled.
+  // المقاس الجديد القادم من الشيت يدخل الخيارات تلقائيًا دون إنشاء يدوي.
+  if (!options.length) return `<select class="variant-inp" style="${style}" data-id="${o.id}" title="لا مقاسات/ألوان لهذا المنتج" disabled>
+    <option value="">—</option></select>`;
   return `<select class="variant-inp" style="${style}" data-id="${o.id}" title="المقاسات والألوان">
     <option value="">اختر اللون/المقاس</option>
-    ${variantOptions(o).map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-    <option value="__create__">+ إنشاء لون/مقاس</option></select>`;
+    ${options.map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
 }
 // خانة «المنتج»: منتجات شركة التوصيل فقط، دون أي قيمة أخرى في القائمة
 function companyProductSelect(o, style = 'max-width:150px') {
@@ -784,8 +788,8 @@ function ordersTable(orders, fst) {
             ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${companyProductSelect(o)}</td>
       <td>${variantSelect(o)}</td>
+      <td>${companyProductSelect(o)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
@@ -801,8 +805,8 @@ function ordersTable(orders, fst) {
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
-        <label class="cell-sub">المنتج${companyProductSelect(o, 'width:100%')}</label>
         <label class="cell-sub">المقاسات والألوان${variantSelect(o, 'width:100%')}</label>
+        <label class="cell-sub">المنتج${companyProductSelect(o, 'width:100%')}</label>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
@@ -827,7 +831,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>المنتج</th><th>المقاسات والألوان</th><th>الكمية</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>المقاسات والألوان</th><th>المنتج</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -851,11 +855,7 @@ function bindTable() {
     patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
   }));
   document.querySelectorAll('.variant-inp').forEach((el) => el.addEventListener('change', () => {
-    if (el.value !== '__create__') return patch(Number(el.dataset.id), { variant: el.value });
-    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
-    const created = prompt('اكتب اللون/المقاس الجديد، مثل: أسود/xl', order ? orderVariant(order) : '');
-    if (created === null || !created.trim()) { render(); return; }
-    patch(Number(el.dataset.id), { variant: created.trim() });
+    patch(Number(el.dataset.id), { variant: el.value });
   }));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
@@ -1093,19 +1093,21 @@ async function openShipModal(orderIds) {
       if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
   });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
+  const noProduct = orders.filter((o) => !(state.companyProducts || []).includes(o.notes));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
     <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
-      return `#${o.id} ${esc(o.customer_name)} — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
+      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(o.notes) || '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
     <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
+    ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا منتج مختار في خانة «المنتج» — اختر منتج شركة التوصيل أولًا في جدول الطلبات، فهو الذي يُرسل للشركة.</div>` : ''}
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
-    <button class="btn green" id="ship-go" ${missing.length ? 'disabled' : ''}>تأكيد الرفع 🚚</button></div>`);
+    <button class="btn green" id="ship-go" ${missing.length || noProduct.length ? 'disabled' : ''}>تأكيد الرفع 🚚</button></div>`);
   $('#ship-cancel').addEventListener('click', closeModal);
   $('#ship-go').addEventListener('click', async () => {
     $('#ship-go').disabled = true;
     try {
       if (orderIds.length === 1) {
-        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { productName: orders[0]?.notes || orders[0]?.product } });
+        const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { productName: orders[0]?.notes } });
         toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
       } else {
         const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { orderIds } });

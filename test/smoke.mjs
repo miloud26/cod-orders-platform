@@ -98,21 +98,27 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المنتج</th><th>المقاسات والألوان</th><th>الكمية</th>')
+    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المقاسات والألوان</th><th>المنتج</th><th>الكمية</th>')
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
-  check('خانة المقاسات والألوان بجانب المنتج: قيمة الشيت والدراسة والمعروف وإنشاء جديد',
+  check('المقاسات والألوان قبل المنتج: قيمة الشيت والدراسة والمعروف، وdisabled بلا مقاسات، وإنشاء تلقائي',
     appJs.includes('function variantOptions(o)')
       && appJs.includes('variantList(study.colors)')
       && appJs.includes('variantList(study.sizes)')
       && appJs.includes('class="variant-inp"')
-      && appJs.includes("patch(Number(el.dataset.id), { variant: created.trim() })")
+      && appJs.includes('if (!options.length)')
+      && appJs.includes('disabled>')
+      && !appJs.includes('__create__')
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
+  check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
+    serverJs.includes('اختر المنتج في خانة «المنتج» أولًا')
+      && serverJs.includes('description: `${order.notes} × ${order.quantity}')
+      && appJs.includes('const noProduct = orders.filter'));
   check('خانة المنتج فيها منتجات شركة التوصيل فقط',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const products = [...new Set(state.companyProducts || [])]')
-      && !appJs.includes("!(state.companyProducts || []).includes(o.notes)"));
+      && appJs.includes('<option value="">اختر المنتج</option>'));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
@@ -183,9 +189,9 @@ try {
   const pull3 = upsertOrders(chDb, channelRowsToOrders([header, row1, row2], channel), { source: 'channel', insertOnly: true });
   check('طلبية جديدة من القناة تدخل عاديًا', pull3.inserted === 1 && pull3.deletedSkipped === 1,
     `inserted=${pull3.inserted} deletedSkipped=${pull3.deletedSkipped}`);
-  const chRow = chDb.prepare("SELECT variant, price, delevery, total, quantity FROM orders WHERE phone = '0922222222'").get();
+  const chRow = chDb.prepare("SELECT variant, price, delevery, total, quantity, notes FROM orders WHERE phone = '0922222222'").get();
   check('أعمدة الشيت Variant/price/delevery/total تُقرأ وتُحفظ', chRow.variant === 'أزرق/l' && chRow.price === 120
-    && chRow.delevery === 0 && chRow.total === 120 && chRow.quantity === 2,
+    && chRow.delevery === 0 && chRow.total === 120 && chRow.quantity === 2 && chRow.notes === '',
     JSON.stringify(chRow));
   const pull4 = upsertOrders(chDb,
     channelRowsToOrders([header, row2, row1], { id: 99, name: 'قناة معاد ربطها', start_row: 2 }),
