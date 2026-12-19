@@ -95,6 +95,17 @@ try {
     /function filteredOrders\(\) \{[\s\S]*?if \(isUploadedOrder\(o\)\) return false;/.test(appJs)
       && appJs.includes("rows: scoped.map((o) => orderRow(o, fmt(o.total || 0)))")
       && appJs.includes("const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));"));
+  // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
+  const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
+  check('الجدول يعرض سعر المنتج فوق والشحن تحته',
+    appJs.includes('function orderPriceParts(o)')
+      && appJs.includes('title="سعر المنتج وحده"')
+      && appJs.includes('شحن: ${pp.shipping === null'));
+  check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
+    serverJs.includes('price: productPrice')
+      && serverJs.includes("priceTypeCode: 'EXCLD'")
+      && !serverJs.includes("priceTypeCode: 'INCLD'")
+      && serverJs.includes('const productPrice = Math.max(0, (Number(order.total) || 0) - deliveryFee);'));
   // المؤكدة من أصل الواردة تشمل من رُفعت للشركة بعد تأكيدها
   const { computeStats } = await import('../src/orders.js');
   const cs = computeStats([

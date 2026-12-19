@@ -226,6 +226,13 @@ async function shipOrder(order, params, actor) {
   const zoneName = params.zoneName || order.commune || '';
   const subzoneName = params.subzoneName || order.subzone_name || '';
   if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بقلم التعديل ✏️ في جدول الطلبات`);
+  // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
+  // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
+  const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
+  const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
+  const deliveryFee = subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null;
+  if (deliveryFee === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
+  const productPrice = Math.max(0, (Number(order.total) || 0) - deliveryFee);
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
@@ -250,8 +257,8 @@ async function shipOrder(order, params, actor) {
     recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
-    price: order.total, // السعر النهائي الموجّه للعميل كما هو، مضمّنًا مستحقات الشركة
-    priceTypeCode: 'INCLD',
+    price: productPrice, // سعر المنتج فقط؛ الشركة تضيف سعر الشحن افتراضيًا
+    priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${params.productName || order.notes || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
@@ -265,27 +272,27 @@ async function shipOrder(order, params, actor) {
     }
   }
   if (!created) throw lastErr || new Error('فشل إنشاء الشحنة');
-  let shippingFee = null;
+  let shippingFee = deliveryFee;
   try {
     const fees = await client.fees({
-      serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: order.total,
+      serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
       senderZoneId: getSetting(db, 'senderZoneId') || 1, senderSubzoneId: getSetting(db, 'senderSubzoneId') || 1,
     });
-    shippingFee = fees ? (fees.delivery || 0) + (fees.weight || 0) + (fees.collection || 0) : null;
+    if (fees) shippingFee = (fees.delivery || 0) + (fees.weight || 0) + (fees.collection || 0);
   } catch { /* الرسوم اختيارية عند الرفع */ }
   const statusCode = created?.status?.code || 'PKR';
   db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
     subzone_name, status_code, status_name, price, shipping_fee, tracking_url, raw_json, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
     Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
-    created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
+    created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
     created?.trackingUrl || '', JSON.stringify(created || {}), nowIso(), nowIso());
   if (created?.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
     price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
     recipient_zone, recipient_subzone, description, raw_json, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING`)
     .run(created.code, `ORD-${order.id}`, statusCode,
-      created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
+      created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
       created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
       `${params.productName || order.notes || order.product} × ${order.quantity}`,
       JSON.stringify(created || {}), nowIso());

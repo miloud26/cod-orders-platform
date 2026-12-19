@@ -297,6 +297,18 @@ function statsOf(orders) {
   };
 }
 const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === orderId);
+// تفكيك سعر الطلبية: total في المنصة = سعر المنتج + سعر الشحن.
+// الشحن من رسم المنطقة الفرعية في deliveryZones.json (عبر ذاكرة المناطق)،
+// وسعر المنتج = total − الشحن. إن غاب الرسم لا نخترع رقمًا: الشحن والمنتج null.
+function orderPriceParts(o) {
+  const zone = window._zonesCache?.find((x) => String(x.id) === String(o.zone_id))
+    || window._zonesCache?.find((x) => x.name.replace(/ ✓$/, '').trim() === String(o.wilaya || o.commune || '').trim());
+  const sub = zone?.subzones?.find((x) => String(x.id) === String(o.subzone_id))
+    || zone?.subzones?.find((x) => x.name.trim() === String(o.subzone_name || o.commune || '').trim());
+  const shipping = sub && Number.isFinite(Number(sub.fee)) ? Number(sub.fee) : null;
+  const total = Number(o.total) || 0;
+  return { shipping, product: shipping === null ? null : Math.max(0, total - shipping), total };
+}
 
 // ---------- العرض الرئيسي ----------
 function render() {
@@ -690,7 +702,10 @@ function ordersTable(orders, fst) {
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
-      <td>${canConfirm() ? `<input type="number" class="price-inp" data-id="${o.id}" min="0" step="0.01" value="${o.total}" style="width:84px">` : `<div class="cell-main">${fmt(o.total)}</div>`}</td>
+      <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
+        ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="سعر المنتج وحده" style="width:84px">`
+        : `<div class="cell-main" title="سعر المنتج وحده">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
+        <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
             <option value="">بدون حالة</option>
             ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
@@ -712,7 +727,7 @@ function ordersTable(orders, fst) {
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <b>${fmt(o.total)}</b><span class="muted">${esc(o.day)}</span>
+        <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
         ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
@@ -754,7 +769,12 @@ function bindTable() {
   document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
-  document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { total: Number(el.value) || 0 })));
+  // خانة السعر هي سعر المنتج وحده؛ total المحفوظ = المنتج + الشحن
+  document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => {
+    const shipping = el.dataset.shipping === '' ? null : Number(el.dataset.shipping);
+    const product = Math.max(0, Number(el.value) || 0);
+    patch(Number(el.dataset.id), { total: shipping === null ? product : product + shipping });
+  }));
   document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
     const id = Number(el.dataset.id);
@@ -843,12 +863,14 @@ async function openOrderDetail(id) {
       <dt>المنتج</dt><dd>${esc(o.product)} × ${o.quantity}</dd>
       <dt>المنطقة / الفرعية</dt><dd>${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</dd>
       <dt>التاريخ</dt><dd>${esc(o.date_raw)} (${esc(o.day)})</dd>
-      <dt>السعر النهائي للعميل</dt><dd>${fmt(o.total)} (مضمّن مستحقات الشركة)</dd>
+      ${(() => { const pp = orderPriceParts(o); return `<dt>سعر المنتج</dt><dd>${pp.product === null ? '—' : fmt(pp.product)}</dd>
+      <dt>سعر الشحن</dt><dd>${pp.shipping === null ? '—' : fmt(pp.shipping)}</dd>
+      <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
       <dt>حالة ما قبل الشحن</dt><dd><span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></dd>
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
       <dt>ملاحظات</dt><dd>${esc(o.notes || '—')}</dd>
       ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
-        ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total + shipment.shipping_fee)}` : ''}
+        ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن الشركة: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total)}` : ''}
         ${shipment.tracking_url ? `<br><a href="${esc(shipment.tracking_url)}" target="_blank" rel="noopener">رابط التتبع</a>` : ''}</dd>` : ''}
     </dl>
     <h3>دورة حياة الطلب</h3>
@@ -977,11 +999,12 @@ async function openShipModal(orderIds) {
       || z.subzones?.find((x) => x.name.trim() === String(o.subzone_name || o.commune || '').trim());
       if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
   });
-  const missing = orders.filter((o) => !o.zone_id || !o.subzone_id);
+  const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
-    <div class="info-banner">${orders.map((o) => `#${o.id} ${esc(o.customer_name)} — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — السعر النهائي للعميل: <b>${fmt(o.total)}</b>`).join('<br>')}
-    <br>السعر يُرسل كما هو مضمّنًا مستحقات الشركة، دون أي إضافات.</div>
-    ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
+    <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
+      return `#${o.id} ${esc(o.customer_name)} — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
+    <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
+    ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go" ${missing.length ? 'disabled' : ''}>تأكيد الرفع 🚚</button></div>`);
   $('#ship-cancel').addEventListener('click', closeModal);
