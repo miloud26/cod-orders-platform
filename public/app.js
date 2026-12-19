@@ -519,7 +519,7 @@ function ordersTable(orders, fst) {
     return `<tr>
       <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(o.phone)}</div><div class="cell-sub">#${o.id}</div></td>
+      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" title="تعديل المنطقة والمنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
@@ -543,7 +543,7 @@ function ordersTable(orders, fst) {
       <div style="display:flex;justify-content:space-between;gap:8px">
         <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
-      <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(o.phone)}</div>
+      <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <b>${fmt(o.total)}</b><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
@@ -650,7 +650,7 @@ async function openOrderDetail(id) {
       <h2>طلب #${o.id}</h2><button class="icon-btn" id="drawer-close">✕</button></div>
     <dl class="kv">
       <dt>الزبون</dt><dd>${esc(o.customer_name)}</dd>
-      <dt>الهاتف</dt><dd dir="ltr" style="text-align:right">${esc(o.phone)}</dd>
+      <dt>الهاتف</dt><dd dir="ltr" style="text-align:right">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</dd>
       <dt>المنتج</dt><dd>${esc(o.product)} × ${o.quantity}</dd>
       <dt>المنطقة / الفرعية</dt><dd>${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</dd>
       <dt>التاريخ</dt><dd>${esc(o.date_raw)} (${esc(o.day)})</dd>
