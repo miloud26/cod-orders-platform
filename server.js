@@ -230,9 +230,14 @@ async function shipOrder(order, params, actor) {
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
   const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
   const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
-  const deliveryFee = subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null;
-  if (deliveryFee === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
-  const productPrice = Math.max(0, (Number(order.total) || 0) - deliveryFee);
+  const deliveryFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
+    ? Number(order.delevery)
+    : (subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null);
+  // سعر المنتج من عمود price في الشيت إن وُجد، وإلا يُشتق: total − delevery
+  const productPrice = order.price !== null && order.price !== undefined && order.price !== ''
+    ? Math.max(0, Number(order.price))
+    : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
+  if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
@@ -640,15 +645,21 @@ const server = createServer(async (req, res) => {
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
       if (body.quantity !== undefined && (!Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1)) return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
       if (body.total !== undefined && (!Number.isFinite(Number(body.total)) || Number(body.total) < 0)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
+      if (body.price !== undefined && body.price !== null && (!Number.isFinite(Number(body.price)) || Number(body.price) < 0)) return fail(res, 400, 'سعر المنتج يجب أن يكون رقمًا غير سالب');
+      if (body.delevery !== undefined && body.delevery !== null && (!Number.isFinite(Number(body.delevery)) || Number(body.delevery) < 0)) return fail(res, 400, 'سعر الشحن يجب أن يكون رقمًا غير سالب');
       const quantity = body.quantity !== undefined ? Math.max(1, Math.round(Number(body.quantity))) : order.quantity;
-      const total = body.total !== undefined ? Math.max(0, Number(body.total)) : order.total;
+      const variant = body.variant !== undefined ? String(body.variant) : (order.variant || '');
+      const price = body.price !== undefined ? (body.price === null ? null : Math.max(0, Number(body.price))) : (order.price ?? null);
+      const delevery = body.delevery !== undefined ? (body.delevery === null ? null : Math.max(0, Number(body.delevery))) : (order.delevery ?? null);
+      const total = body.total !== undefined ? Math.max(0, Number(body.total))
+        : (price !== null && delevery !== null ? price + delevery : order.total);
       const wilaya = body.wilaya !== undefined ? String(body.wilaya) : order.wilaya;
       const commune = body.commune !== undefined ? String(body.commune) : order.commune;
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
       const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, quantity, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
       if (total !== order.total) addEvent(db, order.id, { type: 'price', from: String(order.total), to: String(total), source: 'manual', actor: user.username });
       if (commune !== order.commune || subzoneName !== (order.subzone_name || '')) addEvent(db, order.id, { type: 'zone', from: `${order.commune} / ${order.subzone_name || ''}`, to: `${commune} / ${subzoneName}`, source: 'manual', actor: user.username });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });

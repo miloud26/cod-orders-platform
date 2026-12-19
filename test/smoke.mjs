@@ -97,15 +97,16 @@ try {
       && appJs.includes("const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));"));
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
-  check('الجدول يعرض سعر المنتج فوق والشحن تحته',
-    appJs.includes('function orderPriceParts(o)')
+  check('الجدول بأعمدة الشيت مرتبة: Date…Variant/price/delevery/total ثم الحالة',
+    appJs.includes('<th>Date</th><th>Product</th><th>full name</th><th>Phone</th><th>Wilaya</th><th>Commune</th><th>Quantity</th><th>Variant</th><th>price</th><th>delevery</th><th>total</th>')
+      && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
-      && appJs.includes('شحن: ${pp.shipping === null'));
+      && appJs.includes('title="سعر الشحن"'));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
       && !serverJs.includes("priceTypeCode: 'INCLD'")
-      && serverJs.includes('const productPrice = Math.max(0, (Number(order.total) || 0) - deliveryFee);'));
+      && serverJs.includes('Math.max(0, Number(order.price))'));
   // المؤكدة من أصل الواردة تشمل من رُفعت للشركة بعد تأكيدها
   const { computeStats } = await import('../src/orders.js');
   const cs = computeStats([
@@ -153,8 +154,8 @@ try {
   const { channelRowsToOrders, upsertOrders, deleteOrders } = await import('../src/orders.js');
   const chDb = openDb(join(tmp, 'channel.db'));
   const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
-  const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', '', 'Quantity', 'Offre', 'Total', 'حالة الطلب'];
-  const row1 = ['19/12 - 10H: 00M', 'منتج', 'زبون وهمي', '0911111111', 'طرابلس', 'طرابلس', '', 1, '', 100, 'مؤكدة'];
+  const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب'];
+  const row1 = ['19/12 - 10H: 00M', 'منتج', 'زبون وهمي', '0911111111', 'طرابلس', 'طرابلس', 1, 'أسود/xl', 85, 15, 100, 'مؤكدة'];
   const pull1 = upsertOrders(chDb, channelRowsToOrders([header, row1], channel), { source: 'channel', insertOnly: true });
   const chOrder = chDb.prepare('SELECT id FROM orders').get();
   const removed = deleteOrders(chDb, [chOrder.id], 'admin');
@@ -164,10 +165,14 @@ try {
   check('سحب القناة لا يعيد المحذوفة', pull1.inserted === 1 && removed === 1 && pull2.inserted === 0
     && pull2.deletedSkipped === 1 && left === 0 && tombstones === 2,
     `pull2.inserted=${pull2.inserted} deletedSkipped=${pull2.deletedSkipped} left=${left} tombstones=${tombstones}`);
-  const row2 = ['19/12 - 11H: 00M', 'منتج', 'زبون آخر', '0922222222', 'طرابلس', 'طرابلس', '', 1, '', 120, 'مؤكدة'];
+  const row2 = ['19/12 - 11H: 00M', 'منتج', 'زبون آخر', '0922222222', 'طرابلس', 'طرابلس', 2, 'أزرق/l', 120, 0, 120, 'مؤكدة'];
   const pull3 = upsertOrders(chDb, channelRowsToOrders([header, row1, row2], channel), { source: 'channel', insertOnly: true });
   check('طلبية جديدة من القناة تدخل عاديًا', pull3.inserted === 1 && pull3.deletedSkipped === 1,
     `inserted=${pull3.inserted} deletedSkipped=${pull3.deletedSkipped}`);
+  const chRow = chDb.prepare("SELECT variant, price, delevery, total, quantity FROM orders WHERE phone = '0922222222'").get();
+  check('أعمدة الشيت Variant/price/delevery/total تُقرأ وتُحفظ', chRow.variant === 'أزرق/l' && chRow.price === 120
+    && chRow.delevery === 0 && chRow.total === 120 && chRow.quantity === 2,
+    JSON.stringify(chRow));
   const pull4 = upsertOrders(chDb,
     channelRowsToOrders([header, row2, row1], { id: 99, name: 'قناة معاد ربطها', start_row: 2 }),
     { source: 'channel', insertOnly: true });

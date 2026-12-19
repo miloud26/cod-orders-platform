@@ -311,13 +311,28 @@ const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === order
 // الشحن من رسم المنطقة الفرعية في deliveryZones.json (عبر ذاكرة المناطق)،
 // وسعر المنتج = total − الشحن. إن غاب الرسم لا نخترع رقمًا: الشحن والمنتج null.
 function orderPriceParts(o) {
-  const zone = window._zonesCache?.find((x) => String(x.id) === String(o.zone_id))
-    || window._zonesCache?.find((x) => x.name.replace(/ ✓$/, '').trim() === String(o.wilaya || o.commune || '').trim());
-  const sub = zone?.subzones?.find((x) => String(x.id) === String(o.subzone_id))
-    || zone?.subzones?.find((x) => x.name.trim() === String(o.subzone_name || o.commune || '').trim());
-  const shipping = sub && Number.isFinite(Number(sub.fee)) ? Number(sub.fee) : null;
   const total = Number(o.total) || 0;
-  return { shipping, product: shipping === null ? null : Math.max(0, total - shipping), total };
+  // أعمدة الشيت أولًا: price سعر المنتج، delevery سعر الشحن، total المجموع
+  let product = o.price === null || o.price === undefined || o.price === '' ? null : Number(o.price);
+  let shipping = o.delevery === null || o.delevery === undefined || o.delevery === '' ? null : Number(o.delevery);
+  if (shipping === null) {
+    const zone = window._zonesCache?.find((x) => String(x.id) === String(o.zone_id))
+      || window._zonesCache?.find((x) => x.name.replace(/ ✓$/, '').trim() === String(o.wilaya || o.commune || '').trim());
+    const sub = zone?.subzones?.find((x) => String(x.id) === String(o.subzone_id))
+      || zone?.subzones?.find((x) => x.name.trim() === String(o.subzone_name || o.commune || '').trim());
+    shipping = sub && Number.isFinite(Number(sub.fee)) ? Number(sub.fee) : null;
+  }
+  if (product === null && shipping !== null) product = Math.max(0, total - shipping);
+  if (shipping === null && product !== null && total >= product) shipping = total - product;
+  return { shipping, product, total };
+}
+// variant من عموده في الشيت، أو من اللون/المقاس المحفوظين في الملاحظات
+function orderVariant(o) {
+  if (o.variant) return o.variant;
+  const notes = String(o.notes || '');
+  const color = (notes.match(/اللون:\s*([^|]+)/) || [])[1]?.trim() || '';
+  const size = (notes.match(/المقاس:\s*([^|]+)/) || [])[1]?.trim() || '';
+  return [color, size].filter(Boolean).join('/');
 }
 
 // ---------- العرض الرئيسي ----------
@@ -703,26 +718,31 @@ function kpi(icon, bg, num, label, extra = '', key = '') {
 }
 
 function ordersTable(orders, fst) {
+  // أعمدة الجدول بترتيب الشيت: Date, Product, full name, Phone, Wilaya, Commune,
+  // Quantity, Variant, price, delevery, total — ثم حالة الطلب والأكشنز، والتحديد أولًا
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
+    const pp = orderPriceParts(o);
     return `<tr>
       <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
-      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
+      <td style="white-space:nowrap"><div class="cell-main">${esc(o.date_raw || o.day || '') || '—'}</div><div class="cell-sub">#${o.id}</div></td>
+      <td><div class="cell-main">${esc(o.product) || '—'}</div>${canConfirm() ? `<select class="notes-inp" style="max-width:150px;margin-top:4px" data-id="${o.id}" title="منتج شركة التوصيل (ملاحظات)"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : ''}</td>
+      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div></td>
+      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
-      <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
-      <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
+      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:52px">` : o.quantity}</td>
+      <td><div class="cell-main">${esc(orderVariant(o)) || '—'}</div></td>
+      <td>${canConfirm()
         ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="سعر المنتج وحده" style="width:84px">`
-        : `<div class="cell-main" title="سعر المنتج وحده">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
-        <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
+        : `<div class="cell-main" title="سعر المنتج وحده">${pp.product === null ? '—' : fmt(pp.product)}</div>`}</td>
+      <td><div class="cell-main" title="سعر الشحن">${pp.shipping === null ? '—' : fmt(pp.shipping)}</div></td>
+      <td><div class="cell-main" title="المجموع"><b>${fmt(pp.total)}</b></div></td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
             <option value="">بدون حالة</option>
-            ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
+            ${state.statuses.map((st) => `<option ${st === o.status ? 'selected' : ''}>${st}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${canConfirm() ? `<select class="notes-inp" style="max-width:150px" data-id="${o.id}"><option value="">اختر المنتج</option>${(state.companyProducts || []).map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}${o.notes && !(state.companyProducts || []).includes(o.notes) ? `<option value="${esc(o.notes)}" selected>${esc(o.notes)}</option>` : ''}</select>` : esc(o.notes)}</td>
-      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
         ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
@@ -731,13 +751,14 @@ function ordersTable(orders, fst) {
   }).join('');
   const cards = orders.map((o) => {
     const ship = shipmentOf(o.id);
+    const pp = orderPriceParts(o);
     return `<div class="order-card">
       <div style="display:flex;justify-content:space-between;gap:8px">
-        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
+        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity}${orderVariant(o) ? ' · ' + esc(orderVariant(o)) : ''} · ${esc(o.wilaya || o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : (o.wilaya && o.commune ? ' / ' + esc(o.commune) : '')}</div></div>
         <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
+        <span><b>${fmt(pp.total)}</b><div class="cell-sub">price: ${pp.product === null ? '—' : fmt(pp.product)} · delevery: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div></span><span class="muted">${esc(o.date_raw || o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
         ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
@@ -757,9 +778,9 @@ function ordersTable(orders, fst) {
       ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
       ${isAdmin() ? '<button class="btn danger" id="bulk-delete">حذف المحددة 🗑</button>' : ''}` : ''}
     </div>
-    ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
-      <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
+    ${orders.length ? `<div class="table-scroll orders-scroll"><table style="min-width:1320px"><thead><tr>
+      <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>Date</th><th>Product</th><th>full name</th><th>Phone</th><th>Wilaya</th><th>Commune</th><th>Quantity</th><th>Variant</th><th>price</th><th>delevery</th><th>total</th>
+      <th>حالة الطلب</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -779,11 +800,11 @@ function bindTable() {
   document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { notes: el.value })));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
-  // خانة السعر هي سعر المنتج وحده؛ total المحفوظ = المنتج + الشحن
+  // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
   document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => {
     const shipping = el.dataset.shipping === '' ? null : Number(el.dataset.shipping);
     const product = Math.max(0, Number(el.value) || 0);
-    patch(Number(el.dataset.id), { total: shipping === null ? product : product + shipping });
+    patch(Number(el.dataset.id), { price: product, delevery: shipping, total: shipping === null ? product : product + shipping });
   }));
   document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {

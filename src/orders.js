@@ -20,19 +20,25 @@ export function parseSheetDate(raw, ref = new Date()) {
 const clean = (v) => String(v ?? '').trim();
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
 
-// صف الشيت: A Date, B Product, C name, D Phone, E Wilaya, F Commune, G -, H Quantity,
-// I Offre, J Total, K حالة الطلب, L عدد الاتصالات, M ملاحظات, N حالة التوصيل (تُتجاهل), O/P إشارات
+// صف الشيت بالترتيب الحالي: A Date, B Product, C full name, D Phone, E Wilaya,
+// F Commune, G Quantity, H Variant, I price, J delevery, K total
+// (L حالة الطلب، M عدد الاتصالات، N ملاحظات إن وُجدت بعدها)
 export function rowToOrder(row, sheetRow) {
   const { day, hour } = parseSheetDate(row[0]);
-  const signals = [clean(row[14]), clean(row[15])].filter(Boolean).join(' / ');
+  const price = clean(row[8]) === '' ? null : num(row[8]);
+  const delevery = clean(row[9]) === '' ? null : num(row[9]);
+  const total = clean(row[10]) === '' && price !== null
+    ? price + (delevery || 0) : num(row[10]);
   return {
     sheet_row: sheetRow,
     date_raw: clean(row[0]), day, hour,
     product: clean(row[1]), customer_name: clean(row[2]), phone: clean(row[3]),
     wilaya: clean(row[4]), commune: clean(row[5]),
-    quantity: Math.max(1, Math.round(num(row[7])) || 1), offer: clean(row[8]),
-    total: num(row[9]), status: clean(row[10]), calls: clean(row[11]),
-    notes: clean(row[12]), signals,
+    quantity: Math.max(1, Math.round(num(row[6])) || 1),
+    variant: clean(row[7]), offer: '',
+    price, delevery, total,
+    status: clean(row[11]), calls: clean(row[12]),
+    notes: clean(row[13]), signals: '',
   };
 }
 
@@ -45,8 +51,11 @@ const HEADER_FIELDS = [
   ['wilaya', ['wilaya','الولاية','المحافظة']],
   ['commune', ['commune','المدينة','البلدية','العنوان','city','address']],
   ['quantity', ['quantity','الكمية','كمية']],
+  ['variant', ['variant','المتغير','النوع']],
   ['offer', ['offre','offer','العرض']],
-  ['total', ['total','prix','price','الإجمالي','الاجمالي','المجموع','السعر']],
+  ['price', ['price','سعر المنتج']],
+  ['delevery', ['deleveryprice','delevery','deliveryprice','delivery','سعر التوصيل','سعر الشحن','التوصيل','الشحن']],
+  ['total', ['total','prix','الإجمالي','الاجمالي','المجموع','السعر الإجمالي']],
   ['status', ['حالة الطلب','الحالة','status']],
   ['calls', ['عدد الاتصالات','الاتصالات','calls']],
   ['notes', ['ملاحظات','notes','الملاحظات']],
@@ -77,15 +86,27 @@ export function channelRowsToOrders(rows, channel) {
     if (hasHeader) {
       const get = (f, fb) => (map[f] !== undefined ? row[map[f]] : fb);
       const { day, hour } = parseSheetDate(get('date_raw',''));
+      // أعمدة الشيت: … Quantity, Variant, price, delevery, total
+      const priceRaw = clean(get('price',''));
+      const deleveryRaw = clean(get('delevery',''));
+      const totalRaw = clean(get('total',''));
+      const price = priceRaw === '' ? null : num(priceRaw);
+      const delevery = deleveryRaw === '' ? null : num(deleveryRaw);
+      const total = totalRaw === '' && price !== null ? price + (delevery || 0) : num(totalRaw);
+      // variant من عموده، أو من اللون/المقاس إن جاءا منفصلين من المتجر
+      const variant = clean(get('variant',''))
+        || [clean(get('color','')), clean(get('size',''))].filter(Boolean).join('/');
+      const [vColor, vSize] = variant.split('/').map((x) => (x || '').trim());
       o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
         product: clean(get('product','')), customer_name: clean(get('customer_name','')),
         phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
-        quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1), offer: clean(get('offer','')),
-        total: num(get('total',0)), status: clean(get('status','')), calls: clean(get('calls','')),
-        // اللون والمقاس القادمان من المتجر يُحفظان في الملاحظات حتى لا يضيعا عند التأكيد والرفع
+        quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1),
+        variant, offer: clean(get('offer','')), price, delevery, total,
+        status: clean(get('status','')), calls: clean(get('calls','')),
+        // اللون والمقاس يُحفظان في الملاحظات حتى لا يضيعا عند التأكيد والرفع وإعادة الإرسال للشيت
         notes: [clean(get('notes','')),
-          clean(get('color','')) ? `اللون: ${clean(get('color',''))}` : '',
-          clean(get('size','')) ? `المقاس: ${clean(get('size',''))}` : ''].filter(Boolean).join(' | '),
+          (clean(get('color','')) || vColor) ? `اللون: ${clean(get('color','')) || vColor}` : '',
+          (clean(get('size','')) || vSize) ? `المقاس: ${clean(get('size','')) || vSize}` : ''].filter(Boolean).join(' | '),
         signals: '' };
     } else o = rowToOrder(row, r + 1);
     if (!o.date_raw && !o.phone && !o.product) continue;
@@ -165,10 +186,10 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
-     quantity, offer, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+     quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
-    customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, offer=?, total=?, status=?,
+    customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
     calls=?, notes=?, signals=?, updated_at=? WHERE id=?`);
   db.exec('BEGIN');
   try {
@@ -191,7 +212,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const existing = find.get(key);
       if (!existing) {
         const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
-          o.phone, o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
+          o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,
           o.signals, source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso());
         addEvent(db, Number(info.lastInsertRowid), {
           type: 'created', to: o.status || 'جديد', source, actor,
@@ -202,7 +223,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         skipped++;
       } else {
         update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
-          o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
+          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,
           o.signals, nowIso(), existing.id);
         if (existing.status !== o.status) {
           addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor });
@@ -249,10 +270,10 @@ export function csvToOrders(text) {
 }
 
 export function ordersToCsv(orders) {
-  const head = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', '', 'Quantity', 'Offre', 'Total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
+  const head = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
   const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const lines = orders.map((o) => [o.date_raw, o.product, o.customer_name, o.phone, o.wilaya, o.commune, '',
-    o.quantity, o.offer, o.total, o.status, o.calls, o.notes].map(esc).join(','));
+  const lines = orders.map((o) => [o.date_raw, o.product, o.customer_name, o.phone, o.wilaya, o.commune,
+    o.quantity, o.variant || '', o.price ?? '', o.delevery ?? '', o.total, o.status, o.calls, o.notes].map(esc).join(','));
   return '\uFEFF' + [head.join(','), ...lines].join('\n');
 }
 

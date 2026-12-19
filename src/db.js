@@ -36,7 +36,10 @@ export function openDb(dbPath) {
       wilaya TEXT NOT NULL DEFAULT '',
       commune TEXT NOT NULL DEFAULT '',
       quantity INTEGER NOT NULL DEFAULT 1,
+      variant TEXT NOT NULL DEFAULT '',
       offer TEXT NOT NULL DEFAULT '',
+      price REAL,
+      delevery REAL,
       total REAL NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT '',
       calls TEXT NOT NULL DEFAULT '',
@@ -127,7 +130,7 @@ export function openDb(dbPath) {
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
-for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"]]) {
+for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
