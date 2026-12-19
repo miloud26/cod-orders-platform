@@ -174,12 +174,22 @@ async function loadApp() {
   // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
   void syncChannelsAutomatic(true);
 }
-async function refresh() {
+let pendingSilentRefresh = false;
+async function refresh(silent = false) {
   const data = await apiRetry('/api/bootstrap');
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses, channels: data.channels || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
-  state.selected.clear();
+  if (!silent) state.selected.clear();
+  else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
   try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
-  renderNav(); render();
+  // تحديث صامت: لا رفراش واضح ولا فقدان تحديد/تمرير/بوب أب/كتابة جارية
+  const busy = silent && ($('#modal-root')?.children.length
+    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || ''));
+  if (busy) { pendingSilentRefresh = true; renderNav(); }
+  else {
+    const y = window.scrollY;
+    renderNav(); render();
+    if (silent) window.scrollTo(0, y);
+  }
   // جلب شحنات الشركة كل ساعة: الخادم يجلبها بمؤقّته، وعند فتح المنصة إن
   // مرّت ساعة على آخر جلب (أو لا بيانات بعد) يُطلب الجلب المستحق فورًا
   const lastCompanySync = data.companyLastSyncAt ? Date.parse(data.companyLastSyncAt) : 0;
@@ -892,7 +902,10 @@ function openModal(html) {
   $('#modal-root').innerHTML = `<div class="modal-scrim" id="modal-scrim"><div class="modal">${html}</div></div>`;
   $('#modal-scrim').addEventListener('click', (e) => { if (e.target.id === 'modal-scrim') closeModal(); });
 }
-function closeModal() { $('#modal-root').innerHTML = ''; }
+function closeModal() {
+  $('#modal-root').innerHTML = '';
+  if (pendingSilentRefresh) { pendingSilentRefresh = false; const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y); }
+}
 
 // ---------- اختيار خدمة/منطقة/فرعية (مشترك) ----------
 function zonePickerHtml(prefix) {
@@ -1469,7 +1482,7 @@ async function syncChannelsAutomatic(dueOnly = false) {
   try {
     const r = await api('/api/channels/sync-all', { method: 'POST', body: { dueOnly } });
     state.channels = r.channels || state.channels;
-    if (r.results.some((x) => x.inserted > 0)) await refresh();
+    if (r.results.some((x) => x.inserted > 0)) await refresh(true);
     else if (r.results.length) { renderNav(); if (state.view === 'channels') render(); }
   } catch { /* صامت: المحاولة التالية بعد 3 دقائق */ }
   finally { channelAutoSyncRunning = false; }
