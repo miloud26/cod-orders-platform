@@ -197,13 +197,17 @@ async function shipOrder(order, params, actor) {
   if (db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id)) {
     throw new Error(`الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
   }
-  const { serviceId, zoneId, subzoneId, zoneName = '', subzoneName = '' } = params;
-  if (!serviceId || !zoneId || !subzoneId) throw new Error('اختر خدمة الشحن والمنطقة والمنطقة الفرعية');
+  const serviceId = params.serviceId || 1;
+  const zoneId = params.zoneId || order.zone_id;
+  const subzoneId = params.subzoneId || order.subzone_id;
+  const zoneName = params.zoneName || order.commune || '';
+  const subzoneName = params.subzoneName || order.subzone_name || '';
+  if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بقلم التعديل ✏️ في جدول الطلبات`);
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
   const client = deliveryClient();
-  const address = params.address || [order.commune, order.wilaya].filter(Boolean).join(' - ') || order.commune;
+  const address = params.address || [order.subzone_name, order.commune].filter(Boolean).join(' - ') || order.commune;
   const phoneFormats = (() => {
     let ph = String(params.phone || order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
     if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
@@ -223,8 +227,8 @@ async function shipOrder(order, params, actor) {
     recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
-    price: params.collectedTotal ? Number(params.collectedTotal) : (params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total),
-    priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
+    price: order.total, // السعر النهائي الموجّه للعميل كما هو، مضمّنًا مستحقات الشركة
+    priceTypeCode: 'INCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${params.productName || order.notes || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
@@ -324,7 +328,11 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
 async function runAutomaticChannelSync() {
   const release = await acquireDbLock();
   try {
-    await syncDbFromTurso();
+    // تسريع: فحص إصدار Turso عند كل تعديل، وللقراءة مرة كل 2.5 ثانية كحد أقصى
+    if (req.method !== 'GET' || Date.now() - lastSyncCheckAt > 2500) {
+      await syncDbFromTurso();
+      lastSyncCheckAt = Date.now();
+    }
     const before = totalChanges(db);
     await syncAllChannels('auto', { dueOnly: true });
     if (totalChanges(db) !== before) {
@@ -340,6 +348,7 @@ setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 // ---------- الخادم ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
+let lastSyncCheckAt = 0;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
@@ -362,7 +371,11 @@ const server = createServer(async (req, res) => {
     res.once('finish', releaseOnce);
     let ended = false;
     res.once('close', () => { if (ended) releaseOnce(); });
-    await syncDbFromTurso();
+    // تسريع: فحص إصدار Turso عند كل تعديل، وللقراءة مرة كل 2.5 ثانية كحد أقصى
+    if (req.method !== 'GET' || Date.now() - lastSyncCheckAt > 2500) {
+      await syncDbFromTurso();
+      lastSyncCheckAt = Date.now();
+    }
     const changesAtStart = totalChanges(db);
     // على Vercel قد تتجمد النسخة فور إرسال الرد، فلا مؤقّت مؤجل: أي تعديل
     // فعلي يُرفع dbVersion ويُنتظر نسخه إلى Turso قبل إنهاء الرد. إن رُفض
@@ -478,18 +491,26 @@ const server = createServer(async (req, res) => {
       const calls = body.calls !== undefined ? String(body.calls) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
       const quantity = body.quantity !== undefined ? Math.max(1, Number(body.quantity) || 1) : order.quantity;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, quantity, nowIso(), order.id);
+      const total = body.total !== undefined ? Math.max(0, Number(body.total) || 0) : order.total;
+      const commune = body.commune !== undefined ? String(body.commune) : order.commune;
+      const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
+      const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
+      const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, total=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, quantity, total, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      if (total !== order.total) addEvent(db, order.id, { type: 'price', from: String(order.total), to: String(total), source: 'manual', actor: user.username });
+      if (commune !== order.commune || subzoneName !== (order.subzone_name || '')) addEvent(db, order.id, { type: 'zone', from: `${order.commune} / ${order.subzone_name || ''}`, to: `${commune} / ${subzoneName}`, source: 'manual', actor: user.username });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });
       if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user.username });
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
-      let sheetWarning = '';
+      const sheetWarning = '';
       const cfg = sheetConfig();
       if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {
-        try {
-          if (cfg.appsScriptUrl || cfg.appsScriptPushUrl) await pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes });
-          else await writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
-        } catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
+        // الكتابة في الشيت في الخلفية: لا تُبطئ رد الحفظ في قاعدة البيانات
+        const push = (cfg.appsScriptUrl || cfg.appsScriptPushUrl)
+          ? pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes })
+          : writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
+        push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
       }
       return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id), sheetWarning });
     }

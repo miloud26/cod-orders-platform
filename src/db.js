@@ -120,7 +120,7 @@ export function openDb(dbPath) {
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
-for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"]]) {
+for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],

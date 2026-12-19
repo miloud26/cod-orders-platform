@@ -46,10 +46,12 @@ const HEADER_FIELDS = [
   ['commune', ['commune','المدينة','البلدية','العنوان','city','address']],
   ['quantity', ['quantity','الكمية','كمية']],
   ['offer', ['offre','offer','العرض']],
-  ['total', ['total','الإجمالي','الاجمالي','المجموع','السعر']],
+  ['total', ['total','prix','price','الإجمالي','الاجمالي','المجموع','السعر']],
   ['status', ['حالة الطلب','الحالة','status']],
   ['calls', ['عدد الاتصالات','الاتصالات','calls']],
   ['notes', ['ملاحظات','notes','الملاحظات']],
+  ['color', ['color','couleur','اللون','لون']],
+  ['size', ['size','taille','المقاس','مقاس']],
 ];
 export function headerIndexMap(headerRow) {
   const norm = (v) => clean(v).toLowerCase();
@@ -80,7 +82,11 @@ export function channelRowsToOrders(rows, channel) {
         phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
         quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1), offer: clean(get('offer','')),
         total: num(get('total',0)), status: clean(get('status','')), calls: clean(get('calls','')),
-        notes: clean(get('notes','')), signals: '' };
+        // اللون والمقاس القادمان من المتجر يُحفظان في الملاحظات حتى لا يضيعا عند التأكيد والرفع
+        notes: [clean(get('notes','')),
+          clean(get('color','')) ? `اللون: ${clean(get('color',''))}` : '',
+          clean(get('size','')) ? `المقاس: ${clean(get('size',''))}` : ''].filter(Boolean).join(' | '),
+        signals: '' };
     } else o = rowToOrder(row, r + 1);
     if (!o.date_raw && !o.phone && !o.product) continue;
     o.channel_id = channel.id; o.channel_name = channel.name;
