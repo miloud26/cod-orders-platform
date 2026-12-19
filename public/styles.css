@@ -301,3 +301,14 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .grid.kpi{gap:10px}.grid.kpi .card{padding:12px 14px}.grid.kpi .kpi-num{font-size:24px}
 
 .orders-scroll table{width:100%;font-size:14px}.orders-scroll td,.orders-scroll th{padding:10px 12px;vertical-align:middle}
+
+/* تفاصيل المنتجات داخل خانات KPI */
+.kpi-clickable{cursor:pointer;transition:transform .1s,border-color .15s,box-shadow .15s}
+.kpi-clickable:hover{border-color:rgba(14,165,233,.45);box-shadow:0 4px 14px rgba(14,165,233,.12);transform:translateY(-1px)}
+.kpi-clickable:active{transform:scale(.99)}
+.kpi-clickable:focus-visible{outline:3px solid rgba(14,165,233,.35);outline-offset:2px}
+.kpi-hint{color:var(--sky);font-size:11px;font-weight:700;margin-top:3px}
+.kpi-detail-scroll{overflow:auto}
+.kpi-detail-table{min-width:0}
+.kpi-detail-table tfoot td{font-weight:800;color:var(--ink);background:var(--head-bg)}
+.kpi-detail-note{font-size:12.5px;line-height:1.7;margin:12px 0 0}
