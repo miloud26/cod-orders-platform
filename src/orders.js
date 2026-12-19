@@ -36,19 +36,74 @@ export function rowToOrder(row, sheetRow) {
   };
 }
 
+// ربط أسماء أعمدة السطر الأول بالحقول (السطر الأول دائمًا أسماء الأعمدة)
+const HEADER_FIELDS = [
+  ['date_raw', ['date','التاريخ','تاريخ']],
+  ['product', ['product','المنتج','منتج']],
+  ['customer_name', ['full name','name','الاسم','اسم الزبون','الزبون']],
+  ['phone', ['phone','الهاتف','رقم الهاتف','الجوال']],
+  ['wilaya', ['wilaya','الولاية','المحافظة']],
+  ['commune', ['commune','المدينة','البلدية','العنوان','city','address']],
+  ['quantity', ['quantity','الكمية','كمية']],
+  ['offer', ['offre','offer','العرض']],
+  ['total', ['total','الإجمالي','الاجمالي','المجموع','السعر']],
+  ['status', ['حالة الطلب','الحالة','status']],
+  ['calls', ['عدد الاتصالات','الاتصالات','calls']],
+  ['notes', ['ملاحظات','notes','الملاحظات']],
+];
+export function headerIndexMap(headerRow) {
+  const norm = (v) => clean(v).toLowerCase();
+  const map = {};
+  (headerRow || []).forEach((h, i) => {
+    const hn = norm(h); if (!hn) return;
+    for (const [field, names] of HEADER_FIELDS) {
+      if (map[field] === undefined && names.some((n) => hn === n || hn.includes(n))) map[field] = i;
+    }
+  });
+  return map;
+}
+// طلبات قناة بيع: السطر الأول أسماء الأعمدة، والسحب يبدأ من startRow
+export function channelRowsToOrders(rows, channel) {
+  if (!rows?.length) return [];
+  const map = headerIndexMap(rows[0]);
+  const hasHeader = Object.keys(map).length >= 3;
+  const startRow = Math.max(2, Number(channel.start_row) || 2);
+  const out = [];
+  for (let r = startRow - 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    let o;
+    if (hasHeader) {
+      const get = (f, fb) => (map[f] !== undefined ? row[map[f]] : fb);
+      const { day, hour } = parseSheetDate(get('date_raw',''));
+      o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
+        product: clean(get('product','')), customer_name: clean(get('customer_name','')),
+        phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
+        quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1), offer: clean(get('offer','')),
+        total: num(get('total',0)), status: clean(get('status','')), calls: clean(get('calls','')),
+        notes: clean(get('notes','')), signals: '' };
+    } else o = rowToOrder(row, r + 1);
+    if (!o.date_raw && !o.phone && !o.product) continue;
+    o.channel_id = channel.id; o.channel_name = channel.name;
+    o.dedupe_key = createHash('sha256')
+      .update(`channel:${channel.id}|row:${o.sheet_row}|${o.phone}|${o.product}|${o.date_raw}`).digest('hex');
+    out.push(o);
+  }
+  return out;
+}
+
 export function dedupeKey(o) {
   return createHash('sha256')
     .update(`${o.sheet_row ?? ''}|${o.phone}|${o.date_raw}|${o.product}`).digest('hex');
 }
 
 // إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
-export function upsertOrders(db, orders, { source = 'sheet', actor = '' } = {}) {
-  let inserted = 0, updated = 0, statusChanged = 0;
+export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
+  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0;
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
-     quantity, offer, total, status, calls, notes, signals, source, created_at, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+     quantity, offer, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, offer=?, total=?, status=?,
     calls=?, notes=?, signals=?, updated_at=? WHERE id=?`);
@@ -56,17 +111,19 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '' } = {}) 
   try {
     for (const o of orders) {
       if (!o.date_raw && !o.phone && !o.product) continue;
-      const key = dedupeKey(o);
+      const key = o.dedupe_key || dedupeKey(o);
       const existing = find.get(key);
       if (!existing) {
         const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
           o.phone, o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
-          o.signals, source, nowIso(), nowIso());
+          o.signals, source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso());
         addEvent(db, Number(info.lastInsertRowid), {
           type: 'created', to: o.status || 'جديد', source, actor,
           note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
         });
         inserted++;
+      } else if (insertOnly) {
+        skipped++;
       } else {
         update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
           o.wilaya, o.commune, o.quantity, o.offer, o.total, o.status, o.calls, o.notes,
@@ -80,7 +137,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '' } = {}) 
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, statusChanged, total: orders.length };
+  return { inserted, updated, skipped, statusChanged, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

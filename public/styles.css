@@ -263,3 +263,30 @@ td .cell-main,td .cell-sub{overflow-wrap:anywhere}
 
 #ship-service{display:none}
 label:has(>#ship-service){display:none}
+
+/* مركز المتابعة */
+.followup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.followup-item{display:flex;gap:12px;align-items:flex-start;text-align:start;width:100%;
+  border:1px solid var(--border);border-inline-start:5px solid #9AA3AB;border-radius:14px;
+  background:var(--card);padding:12px 14px;cursor:pointer;font:inherit;color:inherit}
+.followup-item:active{transform:scale(.99)}
+.followup-item b{display:block;font-size:14px;line-height:1.5}
+.followup-item small{display:block;color:var(--muted);font-size:12px;line-height:1.6;margin-top:2px}
+.followup-icon{font-size:22px;line-height:1.2;flex-shrink:0}
+.followup-item.green{border-inline-start-color:#65B800}
+.followup-item.blue{border-inline-start-color:#0B4F9E}
+.followup-item.amber{border-inline-start-color:#F59E0B}
+.followup-item.red{border-inline-start-color:#E11D48}
+.followup-item.teal{border-inline-start-color:#0F766E}
+@media (max-width:640px){.followup-grid{grid-template-columns:1fr}}
+
+/* فلتر الفترات المنظم + دراسات الإعدادات */
+.period-card{padding:12px 16px}
+.period-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.period-strip{justify-content:flex-start}
+.period-pill{background:var(--deep);opacity:.55}
+.period-pill.active{opacity:1;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.study-card{margin-bottom:10px}
+.study-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
+.study-keys{display:flex;flex-direction:column;gap:2px;color:var(--muted);font-size:13px;margin-bottom:8px}
+.study-actions{display:flex;gap:8px}

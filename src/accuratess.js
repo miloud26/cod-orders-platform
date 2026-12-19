@@ -57,7 +57,6 @@ export class Accuratess {
     return d.listShippingServicesDropdown || [];
   }
   async zones(serviceId, pricedOnly, sender = {}) {
-    try {
     // قائمة الأسعار مسارٌ من منطقة المرسل إلى منطقة الزبون: بدون
     // fromZoneId/fromSubzoneId يرجع الخادم منطقتين فقط، بينما تطبيق
     // الهاتف يرسل منطقة المرسل فتظهر كل المدن القابلة للشحن.
@@ -65,13 +64,8 @@ export class Accuratess {
       ? await this.gql('query Zones($s: Int, $from: Int, $fromSub: Int) { listZonesDropdown(input: { active: true, service: { serviceId: $s, fromZoneId: $from, fromSubzoneId: $fromSub, customerTypeCode: MERCHANT } }) { id name } }',
           { s: Number(serviceId) || 1, from: Number(sender.zoneId) || 1, fromSub: Number(sender.subzoneId) || 1 })
       : await this.gql('query { listZonesDropdown(input: { active: true }) { id name } }');
-    const seen = new Set(); const zones = (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
-    if (pricedOnly && !zones.length) return [{ id: 1, name: 'طرابلس' }, { id: 10, name: 'سرت' }];
-    return zones;
-    } catch (e) {
-      if (pricedOnly) return [{ id: 1, name: 'طرابلس' }, { id: 10, name: 'سرت' }];
-      throw e;
-    }
+    const seen = new Set();
+    return (d.listZonesDropdown || []).filter((z) => !seen.has(z.id) && seen.add(z.id));
   }
   async subzones(zoneId) {
     const d = await this.gql(
@@ -89,11 +83,11 @@ export class Accuratess {
     }`);
     return d;
   }
-  async fees({ serviceId, weight, recipientZoneId, recipientSubzoneId, price, senderZoneId, senderSubzoneId }) {
+  async fees({ serviceId, weight, recipientZoneId, recipientSubzoneId, price, senderZoneId, senderSubzoneId, priceTypeCode = 'EXCLD' }) {
     const input = {
       serviceId: Number(serviceId), weight: Number(weight) || 1,
       recipientZoneId: Number(recipientZoneId), recipientSubzoneId: Number(recipientSubzoneId),
-      price: Number(price) || 0, priceTypeCode: 'EXCLD', paymentTypeCode: 'COLC', customerTypeCode: 'MERCHANT',
+      price: Number(price) || 0, priceTypeCode, paymentTypeCode: 'COLC', customerTypeCode: 'MERCHANT', size: { length: 30, width: 20, height: 10 },
     };
     if (senderZoneId) input.senderZoneId = Number(senderZoneId);
     if (senderSubzoneId) input.senderSubzoneId = Number(senderSubzoneId);

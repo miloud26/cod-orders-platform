@@ -103,12 +103,26 @@ export function openDb(dbPath) {
       raw_json TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sales_channels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      fetch_url TEXT NOT NULL,
+      start_row INTEGER NOT NULL DEFAULT 2,
+      active INTEGER NOT NULL DEFAULT 1,
+      last_sync_at TEXT,
+      last_result TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL DEFAULT ''
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
+for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
 for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],

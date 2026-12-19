@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
@@ -30,6 +30,16 @@ const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
 // استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
 if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
 const db = openDb(DB_PATH);
+// محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
+// يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
+if (!getSetting(db, 'wipeForChannels20261219')) {
+  db.exec(`DELETE FROM shipments; DELETE FROM company_shipments;
+    DELETE FROM order_events; DELETE FROM orders;
+    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
+  setSetting(db, 'wipeForChannels20261219', '1');
+  setSetting(db, 'revertOneConfirmed20261216', '1');
+  setSetting(db, 'migrateConfirmed20261216', '1');
+}
 if (!getSetting(db, 'revertOneConfirmed20261216')) {
   const one = db.prepare("SELECT id FROM orders WHERE status='مرفوعة لشركة التوصيل' AND id NOT IN (SELECT order_id FROM shipments) ORDER BY id DESC LIMIT 1").get();
   if (one) db.prepare("UPDATE orders SET status='مؤكدة' WHERE id=?").run(one.id);
@@ -82,7 +92,6 @@ const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3o
 const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbyPTE4YYFIrfl6nsYBBz9rSbEnbGv2gAZZDlGQfYLOQHDonFOEm0JnIoRj4RhvIju7yAg/exec';
 function sheetConfig() {
   return {
-    studies, adAccounts, metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
@@ -97,7 +106,6 @@ function publicSettings() {
   try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
   return {
-    studies, adAccounts, metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     serviceAccountPath: getSetting(db, 'serviceAccountPath'),
@@ -180,7 +188,7 @@ async function shipOrder(order, params, actor) {
     price: params.collectedTotal ? Number(params.collectedTotal) : (params.expensesIncluded ? order.total + Number(params.shippingFee || 0) : order.total),
     priceTypeCode: params.expensesIncluded ? 'INCLD' : 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
-    senderZoneId: 1, senderSubzoneId: 1, senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
+    senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${params.productName || order.notes || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
@@ -207,6 +215,7 @@ async function shipOrder(order, params, actor) {
     Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
     created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
     created?.trackingUrl || '', JSON.stringify(created || {}), nowIso(), nowIso());
+  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
     type: 'shipment', to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
     source: 'delivery', actor, note: 'رُفع لشركة التوصيل',
@@ -236,6 +245,37 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
     });
   }
 }
+
+// ---------- قنوات البيع: سحب Google Sheets كل 3 دقائق، الجديد فقط ----------
+const allChannels = () => db.prepare('SELECT * FROM sales_channels ORDER BY id').all();
+let channelSyncRunning = false;
+async function syncChannel(channel, actor = 'auto') {
+  const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
+  const orders = channelRowsToOrders(rows, channel);
+  const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
+  const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`;
+  db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
+    .run(nowIso(), msg, nowIso(), channel.id);
+  return { ...result, message: `قناة ${channel.name}: ${msg}` };
+}
+async function syncAllChannels(actor = 'auto') {
+  if (channelSyncRunning) return [];
+  channelSyncRunning = true;
+  const results = [];
+  try {
+    for (const ch of allChannels().filter((c) => c.active)) {
+      try { results.push({ channelId: ch.id, ok: true, ...(await syncChannel(ch, actor)) }); }
+      catch (e) {
+        db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
+          .run(nowIso(), 'خطأ: ' + e.message, nowIso(), ch.id);
+        results.push({ channelId: ch.id, ok: false, error: e.message });
+      }
+    }
+  } finally { channelSyncRunning = false; }
+  return results;
+}
+// سحب تلقائي كل 3 دقائق (على السيرفر الدائم؛ وعلى Vercel تُطلق الواجهة نفس المزامنة)
+setInterval(() => { syncAllChannels().catch(() => {}); }, 3 * 60 * 1000);
 
 // ---------- الخادم ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -327,7 +367,7 @@ const server = createServer(async (req, res) => {
         user, orders, shipments, companyShipments: db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), settings: publicSettings(),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: computeStats(orders, shipments),
-        statuses: PRE_SHIPMENT_STATUSES,
+        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(),
       });
     }
     if (path === '/api/stats' && req.method === 'GET') {
@@ -367,6 +407,54 @@ const server = createServer(async (req, res) => {
         } catch (e) { sheetWarning = `حُفظ محليًا لكن فشلت الكتابة في الشيت: ${e.message}`; }
       }
       return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id), sheetWarning });
+    }
+
+    // --- قنوات البيع ---
+    if (path === '/api/channels' && req.method === 'GET') {
+      if (!need('read')) return;
+      return sendJson(res, 200, { channels: allChannels() });
+    }
+    if (path === '/api/channels' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const name = String(body.name || '').trim();
+      const fetchUrl = String(body.fetchUrl || '').trim();
+      const startRow = Math.max(2, Number(body.startRow) || 2);
+      if (!name) return fail(res, 400, 'أدخل اسم القناة');
+      if (!/^https:\/\//.test(fetchUrl)) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
+      const info = db.prepare(`INSERT INTO sales_channels(name, fetch_url, start_row, active, created_at, updated_at)
+        VALUES(?,?,?,?,?,?)`).run(name, fetchUrl, startRow, 1, nowIso(), nowIso());
+      const channel = db.prepare('SELECT * FROM sales_channels WHERE id=?').get(Number(info.lastInsertRowid));
+      let sync = null;
+      try { sync = await syncChannel(channel, user.username); } catch (e) { sync = { ok: false, error: e.message }; }
+      return sendJson(res, 201, { channel: db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id), sync });
+    }
+    if (path === '/api/channels/sync-all' && req.method === 'POST') {
+      if (!need('sync')) return;
+      return sendJson(res, 200, { results: await syncAllChannels(user.username), channels: allChannels() });
+    }
+    const channelMatch = path.match(/^\/api\/channels\/(\d+)(\/sync)?$/);
+    if (channelMatch) {
+      const channel = db.prepare('SELECT * FROM sales_channels WHERE id=?').get(Number(channelMatch[1]));
+      if (!channel) return fail(res, 404, 'القناة غير موجودة');
+      if (channelMatch[2] && req.method === 'POST') {
+        if (!need('sync')) return;
+        const sync = await syncChannel(channel, user.username);
+        return sendJson(res, 200, { ...sync, channel: db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
+      }
+      if (req.method === 'PATCH') {
+        if (!need('admin')) return;
+        db.prepare('UPDATE sales_channels SET name=?, fetch_url=?, start_row=?, active=?, updated_at=? WHERE id=?')
+          .run(String(body.name ?? channel.name).trim() || channel.name,
+            String(body.fetchUrl ?? channel.fetch_url).trim() || channel.fetch_url,
+            Math.max(2, Number(body.startRow ?? channel.start_row) || 2),
+            body.active === undefined ? channel.active : (body.active ? 1 : 0), nowIso(), channel.id);
+        return sendJson(res, 200, { channel: db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
+      }
+      if (req.method === 'DELETE') {
+        if (!need('admin')) return;
+        db.prepare('DELETE FROM sales_channels WHERE id=?').run(channel.id);
+        return sendJson(res, 200, { ok: true });
+      }
     }
 
     // --- مزامنة واستيراد/تصدير ---

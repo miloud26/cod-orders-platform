@@ -14,11 +14,11 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
   view: 'overview', product: null,
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), setupRequired: false, period: 'month', shipPeriod: 'month',
+  selected: new Set(), setupRequired: false, period: 'month', shipPeriod: 'month', channels: [],
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'shipments', 'fees', 'inventory', 'members', 'settings'];
+const ROUTES = ['overview', 'shipments', 'fees', 'inventory', 'channels', 'members', 'settings'];
 function routeFor(view, product) {
   return view === 'product' && product ? `#/product/${encodeURIComponent(product)}` : `#/${view}`;
 }
@@ -30,7 +30,7 @@ function parseRoute() {
 }
 function applyRoute() {
   const r = parseRoute();
-  if ((r.view === 'members' || r.view === 'settings') && !isAdmin()) { state.view = 'overview'; state.product = null; }
+  if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels') && !isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
 }
@@ -149,15 +149,10 @@ async function loadApp() {
 }
 async function refresh() {
   const data = await apiRetry('/api/bootstrap');
-  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses });
+  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses, channels: data.channels || [] });
   state.selected.clear();
   try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
   renderNav(); render();
-  // مزامنة الشيت تلقائيًا إن كانت الطلبات فارغة (بعد إعادة نشر)
-  if (canSync() && !state.orders.length && !state.autoSyncedSheet) {
-    state.autoSyncedSheet = true;
-    api('/api/sync/sheet', { method: 'POST' }).then(() => refresh()).catch(() => {});
-  }
   // جلب بيانات شركة التوصيل تلقائيًا عند أول دخول إن كانت فارغة
   if (canShip() && !(state.companyShipments || []).length && !state.autoFetchedCompany) {
     state.autoFetchedCompany = true;
@@ -181,6 +176,7 @@ function renderNav() {
   html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
   html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
   html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
+  if (isAdmin()) html += navItem({ view: 'channels', icon: '🛒', label: 'قنوات البيع', count: (state.channels || []).length });
   if (isAdmin()) {
     html += navItem({ view: 'members', icon: '👥', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: '⚙', label: 'الإعدادات' });
@@ -233,8 +229,11 @@ function inPeriod(dateStr, period) {
   return d >= start;
 }
 function periodBar(current, id) {
-  return `<div class="card" style="margin-bottom:16px"><div class="pill-strip" id="${id}">
-    ${PERIODS.map(([v,l]) => `<button class="status-pill ${current===v?'':'dim'}" style="background:var(--deep)" data-period="${v}">${l}</button>`).join('')}
+  const label = (PERIODS.find(([v]) => v === current) || [])[1] || '';
+  return `<div class="card period-card" style="margin-bottom:16px">
+    <div class="period-head"><b>📅 الفترة</b><span class="chip">${label}</span></div>
+    <div class="pill-strip period-strip" id="${id}" role="tablist" aria-label="فلتر الفترة">
+    ${PERIODS.map(([v,l]) => `<button class="status-pill period-pill ${current===v?'active':'dim'}" data-period="${v}" aria-selected="${current===v}">${l}</button>`).join('')}
   </div></div>`;
 }
 function statsOf(orders) {
@@ -261,12 +260,13 @@ const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === order
 
 // ---------- العرض الرئيسي ----------
 function render() {
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', channels: 'قنوات البيع', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'shipments') return renderShipments();
   if (state.view === 'fees') return renderFees();
   if (state.view === 'inventory') return renderInventory();
+  if (state.view === 'channels') return renderChannels();
   if (state.view === 'members') return renderMembers();
   if (state.view === 'settings') return renderSettings();
   renderDashboard();
@@ -386,6 +386,64 @@ function renderDashboard() {
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
     stockLeft = sts ? stockOf(sts) : 0;
   } else stockLeft = studies.reduce((a, x) => a + stockOf(x), 0);
+  // ---------- مركز المتابعة: ما يحتاج إجراءً الآن، من بياناتك الحقيقية فقط ----------
+  // الطلبات من الشيت (قبل الشحن)، والطرود والمبالغ من شركة التوصيل حصرًا.
+  // الطرود المتأخرة والمستحق غير المدفوع يُحسبان على كل الشحنات لا فترة العرض،
+  // لأنهما التزام قائم حتى لو خرج تاريخهما من الفترة المختارة.
+  const allCsScoped = state.view === 'product'
+    ? allCs.filter((x) => productOrderIds.has(x.ref_number) || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)))
+    : allCs;
+  const DAY_MS = 86400000;
+  const ageDays = (x) => {
+    const t = Date.parse(String(x.company_created_at || '').replace(' ', 'T'));
+    return isNaN(t) ? null : Math.floor((Date.now() - t) / DAY_MS);
+  };
+  const FINISHED = ['DTR', 'RTRN', 'RCV', 'RJCT'];
+  const delayed = allCsScoped.filter((x) => !FINISHED.includes(x.status_code) && (ageDays(x) ?? 0) > 5);
+  const oldestDelayed = delayed.reduce((a, x) => Math.max(a, ageDays(x) || 0), 0);
+  const unpaidDelivered = allCsScoped.filter((x) => x.status_code === 'DTR' && !x.paid_to_customer);
+  const unpaidDue = unpaidDelivered.reduce((a, x) => a + (x.customer_due || 0), 0);
+  const retryOrders = scoped.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية', 'مؤجلة'].includes(o.status));
+  const pendingOrders = scoped.filter((o) => o.status === 'مؤكدة'
+    && !state.shipments.some((s) => s.order_id === o.id));
+  const pendingValue = pendingOrders.reduce((a, o) => a + (o.total || 0), 0);
+  // أرقام مكررة محتملة: نفس آخر 9 أرقام في أكثر من طلب حيّ (ليس ملغاة/مكررًا)
+  const byPhone = new Map();
+  scoped.filter((o) => !['ملغاة', 'مكرر'].includes(o.status)).forEach((o) => {
+    const p = normPhone(o.phone);
+    if (p.length === 9) byPhone.set(p, [...(byPhone.get(p) || []), o]);
+  });
+  const dupPhones = [...byPhone.entries()].filter(([, list]) => list.length > 1)
+    .sort((a, b) => b[1].length - a[1].length);
+  const dupOrdersCount = dupPhones.reduce((a, [, list]) => a + list.length, 0);
+  const lowStock = studies.filter((x) => Number(x.stock || 0) > 0)
+    .filter((x) => state.view !== 'product' || kw2(x.sheetKeywords).some((k) =>
+      state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())))
+    .map((x) => ({ name: x.name, left: stockOf(x) })).filter((x) => x.left <= 10);
+  const followItems = [];
+  if (pendingOrders.length) followItems.push({ icon: '🚚', tone: 'green', action: 'status:مؤكدة',
+    title: `${pendingOrders.length} مؤكدة بانتظار الرفع`, sub: `قيمتها ${fmt(pendingValue)} بدون شحن — انقر لعرضها ورفعها` });
+  if (retryOrders.length) followItems.push({ icon: '📞', tone: 'blue', action: 'status:لم يتم الرد',
+    title: `${retryOrders.length} تحتاج إعادة اتصال`, sub: 'لم يتم الرد / مغلق / خارج التغطية / مؤجلة في الفترة — انقر للبدء بمن لم يرد' });
+  if (dupPhones.length) followItems.push({ icon: '👥', tone: 'amber', action: `search:${dupPhones[0][0]}`,
+    title: `${dupPhones.length} رقم هاتف مكرر محتمل (${dupOrdersCount} طلبًا)`,
+    sub: `أكثرها تكرارًا ${dupPhones[0][1].length} طلبات لنفس الرقم — انقر لعرضها قبل الرفع` });
+  if (delayed.length) followItems.push({ icon: '⏳', tone: 'red', action: 'shipments',
+    title: `${delayed.length} طردًا عند الشركة منذ أكثر من 5 أيام`, sub: `أقدمها منذ ${oldestDelayed} يومًا ولم يُسلَّم أو يُرجَع بعد — انقر لفتح الشحنات` });
+  if (unpaidDelivered.length) followItems.push({ icon: '🏦', tone: 'teal', action: 'unpaid',
+    title: `${unpaidDelivered.length} مسلّمة غير مدفوعة لك`, sub: `المستحق عليها ${fmt(unpaidDue)} عند شركة التوصيل — انقر لعرضها` });
+  if (lowStock.length) followItems.push({ icon: '📦', tone: 'amber', action: 'inventory',
+    title: `مخزون منخفض: ${lowStock.map((x) => `${x.name} (${x.left})`).join('، ')}`,
+    sub: 'الباقي 10 قطع أو أقل حسب مخزونك المُدخل والشحنات بعده — انقر لفتح المخزون' });
+  const followPanel = `<div class="card followup" style="margin-bottom:16px">
+      <h3>🧭 مركز المتابعة — ما يحتاج إجراءً الآن</h3>
+      ${followItems.length ? `<div class="followup-grid">${followItems.map((it) => `
+        <button class="followup-item ${it.tone}" data-follow="${esc(it.action)}">
+          <span class="followup-icon">${it.icon}</span>
+          <span><b>${esc(it.title)}</b><small>${esc(it.sub)}</small></span>
+        </button>`).join('')}</div>`
+      : '<div class="muted">لا شيء يحتاج متابعة الآن في هذه الفترة: لا مؤكدة بانتظار الرفع، لا إعادة اتصال، لا طرود متأخرة، ولا مستحق غير مدفوع.</div>'}
+    </div>`;
   const statusStrip = Object.entries(st.byStatus).sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
@@ -407,6 +465,7 @@ function renderDashboard() {
       ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', profitKnown ? 'الفايدة الصافية (بعد الجملة والكوست والمصاريف)' : 'الفايدة الصافية (تظهر بعد وصول كوست الإعلانات)')}
       ${kpi('📦', 'rgba(245,158,11,.16)', stockLeft, 'المخزون المتبقي (متزامن مع الشحنات والمرتجعات)')}
     </div>
+    ${followPanel}
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
     <div class="grid two">
@@ -436,6 +495,15 @@ function renderDashboard() {
   document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
     render();
+  }));
+  document.querySelectorAll('[data-follow]').forEach((el) => el.addEventListener('click', () => {
+    const [kind, value] = el.dataset.follow.split(/:(.*)/s);
+    if (kind === 'status') { state.filters.status = value; render(); }
+    else if (kind === 'search') { state.filters.search = value; state.filters.status = ''; render(); }
+    else if (kind === 'unpaid') { state.companyFilter = 'unpaid'; state.shipPeriod = 'all'; location.hash = '#/shipments'; }
+    else if (kind === 'shipments') { state.companyFilter = 'all'; state.shipPeriod = 'all'; location.hash = '#/shipments'; }
+    else if (kind === 'inventory') location.hash = '#/inventory';
+    window.scrollTo(0, 0);
   }));
   bindTable(orders);
 }
@@ -960,6 +1028,63 @@ async function renderMembers() {
 }
 
 // ---------- الإعدادات ----------
+function renderChannels() {
+  const list = state.channels || [];
+  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+    <form class="card" id="channel-form"><h3>🛒 ربط قناة بيع جديدة</h3>
+      <p class="muted">كل قناة Google Sheet مستقل. السطر الأول دائمًا أسماء الأعمدة ويُعتمد عليه،
+      والسحب يبدأ من رقم السطر الذي تحدده، ويتكرر كل 3 دقائق للطلبات الجديدة فقط دون تكرار.</p>
+      <label>اسم القناة<input id="ch-name" placeholder="مثال: متجر ليبيا الرئيسي" required></label>
+      <label>رابط سحب الداتا (Apps Script)<input id="ch-url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" required></label>
+      <label>رقم سطر بدء السحب<input id="ch-row" type="number" min="2" step="1" value="2" required></label>
+      <button class="btn primary full" type="submit">+ ربط القناة وسحب الطلبات الآن</button></form>
+    <div class="card"><h3>قنوات البيع المربوطة (${list.length})</h3>
+      ${list.map((c) => `<div class="order-card study-card">
+        <div class="study-head"><b>🛒 ${esc(c.name)}</b>
+          <span class="chip ${c.active ? '' : 'red'}">${c.active ? 'نشطة' : 'موقوفة'}</span>
+          <span class="chip">من السطر ${c.start_row}</span></div>
+        <div class="muted" dir="ltr" style="word-break:break-all">${esc(c.fetch_url)}</div>
+        <div class="muted">آخر سحب: ${c.last_sync_at ? esc(new Date(c.last_sync_at).toLocaleString('ar-LY-u-nu-latn')) : '—'} · ${esc(c.last_result || '')}</div>
+        <div class="study-actions">
+          <button class="btn small" data-sync-channel="${c.id}">↻ سحب الآن</button>
+          <button class="btn small" data-toggle-channel="${c.id}">${c.active ? 'إيقاف' : 'تفعيل'}</button>
+          <button class="btn danger small" data-del-channel="${c.id}">حذف</button></div></div>`).join('')
+        || '<p class="muted">لا قنوات بعد — اربط أول Google Sheet من النموذج</p>'}
+      ${list.length ? '<button class="btn primary full" id="channels-sync-all">↻ سحب كل القنوات الآن</button>' : ''}
+    </div></div>`;
+  $('#channel-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/api/channels', { method: 'POST', body: {
+        name: $('#ch-name').value.trim(), fetchUrl: $('#ch-url').value.trim(),
+        startRow: Number($('#ch-row').value) || 2 } });
+      toast(r.sync?.message || (r.sync?.error ? 'رُبطت القناة، خطأ سحب: ' + r.sync.error : 'رُبطت القناة'), !!r.sync?.error);
+      await refresh();
+    } catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-sync-channel]').forEach((el) => el.addEventListener('click', async () => {
+    try { const r = await api(`/api/channels/${el.dataset.syncChannel}/sync`, { method: 'POST' }); toast(r.message); await refresh(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-toggle-channel]').forEach((el) => el.addEventListener('click', async () => {
+    const c = list.find((x) => x.id === Number(el.dataset.toggleChannel));
+    try { await api(`/api/channels/${c.id}`, { method: 'PATCH', body: { active: !c.active } }); await refresh(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-del-channel]').forEach((el) => el.addEventListener('click', async () => {
+    if (!confirm('حذف هذه القناة؟ طلباتها المسحوبة تبقى في المنصة.')) return;
+    try { await api(`/api/channels/${el.dataset.delChannel}`, { method: 'DELETE' }); await refresh(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  $('#channels-sync-all')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/channels/sync-all', { method: 'POST' });
+      const added = r.results.reduce((a, x) => a + (x.inserted || 0), 0);
+      toast(`سحب القنوات: ${added} طلب جديد`); await refresh();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 function renderSettings() {
   const s = state.settings;
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
@@ -974,9 +1099,18 @@ function renderSettings() {
       <button class="btn primary full" type="submit">حفظ الأوزان</button></form>
     <div class="card"><h3>📚 قوالب الدراسة</h3>
       <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
-      <div id="studies-list">${(s.studies || []).map((st2, i) => `<div class="order-card" style="margin-bottom:8px">
-        <b>${esc(st2.name)}</b><div class="muted">شيت: ${esc(st2.sheetKeywords)} · توصيل: ${esc(st2.deliveryKeywords)} · إعلانات: ${esc(st2.adsKeywords)} · جملة: ${esc(st2.wholesale || 0)} · مخزون: ${esc(st2.stock || 0)}</div>
-        <button class="btn small" data-edit-study="${i}">✏️ تعديل</button> <button class="btn danger small" data-del-study="${i}">حذف</button></div>`).join('') || '<p class="muted">لا دراسات بعد</p>'}</div>
+      <div id="studies-list">${[...(s.studies || [])].map((st2, i) => ({ st2, i }))
+        .sort((a, b) => String(a.st2.name).localeCompare(String(b.st2.name), 'ar'))
+        .map(({ st2, i }) => `<div class="order-card study-card">
+        <div class="study-head"><b>📦 ${esc(st2.name)}</b>
+          <span class="chip">جملة: ${fmt(st2.wholesale || 0)}</span>
+          <span class="chip ${Number(st2.stock || 0) > 0 ? '' : 'red'}">مخزون: ${fmt(st2.stock || 0)}</span></div>
+        <div class="study-keys">
+          <span>🟢 شيت: ${esc(st2.sheetKeywords || '—')}</span>
+          <span>🚚 توصيل: ${esc(st2.deliveryKeywords || '—')}</span>
+          <span>📣 إعلانات: ${esc(st2.adsKeywords || '—')}</span></div>
+        <div class="study-actions"><button class="btn small" data-edit-study="${i}">✏️ تعديل</button>
+        <button class="btn danger small" data-del-study="${i}">حذف</button></div></div>`).join('') || '<p class="muted">لا دراسات بعد — أضف أول منتج</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
       <p>التوكن MetaToken: ${s.metaConfigured ? '<span class="chip">مضبوط في Vercel</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
@@ -1069,5 +1203,14 @@ async function autoRefreshShipments() {
   } catch { /* صامت */ } finally { autoRefreshing = false; }
 }
 setInterval(autoRefreshShipments, 60000);
+// سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)
+setInterval(async () => {
+  if (!state.user || document.hidden || !(state.channels || []).some((c) => c.active)) return;
+  try {
+    const r = await api('/api/channels/sync-all', { method: 'POST' });
+    if (r.results.some((x) => x.inserted > 0)) await refresh();
+    else state.channels = r.channels || state.channels;
+  } catch { /* صامت */ }
+}, 3 * 60 * 1000);
 window.addEventListener('focus', autoRefreshShipments);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) autoRefreshShipments(); });
