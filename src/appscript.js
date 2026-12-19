@@ -33,3 +33,46 @@ export async function pushUpdateViaAppsScript(url, token, sheetName, row, { stat
     body: JSON.stringify({ action: 'update', token: token || '', sheet: sheetName, row, status, calls, notes }),
   });
 }
+
+// إرسال طلبية إلى الشيت بصيغة ميلود حرفيًا (appendRow عنده):
+// date, product, name, phone, wilaya, commune, quantity, variant,
+// price, deleveryPrice, total  (total = price + deleveryPrice)
+// deleveryPrice سعر التوصيل حسب المنطقة الفرعية من deliveryZones.json.
+// سعر الطلبية في المنصة (order.total) هو السعر النهائي للعميل مضمّنًا
+// التوصيل، لذا price = total − deleveryPrice حتى لا يُحسب التوصيل مرتين.
+// variant مثل "أسود/xl" من اللون/المقاس في ملاحظات الطلبية.
+export async function sendOrderToSheet(url, token, sheetName, order, zones = []) {
+  const zone = zones.find((z) => String(z.id) === String(order.zone_id))
+    || zones.find((z) => z.name.trim() === String(order.wilaya || order.commune || '').trim());
+  const subzone = zone?.subzones?.find((s) => String(s.id) === String(order.subzone_id))
+    || zone?.subzones?.find((s) => s.name.trim() === String(order.subzone_name || order.commune || '').trim());
+  const deleveryPrice = subzone && Number.isFinite(Number(subzone.fee)) ? Number(subzone.fee) : null;
+  const total = Number(order.total) || 0;
+  const price = deleveryPrice === null ? total : Math.max(0, total - deleveryPrice);
+  let phone = String(order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
+  if (phone.startsWith('00218')) phone = phone.slice(5); else if (phone.startsWith('218')) phone = phone.slice(3);
+  phone = phone.replace(/^0+/, '');
+  if (phone.length > 9) phone = phone.slice(-9);
+  const notes = String(order.notes || '');
+  const color = (notes.match(/اللون:\s*([^|]+)/) || [])[1]?.trim() || order.color || '';
+  const size = (notes.match(/المقاس:\s*([^|]+)/) || [])[1]?.trim() || order.size || '';
+  const variant = [color, size].filter(Boolean).join('/');
+  const data = {
+    date: order.date_raw || order.day || String(order.created_at || '').slice(0, 10),
+    product: order.product || '',
+    name: order.customer_name || '',
+    phone: phone ? '0' + phone : '',
+    wilaya: zone?.name?.trim() || order.wilaya || '',
+    commune: subzone?.name?.trim() || order.subzone_name || order.commune || '',
+    quantity: Math.max(1, Number(order.quantity) || 1),
+    variant,
+    price,
+    deleveryPrice,
+    total: deleveryPrice === null ? total : price + deleveryPrice,
+  };
+  return callAppsScript(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}

@@ -7,7 +7,7 @@ import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bump
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
-import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
+import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
@@ -133,7 +133,7 @@ function deliveryClient() {
 }
 // روابط Apps Script الافتراضية: جلب البيانات GET ودفعها POST (يمكن تجاوزها من الإعدادات/البيئة)
 const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3oAYOnCGf3dzkpqjG65fQdjREPFerr2gzCYlqu12IcQptP_vSVYMv39GACDv5A/exec';
-const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbyPTE4YYFIrfl6nsYBBz9rSbEnbGv2gAZZDlGQfYLOQHDonFOEm0JnIoRj4RhvIju7yAg/exec';
+const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbxVwBGBtw_oE7Y8bG0TngS4DAsaYAnf4mkq9_0Wl9FzESm5LBrlqB_CMK1JwhKfKkFSkw/exec';
 function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
@@ -294,6 +294,13 @@ async function shipOrder(order, params, actor) {
     type: 'shipment', to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
     source: 'delivery', actor, note: 'رُفع لشركة التوصيل',
   });
+  // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
+  const cfg = sheetConfig();
+  if (cfg.appsScriptPushUrl || cfg.appsScriptUrl) {
+    sendOrderToSheet(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName,
+      { ...order, zone_id: Number(zoneId), subzone_id: Number(subzoneId) }, deliveryZonesStatic.zones)
+      .catch((e) => console.warn('فشل إرسال الطلبية إلى الشيت:', e.message));
+  }
   return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
 }
 

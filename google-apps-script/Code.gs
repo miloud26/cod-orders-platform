@@ -53,6 +53,25 @@ function doPost(e) {
     if (body.notes !== undefined) sheet.getRange(row, 13).setValue(body.notes);   // M ملاحظات
     return json_({ ok: true, row: row });
   }
+  // طلبية بصيغة المنصة حرفيًا: date, product, name, phone, wilaya, commune,
+  // quantity, variant, price, deleveryPrice, total
+  var data = body.order || body;
+  if (data && data.product !== undefined && data.phone !== undefined) {
+    sheet.appendRow([
+      data.date,       // A - Date
+      data.product,    // B - Product
+      data.name,       // C - full name
+      data.phone,      // D - Phone
+      data.wilaya,     // E - Wilaya
+      data.commune,    // F - commune
+      data.quantity,   // G - Quantity
+      data.variant,    // H - variant مثل أسود/xl
+      data.price,      // I - price
+      data.deleveryPrice, // J - deleveryPrice
+      data.total       // K - Total = price + deleveryPrice
+    ]);
+    return json_({ ok: true, row: sheet.getLastRow() });
+  }
   if (body.action === 'append') {
     // إضافة طلب جديد في آخر الشيت: {values: [..16 قيمة..]}
     sheet.appendRow(body.values || []);
