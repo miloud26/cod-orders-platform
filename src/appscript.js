@@ -70,9 +70,11 @@ export async function sendOrderToSheet(url, token, sheetName, order, zones = [])
     deleveryPrice,
     total: deleveryPrice === null ? total : price + deleveryPrice,
   };
+  const form = new URLSearchParams();
+  Object.entries(data).forEach(([k, v]) => form.set(k, v === null || v === undefined ? '' : String(v)));
   return callAppsScript(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
   });
 }
