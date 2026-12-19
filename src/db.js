@@ -149,3 +149,33 @@ export function addEvent(db, orderId, { type, from = '', to = '', source = '', a
     VALUES(?,?,?,?,?,?,?,?)`).run(orderId, type, from, to, source, actor, note, nowIso());
 }
 
+
+// عدّاد إصدار قاعدة البيانات: يُزاد عند كل تعديل فعلي، ويُقارن بنسخة Turso
+// حتى لا تكتب نسخة خادم قديمة فوق بيانات أحدث حفظتها نسخة أخرى.
+export function getDbVersion(db) {
+  try {
+    const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='settings'").get();
+    if (!table) return 0;
+    const row = db.prepare("SELECT value FROM settings WHERE key='dbVersion'").get();
+    const version = Number(row?.value || 0);
+    return Number.isSafeInteger(version) && version > 0 ? version : 0;
+  } catch { return 0; }
+}
+export function ensureDbVersion(db, version = 0) {
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+  const current = getDbVersion(db);
+  const next = Math.max(current, Number(version) || 0);
+  if (!db.prepare("SELECT value FROM settings WHERE key='dbVersion'").get() || next !== current) {
+    setSetting(db, 'dbVersion', String(next));
+  }
+  return next;
+}
+export function bumpDbVersion(db) {
+  const next = getDbVersion(db) + 1;
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+  setSetting(db, 'dbVersion', String(next));
+  return next;
+}
+export function totalChanges(db) {
+  try { return Number(db.prepare('SELECT total_changes() AS n').get().n || 0); } catch { return 0; }
+}

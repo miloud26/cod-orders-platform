@@ -146,6 +146,8 @@ async function loadApp() {
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
   $('#sync-btn').style.display = canSync() ? '' : 'none';
+  // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
+  void syncChannelsAutomatic(true);
 }
 async function refresh() {
   const data = await apiRetry('/api/bootstrap');
@@ -1197,12 +1199,19 @@ document.addEventListener('click', (e) => {
 });
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });
 
-// سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)
-setInterval(async () => {
-  if (!state.user) return;
+// سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)،
+// مع سحب مستحق عند الدخول إن مرّت المدة أثناء إغلاق الصفحة/تجميد Vercel.
+let channelAutoSyncRunning = false;
+async function syncChannelsAutomatic(dueOnly = false) {
+  if (!state.user || !canSync() || channelAutoSyncRunning) return;
+  if (!(state.channels || []).some((c) => c.active)) return;
+  channelAutoSyncRunning = true;
   try {
-    const r = await api('/api/channels/sync-all', { method: 'POST' });
+    const r = await api('/api/channels/sync-all', { method: 'POST', body: { dueOnly } });
+    state.channels = r.channels || state.channels;
     if (r.results.some((x) => x.inserted > 0)) await refresh();
-    else state.channels = r.channels || state.channels;
-  } catch { /* صامت */ }
-}, 3 * 60 * 1000);
+    else if (r.results.length) { renderNav(); if (state.view === 'channels') render(); }
+  } catch { /* صامت: المحاولة التالية بعد 3 دقائق */ }
+  finally { channelAutoSyncRunning = false; }
+}
+setInterval(() => { void syncChannelsAutomatic(false); }, 3 * 60 * 1000);

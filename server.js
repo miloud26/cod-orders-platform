@@ -3,13 +3,13 @@ import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { openDb, nowIso, getSetting, setSetting, addEvent } from './src/db.js';
+import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
-import { tursoRestore, tursoBackupNow, tursoConfigured, localDbHasData } from './src/turso-backup.js';
+import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // تحميل .env بسيط دون تبعيات
@@ -27,9 +27,39 @@ const DATA_DIR = process.env.DB_PATH ? dirname(resolve(process.env.DB_PATH))
   : IS_VERCEL ? '/tmp/cod-orders-platform-data' : ROOT;
 mkdirSync(DATA_DIR, { recursive: true });
 const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
-// استعادة القاعدة الدائمة من Turso عند الإقلاع إن كانت المحلية فارغة
-if (tursoConfigured() && !localDbHasData(DB_PATH)) await tursoRestore(DB_PATH);
-const db = openDb(DB_PATH);
+// قاعدة واحدة لكل عملية، تُعاد فتحها إن استُبدل ملفها بنسخة Turso الأحدث.
+let db = openDb(DB_PATH);
+function reopenDb(version = 0) {
+  try { db.close(); } catch { /* مغلق أصلًا عند الاستعادة */ }
+  db = openDb(DB_PATH);
+  ensureDbVersion(db, version);
+}
+async function syncDbFromTurso() {
+  if (!tursoConfigured()) return null;
+  const result = await tursoSyncIfNewer(db, DB_PATH);
+  if (result.dbClosed) reopenDb(result.version);
+  return result;
+}
+async function backupDb() {
+  if (!tursoConfigured()) return null;
+  const result = await tursoBackupNow(db, DB_PATH);
+  if (result.dbClosed) reopenDb(result.version);
+  return result;
+}
+// قفل داخل العملية: لا تتداخل طلبات/مزامنة قنوات أثناء فحص الإصدار أو
+// الاستعادة أو النسخ، فلا يُستخدم مقبض قاعدة أُغلق واستُبدل ملفه.
+let dbLock = Promise.resolve();
+function acquireDbLock() {
+  let release;
+  const wait = dbLock;
+  dbLock = new Promise((resolveLock) => { release = resolveLock; });
+  return wait.then(() => release);
+}
+// عند الإقلاع: إن كانت نسخة Turso أحدث من المحلية (حتى لو فيها مستخدمون)
+// تُستعاد الأحدث؛ المحلية الأحدث إصدارًا تبقى وتُنسخ عند أول تعديل.
+const bootSync = await syncDbFromTurso();
+ensureDbVersion(db, bootSync?.version || 0);
+const bootChanges = totalChanges(db);
 let bootMigrated = false;
 // محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
 // يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
@@ -53,10 +83,6 @@ if (!getSetting(db, 'migrateConfirmed20261216')) {
   setSetting(db, 'migrateConfirmed20261216', '1');
   bootMigrated = true;
 }
-// حفظ فوري في Turso فقط إن جرى محو/ترحيل فعلًا، حتى لا يتكرر عند إقلاع بارد.
-// لا نسخ عند كل إقلاع: نسخة مستعادة قديمة قد تكتب فوق داتا أحدث حفظتها نسخة
-// خادم أخرى، فتختفي الطلبات الجديدة — وهذا سبب اختفاء الداتا مع التحديث.
-if (bootMigrated && tursoConfigured()) { try { await tursoBackupNow(db, DB_PATH); } catch { /* */ } }
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
@@ -83,6 +109,10 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
   db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
     .run(process.env.ADMIN_USERNAME, hashPassword(process.env.ADMIN_PASSWORD), 'admin', 1, nowIso());
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
+}
+if (totalChanges(db) !== bootChanges) {
+  bumpDbVersion(db);
+  await backupDb();
 }
 
 // شركة التوصيل مدمجة في الكود: الرابط واسم المستخدم افتراضيان،
@@ -266,12 +296,17 @@ async function syncChannel(channel, actor = 'auto') {
     .run(nowIso(), msg, nowIso(), channel.id);
   return { ...result, message: `قناة ${channel.name}: ${msg}` };
 }
-async function syncAllChannels(actor = 'auto') {
+async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
   if (channelSyncRunning) return [];
   channelSyncRunning = true;
   const results = [];
   try {
-    for (const ch of allChannels().filter((c) => c.active)) {
+    // مستحقة إن لم تُسحب قط أو مرّت ~3 دقائق (150 ثانية هامش حتى لا يفوتها
+    // مؤقّت الثلاث دقائق بسبب انحراف ثوانٍ فيحوّلها إلى ست دقائق).
+    const dueBefore = Date.now() - 150 * 1000;
+    const channels = allChannels().filter((c) => c.active
+      && (!dueOnly || !c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore));
+    for (const ch of channels) {
       try { results.push({ channelId: ch.id, ok: true, ...(await syncChannel(ch, actor)) }); }
       catch (e) {
         db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
@@ -282,8 +317,25 @@ async function syncAllChannels(actor = 'auto') {
   } finally { channelSyncRunning = false; }
   return results;
 }
-// سحب تلقائي كل 3 دقائق (على السيرفر الدائم؛ وعلى Vercel تُطلق الواجهة نفس المزامنة)
-setInterval(() => { syncAllChannels().catch(() => {}); }, 3 * 60 * 1000);
+// سحب تلقائي كل 3 دقائق: مؤقّت خادم، وسحب مستحق عند الإقلاع/الدخول حتى
+// لا تعتمد القنوات على بقاء نسخة Vercel حيّة ثلاث دقائق كاملة. كل سحب
+// يفحص إصدار Turso أولًا، ويُرفع dbVersion ويُنسخ إن تغيّر شيء، فلا تختفي
+// القنوات أو الطلبات المسحوبة بكتابة نسخة قديمة فوقها.
+async function runAutomaticChannelSync() {
+  const release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    const before = totalChanges(db);
+    await syncAllChannels('auto', { dueOnly: true });
+    if (totalChanges(db) !== before) {
+      bumpDbVersion(db);
+      await backupDb();
+    }
+  } catch (e) { console.warn('تعذر السحب التلقائي لقنوات البيع:', e.message); }
+  finally { release(); }
+}
+setTimeout(() => { void runAutomaticChannelSync(); }, 5000).unref?.();
+setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 
 // ---------- الخادم ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -302,18 +354,34 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(full));
     }
 
-    // على Vercel قد تتجمد النسخة فور إرسال الرد، فلا مؤقّت مؤجل: ننتظر اكتمال
-    // النسخ الاحتياطي إلى Turso قبل إنهاء رد أي طلب معدِّل.
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method) && tursoConfigured()) {
-      const end = res.end.bind(res);
-      let ended = false;
-      res.end = (...args) => {
-        if (ended) return res;
-        ended = true;
-        tursoBackupNow(db, DB_PATH).catch(() => {}).finally(() => end(...args));
-        return res;
-      };
-    }
+    // طلبات API متسلسلة داخل العملية، وقبل كل طلب نفحص إصدار Turso: إن
+    // سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا فلا نعرض/نبني على قديم.
+    const releaseDbLock = await acquireDbLock();
+    let lockReleased = false;
+    const releaseOnce = () => { if (!lockReleased) { lockReleased = true; releaseDbLock(); } };
+    res.once('finish', releaseOnce);
+    let ended = false;
+    res.once('close', () => { if (ended) releaseOnce(); });
+    await syncDbFromTurso();
+    const changesAtStart = totalChanges(db);
+    // على Vercel قد تتجمد النسخة فور إرسال الرد، فلا مؤقّت مؤجل: أي تعديل
+    // فعلي يُرفع dbVersion ويُنتظر نسخه إلى Turso قبل إنهاء الرد. إن رُفض
+    // النسخ لأن Turso أحدث، تُستعاد الأحدث ويُعاد فتح القاعدة داخل backupDb.
+    const end = res.end.bind(res);
+    res.end = (...args) => {
+      if (ended) return res;
+      ended = true;
+      (async () => {
+        try {
+          if (totalChanges(db) !== changesAtStart) {
+            bumpDbVersion(db);
+            await backupDb();
+          }
+        } catch (e) { console.warn('تعذر حفظ تعديل الطلب:', e.message); }
+        finally { end(...args); if (res.destroyed) releaseOnce(); }
+      })();
+      return res;
+    };
     const user = userFromSession(db, cookieToken(req), APP_SECRET);
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const need = (perm) => {
@@ -439,7 +507,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
       if (!need('sync')) return;
-      return sendJson(res, 200, { results: await syncAllChannels(user.username), channels: allChannels() });
+      return sendJson(res, 200, { results: await syncAllChannels(user.username, { dueOnly: !!body.dueOnly }), channels: allChannels() });
     }
     const channelMatch = path.match(/^\/api\/channels\/(\d+)(\/sync)?$/);
     if (channelMatch) {

@@ -1,13 +1,16 @@
-// نسخ احتياطي دائم لقاعدة SQLite في Turso (libSQL) عبر HTTP
-// تُحفظ القاعدة كاملة مقسمة في جدول __db_backup_v2 تحت "جيل" (gen) جديد في كل نسخة،
-// ولا يُحدَّث مؤشر __db_backup_meta إلى الجيل الجديد إلا بعد اكتمال كتابة كل أجزائه،
-// فلا تُدمَّر النسخة السابقة أبدًا إن فشل النسخ في المنتصف.
-// تُستعاد عند الإقلاع إن لم تكن المحلية تحتوي مستخدمين، مع التحقق من بصمة SHA-256.
+// نسخ احتياطي دائم لقاعدة SQLite في Turso (libSQL) عبر HTTP، مع حماية من
+// كتابة نسخة خادم قديمة فوق بيانات أحدث: لكل قاعدة dbVersion في settings
+// يُزاد عند كل تعديل ويُحفظ مع ميتا Turso. إن كانت نسخة Turso أحدث — أو
+// تغيّر جيلها منذ آخر نسخة عرفتها هذه العملية — يُرفض النسخ وتُستعاد الأحدث.
+// تُحفظ القاعدة مقسمة تحت "جيل" جديد، ولا يتحرك مؤشر الميتا إلا بشرط أن
+// يكون الجيل القديم هو نفسه الذي قُرئ قبل الكتابة (مقارنة وتبديل ذريان)،
+// فلا يفوز آخر كاتب في سباق بين نسخ Vercel المتعددة.
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { getDbVersion } from './db.js';
 
-const URL_ = () => (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//, 'https://');
+const URL_ = () => (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
 const TOKEN = () => process.env.TURSO_AUTH_TOKEN || '';
 export const tursoConfigured = () => !!(URL_() && TOKEN());
 
@@ -16,6 +19,7 @@ async function pipeline(requests) {
     method: 'POST',
     headers: { Authorization: `Bearer ${TOKEN()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ requests: [...requests, { type: 'close' }] }),
+    signal: AbortSignal.timeout(10000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Turso HTTP ${res.status}`);
@@ -29,99 +33,215 @@ const exec = (sql, args = []) => ({
 });
 const CREATE = [
   exec('CREATE TABLE IF NOT EXISTS __db_backup_v2 (gen TEXT NOT NULL, id INTEGER NOT NULL, chunk TEXT NOT NULL, PRIMARY KEY (gen, id))'),
-  exec('CREATE TABLE IF NOT EXISTS __db_backup_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gen TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, updated_at TEXT NOT NULL)'),
+  exec('CREATE TABLE IF NOT EXISTS __db_backup_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gen TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, db_version INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)'),
 ];
 const cell = (row, i) => row?.[i]?.value;
-// بصمة آخر نسخة ناجحة في هذه العملية: إن لم تتغير القاعدة منذها،
-// النسخ من جديد هدر لصفوف كتابة Turso ووقت الرد. (بعد استعادة عند الإقلاع
-// تُكتب نسخة واحدة أول مرة، ثم تتوقف النسخ ما لم يتغير شيء.)
+const affected = (result) => Number(result?.response?.result?.affected_row_count || 0);
+
+// آخر جيل/بصمة عرفتهما هذه العملية: بهما نعرف إن غيّرت نسخة خادم أخرى
+// قاعدة Turso منذ آخر مزامنة لنا، حتى لو تساوى رقم الإصدار أو تقدّم محليًا
+// بتعديلات فرعية لم تُنسخ بعد.
 let lastBackedUpHash = null;
+let lastKnownGen = null;
+let lastKnownVersion = 0;
+
+let tablesEnsured = false;
+async function ensureTables() {
+  if (tablesEnsured) return;
+  await pipeline(CREATE);
+  await pipeline([exec('ALTER TABLE __db_backup_meta ADD COLUMN db_version INTEGER NOT NULL DEFAULT 0')]).catch(() => { /* موجود */ });
+  tablesEnsured = true;
+}
+async function readMeta() {
+  await ensureTables();
+  const metaRes = await pipeline([exec('SELECT gen, sha256, size, db_version FROM __db_backup_meta WHERE id = 1')]);
+  const meta = metaRes[0]?.response?.result?.rows?.[0];
+  if (!meta) return null;
+  return { gen: cell(meta, 0), sha256: cell(meta, 1), size: Number(cell(meta, 2)), version: Number(cell(meta, 3) || 0) };
+}
+async function downloadMeta(meta, dbPath) {
+  const results = await pipeline([exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [meta.gen])]);
+  const rows = results[0]?.response?.result?.rows || [];
+  if (!rows.length) throw new Error('أجزاء نسخة Turso مفقودة');
+  const buf = Buffer.from(rows.map((r) => cell(r, 0)).join(''), 'base64');
+  if (buf.length !== meta.size || createHash('sha256').update(buf).digest('hex') !== meta.sha256) {
+    throw new Error('نسخة Turso الاحتياطية غير سليمة (الحجم/البصمة)');
+  }
+  if (buf.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') {
+    throw new Error('نسخة Turso الاحتياطية ليست قاعدة SQLite');
+  }
+  const tmp = `${dbPath}.restore-tmp`;
+  writeFileSync(tmp, buf);
+  for (const suffix of ['-wal', '-shm']) { try { unlinkSync(dbPath + suffix); } catch { /* لا يوجد */ } }
+  renameSync(tmp, dbPath);
+  lastBackedUpHash = meta.sha256;
+  lastKnownGen = meta.gen;
+  lastKnownVersion = meta.version;
+  console.log(`تمت استعادة قاعدة البيانات من Turso (الإصدار ${meta.version})`);
+  return meta;
+}
+async function restoreMeta(meta, dbPath) {
+  try { return await downloadMeta(meta, dbPath); } catch (e) {
+    const fresh = await readMeta().catch(() => null);
+    if (fresh && fresh.gen !== meta.gen) return downloadMeta(fresh, dbPath);
+    throw e;
+  }
+}
 
 export async function tursoRestore(dbPath) {
   if (!tursoConfigured()) return false;
   try {
-    await pipeline(CREATE);
-    const metaRes = await pipeline([exec('SELECT gen, sha256, size FROM __db_backup_meta WHERE id = 1')]);
-    const meta = metaRes[0]?.response?.result?.rows?.[0];
+    const meta = await readMeta();
     if (!meta) return false;
-    const [gen, sha256, size] = [cell(meta, 0), cell(meta, 1), Number(cell(meta, 2))];
-    const results = await pipeline([exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [gen])]);
-    const rows = results[0]?.response?.result?.rows || [];
-    if (!rows.length) return false;
-    const buf = Buffer.from(rows.map((r) => cell(r, 0)).join(''), 'base64');
-    if (buf.length !== size || createHash('sha256').update(buf).digest('hex') !== sha256) {
-      console.warn('نسخة Turso الاحتياطية غير سليمة (الحجم/البصمة) — لم تُستعد');
-      return false;
-    }
-    if (buf.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') {
-      console.warn('نسخة Turso الاحتياطية ليست قاعدة SQLite — لم تُستعد');
-      return false;
-    }
-    const tmp = `${dbPath}.restore-tmp`;
-    writeFileSync(tmp, buf);
-    for (const suffix of ['-wal', '-shm']) { try { unlinkSync(dbPath + suffix); } catch { /* لا يوجد */ } }
-    renameSync(tmp, dbPath);
-    console.log('تمت استعادة قاعدة البيانات من Turso');
+    await restoreMeta(meta, dbPath);
     return true;
   } catch (e) { console.warn('تعذرت الاستعادة من Turso:', e.message); return false; }
 }
 
-let backing = null, dirty = false, timer = null;
-
-async function backupOnce(db, dbPath) {
+function snapshot(db, dbPath) {
   const tmp = `${dbPath}.backup-tmp`;
   try { unlinkSync(tmp); } catch { /* لا يوجد */ }
   try {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     const buf = readFileSync(tmp);
-    const hash = createHash('sha256').update(buf).digest('hex');
-    if (hash === lastBackedUpHash) return true; // لا تغيير منذ آخر نسخة ناجحة
-    const b64 = buf.toString('base64');
-    const chunks = [];
-    for (let i = 0; i < b64.length; i += 200000) chunks.push(b64.slice(i, i + 200000));
-    const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
-    const reqs = [...CREATE];
-    chunks.forEach((c, i) => reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i, c])));
-    await pipeline(reqs);
-    // المؤشر يتحرك أخيرًا: حتى هذه اللحظة تبقى النسخة السابقة هي القابلة للاستعادة
-    await pipeline([exec(
-      'INSERT OR REPLACE INTO __db_backup_meta(id, gen, sha256, size, updated_at) VALUES(1,?,?,?,?)',
-      [gen, hash, buf.length, new Date().toISOString()])]);
-    lastBackedUpHash = hash;
-    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen <> ?', [gen])]).catch(() => { /* تنظيف فقط */ });
-    console.log(`تم النسخ الاحتياطي إلى Turso (${chunks.length} جزء)`);
-    return true;
+    return { buf, hash: createHash('sha256').update(buf).digest('hex') };
   } finally { try { unlinkSync(tmp); } catch { /* */ } }
 }
 
-// نسخ فوري يُنتظر اكتماله — ضروري على Vercel لأن النسخة قد تتجمد بعد إرسال الرد
-// فلا يعمل أي مؤقّت مؤجل. التعديلات الواردة أثناء النسخ تُعلَّم وتُنسخ في جولة تالية.
+function tursoWins(meta, localVersion, localHash = null) {
+  if (!meta) return false;
+  if (meta.version > localVersion) return true;
+  if (lastKnownGen && meta.gen !== lastKnownGen) return true;
+  if (meta.version === localVersion && localHash && meta.sha256 !== localHash && lastKnownGen !== meta.gen) return true;
+  return false;
+}
+
+// فحص قبل معالجة طلب/مزامنة: إن سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا
+// بدل عرض بيانات قديمة أو البناء عليها. يغلق مقبض db قبل استبدال الملف؛
+// على المستدعي إعادة فتحه إن عاد dbClosed=true.
+export async function tursoSyncIfNewer(db, dbPath) {
+  if (!tursoConfigured()) return { ok: true, action: 'disabled', version: getDbVersion(db), dbClosed: false };
+  const localVersion = getDbVersion(db);
+  let meta;
+  try { meta = await readMeta(); } catch (e) {
+    console.warn('تعذر فحص إصدار Turso:', e.message);
+    return { ok: false, action: 'error', version: localVersion, dbClosed: false, error: e.message };
+  }
+  if (!meta) return { ok: true, action: 'no-meta', version: localVersion, dbClosed: false };
+  if (lastKnownGen === meta.gen) {
+    return { ok: true, action: 'current', version: Math.max(localVersion, meta.version), dbClosed: false };
+  }
+  let localHash = null;
+  if (meta.version === localVersion && !lastKnownGen) {
+    try { localHash = snapshot(db, dbPath).hash; } catch { /* */ }
+    if (localHash === meta.sha256) {
+      lastKnownGen = meta.gen; lastKnownVersion = meta.version; lastBackedUpHash = meta.sha256;
+      return { ok: true, action: 'current', version: localVersion, dbClosed: false };
+    }
+  }
+  if (!tursoWins(meta, localVersion, localHash)) {
+    return { ok: true, action: 'local-newer', version: localVersion, dbClosed: false };
+  }
+  try { db.close(); } catch { /* مغلق */ }
+  try {
+    const restored = await restoreMeta(meta, dbPath);
+    return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
+  } catch (e) {
+    console.warn('تعذرت استعادة الأحدث من Turso:', e.message);
+    return { ok: false, action: 'error', version: localVersion, dbClosed: true, error: e.message };
+  }
+}
+
+let backing = null, dirty = false, timer = null;
+
+async function backupOnce(db, dbPath) {
+  const localVersion = getDbVersion(db);
+  const meta = await readMeta();
+  // كل تعديل يرفع dbVersion، فتساوي الإصدار مع آخر جيل معروف يعني لا تعديل
+  // منذ المزامنة — حتى لو اختلفت بصمة VACUUM بعد استعادة الملف.
+  if (meta && lastKnownGen === meta.gen && localVersion === meta.version && localVersion === lastKnownVersion) {
+    return { ok: true, action: 'unchanged', version: localVersion, dbClosed: false };
+  }
+  const { buf, hash } = snapshot(db, dbPath);
+  if (meta && hash === meta.sha256) {
+    lastKnownGen = meta.gen; lastKnownVersion = meta.version; lastBackedUpHash = hash;
+    return { ok: true, action: 'unchanged', version: Math.max(localVersion, meta.version), dbClosed: false };
+  }
+  if (tursoWins(meta, localVersion, hash)) {
+    console.warn(`رُفض النسخ إلى Turso: نسخته أحدث (إصدار ${meta.version} مقابل المحلي ${localVersion}) — تُستعاد الأحدث`);
+    try { db.close(); } catch { /* مغلق */ }
+    try {
+      const restored = await restoreMeta(meta, dbPath);
+      return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
+    } catch (e) { return { ok: false, action: 'error', version: meta.version, dbClosed: true, error: e.message }; }
+  }
+  if (hash === lastBackedUpHash && (!meta || lastKnownGen === meta.gen)) {
+    return { ok: true, action: 'unchanged', version: localVersion, dbClosed: false };
+  }
+  const b64 = buf.toString('base64');
+  const chunks = [];
+  for (let i = 0; i < b64.length; i += 200000) chunks.push(b64.slice(i, i + 200000));
+  const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
+  const reqs = [...CREATE];
+  chunks.forEach((c, i) => reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i, c])));
+  await pipeline(reqs);
+  const pointer = meta
+    ? exec('UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=? WHERE id=1 AND gen=? AND db_version=?',
+      [gen, hash, buf.length, localVersion, new Date().toISOString(), meta.gen, meta.version])
+    : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
+        SELECT 1,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)`,
+      [gen, hash, buf.length, localVersion, new Date().toISOString()]);
+  const pointerRes = await pipeline([pointer]);
+  if (!affected(pointerRes[0])) {
+    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen])]).catch(() => { /* تنظيف فقط */ });
+    const fresh = await readMeta();
+    if (!fresh) throw new Error('اختفت ميتا Turso أثناء النسخ');
+    console.warn('رُفض النسخ إلى Turso: سبقتنا نسخة خادم أخرى — تُستعاد الأحدث');
+    try { db.close(); } catch { /* مغلق */ }
+    try {
+      const restored = await restoreMeta(fresh, dbPath);
+      return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
+    } catch (e) { return { ok: false, action: 'error', version: fresh.version, dbClosed: true, error: e.message }; }
+  }
+  lastBackedUpHash = hash;
+  lastKnownGen = gen;
+  lastKnownVersion = localVersion;
+  if (meta) await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [meta.gen])]).catch(() => { /* تنظيف فقط */ });
+  console.log(`تم النسخ الاحتياطي إلى Turso (الإصدار ${localVersion}، ${chunks.length} جزء)`);
+  return { ok: true, action: 'backed-up', version: localVersion, dbClosed: false };
+}
+
+// يعيد {ok, action, version, dbClosed}: عند action='restored' أُغلق مقبض db
+// واستُبدل الملف بالأحدث، وعلى المستدعي إعادة فتح القاعدة قبل أي استخدام.
 export function tursoBackupNow(db, dbPath) {
-  if (!tursoConfigured()) return Promise.resolve(false);
+  if (!tursoConfigured()) return Promise.resolve({ ok: true, action: 'disabled', version: getDbVersion(db), dbClosed: false });
   if (backing) { dirty = true; return backing; }
   backing = (async () => {
     try {
-      do { dirty = false; await backupOnce(db, dbPath); } while (dirty);
-      return true;
-    } catch (e) { console.warn('تعذر النسخ إلى Turso:', e.message); return false; }
-    finally { backing = null; }
+      let result;
+      do { dirty = false; result = await backupOnce(db, dbPath); } while (dirty && !result.dbClosed);
+      return result;
+    } catch (e) {
+      console.warn('تعذر النسخ إلى Turso:', e.message);
+      return { ok: false, action: 'error', version: getDbVersion(db), dbClosed: false, error: e.message };
+    } finally { backing = null; }
   })();
   return backing;
 }
 
-export function tursoBackupSoon(db, dbPath) {
+export function tursoBackupSoon(db, dbPath, onRestore) {
   if (!tursoConfigured()) return;
   clearTimeout(timer);
-  timer = setTimeout(() => { void tursoBackupNow(db, dbPath); }, 4000);
+  timer = setTimeout(() => {
+    void tursoBackupNow(db, dbPath).then((r) => { if (r.dbClosed && onRestore) onRestore(r); });
+  }, 4000);
 }
 
-// المحلية "فيها بيانات تستحق الحفظ" إن كان فيها مستخدم واحد على الأقل.
-// قاعدة فارغة أُنشئت للتو وزامنت الطلبات فقط لا تمنع الاستعادة من Turso.
 export const localDbHasData = (dbPath) => {
   if (!existsSync(dbPath)) return false;
   try {
     const local = new DatabaseSync(dbPath, { readOnly: true });
     try { return Number(local.prepare('SELECT COUNT(*) AS n FROM users').get().n) > 0; }
     finally { local.close(); }
-  } catch { return true; } // ملف موجود غير قابل للقراءة: لا نكتب فوقه
+  } catch { return true; }
 };
