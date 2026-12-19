@@ -69,12 +69,21 @@ async function apiRetry(path, tries = 4) {
   }
   throw lastErr;
 }
-function toast(msg, isErr = false) {
+function toast(msg, isErr = false, kind = '') {
   const t = document.createElement('div');
-  t.className = 'toast' + (isErr ? ' err' : ''); t.textContent = msg;
+  t.className = 'toast ' + (kind || (isErr ? 'err' : 'ok')); t.textContent = msg;
   $('#toast-root').append(t); setTimeout(() => t.remove(), 4200);
 }
 
+function confirmPopup(msg) {
+  return new Promise((resolve) => {
+    openModal(`<h2>هل أنت متأكد؟</h2><p style="margin:12px 0">${esc(msg)}</p>
+      <div class="modal-foot"><button class="btn" id="cf-no">إلغاء</button>
+      <button class="btn primary" id="cf-yes">نعم، متأكد</button></div>`);
+    $('#cf-no').addEventListener('click', () => { closeModal(); resolve(false); });
+    $('#cf-yes').addEventListener('click', () => { closeModal(); resolve(true); });
+  });
+}
 // ---------- المصادقة ----------
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
@@ -517,7 +526,7 @@ function ordersTable(orders, fst) {
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
     return `<tr>
-      <td>${canShip() && o.status === 'مؤكدة' && !ship ? `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>` : ''}</td>
+      <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
@@ -560,10 +569,13 @@ function ordersTable(orders, fst) {
       ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
       <a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
-      ${canShip() ? `<button class="btn primary" id="bulk-ship" ${state.selected.size ? '' : 'disabled'}>رفع المحددة (${state.selected.size})</button>` : ''}
+      ${state.selected.size ? `<span class="chip">محددة: ${state.selected.size}</span>
+      <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
+      ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
+      ${isAdmin() ? '<button class="btn danger" id="bulk-delete">حذف المحددة 🗑</button>' : ''}` : ''}
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
-      <th></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
+      <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
       <th>حالة الطلب</th><th>المنتج (ملاحظات)</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات مطابقة</b><div>زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
@@ -576,7 +588,7 @@ function bindTable() {
       const r = await api(`/api/orders/${id}`, { method: 'PATCH', body });
       const idx = state.orders.findIndex((o) => o.id === id);
       if (idx >= 0) state.orders[idx] = r.order;
-      if (r.sheetWarning) toast(r.sheetWarning, true); else toast('حُفظ التغيير');
+      if (r.sheetWarning) toast(r.sheetWarning, false, 'warn'); else toast('تم حفظ التغيير بنجاح');
       renderNav(); render();
     } catch (e) { toast(e.message, true); }
   };
@@ -593,7 +605,26 @@ function bindTable() {
   }));
   document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
   document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
-  $('#bulk-ship')?.addEventListener('click', () => openShipModal([...state.selected]));
+  $('#sel-all')?.addEventListener('change', (e) => {
+    document.querySelectorAll('.sel').forEach((el) => { el.checked = e.target.checked; e.target.checked ? state.selected.add(Number(el.dataset.id)) : state.selected.delete(Number(el.dataset.id)); });
+    render();
+  });
+  $('#bulk-ship')?.addEventListener('click', async () => {
+    if (await confirmPopup(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`)) openShipModal([...state.selected]);
+  });
+  $('#bulk-delete')?.addEventListener('click', async () => {
+    if (!await confirmPopup(`حذف ${state.selected.size} طلبية نهائيًا من قاعدة البيانات؟`)) return;
+    try { const r = await api('/api/orders/bulk-delete', { method: 'POST', body: { orderIds: [...state.selected] } });
+      state.selected.clear(); toast(`تم حذف ${r.count} طلبية بنجاح`); await refresh();
+    } catch (e) { toast(e.message, true); }
+  });
+  $('#bulk-status')?.addEventListener('change', async (e) => {
+    if (!e.target.value) return;
+    if (!await confirmPopup(`تغيير حالة ${state.selected.size} طلبية إلى «${e.target.value}»؟`)) { render(); return; }
+    try { const r = await api('/api/orders/bulk-status', { method: 'POST', body: { orderIds: [...state.selected], status: e.target.value } });
+      toast(`تم تحديث حالة ${r.count} طلبية بنجاح`); await refresh();
+    } catch (err) { toast(err.message, true); }
+  });
   $('#filter-btn')?.addEventListener('click', openFilterModal);
   $('#csv-file')?.addEventListener('change', async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -1221,9 +1252,10 @@ function renderSettings() {
 
 document.addEventListener('click', async (e) => {
   const del = e.target.closest('.del-btn');
-  if (del && confirm('حذف هذه الطلبية نهائيًا من قاعدة البيانات؟')) {
-    await api(`/api/orders/${del.dataset.id}`, { method: 'DELETE' });
-    toast('حُذفت الطلبية'); await refresh();
+  if (del && await confirmPopup('حذف هذه الطلبية نهائيًا من قاعدة البيانات؟')) {
+    try { await api(`/api/orders/${del.dataset.id}`, { method: 'DELETE' });
+      toast('تم حذف الطلبية بنجاح'); await refresh();
+    } catch (err) { toast(err.message, true); }
   }
   const btn = e.target.closest('button');
   if (!btn || btn.disabled) return;

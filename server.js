@@ -479,6 +479,34 @@ const server = createServer(async (req, res) => {
       const shipment = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
       return sendJson(res, 200, { events, shipment });
     }
+
+    if (path === '/api/orders/bulk-status' && req.method === 'POST') {
+      if (!need('confirm')) return;
+      const ids = (body.orderIds || []).map(Number).filter(Boolean);
+      const status = String(body.status || '');
+      if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
+      if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
+      const upd = db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?');
+      db.exec('BEGIN');
+      try { for (const id of ids) { upd.run(status, nowIso(), id); addEvent(db, id, { type: 'status', from: '', to: status, source: 'bulk', actor: user.username }); } db.exec('COMMIT'); }
+      catch (e) { db.exec('ROLLBACK'); throw e; }
+      return sendJson(res, 200, { ok: true, count: ids.length });
+    }
+    if (path === '/api/orders/bulk-delete' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const ids = (body.orderIds || []).map(Number).filter(Boolean);
+      if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
+      db.exec('BEGIN');
+      try {
+        for (const id of ids) {
+          db.prepare('DELETE FROM order_events WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM shipments WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM orders WHERE id=?').run(id);
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return sendJson(res, 200, { ok: true, count: ids.length });
+    }
     const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
     if (orderMatch && req.method === 'DELETE') {
       if (!need('admin')) return;
