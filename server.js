@@ -269,6 +269,15 @@ async function shipOrder(order, params, actor) {
     Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
     created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
     created?.trackingUrl || '', JSON.stringify(created || {}), nowIso(), nowIso());
+  if (created?.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
+    price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
+    recipient_zone, recipient_subzone, description, raw_json, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING`)
+    .run(created.code, `ORD-${order.id}`, statusCode,
+      created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, order.total, shippingFee,
+      created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
+      `${params.productName || order.notes || order.product} × ${order.quantity}`,
+      JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
     type: 'shipment', to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
@@ -299,6 +308,89 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
     });
   }
 }
+
+
+// ---------- جلب شحنات شركة التوصيل كل ساعة ----------
+// كل ما رُفع للشركة سواء من المنصة أو خارجها: تُجلب كل شحنات الحساب من
+// الـAPI وتُخزّن في company_shipments، ومنها تُحسب خانات الفترة (المرفوعة
+// بتاريخ الإنشاء، المسلّمة/المرتجعة بتاريخ التسليم/الرجوع، المستحق وتكلفة
+// المرتجعات من حقول الشركة نفسها).
+const COMPANY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+let companySyncRunning = false;
+function companySyncDue() {
+  const last = getSetting(db, 'companyShipmentsLastSyncAt');
+  return !last || Date.now() - Date.parse(last) >= COMPANY_SYNC_INTERVAL_MS;
+}
+async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
+  if (companySyncRunning) return { skipped: true, reason: 'running' };
+  if (dueOnly && !companySyncDue()) {
+    return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
+  }
+  const client = deliveryClient();
+  if (!client.configured) return { skipped: true, reason: 'not-configured' };
+  companySyncRunning = true;
+  let checked = 0, changed = 0, imported = 0;
+  try {
+    for (let page = 1; page <= 50; page++) {
+      const remote = await client.listShipments(page, 100);
+      for (const r of remote?.data || []) {
+        if (!r.code) continue;
+        checked++;
+        // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها)
+        const rawJson = JSON.stringify(r);
+        const existingCompany = db.prepare('SELECT raw_json FROM company_shipments WHERE code = ?').get(r.code);
+        if (existingCompany?.raw_json !== rawJson) {
+          changed++;
+          db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', rawJson, nowIso());
+        }
+        // ربط شحنة المنصة بطلبيتها عبر refNumber وتحديث حالتها من نفس الجلب
+        const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
+        if (!m) continue;
+        const order = db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]));
+        if (!order) continue;
+        const existing = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
+        if (!existing) {
+          db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
+            delivered_amount, collected_amount, paid_to_customer, tracking_url, raw_json, created_at, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
+            r.status?.name || '', r.deliveredAmount ?? null, r.collectedAmount ?? null,
+            r.paidToCustomer ? 1 : 0, r.trackingUrl || '', rawJson, nowIso(), nowIso());
+          imported++;
+        } else if (r.status?.code) {
+          updateShipmentStatus(existing, {
+            statusCode: r.status.code, statusName: r.status.name,
+            deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
+            paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
+          }, 'delivery', actor);
+        }
+      }
+      if (!remote?.paginatorInfo?.hasMorePages) break;
+    }
+    setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
+    return { checked, changed, imported, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
+      companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
+  } finally { companySyncRunning = false; }
+}
+// مؤقّت خادم كل ساعة، وفحص استحقاق عند الإقلاع وكل ربع ساعة حتى لا يعتمد
+// الجلب على بقاء نسخة Vercel حيّة ساعة كاملة؛ الجلب الفعلي مرة كل ساعة فقط.
+// كل جلب يفحص إصدار Turso أولًا ويُنسخ إن تغيّر شيء، كسحب القنوات تمامًا.
+async function runAutomaticCompanySync() {
+  const release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    const before = totalChanges(db);
+    await syncCompanyShipments('auto', { dueOnly: true });
+    if (totalChanges(db) !== before) {
+      bumpDbVersion(db);
+      await backupDb();
+    }
+  } catch (e) { console.warn('تعذر الجلب التلقائي لشحنات شركة التوصيل:', e.message); }
+  finally { release(); }
+}
+setTimeout(() => { void runAutomaticCompanySync(); }, 10000).unref?.();
+setInterval(() => { void runAutomaticCompanySync(); }, 15 * 60 * 1000).unref?.();
 
 // ---------- قنوات البيع: سحب Google Sheets كل 3 دقائق، الجديد فقط ----------
 const allChannels = () => db.prepare('SELECT * FROM sales_channels ORDER BY id').all();
@@ -340,11 +432,7 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
 async function runAutomaticChannelSync() {
   const release = await acquireDbLock();
   try {
-    // تسريع: فحص إصدار Turso عند كل تعديل، وللقراءة مرة كل 2.5 ثانية كحد أقصى
-    if (req.method !== 'GET' || Date.now() - lastSyncCheckAt > 2500) {
-      await syncDbFromTurso();
-      lastSyncCheckAt = Date.now();
-    }
+    await syncDbFromTurso();
     const before = totalChanges(db);
     await syncAllChannels('auto', { dueOnly: true });
     if (totalChanges(db) !== before) {
@@ -470,6 +558,7 @@ const server = createServer(async (req, res) => {
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: computeStats(orders, shipments),
         statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), zones: deliveryZonesStatic.zones,
+        companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
     }
     if (path === '/api/stats' && req.method === 'GET') {
@@ -643,7 +732,7 @@ const server = createServer(async (req, res) => {
     }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
-      if (!need('ship')) return;
+      if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
         const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
@@ -703,50 +792,12 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { results });
       }
       if (path === '/api/shipments/refresh' && req.method === 'POST') {
-        let changed = 0, checked = 0, imported = 0;
-        // جلب كل شحنات الحساب من الشركة وربطها بطلبات المنصة عبر refNumber
-        try {
-          for (let page = 1; page <= 20; page++) {
-            const remote = await client.listShipments(page, 100);
-            for (const r of remote?.data || []) {
-              // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها):
-              // التحديث كل دقيقة كان يغيّر updated_at للجميع فيُعاد نسخ القاعدة كاملة.
-              const rawJson = JSON.stringify(r);
-              const existingCompany = r.code
-                ? db.prepare('SELECT raw_json FROM company_shipments WHERE code = ?').get(r.code) : null;
-              if (r.code && existingCompany?.raw_json !== rawJson) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-                .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', rawJson, nowIso());
-              const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
-              if (!m || !r.code) continue;
-              const order = db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]));
-              if (!order) continue;
-              const existing = db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id);
-              if (!existing) {
-                db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
-                  delivered_amount, collected_amount, paid_to_customer, tracking_url, raw_json, created_at, updated_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
-                  r.status?.name || '', r.deliveredAmount ?? null, r.collectedAmount ?? null,
-                  r.paidToCustomer ? 1 : 0, r.trackingUrl || '', JSON.stringify(r), nowIso(), nowIso());
-                imported++;
-              }
-            }
-            if (!remote?.paginatorInfo?.hasMorePages) break;
-          }
-        } catch { /* التحديث المحلي يكمل حتى لو فشل الجلب */ }
-        for (const shipment of allShipments()) {
-          if (!shipment.code) continue;
-          let remote = null; try { remote = await client.track(shipment.code); } catch { continue; }
-          if (!remote?.status?.code) continue;
-          checked++;
-          if (remote.status.code !== shipment.status_code) changed++;
-          updateShipmentStatus(shipment, {
-            statusCode: remote.status.code, statusName: remote.status.name,
-            deliveredAmount: remote.deliveredAmount, collectedAmount: remote.collectedAmount,
-            paidToCustomer: remote.paidToCustomer, trackingUrl: remote.trackingUrl,
-          }, 'delivery', user.username);
-        }
-        return sendJson(res, 200, { checked, changed, imported, shipments: allShipments(), companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c });
+        // الجلب اليدوي الكامل لعامل الشحن، والجلب المستحق (مرة كل ساعة) لأي
+        // مستخدم مسجل حتى تتحدث الخانات عند فتح المنصة ولو لم يعمل مؤقّت الخادم
+        const dueOnly = !!body.dueOnly;
+        if (!need(dueOnly ? 'read' : 'ship')) return;
+        const result = await syncCompanyShipments(user.username, { dueOnly });
+        return sendJson(res, 200, { ...result, shipments: allShipments() });
       }
     }
 

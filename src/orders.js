@@ -192,7 +192,8 @@ export const RETURNED_CODES = ['RTRN', 'RCV', 'OTR', 'RTS'];
 export function computeStats(orders, shipments) {
   const byStatus = {};
   for (const o of orders) byStatus[o.status || 'بدون حالة'] = (byStatus[o.status || 'بدون حالة'] || 0) + 1;
-  const confirmed = orders.filter((o) => o.status === 'مؤكدة');
+  // المؤكدة من أصل الواردة: من أُكّدت ثم رُفعت تبقى مؤكدة في الحساب
+  const confirmed = orders.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
   const noAnswer = orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length;
   const orderIds = new Set(orders.map((o) => o.id));
   const rel = shipments.filter((s) => orderIds.has(s.order_id));

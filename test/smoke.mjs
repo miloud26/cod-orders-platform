@@ -11,7 +11,7 @@ const BASE = `http://localhost:${PORT}`;
 const tmp = mkdtempSync(join(tmpdir(), 'cod-platform-test-'));
 const server = spawn('node', ['server.js'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only' },
+  env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let failures = 0;
@@ -77,6 +77,21 @@ try {
   check('المشاهد يرى الإحصائيات', r.status === 200 && r.data.confirmed === 3, `confirmed=${r.data.confirmed}`);
   r = await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'wrong' } });
   check('رفض كلمة مرور خاطئة', r.status === 401);
+  // المؤكدة من أصل الواردة تشمل من رُفعت للشركة بعد تأكيدها
+  const { computeStats } = await import('../src/orders.js');
+  const cs = computeStats([
+    { id: 1, status: 'مؤكدة', total: 100 }, { id: 2, status: 'مرفوعة لشركة التوصيل', total: 100 },
+    { id: 3, status: 'لم يتم الرد', total: 100 }, { id: 4, status: 'ملغاة', total: 100 },
+  ], []);
+  check('المؤكدة تشمل المرفوعة بعد التأكيد', cs.confirmed === 2 && cs.confirmationRate === 50,
+    `confirmed=${cs.confirmed} rate=${cs.confirmationRate}%`);
+  // الجلب المستحق لشحنات الشركة (كل ساعة) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
+  r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
+  check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
+  r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: {} });
+  check('الجلب اليدوي الكامل لعامل الشحن فقط', r.status === 403);
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('آخر جلب لشحنات الشركة في البيانات', 'companyLastSyncAt' in r.data);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
