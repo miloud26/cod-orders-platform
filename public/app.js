@@ -286,22 +286,45 @@ function periodBar(current, id) {
   </div></div>`;
 }
 // ---------- سحبات شركة التوصيل (payout) ----------
-// كل سحب مرتبط بفترة فلتر الزمن التي جُمع فيها المال (من/إلى): يُخصم من
-// «المستحق لك» في نفس الفترة وفي أي فترة تتداخل معها (سحب آخر شهر يصفّر
-// اليوم والأسبوع داخلها أيضًا) وفي «الكل». المستحق المعروض لا يصير سالبًا.
+// السحب يُوزَّع على أقدم مستحقات شركة التوصيل أولًا (مسلّمة/مرتجعة بتاريخها):
+// في أي فلتر يُخصم فقط الجزء الذي غطّى مستحقات وُلدت داخل ذلك الفلتر، فلا
+// يُخصم سحب آخر شهر كاملًا من اليوم/الأسبوع/الشهر التالي ويصفّر مستحقًا
+// جديدًا لم يُسحب، ولا يعود المال المسحوب للظهور مع تدحرج الفلتر.
+// المستحق المعروض لا يصير سالبًا.
 const periodLabelOf = (period) => (PERIODS.find(([v]) => v === period) || [])[1] || period;
-const payoutsForPeriod = (period) => {
-  const view = payoutRangeFor(period);
-  return (state.payouts || []).filter((x) => {
-    if (period === 'all' || x.period === 'all') return true;
-    if (!x.period_from && !x.period_to) return x.period === period;
-    const from = x.period_from || '0000-01-01';
-    const to = x.period_to || '9999-12-31';
-    return from <= view.to && to >= view.from;
-  });
-};
-const withdrawnForPeriod = (period) => payoutsForPeriod(period)
-  .reduce((a, x) => a + (Number(x.amount) || 0), 0);
+const PAYOUT_RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
+function payoutAllocation(period) {
+  const events = (state.companyShipments || [])
+    .filter((x) => x.status_code === 'DTR' || PAYOUT_RETURNED_CODES.includes(x.status_code))
+    .map((x) => ({
+      date: x.delivered_or_returned_date || '',
+      amount: Number(x.customer_due) || 0,
+      inView: period === 'all' || inPeriod(x.delivered_or_returned_date, period)
+        || (!x.delivered_or_returned_date && period !== 'yesterday'
+          && PAYOUT_RETURNED_CODES.includes(x.status_code)),
+    }))
+    .sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')));
+  const payouts = [...(state.payouts || [])]
+    .sort((a, b) => String(a.payout_date).localeCompare(String(b.payout_date)) || (a.id - b.id));
+  let allocated = 0;
+  const covering = [];
+  for (const payout of payouts) {
+    let left = Number(payout.amount) || 0;
+    let coveredView = 0;
+    for (const ev of events) {
+      if (left <= 0) break;
+      if (ev.amount <= 0) continue;
+      const take = Math.min(left, ev.amount);
+      ev.amount -= take;
+      left -= take;
+      if (ev.inView) coveredView += take;
+    }
+    if (coveredView > 0) { allocated += coveredView; covering.push(payout); }
+  }
+  return { allocated, covering: covering.reverse() };
+}
+const payoutsForPeriod = (period) => payoutAllocation(period).covering;
+const withdrawnForPeriod = (period) => payoutAllocation(period).allocated;
 const remainingDue = (grossDue, period) => Math.max(0, grossDue - withdrawnForPeriod(period));
 const payoutPeriodText = (x) => periodLabelOf(x.period)
   + (x.period_from || x.period_to ? ` (${x.period_from || '…'} ← ${x.period_to || '…'})` : '');
@@ -543,28 +566,26 @@ function renderDashboard() {
   // سحبات payout المرتبطة بفترة الفلتر تُخصم من المستحق فيُعاد ضبطه من جديد:
   // من جمع مال آخر شهر وسحبه لا يراه في فلتر شهر لأنه سُحب بالفعل.
   // السحب عام لكل المنتجات، فلا يُخصم من مستحق منتج واحد في صفحة المنتج.
-  const periodPayouts = payoutsForPeriod(state.period);
-  const withdrawnInPeriod = periodPayouts.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const allocation = state.view === 'product'
+    ? { allocated: 0, covering: [] } : payoutAllocation(state.period);
+  const withdrawnInPeriod = allocation.allocated;
   const dueAfterPayout = state.view === 'product'
-    ? fromCompany : remainingDue(fromCompany, state.period);
-  const lastPayout = periodPayouts[0] || null;
-  const payoutBanner = `<div class="card payout-banner">
-      <div class="payout-banner-head"><h3>🏧 سحبات شركة التوصيل (payout)</h3>
-        <span class="chip">${esc(periodLabelOf(state.period))}</span></div>
+    ? fromCompany : Math.max(0, fromCompany - withdrawnInPeriod);
+  // اللافتة ليوم السحب فقط: خانة واحدة بتفاصيل سحب اليوم، بلا روابط
+  // ولا أزرار، ولا تظهر أصلًا إن لم يكن هناك سحب بتاريخ اليوم.
+  const todayPayouts = (state.payouts || []).filter((x) => x.payout_date === localDateStr());
+  const todayWithdrawn = todayPayouts.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const payoutBanner = todayPayouts.length ? `<div class="card payout-banner">
+      <div class="payout-banner-head"><h3>🏧 سحبات شركة التوصيل (payout) — اليوم فقط</h3>
+        <span class="chip">${esc(localDateStr())}</span></div>
       <div class="payout-banner-stats">
-        <div><span>المستحق قبل السحب</span><b>${fmt(fromCompany)}</b></div>
-        <div><span>سُحب في هذه الفترة (${periodPayouts.length} سحب)</span><b>${fmt(withdrawnInPeriod)}</b></div>
+        <div><span>مسحوب اليوم (${todayPayouts.length} سحب)</span><b>${fmt(todayWithdrawn)}</b></div>
+        <div><span>المستحق قبل السحب في الفترة</span><b>${fmt(fromCompany)}</b></div>
         <div><span>${state.view === 'product' ? 'المستحق لهذا المنتج' : 'المتبقي المستحق لك'}</span><b>${fmt(dueAfterPayout)}</b></div>
       </div>
-      ${lastPayout ? `<div class="payout-banner-last">آخر سحب: <b>${fmt(lastPayout.amount)}</b>
-        · ${esc(lastPayout.payout_date)} · الفترة: ${esc(payoutPeriodText(lastPayout))}${lastPayout.reference ? ` · مرجع: ${esc(lastPayout.reference)}` : ''}${lastPayout.note ? ` · ${esc(lastPayout.note)}` : ''}${lastPayout.created_by ? ` · سجّله: ${esc(lastPayout.created_by)}` : ''}</div>`
-      : '<div class="payout-banner-last muted">لا سحب مسجّل مرتبط بهذه الفترة بعد — عند سحب المال من شركة الشحن سجّله هنا فيُعاد ضبط «المستحق لك» من جديد.</div>'}
-      ${state.view === 'product' ? '<div class="payout-banner-last muted">السحب عام لكل المنتجات، فلا يُخصم من مستحق منتج واحد؛ الخصم يظهر في النظرة العامة.</div>' : ''}
-      <div class="payout-banner-actions">
-        ${isAdmin() ? '<button class="btn green" id="payout-add-banner">+ تسجيل سحب جديد</button>' : ''}
-        <a class="btn outline" href="#/payouts">معاملات مالية</a>
-      </div>
-    </div>`;
+      ${todayPayouts.map((x) => `<div class="payout-banner-last">سحب اليوم: <b>${fmt(x.amount)}</b>
+        · ${esc(x.payout_date)}${x.source === 'company' ? ' · تلقائي من شركة التوصيل' : ' · مسجّل يدويًا'}${x.reference ? ` · ${esc(x.reference)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>`).join('')}
+    </div>` : '';
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
   const profitKnown = cDelivered.length > 0 && finalCostUsd > 0;
@@ -847,7 +868,6 @@ function renderDashboard() {
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.period = el.dataset.period; localStorage.setItem('period', state.period); render();
   }));
-  $('#payout-add-banner')?.addEventListener('click', () => openPayoutModal(state.period, dueAfterPayout));
   document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
     render();
@@ -1444,8 +1464,8 @@ function openPayoutModal(defaultPeriod = 'all', suggestedAmount = null) {
   if (!isAdmin()) return toast('تسجيل السحب للمدير فقط', true);
   const range = payoutRangeFor(defaultPeriod);
   openModal(`<h2>🏧 تسجيل سحب من شركة الشحن (payout)</h2>
-    <div class="info-banner">يُخصم هذا السحب من «🏦 المستحق لك» في الفترة المرتبطة به وأي فترة تتداخل معها وفي «الكل»،
-    فيُعاد ضبط المستحق من جديد ولا يظهر المال المسحوب مرة أخرى في نفس الفترة.</div>
+    <div class="info-banner">يُوزَّع هذا السحب على أقدم مستحقاتك عند شركة التوصيل أولًا، فيُعاد ضبط «🏦 المستحق لك»
+    من جديد: لا يظهر المال المسحوب مرة أخرى، والمستحق الجديد بعد السحب يظهر وحده في كل فلتر.</div>
     <div class="form-grid">
       <label>المبلغ المسحوب<input id="po-amount" type="number" min="0.01" step="0.01"
         value="${suggestedAmount > 0 ? esc(suggestedAmount) : ''}" placeholder="مثال: 1500" required></label>
@@ -1491,7 +1511,7 @@ function renderPayouts() {
         <div class="cell-sub">${x.period_from || x.period_to ? `${esc(x.period_from || '…')} ← ${esc(x.period_to || '…')}` : '—'}</div></td>
       <td>${esc(x.reference) || '—'}</td>
       <td>${esc(x.note) || '—'}</td>
-      <td>${esc(x.created_by) || '—'}</td>
+      <td>${esc(x.created_by) || '—'}<div class="cell-sub">${x.source === 'company' ? 'تلقائي من الشركة' : 'يدوي'}</div></td>
       <td class="muted">${esc(String(x.created_at || '').replace('T', ' ').slice(0, 16))}</td>
       <td>${isAdmin() ? `<button class="btn danger small payout-del" data-id="${x.id}">حذف</button>` : ''}</td>
     </tr>`).join('');
@@ -1516,13 +1536,13 @@ function renderPayouts() {
       <div class="spacer"></div>
       ${isAdmin() ? '<button class="btn green" id="payout-add-page">+ تسجيل سحب جديد</button>' : ''}
     </div>
-    <p class="muted payout-note">كل سحب مرتبط بفترة فلتر الزمن التي جُمع فيها المال، ويُخصم من «🏦 المستحق لك»
-    في نفس الفترة وأي فترة تتداخل معها وفي «الكل» دون أن يصير المستحق سالبًا.</p>
+    <p class="muted payout-note">كل سحب يُوزَّع على أقدم مستحقات شركة التوصيل أولًا، ففي أي فلتر زمني
+    يُخصم من «🏦 المستحق لك» فقط الجزء الذي غطّى مستحقات تلك الفترة، دون أن يصير المستحق سالبًا.</p>
     ${list.length ? `<div class="table-scroll payouts-scroll"><table>
       <thead><tr><th>#</th><th>المبلغ</th><th>تاريخ السحب</th><th>الفترة المرتبطة</th>
       <th>مرجع</th><th>ملاحظة</th><th>سجّله</th><th>تاريخ التسجيل</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
-    : '<div class="empty"><div class="big">🏧</div><b>لا سحبات مسجّلة بعد</b><div>عند سحب المال من شركة الشحن سجّله هنا أو من لافتة النظرة العامة</div></div>'}
+    : '<div class="empty"><div class="big">🏧</div><b>لا سحبات مسجّلة بعد</b><div>عند سحب المال من شركة الشحن يظهر هنا تلقائيًا بعد جلب بيانات الشركة، أو سجّله يدويًا</div></div>'}
     </div>`;
   $('#payout-add-page')?.addEventListener('click', () => openPayoutModal(state.period));
   document.querySelectorAll('.payout-del').forEach((el) => el.addEventListener('click', async () => {

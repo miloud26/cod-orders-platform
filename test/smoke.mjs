@@ -240,10 +240,22 @@ try {
     const viewTo = period === 'yesterday'
       ? new Date(Date.now() - 864e5).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
-    const withdrawn = (data.payouts || [])
-      .filter((x) => period === 'all' || x.period === 'all'
-        || ((x.period_from || '0000-01-01') <= viewTo && (x.period_to || '9999-12-31') >= viewFrom))
-      .reduce((a, x) => a + Number(x.amount || 0), 0);
+    // السحب يُوزَّع على أقدم المستحقات أولًا، فيُخصم من الفلتر ما غطّى مستحقاته فقط
+    const events = data.companyShipments
+      .filter((x) => ['DTR', 'RTRN'].includes(x.status_code))
+      .map((x) => ({ date: (x.delivered_or_returned_date || '').slice(0, 10), amount: x.customer_due || 0 }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    let withdrawn = 0;
+    for (const pay of [...(data.payouts || [])].sort((a, b) => a.id - b.id)) {
+      let left = Number(pay.amount || 0);
+      for (const ev of events) {
+        if (left <= 0) break;
+        if (ev.amount <= 0) continue;
+        const take = Math.min(left, ev.amount);
+        ev.amount -= take; left -= take;
+        if (ev.date >= viewFrom && ev.date <= viewTo) withdrawn += take;
+      }
+    }
     return { gross, withdrawn, remaining: Math.max(0, gross - withdrawn) };
   };
   r = await call('/api/bootstrap', { cookie: admin });
@@ -278,8 +290,8 @@ try {
     && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf('${payoutBanner}')
     && appJs.includes('سحبات شركة التوصيل (payout)')
     && appJs.includes('المتبقي المستحق لك')
-    && appJs.includes('remainingDue(fromCompany, state.period)')
-    && appJs.includes('from <= view.to && to >= view.from'));
+    && appJs.includes('payoutAllocation(state.period)')
+    && appJs.includes('function payoutAllocation(period)'));
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف سحبًا', r.status === 403);
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: admin });
@@ -288,6 +300,27 @@ try {
   check('حذف السحب الأول أيضًا', r.status === 200 && r.data.count === 1);
   r = await call('/api/bootstrap', { cookie: admin });
   check('المستحق يعود بعد حذف السحبات', dueOf(r.data, 'month').remaining === 900 && r.data.payouts.length === 0);
+  // كشف سحب الشركة تلقائيًا: شحنة صارت paidToCustomer وتغيّرت اليوم
+  const paidDb = openDb(join(tmp, 'test.db'));
+  paidDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
+      company_created_at, customer_due, paid_to_customer, description, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+    .run('PAY-PAID-1', 'DTR', 'مسلّمة', nowForDue, nowForDue, 300, 1, 'منتج اختبار', new Date().toISOString());
+  // محاكاة أول فتح بعد التحديث: علم الفحص لمرة واحدة لم يُضبط بعد
+  paidDb.prepare("DELETE FROM settings WHERE key = 'companyPayoutBackfill20261220'").run();
+  paidDb.close();
+  r = await call('/api/bootstrap', { cookie: admin });
+  const autoPayout = (r.data.payouts || []).find((x) => x.source === 'company');
+  check('سحب اليوم يُكشف تلقائيًا من paidToCustomer ويُخصم من المستحق',
+    !!autoPayout && autoPayout.amount === 300 && r.data.payouts.length === 1
+    && dueOf(r.data, 'all').gross === 1200 && dueOf(r.data, 'all').remaining === 900,
+    JSON.stringify({ payouts: r.data.payouts, due: dueOf(r.data, 'all') }));
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('الكشف التلقائي لا يتكرر', r.data.payouts.length === 1);
+  const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const collectedCompany', appJs.indexOf('const todayPayouts')));
+  check('اللافتة ليوم واحد فقط وبلا روابط أو أزرار',
+    bannerSeg.includes('x.payout_date === localDateStr()') && bannerSeg.includes('اليوم فقط')
+    && !bannerSeg.includes('<a ') && !bannerSeg.includes('<button')
+    && !appJs.includes('payout-add-banner'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

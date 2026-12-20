@@ -138,15 +138,24 @@ export function openDb(dbPath) {
       reference TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
       created_by TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'manual',
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_payouts_period ON payouts(period);
     CREATE INDEX IF NOT EXISTS idx_payouts_date ON payouts(payout_date);
+    CREATE TABLE IF NOT EXISTS company_paid_shipments (
+      code TEXT PRIMARY KEY,
+      amount REAL NOT NULL DEFAULT 0,
+      payout_id INTEGER,
+      detected_date TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
 for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
+try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }
 for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],

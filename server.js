@@ -392,6 +392,41 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
 // الـAPI وتُخزّن في company_shipments، ومنها تُحسب خانات الفترة (المرفوعة
 // بتاريخ الإنشاء، المسلّمة/المرتجعة بتاريخ التسليم/الرجوع، المستحق وتكلفة
 // المرتجعات من حقول الشركة نفسها).
+// كشف سحب شركة التوصيل: الـAPI لا يعرض عملية payout ولا تاريخ دفع،
+// الإشارة الوحيدة paidToCustomer لكل شحنة ومبلغها customerDue. عند انتقال
+// شحنة موجودة من غير مدفوعة إلى مدفوعة أثناء الجلب يُسجَّل سحب تلقائي
+// بمجموع مستحقات الشحنات المنتقلة، ويُحفظ كل كود في company_paid_shipments
+// حتى لا يُحسب مرتين. ولمرة واحدة بعد هذا التحديث تُفحص الشحنات المدفوعة
+// التي تغيّرت اليوم أصلًا (سحب اليوم الذي جُلب قبل التحديث) بنفس الطريقة.
+const algiersToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers' }).format(new Date());
+function recordDetectedCompanyPayout(candidates) {
+  const fresh = (candidates || []).filter((c) => c.code
+    && !db.prepare('SELECT code FROM company_paid_shipments WHERE code = ?').get(c.code));
+  if (!fresh.length) return null;
+  const amount = Math.round(fresh.reduce((a, c) => a + (Number(c.amount) || 0), 0) * 100) / 100;
+  const today = algiersToday();
+  let payoutId = null;
+  if (amount > 0) {
+    const info = db.prepare(`INSERT INTO payouts(amount, payout_date, period, period_from, period_to, reference, note, created_by, source, created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(amount, today, 'all', null, null,
+      `${fresh.length} شحنة مدفوعة`, 'كُشف تلقائيًا من paidToCustomer في بيانات شركة التوصيل',
+      'شركة التوصيل', 'company', nowIso());
+    payoutId = Number(info.lastInsertRowid);
+  }
+  const ins = db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(code, amount, payout_id, detected_date, created_at)
+    VALUES(?,?,?,?,?)`);
+  for (const c of fresh) ins.run(c.code, Number(c.amount) || 0, payoutId, today, nowIso());
+  return payoutId ? db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId) : null;
+}
+function detectStoredCompanyPayoutOnce() {
+  if (getSetting(db, 'companyPayoutBackfill20261220')) return null;
+  setSetting(db, 'companyPayoutBackfill20261220', nowIso());
+  // updated_at بصيغة ISO UTC والجزائر UTC+1 بلا توقيت صيفي
+  const rows = db.prepare(`SELECT code, customer_due FROM company_shipments
+    WHERE paid_to_customer = 1 AND date(updated_at, '+1 hour') = ?
+    AND code NOT IN (SELECT code FROM company_paid_shipments)`).all(algiersToday());
+  return recordDetectedCompanyPayout(rows.map((r) => ({ code: r.code, amount: r.customer_due })));
+}
 const COMPANY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 let companySyncRunning = false;
 function companySyncDue() {
@@ -407,6 +442,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
   if (!client.configured) return { skipped: true, reason: 'not-configured' };
   companySyncRunning = true;
   let checked = 0, changed = 0, imported = 0;
+  const paidTransitions = [];
   try {
     for (let page = 1; page <= 50; page++) {
       const remote = await client.listShipments(page, 100);
@@ -415,7 +451,10 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         checked++;
         // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها)
         const rawJson = JSON.stringify(r);
-        const existingCompany = db.prepare('SELECT raw_json FROM company_shipments WHERE code = ?').get(r.code);
+        const existingCompany = db.prepare('SELECT raw_json, paid_to_customer FROM company_shipments WHERE code = ?').get(r.code);
+        if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
+          paidTransitions.push({ code: r.code, amount: r.customerDue });
+        }
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
           db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
@@ -446,7 +485,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
       if (!remote?.paginatorInfo?.hasMorePages) break;
     }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
-    return { checked, changed, imported, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
+    const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
+    return { checked, changed, imported, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
       companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
   } finally { companySyncRunning = false; }
 }
@@ -634,6 +674,7 @@ const server = createServer(async (req, res) => {
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
       if (!need('read')) return;
+      detectStoredCompanyPayoutOnce();
       const orders = allOrders(), shipments = allShipments();
       return sendJson(res, 200, {
         user, orders, shipments, companyShipments: db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), settings: publicSettings(),
