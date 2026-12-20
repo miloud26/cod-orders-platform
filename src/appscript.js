@@ -21,8 +21,15 @@ export async function fetchRowsViaAppsScript(url, token, sheetName = 'Sheet1') {
   u.searchParams.set('sheet', sheetName);
   if (token) u.searchParams.set('token', token);
   const data = await callAppsScript(u.toString());
-  // صيغ شائعة: {rows:[...]} أو {content:[...]} أو مصفوفة مباشرة
-  return data.rows || data.content || data.data || (Array.isArray(data) ? data : []);
+  // صيغ شائعة: {rows:[...]} أو {content:[...]} أو {values:[...]} أو مصفوفة مباشرة.
+  // ردّ بشكل غير معروف كان يرجع [] بصمت فيبدو السحب ناجحًا بلا بيانات —
+  // الآن خطأ صريح يظهر في نتيجة القناة بدل «0 جديد» المضللة.
+  if (Array.isArray(data)) return data;
+  for (const k of ['rows', 'content', 'data', 'values', 'result']) {
+    if (Array.isArray(data?.[k])) return data[k];
+  }
+  throw new Error('رد Apps Script لا يحتوي صفوفًا بصيغة معروفة (rows/content/values) — مفاتيح الرد: '
+    + Object.keys(data || {}).join(', '));
 }
 
 // دفع تحديث حالة ما قبل الشحن إلى صف الطلب في الشيت (K حالة، L اتصالات، M ملاحظات)

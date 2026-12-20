@@ -219,6 +219,36 @@ try {
   const ghostBack = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0911111111'").get().n;
   check('المحذوفة لا تعود بتغيّر الصف أو إعادة ربط القناة', pull4.deletedSkipped === 1 && ghostBack === 0,
     `deletedSkipped=${pull4.deletedSkipped} ghostBack=${ghostBack}`);
+  // انزياح صفوف الشيت لا يكرّر، والمتماثلة الجديدة تدخل، والناقص يكتمل
+  const rowA = ['20/12 - 10H: 5M', 'منتج', 'أ', '0911111111', 'طرابلس', 'طرابلس', 1, '', 320, 15, 335];
+  const rowB = ['20/12 - 11H: 5M', 'منتج', 'ب', '0922222222', 'بنغازى', 'الكيش', 1, '', 320, 25, 345];
+  const ch2 = { id: 8, name: 'قناة انزياح', start_row: 2 };
+  upsertOrders(chDb, channelRowsToOrders([header, rowA, rowB], ch2), { source: 'channel', insertOnly: true });
+  const shifted = upsertOrders(chDb, channelRowsToOrders([header, rowB], ch2), { source: 'channel', insertOnly: true });
+  const repeat = upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB], ch2), { source: 'channel', insertOnly: true });
+  const bCount = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0922222222' AND channel_id = 8").get().n;
+  check('انزياح صفوف الشيت لا يكرّر والمتماثلة الجديدة تدخل',
+    shifted.inserted === 0 && repeat.inserted === 1 && bCount === 2,
+    `shifted=${shifted.inserted} repeat=${repeat.inserted} bCount=${bCount}`);
+  const rowInc = ['20/12 - 12H: 5M', 'منتج', 'ج', '0933333333', '', '', 2, '', '', '', ''];
+  const rowFull = ['20/12 - 12H: 5M', 'منتج', 'ج', '0933333333', 'مصراتة', 'مصراتة', 2, 'أسود/xl', 640, 0, 640];
+  upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB, rowInc], ch2), { source: 'channel', insertOnly: true });
+  const completed = upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB, rowFull], ch2), { source: 'channel', insertOnly: true });
+  const cRow = chDb.prepare("SELECT wilaya, variant, price, delevery, total FROM orders WHERE phone = '0933333333'").get();
+  check('الصف الناقص يكتمل من الشيت دون كتابة فوق تعديلات المنصة',
+    completed.updated === 1 && cRow.wilaya === 'مصراتة' && cRow.variant === 'أسود/xl'
+    && cRow.price === 640 && cRow.delevery === 0 && cRow.total === 640, JSON.stringify(cRow));
+  const { headerIndexMap, parseSheetDate } = await import('../src/orders.js');
+  const mapFee = headerIndexMap(['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'prix', 'deleveryPrice', 'total']);
+  const mapName = headerIndexMap(['Date', 'product name', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total']);
+  check('تعيين العناوين لا يخلط deleveryPrice/price ولا اسم المنتج/الزبون',
+    mapFee.delevery === 9 && mapFee.total === 10 && mapFee.price === undefined
+    && mapName.product === 1 && mapName.customer_name === 2, JSON.stringify({ mapFee, mapName }));
+  const arRow = channelRowsToOrders([header,
+    ['20/12 - 10H: 5M', 'منتج', 'زبون', '٠٩٣٥٩٨٧٨٤٨', 'طرابلس', 'طرابلس', '٢', 'أسود', '٣٢٠', '٢٥', '٣٤٥']], ch2)[0];
+  check('الأرقام العربية وتاريخ ISO يُقرآن صحيحًا',
+    arRow.phone === '0935987848' && arRow.quantity === 2 && arRow.price === 320 && arRow.total === 345
+    && parseSheetDate('2026-12-20T09:11:00.000Z').day === '2026-12-20', JSON.stringify(arRow));
   chDb.close();
   // معاملات مالية payout: مستحق آخر شهر من شركة التوصيل، ثم سحب يُعاد ضبطه
   const payDb = openDb(join(tmp, 'test.db'));

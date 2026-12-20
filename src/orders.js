@@ -5,20 +5,33 @@ export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', '�
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
 // صيغة تاريخ الشيت: 15/12 - 14H : 11M (يوم/شهر - ساعة:دقيقة، بلا سنة)
+// وقد يصل ISO (خلية تاريخ في الشيت تُسلسل من Apps Script getValues)
+// مثل 2026-12-20T09:11:00.000Z أو 20/12/2026 — بدون دعمهما يضيع
+// اليوم فتخرج الطلبية من كل فلتر زمني رغم وصولها.
 export function parseSheetDate(raw, ref = new Date()) {
-  const m = String(raw || '').match(/(\d{1,2})\/(\d{1,2})(?:\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M)?/);
+  const s = String(raw ?? '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):\d{2})?/);
+  if (iso) return { day: `${iso[1]}-${iso[2]}-${iso[3]}`, hour: iso[4] === undefined ? null : Number(iso[4]) };
+  const m = s.match(/(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?(?:\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M)?/);
   if (!m) return { day: '', hour: null };
-  const [, d, mo, h] = m;
-  let year = ref.getFullYear();
-  const candidate = new Date(year, Number(mo) - 1, Number(d));
-  // تاريخ في المستقبل بأكثر من شهر يعني غالبًا من السنة الماضية
-  if (candidate.getTime() - ref.getTime() > 31 * 864e5) year -= 1;
+  const [, d, mo, y, h] = m;
+  let year = y ? Number(y) : ref.getFullYear();
+  if (!y) {
+    const candidate = new Date(year, Number(mo) - 1, Number(d));
+    // تاريخ في المستقبل بأكثر من شهر يعني غالبًا من السنة الماضية
+    if (candidate.getTime() - ref.getTime() > 31 * 864e5) year -= 1;
+  }
   const day = `${year}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   return { day, hour: h === undefined ? null : Number(h) };
 }
 
-const clean = (v) => String(v ?? '').trim();
-const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
+// الأرقام العربية (٠١٢٣) تُحوَّل لغربية حتى لا تصفّر الأسعار/الكمية
+// ولا يضيع الهاتف من بصمة الحذف والتكرار.
+const clean = (v) => String(v ?? '')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+  .trim();
+const num = (v) => { const n = parseFloat(clean(v).replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
 
 // صف الشيت بالترتيب الحالي: A Date, B Product, C full name, D Phone, E Wilaya,
 // F Commune, G Quantity, H Variant, I price, J delevery, K total
@@ -45,16 +58,16 @@ export function rowToOrder(row, sheetRow) {
 // ربط أسماء أعمدة السطر الأول بالحقول (السطر الأول دائمًا أسماء الأعمدة)
 const HEADER_FIELDS = [
   ['date_raw', ['date','التاريخ','تاريخ']],
-  ['product', ['product','المنتج','منتج']],
-  ['customer_name', ['full name','name','الاسم','اسم الزبون','الزبون']],
+  ['product', ['product','product name','المنتج','منتج']],
+  ['customer_name', ['full name','customer name','name','الاسم الكامل','الاسم','اسم الزبون','الزبون']],
   ['phone', ['phone','الهاتف','رقم الهاتف','الجوال']],
-  ['wilaya', ['wilaya','الولاية','المحافظة']],
-  ['commune', ['commune','المدينة','البلدية','العنوان','city','address']],
+  ['wilaya', ['wilaya','الولاية','المحافظة','المنطقة']],
+  ['commune', ['commune','المدينة','البلدية','العنوان','city','address','المنطقة الفرعية']],
   ['quantity', ['quantity','الكمية','كمية']],
-  ['variant', ['variant','المتغير','النوع']],
+  ['variant', ['variant','المتغير','النوع','المقاسات والألوان']],
   ['offer', ['offre','offer','العرض']],
   ['price', ['price','سعر المنتج']],
-  ['delevery', ['deleveryprice','delevery','deliveryprice','delivery','سعر التوصيل','سعر الشحن','التوصيل','الشحن']],
+  ['delevery', ['deleveryprice','delevery price','delevery','deliveryprice','delivery price','delivery','shipping','سعر التوصيل','سعر الشحن','التوصيل','الشحن']],
   ['total', ['total','prix','الإجمالي','الاجمالي','المجموع','السعر الإجمالي']],
   ['status', ['حالة الطلب','الحالة','status']],
   ['calls', ['عدد الاتصالات','الاتصالات','calls']],
@@ -64,18 +77,47 @@ const HEADER_FIELDS = [
 ];
 export function headerIndexMap(headerRow) {
   const norm = (v) => clean(v).toLowerCase();
+  const headers = (Array.isArray(headerRow) ? headerRow : []).map(norm);
   const map = {};
-  (headerRow || []).forEach((h, i) => {
-    const hn = norm(h); if (!hn) return;
+  const usedCols = new Set();
+  // مرور أول: تطابق تام فقط. بدونه كان عمود deleveryPrice يُحسب
+  // price أيضًا (يحتوي price) وproduct name يُحسب اسم الزبون (يحتوي name).
+  headers.forEach((hn, i) => {
+    if (!hn) return;
     for (const [field, names] of HEADER_FIELDS) {
-      if (map[field] === undefined && names.some((n) => hn === n || hn.includes(n))) map[field] = i;
+      if (!names.includes(hn)) continue;
+      if (map[field] === undefined) { map[field] = i; usedCols.add(i); }
+      // الاسم الأساسي للحقل (total مثلًا) يتغلب على مرادف أسبق (prix)
+      else if (hn === names[0] && headers[map[field]] !== names[0]) {
+        usedCols.delete(map[field]); map[field] = i; usedCols.add(i);
+      }
+      break;
     }
+  });
+  // مرور ثانٍ: احتواء، عمود واحد لحقل واحد، وأطول اسم مطابق يفوز
+  // (المنطقة الفرعية لا تُحسب المنطقة، وعدد الاتصالات لا تُحسب الاتصالات فقط).
+  headers.forEach((hn, i) => {
+    if (!hn || usedCols.has(i)) return;
+    let best = null;
+    for (const [field, names] of HEADER_FIELDS) {
+      if (map[field] !== undefined) continue;
+      for (const n of names) {
+        if (hn.includes(n) && (!best || n.length > best.len)) best = { field, len: n.length };
+      }
+    }
+    if (best) { map[best.field] = i; usedCols.add(i); }
   });
   return map;
 }
 // طلبات قناة بيع: السطر الأول أسماء الأعمدة، والسحب يبدأ من startRow
 export function channelRowsToOrders(rows, channel) {
   if (!rows?.length) return [];
+  // بعض سكريبتات Apps Script تعيد صفوفًا ككائنات {Date:…, Product:…}
+  // بدل مصفوفات — نحوّلها لمصفوفات بمفاتيح أول كائن كصف عناوين.
+  if (rows[0] && typeof rows[0] === 'object' && !Array.isArray(rows[0])) {
+    const keys = Object.keys(rows[0]);
+    rows = [keys, ...rows.map((o) => keys.map((k) => (o && typeof o === 'object' ? o[k] : '')))];
+  }
   const map = headerIndexMap(rows[0]);
   const hasHeader = Object.keys(map).length >= 3;
   const startRow = Math.max(2, Number(channel.start_row) || 2);
@@ -188,6 +230,55 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
     calls=?, signals=?, updated_at=? WHERE id=?`);
+  // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
+  // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
+  // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.
+  const fillEmpty = (existing, o, { sheetRow = false } = {}) => {
+    const sets = [], vals = [];
+    for (const f of ['date_raw', 'product', 'customer_name', 'phone', 'wilaya', 'commune', 'variant', 'offer', 'status', 'calls']) {
+      if (!existing[f] && o[f]) { sets.push(`${f}=?`); vals.push(o[f]); existing[f] = o[f]; }
+    }
+    if (!existing.day && o.day) { sets.push('day=?', 'hour=?'); vals.push(o.day, o.hour); existing.day = o.day; }
+    if ((existing.price === null || existing.price === undefined) && o.price !== null && o.price !== undefined) {
+      sets.push('price=?'); vals.push(o.price); existing.price = o.price;
+    }
+    if ((existing.delevery === null || existing.delevery === undefined) && o.delevery !== null && o.delevery !== undefined) {
+      sets.push('delevery=?'); vals.push(o.delevery); existing.delevery = o.delevery;
+    }
+    if (!existing.total && o.total) { sets.push('total=?'); vals.push(o.total); existing.total = o.total; }
+    if (sheetRow && o.sheet_row && existing.sheet_row !== o.sheet_row) {
+      sets.push('sheet_row=?'); vals.push(o.sheet_row); existing.sheet_row = o.sheet_row;
+    }
+    if (!sets.length) return false;
+    db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
+    return true;
+  };
+  // مفتاح dedupe فيه رقم الصف: حذف/إدراج صف في الشيت يزيح كل الصفوف
+  // فتتكرر كل الطلبيات. بصمة (هاتف+منتج+تاريخ) بعدّاد: كل نسخة موجودة
+  // أصلًا تستهلك ظهورًا واحدًا في الشيت، فلا تتكرر المنزاحة، وتبقى
+  // طلبية جديدة متماثلة تمامًا تُدخل عاديًا لأن ظهورها زائد عن الموجود.
+  const fpPool = new Map();
+  const fpAllowance = new Map();
+  if (insertOnly) {
+    for (const e of db.prepare('SELECT * FROM orders').all()) {
+      const fp = orderFingerprint(e);
+      if (!fp) continue;
+      const k = `${e.channel_id ?? ''}|${fp}`;
+      if (!fpPool.has(k)) fpPool.set(k, []);
+      fpPool.get(k).push(e);
+    }
+    // المسموح إدخاله من كل بصمة = ظهورها في الشيت ناقص الموجود أصلًا
+    const sheetCounts = new Map();
+    for (const o of orders) {
+      const fp = orderFingerprint(o);
+      if (!fp) continue;
+      const k = `${o.channel_id ?? ''}|${fp}`;
+      sheetCounts.set(k, (sheetCounts.get(k) || 0) + 1);
+    }
+    for (const [k, n] of sheetCounts) {
+      fpAllowance.set(k, Math.max(0, n - (fpPool.get(k)?.length || 0)));
+    }
+  }
   db.exec('BEGIN');
   try {
     for (const o of orders) {
@@ -207,6 +298,20 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         continue;
       }
       const existing = find.get(key);
+      const poolKey = insertOnly && fp ? `${o.channel_id ?? ''}|${fp}` : null;
+      const pool = poolKey ? fpPool.get(poolKey) : null;
+      if (existing) {
+        if (insertOnly) { if (fillEmpty(existing, o)) updated++; else skipped++; continue; }
+      } else if (pool?.length && !(fpAllowance.get(poolKey) > 0)) {
+        // نفس الطلبية موجودة برقم صف آخر (انزياح صفوف الشيت): لا تكرار.
+        // إن زاد ظهور البصمة في الشيت عن الموجود فهي طلبية جديدة متماثلة
+        // وتُدخل عاديًا (ينقص المسموح واحدًا).
+        const matched = pool.shift();
+        if (fillEmpty(matched, o, { sheetRow: true })) updated++; else skipped++;
+        continue;
+      } else if (poolKey && fpAllowance.get(poolKey) > 0) {
+        fpAllowance.set(poolKey, fpAllowance.get(poolKey) - 1);
+      }
       if (!existing) {
         const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
           o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,

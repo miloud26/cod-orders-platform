@@ -521,6 +521,7 @@ async function syncChannel(channel, actor = 'auto') {
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
   const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`
+    + (result.updated ? `، ${result.updated} اكتملت بياناتها من الشيت` : '')
     + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
