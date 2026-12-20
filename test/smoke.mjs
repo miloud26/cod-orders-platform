@@ -330,6 +330,11 @@ try {
     && appJs.includes('تفاصيل الطرود غير مخزنة لهذا السحب')
     && appJs.includes('payoutAllocation(state.period)')
     && appJs.includes('function payoutAllocation(period)'));
+  check('تحسين المعاملات: فلتر شهر وتمييز اليوم وبوب اب بحث وفرز ونسخ وCSV',
+    payoutsPageSeg.includes('payoutMonthFilter') && payoutsPageSeg.includes('payout-today-badge')
+    && appJs.includes('payout-kind-summary') && appJs.includes('payout-detail-search')
+    && appJs.includes('payout-detail-sort') && appJs.includes('bindPayoutDetailTools(detailsList)')
+    && appJs.includes('تصدير CSV') && appJs.includes('نسخ الملخص'));
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف سحبًا', r.status === 403);
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: admin });

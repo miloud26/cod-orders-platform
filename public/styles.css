@@ -375,24 +375,62 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .payout-banner:hover{border-color:var(--teal)}
 .payout-banner:active{transform:scale(.995)}
 .payout-banner:focus-visible,.payout-date-btn:focus-visible{outline:3px solid rgba(15,118,110,.35);outline-offset:2px}
-.payout-date-list{display:grid}
-.payout-date-btn{width:100%;background:var(--card);border:0;border-top:1px solid var(--border);
-  padding:16px;font:inherit;font-size:16px;font-weight:700;color:var(--ink);
-  text-align:right;cursor:pointer}
-.payout-date-btn:first-child{border-top:0}
-.payout-date-btn:hover{background:rgba(15,118,110,.06)}
-.payout-date-btn:active{background:rgba(15,118,110,.12)}
-.modal.payout-modal{width:min(940px,100%)}
+.payout-page{padding-bottom:14px}
+.payout-toolbar{align-items:center;gap:10px;flex-wrap:wrap}
+.payout-month-filter{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:var(--muted)}
+.payout-month-filter select{width:auto;min-width:150px;margin:0}
+.payout-date-list{display:grid;gap:10px;padding:4px 14px 2px}
+.payout-date-btn{width:100%;background:var(--card);border:1px solid var(--border);border-radius:16px;
+  padding:14px 16px;font:inherit;color:var(--ink);text-align:right;cursor:pointer;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  box-shadow:0 1px 3px rgba(15,23,42,.05);transition:transform .12s,border-color .12s,background .12s,box-shadow .12s}
+.payout-date-btn:hover{border-color:var(--teal);background:rgba(15,118,110,.05);box-shadow:0 4px 14px rgba(15,118,110,.10)}
+.payout-date-btn:active,.payout-date-btn.pressed{transform:scale(.99);background:rgba(15,118,110,.12)}
+.payout-date-btn.today{border-color:var(--teal);border-inline-start:5px solid var(--teal);background:rgba(15,118,110,.07)}
+.payout-date-main{display:flex;align-items:center;gap:12px;min-width:0}
+.payout-date-icon{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border-radius:13px;background:rgba(15,118,110,.12);font-size:21px}
+.payout-date-main b{display:block;font-size:18px;letter-spacing:.2px;direction:ltr;text-align:right}
+.payout-date-main small{display:block;color:var(--muted);font-size:12.5px;font-weight:700;margin-top:2px}
+.payout-date-side{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+.payout-today-badge{background:var(--teal);color:#fff;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+.payout-chevron{font-size:28px;line-height:1;color:var(--teal);font-weight:800}
+.modal.payout-modal{width:min(980px,100%)}
 .payout-detail+.payout-detail{margin-top:22px;padding-top:18px;border-top:1px solid var(--border)}
+.payout-kind-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.payout-kind-summary>div{border-radius:16px;padding:14px;background:var(--head-bg);min-width:0}
+.payout-kind-summary>div.delivered{background:rgba(101,184,0,.14)}
+.payout-kind-summary>div.returned{background:rgba(245,158,11,.16)}
+.payout-kind-summary span{display:block;color:var(--muted);font-size:13px;font-weight:800}
+.payout-kind-summary b{display:block;color:var(--ink);font-size:30px;line-height:1.25}
+.payout-kind-summary small{display:block;color:var(--muted);font-weight:700;overflow-wrap:anywhere}
 .payout-detail-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
 .payout-detail-summary>div{background:var(--head-bg);border-radius:12px;padding:10px 12px;min-width:0}
 .payout-detail-summary span{display:block;color:var(--muted);font-size:12px;line-height:1.6}
 .payout-detail-summary b{color:var(--ink);font-size:16px;overflow-wrap:anywhere}
+.payout-detail-tools{display:grid;grid-template-columns:minmax(190px,1fr) minmax(170px,auto) auto auto;gap:8px;align-items:center;margin:4px 0 8px}
+.payout-detail-tools input,.payout-detail-tools select{margin:0;width:100%}
+.payout-detail-tools .btn{white-space:nowrap}
+.payout-visible-count{font-size:12.5px;font-weight:700;margin:0 0 8px}
 .payout-detail-note{line-height:1.8;margin:0 0 12px}
 .payout-details-scroll{max-height:52vh}
 .payout-details-scroll table{min-width:860px}
+.payout-details-scroll tfoot td{background:var(--head-bg);font-weight:800;border-top:2px solid var(--border)}
+.payout-no-results{padding:18px}
 @media(max-width:820px){
   .payout-banner b{font-size:23px}
+  .payout-toolbar h3{width:100%}
+  .payout-month-filter{flex:1}
+  .payout-month-filter select{flex:1;min-width:0}
+  .payout-date-list{padding-inline:10px}
+  .payout-date-btn{padding:12px}
+  .payout-date-icon{width:38px;height:38px;flex-basis:38px}
+  .payout-date-main b{font-size:16.5px}
+  .payout-kind-summary{grid-template-columns:1fr 1fr 1fr;gap:7px}
+  .payout-kind-summary>div{padding:10px 8px;border-radius:13px}
+  .payout-kind-summary b{font-size:23px}
+  .payout-kind-summary span,.payout-kind-summary small{font-size:11.5px}
   .payout-detail-summary{grid-template-columns:1fr 1fr}
+  .payout-detail-tools{grid-template-columns:1fr 1fr}
+  .payout-detail-tools .payout-detail-search{grid-column:1/-1}
   .payout-details-scroll{max-height:48vh}
 }
