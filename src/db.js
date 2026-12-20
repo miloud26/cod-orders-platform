@@ -148,7 +148,15 @@ export function openDb(dbPath) {
       amount REAL NOT NULL DEFAULT 0,
       payout_id INTEGER,
       detected_date TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      status_code TEXT NOT NULL DEFAULT '', status_name TEXT NOT NULL DEFAULT '',
+      ref_number TEXT NOT NULL DEFAULT '', price REAL, total_amount REAL,
+      delivery_fees REAL, delivered_amount REAL, collected_amount REAL,
+      return_fees REAL, attempts INTEGER, delivered_or_returned_date TEXT,
+      recipient_name TEXT NOT NULL DEFAULT '', recipient_mobile TEXT NOT NULL DEFAULT '',
+      recipient_zone TEXT NOT NULL DEFAULT '', recipient_subzone TEXT NOT NULL DEFAULT '',
+      service_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+      company_created_at TEXT
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
@@ -156,6 +164,18 @@ for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NU
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }
+// لقطة تفاصيل كل طرد داخل السحب التلقائي: إضافة فقط لقواعد موجودة،
+// حتى تبقى تفاصيل السحب مخزنة كما كانت وقت الكشف ولا تتغير بتغيّر الشحنة لاحقًا.
+for (const [col, type] of [['status_code',"TEXT NOT NULL DEFAULT ''"],['status_name',"TEXT NOT NULL DEFAULT ''"],
+  ['ref_number',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['total_amount','REAL'],
+  ['delivery_fees','REAL'],['delivered_amount','REAL'],['collected_amount','REAL'],
+  ['return_fees','REAL'],['attempts','INTEGER'],['delivered_or_returned_date','TEXT'],
+  ['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
+  ['recipient_zone',"TEXT NOT NULL DEFAULT ''"],['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],
+  ['service_name',"TEXT NOT NULL DEFAULT ''"],['description',"TEXT NOT NULL DEFAULT ''"],
+  ['company_created_at','TEXT']]) {
+  try { db.exec(`ALTER TABLE company_paid_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
 for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],

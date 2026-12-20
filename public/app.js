@@ -571,21 +571,14 @@ function renderDashboard() {
   const withdrawnInPeriod = allocation.allocated;
   const dueAfterPayout = state.view === 'product'
     ? fromCompany : Math.max(0, fromCompany - withdrawnInPeriod);
-  // اللافتة ليوم السحب فقط: خانة واحدة بتفاصيل سحب اليوم، بلا روابط
-  // ولا أزرار، ولا تظهر أصلًا إن لم يكن هناك سحب بتاريخ اليوم.
+  // اللافتة: خانة واحدة فقط فيها ما تم سحبه اليوم، بلا تاريخ ولا خانات
+  // أخرى ولا كتابة أسفل؛ الضغط عليها يفتح بوب اب تفاصيل السحب.
   const todayPayouts = (state.payouts || []).filter((x) => x.payout_date === localDateStr());
   const todayWithdrawn = todayPayouts.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-  const payoutBanner = todayPayouts.length ? `<div class="card payout-banner">
-      <div class="payout-banner-head"><h3>🏧 سحبات شركة التوصيل (payout) — اليوم فقط</h3>
-        <span class="chip">${esc(localDateStr())}</span></div>
-      <div class="payout-banner-stats">
-        <div><span>مسحوب اليوم (${todayPayouts.length} سحب)</span><b>${fmt(todayWithdrawn)}</b></div>
-        <div><span>المستحق قبل السحب في الفترة</span><b>${fmt(fromCompany)}</b></div>
-        <div><span>${state.view === 'product' ? 'المستحق لهذا المنتج' : 'المتبقي المستحق لك'}</span><b>${fmt(dueAfterPayout)}</b></div>
-      </div>
-      ${todayPayouts.map((x) => `<div class="payout-banner-last">سحب اليوم: <b>${fmt(x.amount)}</b>
-        · ${esc(x.payout_date)}${x.source === 'company' ? ' · تلقائي من شركة التوصيل' : ' · مسجّل يدويًا'}${x.reference ? ` · ${esc(x.reference)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>`).join('')}
-    </div>` : '';
+  const payoutBanner = todayPayouts.length ? `<button type="button" class="card payout-banner" id="payout-banner"
+      aria-label="ما تم سحبه — اضغط لعرض تفاصيل السحب">
+      <span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>
+    </button>` : '';
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
   const profitKnown = cDelivered.length > 0 && finalCostUsd > 0;
@@ -859,6 +852,7 @@ function renderDashboard() {
     const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
     api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
   }
+  $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
     el.addEventListener('click', () => openKpiDetails(el.dataset.kpi));
     el.addEventListener('keydown', (e) => {
@@ -1099,8 +1093,8 @@ const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيي
 const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
 
 // ---------- مودال عام ----------
-function openModal(html) {
-  $('#modal-root').innerHTML = `<div class="modal-scrim" id="modal-scrim"><div class="modal">${html}</div></div>`;
+function openModal(html, className = '') {
+  $('#modal-root').innerHTML = `<div class="modal-scrim" id="modal-scrim"><div class="modal ${className}">${html}</div></div>`;
   $('#modal-scrim').addEventListener('click', (e) => { if (e.target.id === 'modal-scrim') closeModal(); });
 }
 function closeModal() {
@@ -1499,59 +1493,114 @@ function openPayoutModal(defaultPeriod = 'all', suggestedAmount = null) {
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'تسجيل السحب'; }
   });
 }
+// بوب اب تفاصيل السحب: كل شيء مخزن في قاعدة البيانات يظهر هنا فقط —
+// مبلغ السحب وتاريخه ومصدره، والطرود المسلّمة والمرتجعة بمستحق كل طرد.
+const payoutShipmentKind = (x) => (x.status_code === 'DTR' ? 'delivered'
+  : PAYOUT_RETURNED_CODES.includes(x.status_code) ? 'returned' : 'other');
+function payoutDetailsHtml(detailsList) {
+  const sum = (rows, fn) => rows.reduce((a, x) => a + (Number(fn(x)) || 0), 0);
+  const sections = detailsList.map(({ payout: x, shipments }) => {
+    const rows = shipments || [];
+    const delivered = rows.filter((r) => payoutShipmentKind(r) === 'delivered');
+    const returned = rows.filter((r) => payoutShipmentKind(r) === 'returned');
+    const other = rows.filter((r) => payoutShipmentKind(r) === 'other');
+    const kindLabel = (r) => (payoutShipmentKind(r) === 'delivered' ? 'مسلّمة'
+      : payoutShipmentKind(r) === 'returned' ? 'مرتجعة'
+      : (r.status_name || r.status_code || 'غير مخزنة'));
+    const shipmentRows = rows.map((r) => `<tr>
+        <td><div class="cell-main">${esc(r.code)}</div>
+          ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}</td>
+        <td><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>
+          ${r.status_name && r.status_name !== kindLabel(r) ? `<div class="cell-sub">${esc(r.status_name)}</div>` : ''}</td>
+        <td><b>${fmt(r.amount)}</b></td>
+        <td>${r.collected_amount !== null && r.collected_amount !== undefined ? fmt(r.collected_amount)
+          : r.delivered_amount !== null && r.delivered_amount !== undefined ? fmt(r.delivered_amount) : '—'}</td>
+        <td>${esc(String(r.delivered_or_returned_date || '').slice(0, 10)) || '—'}</td>
+        <td><div class="cell-main">${esc(r.recipient_name) || '—'}</div>
+          <div class="cell-sub">${esc([r.recipient_zone, r.recipient_subzone].filter(Boolean).join(' / ')) || '—'}${r.recipient_mobile ? ` · ${esc(r.recipient_mobile)}` : ''}</div></td>
+        <td>${esc(r.description) || '—'}</td>
+        <td><div class="cell-sub">${[
+          r.price !== null && r.price !== undefined ? `السعر: ${fmt(r.price)}` : '',
+          r.total_amount !== null && r.total_amount !== undefined ? `الإجمالي: ${fmt(r.total_amount)}` : '',
+          r.delivery_fees !== null && r.delivery_fees !== undefined ? `رسوم التوصيل: ${fmt(r.delivery_fees)}` : '',
+          r.return_fees ? `رسوم الإرجاع: ${fmt(r.return_fees)}` : '',
+          r.attempts !== null && r.attempts !== undefined ? `المحاولات: ${esc(r.attempts)}` : '',
+          r.service_name ? esc(r.service_name) : '',
+        ].filter(Boolean).join('<br>') || '—'}</div></td>
+      </tr>`).join('');
+    return `<section class="payout-detail">
+      <div class="payout-detail-summary">
+        <div><span>مبلغ السحب</span><b>${fmt(x.amount)}</b></div>
+        <div><span>تاريخ السحب</span><b>${esc(x.payout_date)}</b></div>
+        <div><span>المصدر</span><b>${x.source === 'company' ? 'تلقائي من شركة التوصيل' : 'مسجّل يدويًا'}</b></div>
+        <div><span>الفترة المرتبطة</span><b>${esc(payoutPeriodText(x))}</b></div>
+        ${x.reference ? `<div><span>مرجع</span><b>${esc(x.reference)}</b></div>` : ''}
+        <div><span>سجّله</span><b>${esc(x.created_by) || '—'}</b></div>
+        <div><span>تاريخ التسجيل</span><b>${esc(String(x.created_at || '').replace('T', ' ').slice(0, 16)) || '—'}</b></div>
+        ${x.note ? `<div><span>ملاحظة</span><b>${esc(x.note)}</b></div>` : ''}
+      </div>
+      ${rows.length ? `<div class="payout-detail-summary">
+          <div><span>كل الطرود</span><b>${rows.length}</b></div>
+          <div><span>مسلّمة</span><b>${delivered.length} · ${fmt(sum(delivered, (r) => r.amount))}</b></div>
+          <div><span>مرتجعة</span><b>${returned.length} · ${fmt(sum(returned, (r) => r.amount))}</b></div>
+          ${other.length ? `<div><span>أخرى</span><b>${other.length} · ${fmt(sum(other, (r) => r.amount))}</b></div>` : ''}
+          <div><span>مجموع مستحق الطرود</span><b>${fmt(sum(rows, (r) => r.amount))}</b></div>
+          <div><span>مجموع المحصّل</span><b>${fmt(sum(rows, (r) => r.collected_amount ?? r.delivered_amount))}</b></div>
+          <div><span>رسوم المرتجعات</span><b>${fmt(sum(rows, (r) => r.return_fees))}</b></div>
+        </div>
+        ${other.some((r) => !r.status_code) ? '<p class="muted payout-detail-note">بعض تفاصيل طرود هذا السحب غير مخزنة؛ المعروض هو المتاح في قاعدة البيانات.</p>' : ''}
+        <div class="table-scroll payout-details-scroll"><table>
+          <thead><tr><th>الطرد</th><th>الحالة</th><th>المستحق</th><th>المحصّل</th>
+          <th>تاريخ التسليم/الرجوع</th><th>الزبون والمنطقة</th><th>المنتج</th><th>تفاصيل أخرى</th></tr></thead>
+          <tbody>${shipmentRows}</tbody></table></div>`
+      : '<p class="muted payout-detail-note">تفاصيل الطرود غير مخزنة لهذا السحب؛ المعروض أعلاه هو المتاح في قاعدة البيانات.</p>'}
+      ${isAdmin() ? `<div class="modal-foot"><button class="btn danger payout-del" data-id="${x.id}">حذف السحب</button></div>` : ''}
+    </section>`;
+  }).join('');
+  return `<h2>🏧 تفاصيل السحب</h2>${sections}
+    <div class="modal-foot"><button class="btn" id="payout-details-close">إغلاق</button></div>`;
+}
+async function openPayoutDetails(ids) {
+  const listIds = [...new Set((ids || []).map(Number).filter(Boolean))];
+  if (!listIds.length) return;
+  openModal('<h2>🏧 تفاصيل السحب</h2><div class="empty">جارٍ تحميل التفاصيل…</div>', 'payout-modal');
+  try {
+    const detailsList = await Promise.all(listIds.map((id) => api(`/api/payouts/${id}`)));
+    openModal(payoutDetailsHtml(detailsList), 'payout-modal');
+    $('#payout-details-close')?.addEventListener('click', closeModal);
+    document.querySelectorAll('.payout-del').forEach((el) => el.addEventListener('click', async () => {
+      const found = detailsList.find((d) => d.payout.id === Number(el.dataset.id));
+      if (!found) return;
+      const x = found.payout;
+      if (!await confirmPopup(`حذف سحب ${fmt(x.amount)} بتاريخ ${x.payout_date} نهائيًا؟ سيعود مبلغه إلى «المستحق لك» في فترته.`)) {
+        return openPayoutDetails(listIds);
+      }
+      try {
+        await api(`/api/payouts/${x.id}`, { method: 'DELETE' });
+        closeModal(); toast('تم حذف السحب بنجاح'); await refresh();
+      } catch (e) { toast(e.message, true); }
+    }));
+  } catch (e) {
+    openModal(`<h2>🏧 تفاصيل السحب</h2><p class="error">${esc(e.message)}</p>
+      <div class="modal-foot"><button class="btn" id="payout-details-close">إغلاق</button></div>`, 'payout-modal');
+    $('#payout-details-close')?.addEventListener('click', closeModal);
+  }
+}
 function renderPayouts() {
   const list = state.payouts || [];
-  const total = list.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-  const last = list[0] || null;
-  const rows = list.map((x) => `<tr>
-      <td><b>#${x.id}</b></td>
-      <td><div class="cell-main">${fmt(x.amount)}</div></td>
-      <td>${esc(x.payout_date)}</td>
-      <td><span class="chip">${esc(periodLabelOf(x.period))}</span>
-        <div class="cell-sub">${x.period_from || x.period_to ? `${esc(x.period_from || '…')} ← ${esc(x.period_to || '…')}` : '—'}</div></td>
-      <td>${esc(x.reference) || '—'}</td>
-      <td>${esc(x.note) || '—'}</td>
-      <td>${esc(x.created_by) || '—'}<div class="cell-sub">${x.source === 'company' ? 'تلقائي من الشركة' : 'يدوي'}</div></td>
-      <td class="muted">${esc(String(x.created_at || '').replace('T', ' ').slice(0, 16))}</td>
-      <td>${isAdmin() ? `<button class="btn danger small payout-del" data-id="${x.id}">حذف</button>` : ''}</td>
-    </tr>`).join('');
-  const cards = list.map((x) => `<div class="order-card">
-      <div style="display:flex;justify-content:space-between;gap:8px">
-        <b>#${x.id} · ${fmt(x.amount)}</b><span class="chip">${esc(periodLabelOf(x.period))}</span></div>
-      <div class="cell-sub">تاريخ السحب: ${esc(x.payout_date)}${x.period_from || x.period_to ? ` · الفترة: ${esc(x.period_from || '…')} ← ${esc(x.period_to || '…')}` : ''}</div>
-      ${x.reference ? `<div class="cell-sub">مرجع: ${esc(x.reference)}</div>` : ''}
-      ${x.note ? `<div class="cell-sub">${esc(x.note)}</div>` : ''}
-      <div class="cell-sub">سجّله: ${esc(x.created_by) || '—'} · ${esc(String(x.created_at || '').replace('T', ' ').slice(0, 16))}</div>
-      ${isAdmin() ? `<button class="btn danger small payout-del" data-id="${x.id}" style="margin-top:8px">حذف السحب</button>` : ''}
-    </div>`).join('');
-  $('#content').innerHTML = `
-    <div class="grid kpi">
-      ${kpi('🏧', 'rgba(15,118,110,.12)', fmt(total), 'إجمالي المسحوب من شركة الشحن')}
-      ${kpi('🧾', 'rgba(14,165,233,.12)', list.length, 'عدد السحبات المسجّلة')}
-      ${kpi('📅', 'rgba(245,158,11,.14)', last ? fmt(last.amount) : '—',
-        last ? `آخر سحب · ${esc(last.payout_date)} · ${esc(periodLabelOf(last.period))}` : 'لا سحبات بعد')}
-    </div>
-    <div class="card table-card"><div class="toolbar">
-      <h3>معاملات مالية — جميع السحبات <span class="count">(${list.length})</span></h3>
-      <div class="spacer"></div>
-      ${isAdmin() ? '<button class="btn green" id="payout-add-page">+ تسجيل سحب جديد</button>' : ''}
-    </div>
-    <p class="muted payout-note">كل سحب يُوزَّع على أقدم مستحقات شركة التوصيل أولًا، ففي أي فلتر زمني
-    يُخصم من «🏦 المستحق لك» فقط الجزء الذي غطّى مستحقات تلك الفترة، دون أن يصير المستحق سالبًا.</p>
-    ${list.length ? `<div class="table-scroll payouts-scroll"><table>
-      <thead><tr><th>#</th><th>المبلغ</th><th>تاريخ السحب</th><th>الفترة المرتبطة</th>
-      <th>مرجع</th><th>ملاحظة</th><th>سجّله</th><th>تاريخ التسجيل</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
-    : '<div class="empty"><div class="big">🏧</div><b>لا سحبات مسجّلة بعد</b><div>عند سحب المال من شركة الشحن يظهر هنا تلقائيًا بعد جلب بيانات الشركة، أو سجّله يدويًا</div></div>'}
+  // القائمة تاريخ السحب فقط؛ كل التفاصيل مخزنة وتظهر في البوب اب عند الضغط.
+  $('#content').innerHTML = `<div class="card table-card">
+    ${isAdmin() ? `<div class="toolbar"><div class="spacer"></div>
+      <button class="btn green" id="payout-add-page">+ تسجيل سحب جديد</button></div>` : ''}
+    ${list.length ? `<div class="payout-date-list">${list.map((x) => `
+      <button type="button" class="payout-date-btn" data-id="${x.id}"
+        aria-label="سحب بتاريخ ${esc(x.payout_date)} — اضغط لعرض التفاصيل">${esc(x.payout_date)}</button>`).join('')}
+    </div>`
+    : '<div class="empty"><div class="big">🏧</div><b>لا سحبات مسجّلة بعد</b></div>'}
     </div>`;
   $('#payout-add-page')?.addEventListener('click', () => openPayoutModal(state.period));
-  document.querySelectorAll('.payout-del').forEach((el) => el.addEventListener('click', async () => {
-    const x = list.find((y) => y.id === Number(el.dataset.id));
-    if (!x || !await confirmPopup(`حذف سحب ${fmt(x.amount)} بتاريخ ${x.payout_date} نهائيًا؟ سيعود مبلغه إلى «المستحق لك» في فترته.`)) return;
-    try {
-      await api(`/api/payouts/${x.id}`, { method: 'DELETE' });
-      toast('تم حذف السحب بنجاح'); await refresh();
-    } catch (e) { toast(e.message, true); }
+  document.querySelectorAll('.payout-date-btn').forEach((el) => el.addEventListener('click', () => {
+    openPayoutDetails([Number(el.dataset.id)]);
   }));
 }
 

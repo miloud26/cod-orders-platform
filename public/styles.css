@@ -364,22 +364,35 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
   .best-rate{grid-template-columns:74px 46px minmax(0,1fr);gap:6px;font-size:11.5px}
 }
 
-/* لافتة سحبات payout بعد فلتر الزمن + صفحة معاملات مالية */
+/* لافتة payout: خانة واحدة فقط فيها ما تم سحبه، والضغط يفتح التفاصيل.
+   صفحة معاملات مالية: تاريخ السحب فقط، والتفاصيل كلها في البوب اب. */
 .kpi-sub{color:var(--muted);font-size:11px;font-weight:700;margin-top:3px}
-.payout-banner{margin-bottom:16px;padding:14px 16px;border-inline-start:5px solid var(--teal)}
-.payout-banner-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.payout-banner-head h3{margin-bottom:0;font-size:16px}
-.payout-banner-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
-.payout-banner-stats>div{background:var(--head-bg);border-radius:12px;padding:10px 12px;min-width:0}
-.payout-banner-stats span{display:block;color:var(--muted);font-size:12px;line-height:1.6}
-.payout-banner-stats b{color:var(--ink);font-size:20px;overflow-wrap:anywhere}
-.payout-banner-last{font-size:13px;line-height:1.8;overflow-wrap:anywhere}
-.payout-banner-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.payout-banner-actions .btn{text-decoration:none}
-.payout-note{padding:0 16px 12px;margin:0;line-height:1.8}
+.payout-banner{width:100%;margin-bottom:16px;padding:14px 16px;border-inline-start:5px solid var(--teal);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
+  font:inherit;text-align:right;color:var(--body)}
+.payout-banner span{font-size:15px;font-weight:700;color:var(--ink)}
+.payout-banner b{font-size:26px;font-weight:800;color:var(--ink);overflow-wrap:anywhere}
+.payout-banner:hover{border-color:var(--teal)}
+.payout-banner:active{transform:scale(.995)}
+.payout-banner:focus-visible,.payout-date-btn:focus-visible{outline:3px solid rgba(15,118,110,.35);outline-offset:2px}
+.payout-date-list{display:grid}
+.payout-date-btn{width:100%;background:var(--card);border:0;border-top:1px solid var(--border);
+  padding:16px;font:inherit;font-size:16px;font-weight:700;color:var(--ink);
+  text-align:right;cursor:pointer}
+.payout-date-btn:first-child{border-top:0}
+.payout-date-btn:hover{background:rgba(15,118,110,.06)}
+.payout-date-btn:active{background:rgba(15,118,110,.12)}
+.modal.payout-modal{width:min(940px,100%)}
+.payout-detail+.payout-detail{margin-top:22px;padding-top:18px;border-top:1px solid var(--border)}
+.payout-detail-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.payout-detail-summary>div{background:var(--head-bg);border-radius:12px;padding:10px 12px;min-width:0}
+.payout-detail-summary span{display:block;color:var(--muted);font-size:12px;line-height:1.6}
+.payout-detail-summary b{color:var(--ink);font-size:16px;overflow-wrap:anywhere}
+.payout-detail-note{line-height:1.8;margin:0 0 12px}
+.payout-details-scroll{max-height:52vh}
+.payout-details-scroll table{min-width:860px}
 @media(max-width:820px){
-  .payout-banner-stats{grid-template-columns:1fr}
-  .payout-banner-stats b{font-size:19px}
-  .payout-banner-actions .btn{flex:1 1 auto}
-  .payouts-scroll{display:none}
+  .payout-banner b{font-size:23px}
+  .payout-detail-summary{grid-template-columns:1fr 1fr}
+  .payout-details-scroll{max-height:48vh}
 }

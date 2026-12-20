@@ -399,6 +399,49 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
 // حتى لا يُحسب مرتين. ولمرة واحدة بعد هذا التحديث تُفحص الشحنات المدفوعة
 // التي تغيّرت اليوم أصلًا (سحب اليوم الذي جُلب قبل التحديث) بنفس الطريقة.
 const algiersToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers' }).format(new Date());
+// لقطة تفاصيل الطرد وقت كشف السحب: تُخزّن مع السحب نفسه في
+// company_paid_shipments (إضافة فقط) حتى يعرض البوب اب الطرود المسلّمة
+// والمرتجعة ومستحق كل طرد كما كان وقت السحب، لا كما صار لاحقًا.
+const PAYOUT_SHIPMENT_TEXT_FIELDS = ['status_code', 'status_name', 'ref_number',
+  'recipient_name', 'recipient_mobile', 'recipient_zone', 'recipient_subzone',
+  'service_name', 'description'];
+const PAYOUT_SHIPMENT_FIELDS = [...PAYOUT_SHIPMENT_TEXT_FIELDS,
+  'price', 'total_amount', 'delivery_fees', 'delivered_amount', 'collected_amount',
+  'return_fees', 'attempts', 'delivered_or_returned_date', 'company_created_at'];
+const payoutShipmentValue = (c, field) => (PAYOUT_SHIPMENT_TEXT_FIELDS.includes(field)
+  ? String(c[field] || '') : (c[field] ?? null));
+// سحبات قديمة كُشفت قبل تخزين اللقطة: تُملأ الحقول الفارغة فقط من بيانات
+// الشركة المخزنة أصلًا في company_shipments، ولا يُكتب فوق لقطة موجودة.
+function backfillPayoutShipmentDetails(payoutId = null) {
+  const rows = db.prepare(`SELECT cps.*,
+      ${PAYOUT_SHIPMENT_FIELDS.map((f) => `cs.${f} AS cs_${f}`).join(', ')}
+    FROM company_paid_shipments cps
+    JOIN company_shipments cs ON cs.code = cps.code
+    WHERE (? IS NULL OR cps.payout_id = ?)`).all(payoutId, payoutId);
+  for (const row of rows) {
+    const sets = [], params = [];
+    for (const field of PAYOUT_SHIPMENT_FIELDS) {
+      const current = row[field], stored = row[`cs_${field}`];
+      if ((current === null || current === undefined || current === '')
+          && stored !== null && stored !== undefined && stored !== '') {
+        sets.push(`${field} = ?`); params.push(stored);
+      }
+    }
+    if (sets.length) {
+      db.prepare(`UPDATE company_paid_shipments SET ${sets.join(', ')} WHERE code = ?`)
+        .run(...params, row.code);
+    }
+  }
+}
+function payoutDetails(id) {
+  backfillPayoutShipmentDetails(id);
+  const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(id);
+  if (!payout) return null;
+  const shipments = db.prepare(`SELECT * FROM company_paid_shipments WHERE payout_id = ?
+    ORDER BY CASE WHEN status_code = 'DTR' THEN 0
+      WHEN status_code IN ('RTRN','RTS','RCV','OTR') THEN 1 ELSE 2 END, code`).all(id);
+  return { payout, shipments };
+}
 function recordDetectedCompanyPayout(candidates) {
   const fresh = (candidates || []).filter((c) => c.code
     && !db.prepare('SELECT code FROM company_paid_shipments WHERE code = ?').get(c.code));
@@ -413,19 +456,24 @@ function recordDetectedCompanyPayout(candidates) {
       'شركة التوصيل', 'company', nowIso());
     payoutId = Number(info.lastInsertRowid);
   }
-  const ins = db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(code, amount, payout_id, detected_date, created_at)
-    VALUES(?,?,?,?,?)`);
-  for (const c of fresh) ins.run(c.code, Number(c.amount) || 0, payoutId, today, nowIso());
+  const cols = ['code', 'amount', 'payout_id', 'detected_date', 'created_at', ...PAYOUT_SHIPMENT_FIELDS];
+  const ins = db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(${cols.join(', ')})
+    VALUES(${cols.map(() => '?').join(',')})`);
+  for (const c of fresh) {
+    ins.run(c.code, Number(c.amount) || 0, payoutId, today, nowIso(),
+      ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(c, f)));
+  }
   return payoutId ? db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId) : null;
 }
 function detectStoredCompanyPayoutOnce() {
   if (getSetting(db, 'companyPayoutBackfill20261220')) return null;
   setSetting(db, 'companyPayoutBackfill20261220', nowIso());
   // updated_at بصيغة ISO UTC والجزائر UTC+1 بلا توقيت صيفي
-  const rows = db.prepare(`SELECT code, customer_due FROM company_shipments
+  const rows = db.prepare(`SELECT code, customer_due AS amount, ${PAYOUT_SHIPMENT_FIELDS.join(', ')}
+    FROM company_shipments
     WHERE paid_to_customer = 1 AND date(updated_at, '+1 hour') = ?
     AND code NOT IN (SELECT code FROM company_paid_shipments)`).all(algiersToday());
-  return recordDetectedCompanyPayout(rows.map((r) => ({ code: r.code, amount: r.customer_due })));
+  return recordDetectedCompanyPayout(rows);
 }
 const COMPANY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 let companySyncRunning = false;
@@ -453,7 +501,21 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         const rawJson = JSON.stringify(r);
         const existingCompany = db.prepare('SELECT raw_json, paid_to_customer FROM company_shipments WHERE code = ?').get(r.code);
         if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
-          paidTransitions.push({ code: r.code, amount: r.customerDue });
+          paidTransitions.push({
+            code: r.code, amount: r.customerDue,
+            status_code: r.status?.code || '', status_name: r.status?.name || '',
+            ref_number: r.refNumber || '', price: r.price ?? null,
+            total_amount: r.totalAmount ?? null, delivery_fees: r.deliveryFees ?? null,
+            delivered_amount: r.deliveredAmount ?? null,
+            collected_amount: r.collectedAmount ?? null, return_fees: r.returnFees ?? null,
+            attempts: r.attempts ?? null,
+            delivered_or_returned_date: r.deliveredOrReturnedDate || null,
+            recipient_name: r.recipientName || '', recipient_mobile: r.recipientMobile || '',
+            recipient_zone: r.recipientZone?.name || '',
+            recipient_subzone: r.recipientSubzone?.name || '',
+            service_name: r.service?.name || '', description: r.description || '',
+            company_created_at: r.createdAt || null,
+          });
         }
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
@@ -675,6 +737,7 @@ const server = createServer(async (req, res) => {
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
       if (!need('read')) return;
+      backfillPayoutShipmentDetails();
       detectStoredCompanyPayoutOnce();
       const orders = allOrders(), shipments = allShipments();
       return sendJson(res, 200, {
@@ -688,6 +751,7 @@ const server = createServer(async (req, res) => {
     // --- معاملات مالية: سحبات payout من شركة التوصيل ---
     if (path === '/api/payouts' && req.method === 'GET') {
       if (!need('read')) return;
+      backfillPayoutShipmentDetails();
       return sendJson(res, 200, { payouts: allPayouts() });
     }
     if (path === '/api/payouts' && req.method === 'POST') {
@@ -708,9 +772,15 @@ const server = createServer(async (req, res) => {
         String(body.reference || '').trim().slice(0, 200),
         String(body.note || '').trim().slice(0, 500),
         user.username, nowIso());
-      return sendJson(res, 201, { payout: db.prepare('SELECT * FROM payouts WHERE id = ?').get(Number(info.lastInsertRowid)) });
+      return sendJson(res, 201, payoutDetails(Number(info.lastInsertRowid)));
     }
     const payoutMatch = path.match(/^\/api\/payouts\/(\d+)$/);
+    if (payoutMatch && req.method === 'GET') {
+      if (!need('read')) return;
+      const details = payoutDetails(Number(payoutMatch[1]));
+      if (!details) return fail(res, 404, 'السحب غير موجود');
+      return sendJson(res, 200, details);
+    }
     if (payoutMatch && req.method === 'DELETE') {
       if (!need('admin')) return;
       const info = db.prepare('DELETE FROM payouts WHERE id = ?').run(Number(payoutMatch[1]));

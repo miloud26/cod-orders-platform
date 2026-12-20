@@ -311,15 +311,23 @@ try {
   r = await call('/api/bootstrap', { cookie: admin });
   check('المستحق يصفر بعد سحب مستحق الشهر كاملًا', dueOf(r.data, 'month').remaining === 0,
     JSON.stringify(dueOf(r.data, 'month')));
+  r = await call(`/api/payouts/${payout1}`, { cookie: admin });
+  check('تفاصيل سحب يدوي بلا طرود مخزنة', r.status === 200
+    && r.data.payout.reference === 'REF-1' && Array.isArray(r.data.shipments)
+    && r.data.shipments.length === 0, JSON.stringify(r.data));
   r = await call('/api/payouts', { cookie: admin });
-  check('صفحة المعاملات تعرض كل السحبات بتفاصيلها', r.status === 200 && r.data.payouts.length === 2
+  const payoutsPageSeg = appJs.slice(appJs.indexOf('function renderPayouts()'),
+    appJs.indexOf('// ---------- الأعضاء ----------', appJs.indexOf('function renderPayouts()')));
+  check('صفحة المعاملات تاريخ السحب فقط والتفاصيل في بوب اب', r.status === 200 && r.data.payouts.length === 2
     && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
     && appJs.includes("navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية'")
     && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
-    && appJs.includes('معاملات مالية — جميع السحبات')
     && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf('${payoutBanner}')
-    && appJs.includes('سحبات شركة التوصيل (payout)')
-    && appJs.includes('المتبقي المستحق لك')
+    && payoutsPageSeg.includes('payout-date-btn') && payoutsPageSeg.includes('${esc(x.payout_date)}')
+    && !payoutsPageSeg.includes('fmt(x.amount)') && !payoutsPageSeg.includes('<table')
+    && !payoutsPageSeg.includes('إجمالي المسحوب') && !payoutsPageSeg.includes('x.reference')
+    && appJs.includes('function openPayoutDetails(ids)')
+    && appJs.includes('تفاصيل الطرود غير مخزنة لهذا السحب')
     && appJs.includes('payoutAllocation(state.period)')
     && appJs.includes('function payoutAllocation(period)'));
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: viewer });
@@ -330,11 +338,37 @@ try {
   check('حذف السحب الأول أيضًا', r.status === 200 && r.data.count === 1);
   r = await call('/api/bootstrap', { cookie: admin });
   check('المستحق يعود بعد حذف السحبات', dueOf(r.data, 'month').remaining === 900 && r.data.payouts.length === 0);
+  // سحب قديم كُشف قبل تخزين لقطة الطرود: تُملأ تفاصيله من بيانات الشركة المخزنة
+  const oldDb = openDb(join(tmp, 'test.db'));
+  oldDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
+      company_created_at, customer_due, return_fees, paid_to_customer, recipient_name,
+      recipient_zone, recipient_subzone, description, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('PAY-OLD-1', 'RTRN', 'مرتجعة', nowForDue, nowForDue, -20, 20, 1,
+      'زبون قديم', 'طرابلس', 'طرابلس', 'منتج قديم', new Date().toISOString());
+  const oldPayoutInfo = oldDb.prepare(`INSERT INTO payouts(amount, payout_date, period, reference, note,
+      created_by, source, created_at) VALUES(?,?,?,?,?,?,?,?)`)
+    .run(50, todayStr, 'all', '1 شحنة مدفوعة', 'سحب قديم', 'شركة التوصيل', 'company', new Date().toISOString());
+  const oldPayoutId = Number(oldPayoutInfo.lastInsertRowid);
+  oldDb.prepare(`INSERT INTO company_paid_shipments(code, amount, payout_id, detected_date, created_at)
+    VALUES(?,?,?,?,?)`).run('PAY-OLD-1', -20, oldPayoutId, todayStr, new Date().toISOString());
+  oldDb.close();
+  r = await call(`/api/payouts/${oldPayoutId}`, { cookie: admin });
+  check('تفاصيل سحب قديم تُستكمل وتُخزّن من بيانات الشركة', r.status === 200
+    && r.data.shipments.length === 1 && r.data.shipments[0].code === 'PAY-OLD-1'
+    && r.data.shipments[0].status_code === 'RTRN' && r.data.shipments[0].amount === -20
+    && r.data.shipments[0].return_fees === 20
+    && r.data.shipments[0].recipient_name === 'زبون قديم'
+    && r.data.shipments[0].description === 'منتج قديم', JSON.stringify(r.data));
+  r = await call(`/api/payouts/${oldPayoutId}`, { method: 'DELETE', cookie: admin });
+  check('تنظيف السحب القديم التجريبي', r.status === 200 && r.data.count === 1);
   // كشف سحب الشركة تلقائيًا: شحنة صارت paidToCustomer وتغيّرت اليوم
   const paidDb = openDb(join(tmp, 'test.db'));
   paidDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
-      company_created_at, customer_due, paid_to_customer, description, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`)
-    .run('PAY-PAID-1', 'DTR', 'مسلّمة', nowForDue, nowForDue, 300, 1, 'منتج اختبار', new Date().toISOString());
+      company_created_at, customer_due, delivered_amount, collected_amount, delivery_fees,
+      paid_to_customer, recipient_name, recipient_zone, recipient_subzone, description, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('PAY-PAID-1', 'DTR', 'مسلّمة', nowForDue, nowForDue, 300, 340, 340, 15, 1,
+      'زبون مسحوب', 'بنغازى', 'الفوارشه', 'منتج مسحوب', new Date().toISOString());
   // محاكاة أول فتح بعد التحديث: علم الفحص لمرة واحدة لم يُضبط بعد
   paidDb.prepare("DELETE FROM settings WHERE key = 'companyPayoutBackfill20261220'").run();
   paidDb.close();
@@ -342,14 +376,28 @@ try {
   const autoPayout = (r.data.payouts || []).find((x) => x.source === 'company');
   check('سحب اليوم يُكشف تلقائيًا من paidToCustomer ويُخصم من المستحق',
     !!autoPayout && autoPayout.amount === 300 && r.data.payouts.length === 1
-    && dueOf(r.data, 'all').gross === 1200 && dueOf(r.data, 'all').remaining === 900,
+    && dueOf(r.data, 'all').gross === 1180 && dueOf(r.data, 'all').remaining === 880,
     JSON.stringify({ payouts: r.data.payouts, due: dueOf(r.data, 'all') }));
   r = await call('/api/bootstrap', { cookie: admin });
   check('الكشف التلقائي لا يتكرر', r.data.payouts.length === 1);
+  r = await call(`/api/payouts/${autoPayout.id}`, { cookie: admin });
+  check('تفاصيل طرود السحب التلقائي مخزنة في قاعدة البيانات', r.status === 200
+    && r.data.shipments.length === 1 && r.data.shipments[0].code === 'PAY-PAID-1'
+    && r.data.shipments[0].status_code === 'DTR' && r.data.shipments[0].amount === 300
+    && r.data.shipments[0].collected_amount === 340
+    && r.data.shipments[0].recipient_name === 'زبون مسحوب'
+    && r.data.shipments[0].recipient_zone === 'بنغازى'
+    && r.data.shipments[0].description === 'منتج مسحوب', JSON.stringify(r.data));
   const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const collectedCompany', appJs.indexOf('const todayPayouts')));
-  check('اللافتة ليوم واحد فقط وبلا روابط أو أزرار',
-    bannerSeg.includes('x.payout_date === localDateStr()') && bannerSeg.includes('اليوم فقط')
-    && !bannerSeg.includes('<a ') && !bannerSeg.includes('<button')
+  check('اللافتة خانة ما تم سحبه فقط والضغط يفتح التفاصيل',
+    bannerSeg.includes('x.payout_date === localDateStr()')
+    && bannerSeg.includes('<span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>')
+    && bannerSeg.includes('id="payout-banner"')
+    && !bannerSeg.includes('esc(x.payout_date)') && !bannerSeg.includes('payout-banner-stats')
+    && !bannerSeg.includes('payout-banner-head') && !bannerSeg.includes('payout-banner-last')
+    && !bannerSeg.includes('المستحق قبل السحب') && !bannerSeg.includes('المتبقي المستحق')
+    && !bannerSeg.includes('<a ')
+    && appJs.includes("$('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)))")
     && !appJs.includes('payout-add-banner'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
