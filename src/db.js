@@ -128,6 +128,20 @@ export function openDb(dbPath) {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS payouts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      amount REAL NOT NULL CHECK (amount > 0),
+      payout_date TEXT NOT NULL,
+      period TEXT NOT NULL DEFAULT 'all',
+      period_from TEXT,
+      period_to TEXT,
+      reference TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_payouts_period ON payouts(period);
+    CREATE INDEX IF NOT EXISTS idx_payouts_date ON payouts(payout_date);
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
 for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL']]) {

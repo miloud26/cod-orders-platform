@@ -112,13 +112,22 @@ if (!getSetting(db, 'clearLegacyProductField20261219')) {
   }
 }
 // حذف كامل مرة واحدة (2026-12-19): بدء العمل الحقيقي — الطلبيات فقط.
-// يمسح orders وorder_events وshipments وdeleted_orders، ويبقي المستخدمين
-// والإعدادات والدراسات وقنوات البيع وشحنات الشركة كما هي.
+// يبقي المستخدمين والإعدادات والدراسات وقنوات البيع وشحنات الشركة كما هي.
+// مهم: الحذف عبر deleteOrders حتى تبقى شواهد الحذف (deleted_orders)، وإلا
+// أعاد سحب قنوات البيع كل 3 دقائق إدخال نفس صفوف الشيت من جديد.
 if (!getSetting(db, 'wipeOrdersRealWork20261219b')) {
-  db.exec(`DELETE FROM order_events; DELETE FROM shipments;
-    DELETE FROM deleted_orders; DELETE FROM orders;
-    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
+  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
+  db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
   setSetting(db, 'wipeOrdersRealWork20261219b', '1');
+  bootMigrated = true;
+}
+// إعادة الحذف مرة واحدة (2026-12-19 مساءً): النسخة الأولى مسحت شواهد الحذف
+// فعادت الطلبيات مع سحب القنوات. هذه تمسح الطلبيات الحالية مع إبقاء الشواهد،
+// فلا تعود صفوف الشيت القديمة، والطلبات الجديدة بعد النشر تدخل عاديًا.
+if (!getSetting(db, 'wipeOrdersRealWork20261219c')) {
+  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
+  db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
+  setSetting(db, 'wipeOrdersRealWork20261219c', '1');
   bootMigrated = true;
 }
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
@@ -462,6 +471,10 @@ setInterval(() => { void runAutomaticCompanySync(); }, 15 * 60 * 1000).unref?.()
 
 // ---------- قنوات البيع: سحب Google Sheets كل 3 دقائق، الجديد فقط ----------
 const allChannels = () => db.prepare('SELECT * FROM sales_channels ORDER BY id').all();
+// سحبات الأموال من شركة التوصيل (payout): كل سحب مرتبط بفترة فلتر الزمن
+// التي جُمع فيها المال، فيُخصم من «المستحق لك» في تلك الفترة وفي «الكل».
+const PAYOUT_PERIODS = ['today', 'yesterday', '3d', 'week', 'month', 'all'];
+const allPayouts = () => db.prepare('SELECT * FROM payouts ORDER BY payout_date DESC, id DESC').all();
 let channelSyncRunning = false;
 async function syncChannel(channel, actor = 'auto') {
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
@@ -626,9 +639,41 @@ const server = createServer(async (req, res) => {
         user, orders, shipments, companyShipments: db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), settings: publicSettings(),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: computeStats(orders, shipments),
-        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), zones: deliveryZonesStatic.zones,
+        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), payouts: allPayouts(), zones: deliveryZonesStatic.zones,
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
+    }
+    // --- معاملات مالية: سحبات payout من شركة التوصيل ---
+    if (path === '/api/payouts' && req.method === 'GET') {
+      if (!need('read')) return;
+      return sendJson(res, 200, { payouts: allPayouts() });
+    }
+    if (path === '/api/payouts' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return fail(res, 400, 'مبلغ السحب يجب أن يكون رقمًا أكبر من صفر');
+      const period = String(body.period || 'all');
+      if (!PAYOUT_PERIODS.includes(period)) return fail(res, 400, 'فترة السحب غير معروفة');
+      const dateOk = (v) => v === undefined || v === null || v === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(v));
+      if (!dateOk(body.payoutDate) || !dateOk(body.periodFrom) || !dateOk(body.periodTo)) {
+        return fail(res, 400, 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD');
+      }
+      const payoutDate = String(body.payoutDate || nowIso().slice(0, 10));
+      const info = db.prepare(`INSERT INTO payouts(amount, payout_date, period, period_from, period_to, reference, note, created_by, created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`).run(amount, payoutDate, period,
+        body.periodFrom ? String(body.periodFrom) : null,
+        body.periodTo ? String(body.periodTo) : null,
+        String(body.reference || '').trim().slice(0, 200),
+        String(body.note || '').trim().slice(0, 500),
+        user.username, nowIso());
+      return sendJson(res, 201, { payout: db.prepare('SELECT * FROM payouts WHERE id = ?').get(Number(info.lastInsertRowid)) });
+    }
+    const payoutMatch = path.match(/^\/api\/payouts\/(\d+)$/);
+    if (payoutMatch && req.method === 'DELETE') {
+      if (!need('admin')) return;
+      const info = db.prepare('DELETE FROM payouts WHERE id = ?').run(Number(payoutMatch[1]));
+      if (!info.changes) return fail(res, 404, 'السحب غير موجود');
+      return sendJson(res, 200, { ok: true, count: Number(info.changes) });
     }
     if (path === '/api/stats' && req.method === 'GET') {
       if (!need('read')) return;

@@ -220,6 +220,74 @@ try {
   check('المحذوفة لا تعود بتغيّر الصف أو إعادة ربط القناة', pull4.deletedSkipped === 1 && ghostBack === 0,
     `deletedSkipped=${pull4.deletedSkipped} ghostBack=${ghostBack}`);
   chDb.close();
+  // معاملات مالية payout: مستحق آخر شهر من شركة التوصيل، ثم سحب يُعاد ضبطه
+  const payDb = openDb(join(tmp, 'test.db'));
+  const nowForDue = new Date().toISOString();
+  payDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
+      company_created_at, customer_due, description, updated_at) VALUES(?,?,?,?,?,?,?,?)`)
+    .run('PAY-DTR-1', 'DTR', 'مسلّمة', nowForDue, nowForDue, 1000, 'منتج اختبار', nowForDue);
+  payDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
+      company_created_at, customer_due, return_fees, description, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+    .run('PAY-RTRN-1', 'RTRN', 'مرتجعة', nowForDue, nowForDue, -100, 20, 'منتج اختبار', nowForDue);
+  payDb.close();
+  const dueOf = (data, period) => {
+    const gross = data.companyShipments
+      .filter((x) => ['DTR', 'RTRN'].includes(x.status_code))
+      .reduce((a, x) => a + (x.customer_due || 0), 0);
+    const viewDays = { today: 0, yesterday: 1, '3d': 2, week: 6, month: 29 }[period];
+    const viewFrom = viewDays === undefined ? '0000-01-01'
+      : new Date(Date.now() - viewDays * 864e5).toISOString().slice(0, 10);
+    const viewTo = period === 'yesterday'
+      ? new Date(Date.now() - 864e5).toISOString().slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    const withdrawn = (data.payouts || [])
+      .filter((x) => period === 'all' || x.period === 'all'
+        || ((x.period_from || '0000-01-01') <= viewTo && (x.period_to || '9999-12-31') >= viewFrom))
+      .reduce((a, x) => a + Number(x.amount || 0), 0);
+    return { gross, withdrawn, remaining: Math.max(0, gross - withdrawn) };
+  };
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('مستحق آخر شهر قبل السحب', dueOf(r.data, 'month').gross === 900 && dueOf(r.data, 'month').remaining === 900,
+    JSON.stringify(dueOf(r.data, 'month')));
+  r = await call('/api/payouts', { method: 'POST', cookie: viewer, body: { amount: 400, period: 'month' } });
+  check('المشاهد لا يسجّل سحبًا', r.status === 403);
+  const monthFrom = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  r = await call('/api/payouts', { method: 'POST', cookie: admin,
+    body: { amount: 400, period: 'month', periodFrom: monthFrom, periodTo: todayStr, reference: 'REF-1', note: 'سحب جزئي' } });
+  check('تسجيل سحب payout للمدير', r.status === 201 && r.data.payout.amount === 400
+    && r.data.payout.period === 'month' && r.data.payout.created_by === 'admin',
+    JSON.stringify(r.data.payout || r.data));
+  const payout1 = r.data.payout.id;
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المستحق ينقص بعد السحب الجزئي', dueOf(r.data, 'month').remaining === 500
+    && dueOf(r.data, 'all').remaining === 500 && dueOf(r.data, 'week').remaining === 500,
+    `month=${dueOf(r.data, 'month').remaining} all=${dueOf(r.data, 'all').remaining} week=${dueOf(r.data, 'week').remaining}`);
+  r = await call('/api/payouts', { method: 'POST', cookie: admin, body: { amount: 500, period: 'month', periodFrom: monthFrom, periodTo: todayStr } });
+  check('تسجيل سحب ثانٍ يكمل المبلغ', r.status === 201);
+  const payout2 = r.data.payout.id;
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المستحق يصفر بعد سحب مستحق الشهر كاملًا', dueOf(r.data, 'month').remaining === 0,
+    JSON.stringify(dueOf(r.data, 'month')));
+  r = await call('/api/payouts', { cookie: admin });
+  check('صفحة المعاملات تعرض كل السحبات بتفاصيلها', r.status === 200 && r.data.payouts.length === 2
+    && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
+    && appJs.includes("navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية'")
+    && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
+    && appJs.includes('معاملات مالية — جميع السحبات')
+    && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf('${payoutBanner}')
+    && appJs.includes('سحبات شركة التوصيل (payout)')
+    && appJs.includes('المتبقي المستحق لك')
+    && appJs.includes('remainingDue(fromCompany, state.period)')
+    && appJs.includes('from <= view.to && to >= view.from'));
+  r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: viewer });
+  check('المشاهد لا يحذف سحبًا', r.status === 403);
+  r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: admin });
+  check('حذف سحب للمدير', r.status === 200 && r.data.count === 1);
+  r = await call(`/api/payouts/${payout1}`, { method: 'DELETE', cookie: admin });
+  check('حذف السحب الأول أيضًا', r.status === 200 && r.data.count === 1);
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المستحق يعود بعد حذف السحبات', dueOf(r.data, 'month').remaining === 900 && r.data.payouts.length === 0);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
