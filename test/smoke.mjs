@@ -335,14 +335,25 @@ try {
     && appJs.includes('payout-kind-summary') && appJs.includes('payout-detail-search')
     && appJs.includes('payout-detail-sort') && appJs.includes('bindPayoutDetailTools(detailsList)')
     && appJs.includes('تصدير CSV') && appJs.includes('نسخ الملخص'));
+  // لا حذف للسحبات أبدًا: لا زر في الواجهة، والـAPI يرفض المدير والمشاهد
+  check('بوب اب السحب: قسما المسلّمة والمرتجعة ولا زر حذف',
+    appJs.includes("groupHtml('delivered', '✅', 'الطرود المسلّمة'")
+    && appJs.includes("groupHtml('returned', '↩️', 'الطرود المرتجعة'")
+    && appJs.includes('data-payout-group') && appJs.includes('مجموع المستحق')
+    && appJs.includes('رسوم الإرجاع') && appJs.includes('الفرق بين السحب ومستحق الطرود')
+    && appJs.includes('هذا السحب محفوظ في قاعدة البيانات ولا يُحذف')
+    && !appJs.includes('payout-del') && !appJs.includes('حذف السحب')
+    && !serverJs.includes('DELETE FROM payouts'));
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف سحبًا', r.status === 403);
   r = await call(`/api/payouts/${payout2}`, { method: 'DELETE', cookie: admin });
-  check('حذف سحب للمدير', r.status === 200 && r.data.count === 1);
+  check('المدير أيضًا لا يحذف سحبًا من الـAPI', r.status === 403, JSON.stringify(r.data));
   r = await call(`/api/payouts/${payout1}`, { method: 'DELETE', cookie: admin });
-  check('حذف السحب الأول أيضًا', r.status === 200 && r.data.count === 1);
+  check('حذف السحب الأول مرفوض أيضًا', r.status === 403);
   r = await call('/api/bootstrap', { cookie: admin });
-  check('المستحق يعود بعد حذف السحبات', dueOf(r.data, 'month').remaining === 900 && r.data.payouts.length === 0);
+  check('السحبات باقية في قاعدة البيانات والمستحق لا يعود', r.data.payouts.length === 2
+    && dueOf(r.data, 'month').remaining === 0,
+    JSON.stringify({ payouts: r.data.payouts.length, due: dueOf(r.data, 'month') }));
   // سحب قديم كُشف قبل تخزين لقطة الطرود: تُملأ تفاصيله من بيانات الشركة المخزنة
   const oldDb = openDb(join(tmp, 'test.db'));
   oldDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
@@ -365,7 +376,7 @@ try {
     && r.data.shipments[0].recipient_name === 'زبون قديم'
     && r.data.shipments[0].description === 'منتج قديم', JSON.stringify(r.data));
   r = await call(`/api/payouts/${oldPayoutId}`, { method: 'DELETE', cookie: admin });
-  check('تنظيف السحب القديم التجريبي', r.status === 200 && r.data.count === 1);
+  check('السحب القديم أيضًا لا يُحذف', r.status === 403);
   // كشف سحب الشركة تلقائيًا: شحنة صارت paidToCustomer وتغيّرت اليوم
   const paidDb = openDb(join(tmp, 'test.db'));
   paidDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, delivered_or_returned_date,
@@ -380,11 +391,11 @@ try {
   r = await call('/api/bootstrap', { cookie: admin });
   const autoPayout = (r.data.payouts || []).find((x) => x.source === 'company');
   check('سحب اليوم يُكشف تلقائيًا من paidToCustomer ويُخصم من المستحق',
-    !!autoPayout && autoPayout.amount === 300 && r.data.payouts.length === 1
-    && dueOf(r.data, 'all').gross === 1180 && dueOf(r.data, 'all').remaining === 880,
-    JSON.stringify({ payouts: r.data.payouts, due: dueOf(r.data, 'all') }));
+    !!autoPayout && autoPayout.amount === 300 && r.data.payouts.length === 4
+    && dueOf(r.data, 'all').gross === 1180 && dueOf(r.data, 'all').remaining === 0,
+    JSON.stringify({ payouts: r.data.payouts.length, due: dueOf(r.data, 'all') }));
   r = await call('/api/bootstrap', { cookie: admin });
-  check('الكشف التلقائي لا يتكرر', r.data.payouts.length === 1);
+  check('الكشف التلقائي لا يتكرر', r.data.payouts.length === 4);
   r = await call(`/api/payouts/${autoPayout.id}`, { cookie: admin });
   check('تفاصيل طرود السحب التلقائي مخزنة في قاعدة البيانات', r.status === 200
     && r.data.shipments.length === 1 && r.data.shipments[0].code === 'PAY-PAID-1'

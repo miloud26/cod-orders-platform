@@ -1500,6 +1500,8 @@ const payoutShipmentKind = (x) => (x.status_code === 'DTR' ? 'delivered'
   : PAYOUT_RETURNED_CODES.includes(x.status_code) ? 'returned' : 'other');
 function payoutDetailsHtml(detailsList) {
   const sum = (rows, fn) => rows.reduce((a, x) => a + (Number(fn(x)) || 0), 0);
+  const collectedOf = (r) => r.collected_amount ?? r.delivered_amount;
+  const money = (v) => (v === null || v === undefined || v === '' ? '—' : fmt(v));
   const sections = detailsList.map(({ payout: x, shipments }) => {
     const rows = shipments || [];
     const delivered = rows.filter((r) => payoutShipmentKind(r) === 'delivered');
@@ -1508,27 +1510,54 @@ function payoutDetailsHtml(detailsList) {
     const kindLabel = (r) => (payoutShipmentKind(r) === 'delivered' ? 'مسلّمة'
       : payoutShipmentKind(r) === 'returned' ? 'مرتجعة'
       : (r.status_name || r.status_code || 'غير مخزنة'));
-    const shipmentRows = rows.map((r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, r.description].filter(Boolean).join(' ').toLowerCase())}">
+    // صف طرد واحد بكل تفاصيله المخزنة: مبلغه المستحق والمحصّل ورسوم
+    // الإرجاع وتاريخ التسليم/الرجوع والزبون والهاتف والمنطقة والمنتج.
+    const shipmentRow = (r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, r.description].filter(Boolean).join(' ').toLowerCase())}">
         <td><div class="cell-main">${esc(r.code)}</div>
-          ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}</td>
-        <td><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>
-          ${r.status_name && r.status_name !== kindLabel(r) ? `<div class="cell-sub">${esc(r.status_name)}</div>` : ''}</td>
-        <td><b>${fmt(r.amount)}</b></td>
-        <td>${r.collected_amount !== null && r.collected_amount !== undefined ? fmt(r.collected_amount)
-          : r.delivered_amount !== null && r.delivered_amount !== undefined ? fmt(r.delivered_amount) : '—'}</td>
+          ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}
+          <div class="cell-sub"><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>${r.status_name && r.status_name !== kindLabel(r) ? ` ${esc(r.status_name)}` : ''}</div></td>
+        <td><b class="payout-amount ${Number(r.amount) < 0 ? 'neg' : ''}">${fmt(r.amount)}</b></td>
+        <td>${money(collectedOf(r))}</td>
+        <td>${money(r.return_fees)}</td>
         <td>${esc(String(r.delivered_or_returned_date || '').slice(0, 10)) || '—'}</td>
         <td><div class="cell-main">${esc(r.recipient_name) || '—'}</div>
-          <div class="cell-sub">${esc([r.recipient_zone, r.recipient_subzone].filter(Boolean).join(' / ')) || '—'}${r.recipient_mobile ? ` · ${esc(r.recipient_mobile)}` : ''}</div></td>
+          ${r.recipient_mobile ? `<div class="cell-sub" dir="ltr">${esc(r.recipient_mobile)}</div>` : ''}
+          <div class="cell-sub">${esc([r.recipient_zone, r.recipient_subzone].filter(Boolean).join(' / ')) || '—'}</div></td>
         <td>${esc(r.description) || '—'}</td>
         <td><div class="cell-sub">${[
           r.price !== null && r.price !== undefined ? `السعر: ${fmt(r.price)}` : '',
           r.total_amount !== null && r.total_amount !== undefined ? `الإجمالي: ${fmt(r.total_amount)}` : '',
           r.delivery_fees !== null && r.delivery_fees !== undefined ? `رسوم التوصيل: ${fmt(r.delivery_fees)}` : '',
-          r.return_fees ? `رسوم الإرجاع: ${fmt(r.return_fees)}` : '',
           r.attempts !== null && r.attempts !== undefined ? `المحاولات: ${esc(r.attempts)}` : '',
           r.service_name ? esc(r.service_name) : '',
+          r.company_created_at ? `أُنشئ عند الشركة: ${esc(String(r.company_created_at).slice(0, 10))}` : '',
         ].filter(Boolean).join('<br>') || '—'}</div></td>
-      </tr>`).join('');
+      </tr>`;
+    // قسم واضح لكل نوع داخل نفس السحب: العدد والمجموع والرسوم في العنوان،
+    // وكل طرد بمبلغه في الجدول، وإجماليات القسم أسفل جدوله.
+    const groupHtml = (kind, icon, title, groupRows, emptyText) => `
+      <div class="payout-group ${kind}" data-payout-group="${kind}">
+        <div class="payout-group-head">
+          <b>${icon} ${title}</b>
+          <span class="payout-group-count">${groupRows.length} طرد</span>
+          <span class="payout-group-total">مجموع المستحق: <b>${fmt(sum(groupRows, (r) => r.amount))}</b></span>
+          ${kind === 'delivered' ? `<span class="payout-group-total">مجموع المحصّل: <b>${fmt(sum(groupRows, collectedOf))}</b></span>` : ''}
+          ${kind === 'returned' ? `<span class="payout-group-total">رسوم الإرجاع: <b>${fmt(sum(groupRows, (r) => r.return_fees))}</b></span>` : ''}
+        </div>
+        ${groupRows.length ? `<div class="table-scroll payout-details-scroll"><table>
+          <thead><tr><th>الطرد</th><th>المستحق</th><th>المحصّل</th><th>رسوم الإرجاع</th>
+          <th>${kind === 'delivered' ? 'تاريخ التسليم' : kind === 'returned' ? 'تاريخ الرجوع' : 'تاريخ التسليم/الرجوع'}</th>
+          <th>الزبون والهاتف والمنطقة</th><th>المنتج</th><th>تفاصيل أخرى</th></tr></thead>
+          <tbody>${groupRows.map(shipmentRow).join('')}</tbody>
+          <tfoot><tr><td>إجمالي ${title} (${groupRows.length})</td>
+          <td><b>${fmt(sum(groupRows, (r) => r.amount))}</b></td>
+          <td><b>${fmt(sum(groupRows, collectedOf))}</b></td>
+          <td><b>${fmt(sum(groupRows, (r) => r.return_fees))}</b></td><td colspan="4"></td></tr></tfoot>
+          </table></div>`
+        : `<p class="empty payout-group-empty">${emptyText}</p>`}
+      </div>`;
+    const parcelsTotal = sum(rows, (r) => r.amount);
+    const diff = Math.round((Number(x.amount || 0) - parcelsTotal) * 100) / 100;
     return `<section class="payout-detail" data-payout-section="${x.id}">
       <div class="payout-detail-summary">
         <div><span>مبلغ السحب</span><b>${fmt(x.amount)}</b></div>
@@ -1541,38 +1570,36 @@ function payoutDetailsHtml(detailsList) {
         ${x.note ? `<div><span>ملاحظة</span><b>${esc(x.note)}</b></div>` : ''}
       </div>
       ${rows.length ? `<div class="payout-kind-summary">
-          <div class="delivered"><span>✅ مسلّمة</span><b>${delivered.length}</b><small>مستحقها ${fmt(sum(delivered, (r) => r.amount))}</small></div>
-          <div class="returned"><span>↩️ مرتجعة</span><b>${returned.length}</b><small>مستحقها ${fmt(sum(returned, (r) => r.amount))}</small></div>
-          <div><span>📦 كل الطرود</span><b>${rows.length}</b><small>مجموع المستحق ${fmt(sum(rows, (r) => r.amount))}</small></div>
+          <div class="delivered"><span>✅ طرود مسلّمة</span><b>${delivered.length}</b><small>مستحقها ${fmt(sum(delivered, (r) => r.amount))} · محصّلها ${fmt(sum(delivered, collectedOf))}</small></div>
+          <div class="returned"><span>↩️ طرود مرتجعة</span><b>${returned.length}</b><small>مستحقها ${fmt(sum(returned, (r) => r.amount))} · رسوم إرجاعها ${fmt(sum(returned, (r) => r.return_fees))}</small></div>
+          <div><span>📦 كل طرود السحب</span><b>${rows.length}</b><small>مجموع مستحقها ${fmt(parcelsTotal)}</small></div>
         </div>
         <div class="payout-detail-summary">
-          ${other.length ? `<div><span>أخرى</span><b>${other.length} · ${fmt(sum(other, (r) => r.amount))}</b></div>` : ''}
-          <div><span>مجموع مستحق الطرود</span><b>${fmt(sum(rows, (r) => r.amount))}</b></div>
-          <div><span>مجموع المحصّل</span><b>${fmt(sum(rows, (r) => r.collected_amount ?? r.delivered_amount))}</b></div>
+          <div><span>مبلغ السحب</span><b>${fmt(x.amount)}</b></div>
+          <div><span>مجموع مستحق الطرود (مسلّمة + مرتجعة${other.length ? ' + أخرى' : ''})</span><b>${fmt(parcelsTotal)}</b></div>
+          <div><span>الفرق بين السحب ومستحق الطرود</span><b>${fmt(diff)}</b></div>
+          <div><span>مجموع المحصّل</span><b>${fmt(sum(rows, collectedOf))}</b></div>
           <div><span>رسوم المرتجعات</span><b>${fmt(sum(rows, (r) => r.return_fees))}</b></div>
+          ${other.length ? `<div><span>حالات أخرى</span><b>${other.length} · ${fmt(sum(other, (r) => r.amount))}</b></div>` : ''}
         </div>
         ${other.some((r) => !r.status_code) ? '<p class="muted payout-detail-note">بعض تفاصيل طرود هذا السحب غير مخزنة؛ المعروض هو المتاح في قاعدة البيانات.</p>' : ''}
         <div class="payout-detail-tools" data-payout-tools="${x.id}">
-          <input type="search" class="payout-detail-search" placeholder="ابحث بالكود أو الزبون أو المنطقة أو المنتج…" aria-label="بحث في طرود السحب">
+          <input type="search" class="payout-detail-search" placeholder="ابحث بالكود أو الزبون أو الهاتف أو المنطقة أو المنتج…" aria-label="بحث في طرود السحب">
           <select class="payout-detail-sort" aria-label="فرز طرود السحب">
             <option value="default">الفرز: الافتراضي</option><option value="amount-desc">المستحق: الأعلى أولًا</option>
             <option value="amount-asc">المستحق: الأقل أولًا</option><option value="date-desc">التاريخ: الأحدث أولًا</option>
-            <option value="date-asc">التاريخ: الأقدم أولًا</option><option value="kind">الحالة: مسلّمة ثم مرتجعة</option>
+            <option value="date-asc">التاريخ: الأقدم أولًا</option>
           </select>
           <button type="button" class="btn outline payout-copy" data-id="${x.id}">نسخ الملخص</button>
           <button type="button" class="btn outline payout-csv" data-id="${x.id}">تصدير CSV</button>
         </div>
         <p class="muted payout-visible-count" aria-live="polite"></p>
-        <div class="table-scroll payout-details-scroll"><table>
-          <thead><tr><th>الطرد</th><th>الحالة</th><th>المستحق</th><th>المحصّل</th>
-          <th>تاريخ التسليم/الرجوع</th><th>الزبون والمنطقة</th><th>المنتج</th><th>تفاصيل أخرى</th></tr></thead>
-          <tbody>${shipmentRows}</tbody>
-          <tfoot><tr><td colspan="2">الإجمالي</td><td><b>${fmt(sum(rows, (r) => r.amount))}</b></td>
-          <td><b>${fmt(sum(rows, (r) => r.collected_amount ?? r.delivered_amount))}</b></td><td colspan="4">رسوم المرتجعات: <b>${fmt(sum(rows, (r) => r.return_fees))}</b></td></tr></tfoot>
-          </table></div>
+        ${groupHtml('delivered', '✅', 'الطرود المسلّمة', delivered, 'لا طرود مسلّمة في هذا السحب.')}
+        ${groupHtml('returned', '↩️', 'الطرود المرتجعة', returned, 'لا طرود مرتجعة في هذا السحب.')}
+        ${other.length ? groupHtml('other', '📦', 'طرود بحالات أخرى', other, '') : ''}
         <p class="empty payout-no-results" hidden>لا طرود مطابقة للبحث.</p>`
       : '<p class="muted payout-detail-note">تفاصيل الطرود غير مخزنة لهذا السحب؛ المعروض أعلاه هو المتاح في قاعدة البيانات.</p>'}
-      ${isAdmin() ? `<div class="modal-foot"><button class="btn danger payout-del" data-id="${x.id}">حذف السحب</button></div>` : ''}
+      <p class="muted payout-detail-note">🔒 هذا السحب محفوظ في قاعدة البيانات ولا يُحذف.</p>
     </section>`;
   }).join('');
   return `<h2>🏧 تفاصيل السحب</h2>${sections}
@@ -1590,14 +1617,14 @@ function bindPayoutDetailTools(detailsList) {
     const apply = () => {
       const q = (section.querySelector('.payout-detail-search')?.value || '').trim().toLowerCase();
       const sort = section.querySelector('.payout-detail-sort')?.value || 'default';
-      const tbody = section.querySelector('tbody');
-      if (tbody && sort !== 'default') {
-        const kindRank = { delivered: 0, returned: 1, other: 2 };
-        [...rows].sort((a, b) => sort === 'amount-desc' ? b.dataset.amount - a.dataset.amount
-          : sort === 'amount-asc' ? a.dataset.amount - b.dataset.amount
-          : sort === 'date-desc' ? b.dataset.date.localeCompare(a.dataset.date)
-          : sort === 'date-asc' ? a.dataset.date.localeCompare(b.dataset.date)
-          : kindRank[a.dataset.kind] - kindRank[b.dataset.kind]).forEach((r) => tbody.appendChild(r));
+      // الفرز داخل كل قسم على حدة حتى تبقى المسلّمة والمرتجعة منفصلتين
+      if (sort !== 'default') {
+        for (const tbody of section.querySelectorAll('tbody')) {
+          [...tbody.querySelectorAll('tr')].sort((a, b) => sort === 'amount-desc' ? b.dataset.amount - a.dataset.amount
+            : sort === 'amount-asc' ? a.dataset.amount - b.dataset.amount
+            : sort === 'date-desc' ? b.dataset.date.localeCompare(a.dataset.date)
+            : a.dataset.date.localeCompare(b.dataset.date)).forEach((r) => tbody.appendChild(r));
+        }
       }
       let visible = 0;
       for (const r of rows) { const show = !q || r.dataset.search.includes(q); r.hidden = !show; if (show) visible++; }
@@ -1609,9 +1636,12 @@ function bindPayoutDetailTools(detailsList) {
     apply();
     section.querySelector('.payout-copy')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget; const old = btn.textContent;
-      const delivered = (shipments || []).filter((r) => payoutShipmentKind(r) === 'delivered').length;
-      const returned = (shipments || []).filter((r) => payoutShipmentKind(r) === 'returned').length;
-      const text = `سحب ${x.payout_date}: ${fmt(x.amount)} · طرود ${(shipments || []).length} (مسلّمة ${delivered}، مرتجعة ${returned})`;
+      const delivered = (shipments || []).filter((r) => payoutShipmentKind(r) === 'delivered');
+      const returned = (shipments || []).filter((r) => payoutShipmentKind(r) === 'returned');
+      const totalOf = (list, fn) => list.reduce((a, r) => a + (Number(fn(r)) || 0), 0);
+      const text = `سحب ${x.payout_date}: ${fmt(x.amount)} · مسلّمة ${delivered.length} بمستحق ${fmt(totalOf(delivered, (r) => r.amount))}`
+        + ` · مرتجعة ${returned.length} بمستحق ${fmt(totalOf(returned, (r) => r.amount))} ورسوم إرجاع ${fmt(totalOf(returned, (r) => r.return_fees))}`
+        + ` · كل الطرود ${(shipments || []).length}`;
       try { await navigator.clipboard.writeText(text); btn.textContent = 'تم النسخ ✓'; toast('تم نسخ ملخص السحب'); }
       catch { btn.textContent = 'تعذر النسخ'; toast('تعذر النسخ من المتصفح', true); }
       setTimeout(() => { btn.textContent = old; }, 1600);
@@ -1639,18 +1669,6 @@ async function openPayoutDetails(ids) {
     openModal(payoutDetailsHtml(detailsList), 'payout-modal');
     bindPayoutDetailTools(detailsList);
     $('#payout-details-close')?.addEventListener('click', closeModal);
-    document.querySelectorAll('.payout-del').forEach((el) => el.addEventListener('click', async () => {
-      const found = detailsList.find((d) => d.payout.id === Number(el.dataset.id));
-      if (!found) return;
-      const x = found.payout;
-      if (!await confirmPopup(`حذف سحب ${fmt(x.amount)} بتاريخ ${x.payout_date} نهائيًا؟ سيعود مبلغه إلى «المستحق لك» في فترته.`)) {
-        return openPayoutDetails(listIds);
-      }
-      try {
-        await api(`/api/payouts/${x.id}`, { method: 'DELETE' });
-        closeModal(); toast('تم حذف السحب بنجاح'); await refresh();
-      } catch (e) { toast(e.message, true); }
-    }));
   } catch (e) {
     openModal(`<h2>🏧 تفاصيل السحب</h2><p class="error">${esc(e.message)}</p>
       <div class="modal-foot"><button class="btn" id="payout-details-close">إغلاق</button></div>`, 'payout-modal');

@@ -781,11 +781,11 @@ const server = createServer(async (req, res) => {
       if (!details) return fail(res, 404, 'السحب غير موجود');
       return sendJson(res, 200, details);
     }
-    if (payoutMatch && req.method === 'DELETE') {
-      if (!need('admin')) return;
-      const info = db.prepare('DELETE FROM payouts WHERE id = ?').run(Number(payoutMatch[1]));
-      if (!info.changes) return fail(res, 404, 'السحب غير موجود');
-      return sendJson(res, 200, { ok: true, count: Number(info.changes) });
+    // السحبات مهمة وتُخزّن فقط: لا حذف ولا تعديل لأي سحب من الـAPI أبدًا،
+    // لا للمدير ولا لغيره، حتى لا تضيع معاملات مالية مسجلة في قاعدة البيانات.
+    if (payoutMatch && req.method !== 'GET') {
+      if (!need('read')) return;
+      return fail(res, 403, 'حذف أو تعديل السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُحذف');
     }
     if (path === '/api/stats' && req.method === 'GET') {
       if (!need('read')) return;
