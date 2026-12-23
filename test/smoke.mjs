@@ -94,7 +94,7 @@ try {
   check('المرفوعة مخفية من صفوف جدول الطلبات فقط',
     /function filteredOrders\(\) \{[\s\S]*?if \(isUploadedOrder\(o\)\) return false;/.test(appJs)
       && appJs.includes("rows: scoped.map((o) => orderRow(o, fmt(o.total || 0)))")
-      && appJs.includes("const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));"));
+      && appJs.includes("const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));"));
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
@@ -113,7 +113,7 @@ try {
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المنتج في خانة «المنتج» أولًا')
-      && serverJs.includes('description: `${order.notes} × ${order.quantity}')
+      && serverJs.includes('description: `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
   check('خانات KPI في نصف الصفحة وأفضل المنتجات في النصف الآخر',
@@ -133,12 +133,12 @@ try {
       && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
   check('خانة المنتج فيها منتجات شركة التوصيل فقط',
     appJs.includes('function companyProductSelect(o')
-      && appJs.includes('const products = [...new Set(state.companyProducts || [])]')
+      && appJs.includes('const products = [...new Set([...(state.companyProducts || []),')
       && appJs.includes('<option value="">اختر المنتج</option>'));
   check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض غير منتج الشركة',
     serverJs.includes('clearLegacyProductField20261219')
       && serverJs.includes('knownCompanyProducts.includes(String(order.notes).trim())')
-      && appJs.includes("المنتج المختار: <b>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</b>"));
+      && appJs.includes("المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}${esc(skuOf(o))}</b>"));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
@@ -415,6 +415,154 @@ try {
     && !bannerSeg.includes('<a ')
     && appJs.includes("$('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)))")
     && !appJs.includes('payout-add-banner'));
+  // ---------- قسم «المنتجات»: اسم الشيت + متغيرات SKU + تجميع عبر المتغيرات ----------
+  r = await call('/api/products', { method: 'POST', cookie: viewer,
+    body: { sheetName: 'منتج A', variants: [{ variant_name: 'متغير 1', sku: '101' }] } });
+  check('المشاهد لا يضيف منتجًا', r.status === 403);
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج A',
+    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })),
+  } });
+  check('إنشاء منتج بأربعة متغيرات SKU', r.status === 201 && r.data.product.sheet_name === 'منتج A'
+    && r.data.product.variants.length === 4
+    && r.data.product.variants.map((v) => v.sku).join(',') === '101,102,103,104',
+    JSON.stringify(r.data.product || r.data));
+  const catalogId = r.data.product.id;
+  r = await call('/api/products', { method: 'POST', cookie: admin,
+    body: { sheetName: 'منتج A', variants: [] } });
+  check('اسم شيت مكرر مرفوض', r.status === 409);
+  r = await call('/api/products', { method: 'POST', cookie: admin,
+    body: { sheetName: 'منتج B', variants: [{ variant_name: 'أحمر', sku: '101' }] } });
+  check('معرف SKU مكرر لمنتج آخر مرفوض', r.status === 409);
+  r = await call('/api/products', { method: 'POST', cookie: admin,
+    body: { sheetName: 'منتج B', variants: [{ variant_name: 'أحمر', sku: 'ABC' }] } });
+  check('SKU غير رقمي مرفوض', r.status === 400);
+  // مثال ميلود بالضبط: 4 متغيرات × (4 مسلّمة + 3 مرتجعة) = 16 مسلّمة و12 مرتجعًا
+  const { aggregateCatalogStats, resolveShipmentVariant, buildShipmentProducts,
+    saveCatalogStatsSnapshots } = await import('../src/products.js');
+  const catalogExample = [{ id: 1, sheet_name: 'منتج A', variants: [1, 2, 3, 4].map((n) => ({
+    id: n, product_id: 1, variant_name: `متغير ${n}`, sku: String(100 + n) })) }];
+  const exampleShipments = [];
+  for (let v = 1; v <= 4; v++) {
+    for (let i = 0; i < 4; i++) exampleShipments.push({ code: `A${v}D${i}`, status_code: 'DTR',
+      description: `متغير ${v} × 1`, customer_due: 100, collected_amount: 120, return_fees: 0 });
+    for (let i = 0; i < 3; i++) exampleShipments.push({ code: `A${v}R${i}`, status_code: 'RTRN',
+      description: `متغير ${v} × 1`, customer_due: -20, collected_amount: 0, return_fees: 20 });
+  }
+  const aggregated = aggregateCatalogStats(catalogExample, exampleShipments, []);
+  check('تجميع المنتج عبر متغيراته: 16 مسلّمة و12 مرتجعًا',
+    aggregated[0].stats.delivered === 16 && aggregated[0].stats.returned === 12
+      && aggregated[0].stats.uploaded === 28
+      && aggregated[0].variants.every((v) => v.stats.delivered === 4 && v.stats.returned === 3),
+    JSON.stringify(aggregated[0].stats));
+  // لقطات الإحصائيات محفوظة في قاعدة البيانات وتبقى بعد إعادة الفتح
+  const snapDb = openDb(join(tmp, 'snap.db'));
+  const { saveCatalogProduct } = await import('../src/products.js');
+  const savedProduct = saveCatalogProduct(snapDb, { sheetName: 'منتج A',
+    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })) });
+  const snapAgg = aggregateCatalogStats([savedProduct], exampleShipments, []);
+  saveCatalogStatsSnapshots(snapDb, snapAgg);
+  saveCatalogStatsSnapshots(snapDb, snapAgg); // بلا تغيّر: لا كتابة مكررة
+  snapDb.close();
+  const snapDb2 = openDb(join(tmp, 'snap.db'));
+  const snapRows = snapDb2.prepare('SELECT * FROM catalog_stats_snapshots ORDER BY variant_key').all();
+  const productSnap = snapRows.find((x) => x.variant_key === 'product');
+  check('لقطات التجميع محفوظة في قاعدة البيانات بعد إعادة الفتح',
+    snapRows.length === 5 && productSnap.delivered === 16 && productSnap.returned === 12
+      && snapRows.filter((x) => x.variant_key.startsWith('sku:'))
+        .every((x) => x.delivered === 4 && x.returned === 3),
+    JSON.stringify(snapRows.map((x) => [x.variant_key, x.delivered, x.returned])));
+  snapDb2.close();
+  // ربط الرفع بـSKU وبلا SKU لا ينكسر
+  const resolved = resolveShipmentVariant(catalogExample,
+    { product: 'منتج A', variant: 'متغير 3', notes: '', quantity: 2 });
+  check('اختيار المتغير بالمقاس/اللون يرسل shipmentProducts بمعرفه',
+    resolved?.variant?.sku === '103'
+      && JSON.stringify(buildShipmentProducts({ quantity: 2 }, resolved, 250))
+        === JSON.stringify([{ productId: 103, price: 250, quantity: 2, typeCode: 'OUT' }]));
+  check('بلا منتج مسجل أو SKU لا shipmentProducts والسلوك الحالي يبقى',
+    resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
+      && buildShipmentProducts({ quantity: 1 }, null, 100) === undefined
+      && serverJs.includes('...(shipmentProducts ? { shipmentProducts } : {})'));
+  r = await call(`/api/products/${catalogId}`, { method: 'PATCH', cookie: viewer,
+    body: { sheetName: 'منتج A', variants: [] } });
+  check('المشاهد لا يعدّل منتجًا', r.status === 403);
+  r = await call(`/api/products/${catalogId}`, { method: 'PATCH', cookie: admin, body: {
+    sheetName: 'منتج A',
+    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })),
+  } });
+  check('تعديل المنتج ومتغيراته للمدير', r.status === 200 && r.data.product.variants.length === 4);
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('قسم المنتجات في البيانات واسم الشيت هو الظاهر',
+    (r.data.productCatalog || []).some((pr) => pr.sheet_name === 'منتج A' && pr.variants.length === 4)
+      && appJs.includes("navItem({ view: 'products', icon: '🏷️', label: 'المنتجات'")
+      && appJs.includes("'products'") && appJs.includes('function renderProducts()')
+      && appJs.includes('اسم المنتج في الشيت') && appJs.includes('معرف SKU (productId)')
+      && appJs.includes('إجمالي المنتج عبر كل متغيراته'));
+  r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: viewer });
+  check('المشاهد لا يحذف منتجًا', r.status === 403);
+  // ---------- سحب الشيت كاملًا وعمود L «حالة الطلب» حرفيًا ----------
+  const sheetDb = openDb(join(tmp, 'sheet-status.db'));
+  const sheetChannel = { id: 21, name: 'قناة حالة الشيت', start_row: 2 };
+  const sheetHeader = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity',
+    'Variant', 'price', 'delevery', 'total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
+  const sheetRows = [
+    ['23/12 - 10H: 00M', 'منتج A', 'زبون 1', '0911111111', 'طرابلس', 'طرابلس', 1, 'متغير 1', 100, 15, 115, 'مؤكدة', '', 'ملاحظة 1'],
+    ['23/12 - 10H: 05M', 'منتج A', 'زبون 2', '0922222222', 'طرابلس', 'طرابلس', 1, 'متغير 2', 100, 15, 115, 'لا يرد', '2 لا يرد', ''],
+    ['23/12 - 10H: 10M', 'منتج A', 'زبون 3', '0933333333', 'طرابلس', 'طرابلس', 1, 'متغير 3', 100, 15, 115, 'ملغاة', '', ''],
+    ['23/12 - 10H: 15M', 'منتج A', 'زبون 4', '0944444444', 'طرابلس', 'طرابلس', 1, 'متغير 4', 100, 15, 115, 'تم التأكيد', '', ''],
+  ];
+  const sheetPull1 = upsertOrders(sheetDb, channelRowsToOrders([sheetHeader, ...sheetRows], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  const sheetOrders = sheetDb.prepare('SELECT * FROM orders ORDER BY id').all();
+  const sheetStats = computeStats(sheetOrders, []);
+  check('عمود L يُسحب حرفيًا ونسبة التأكيد منه',
+    sheetPull1.inserted === 4
+      && sheetOrders.map((o) => o.status).join('|') === 'مؤكدة|لا يرد|ملغاة|تم التأكيد'
+      && sheetOrders[0].sheet_status === 'مؤكدة' && sheetOrders[0].sheet_notes === 'ملاحظة 1'
+      && sheetOrders[0].notes === '' && JSON.parse(sheetOrders[0].sheet_data)[11] === 'مؤكدة'
+      && sheetStats.confirmed === 2 && sheetStats.confirmationRate === 50
+      && sheetStats.noAnswer === 1 && sheetStats.cancelled === 1,
+    JSON.stringify({ statuses: sheetOrders.map((o) => o.status), sheetStats }));
+  // تغيّرت الحالة في الشيت: تنعكس عند السحب التالي مع حدث، بلا تكرار
+  const changedRows = sheetRows.map((row) => [...row]);
+  changedRows[1][11] = 'مؤكدة'; changedRows[1][12] = '';
+  const sheetPull2 = upsertOrders(sheetDb, channelRowsToOrders([sheetHeader, ...changedRows], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  const afterChange = sheetDb.prepare("SELECT status, sheet_status FROM orders WHERE phone = '0922222222'").get();
+  const statusEvents = sheetDb.prepare("SELECT COUNT(*) AS n FROM order_events WHERE type = 'status'").get().n;
+  check('تحديث حالة الشيت ينعكس ونسبة التأكيد تتحدث',
+    sheetPull2.inserted === 0 && sheetPull2.statusChanged === 1
+      && afterChange.status === 'مؤكدة' && afterChange.sheet_status === 'مؤكدة'
+      && statusEvents === 1
+      && computeStats(sheetDb.prepare('SELECT * FROM orders').all(), []).confirmationRate === 75,
+    JSON.stringify({ sheetPull2, afterChange, statusEvents }));
+  // عنوان الحالة غائب: العمود L نفسه يُقرأ
+  const noHeaderStatus = channelRowsToOrders(
+    [['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', '', '', ''],
+     sheetRows[0]], sheetChannel)[0];
+  check('بلا عنوان حالة يُقرأ العمود L نفسه', noHeaderStatus.status === 'مؤكدة');
+  // المرفوعة لا ترجع لحالة الشيت، والمحذوفة لا تحيا بتغيّر حالتها في الشيت
+  const uploadedId = sheetOrders[0].id;
+  sheetDb.prepare("UPDATE orders SET status = 'مرفوعة لشركة التوصيل' WHERE id = ?").run(uploadedId);
+  sheetDb.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?)`).run(uploadedId, 'TEST-UP-1', `ORD-${uploadedId}`, 'PKR', 'طلب شحن',
+    new Date().toISOString(), new Date().toISOString());
+  const deletedId = sheetOrders[2].id;
+  deleteOrders(sheetDb, [deletedId], 'admin');
+  const changedAgain = changedRows.map((row) => [...row]);
+  changedAgain[0][11] = 'لا يرد'; changedAgain[2][11] = 'مؤكدة';
+  upsertOrders(sheetDb, channelRowsToOrders([sheetHeader, ...changedAgain], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  const uploadedAfter = sheetDb.prepare('SELECT status, sheet_status FROM orders WHERE id = ?').get(uploadedId);
+  const deletedBack = sheetDb.prepare('SELECT COUNT(*) AS n FROM orders WHERE id = ?').get(deletedId).n;
+  check('المرفوعة تبقى مرفوعة والمحذوفة لا تعود رغم تغيّر الشيت',
+    uploadedAfter.status === 'مرفوعة لشركة التوصيل' && uploadedAfter.sheet_status === 'لا يرد'
+      && deletedBack === 0, JSON.stringify({ uploadedAfter, deletedBack }));
+  sheetDb.close();
+  r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });
+  check('حذف المنتج للمدير مع تأكيد الواجهة', r.status === 200 && r.data.count === 1
+    && appJs.includes('data-del-catalog') && appJs.includes('confirmPopup'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

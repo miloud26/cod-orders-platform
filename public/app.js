@@ -9,16 +9,31 @@ const STATUS_COLORS = {
 };
 const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
+// حالة الطلب حرفيًا من عمود L في الشيت وتُعرض كما هي، والحساب يعرف صيغها
+const normStatus = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+function isConfirmedStatus(status) {
+  const st = normStatus(status);
+  if (!st || /^(غير|ليست|ليس|لم يتم|لم)\s/.test(st)) return false;
+  return st === 'مرفوعة لشركة التوصيل' || st.includes('مؤكد') || st.includes('تم التأكيد')
+    || st.includes('تأكيد الطلب') || st === 'confirmed' || st === 'confirmé';
+}
+const isNoAnswerStatus = (status) => ['لم يتم الرد', 'لا يرد', 'لا يجيب', 'مغلق', 'خارج التغطية', 'لا رد']
+  .some((k) => normStatus(status).includes(k));
+const isCancelledStatus = (status) => { const st = normStatus(status);
+  return st.includes('ملغ') || st.includes('إلغاء') || st.includes('الغاء'); };
+const statusColor = (status) => STATUS_COLORS[status]
+  || (isConfirmedStatus(status) ? '#65B800' : isCancelledStatus(status) ? '#F43F5E'
+    : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
 
 const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
-  view: 'overview', product: null,
+  view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
   selected: new Set(), setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [],
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'members', 'settings'];
+const ROUTES = ['overview', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'members', 'settings'];
 function routeFor(view, product) {
   return view === 'product' && product ? `#/product/${encodeURIComponent(product)}` : `#/${view}`;
 }
@@ -177,7 +192,7 @@ async function loadApp() {
 let pendingSilentRefresh = false;
 async function refresh(silent = false) {
   const data = await apiRetry('/api/bootstrap');
-  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
   if (!silent) state.selected.clear();
   else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
   try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
@@ -206,12 +221,13 @@ function renderNav() {
   const items = [{ view: 'overview', icon: '▦', label: 'نظرة عامة', count: state.orders.length }];
   let html = items.map(navItem).join('');
   html += `<details class="nav-dropdown" ${state.view === 'product' ? 'open' : ''}>
-    <summary><span class="ic">⬢</span><span class="nav-label">المنتجات</span><span class="nav-count">${state.products.length}</span></summary>
+    <summary><span class="ic">⬢</span><span class="nav-label">إحصائيات المنتجات</span><span class="nav-count">${state.products.length}</span></summary>
     ${state.products.map((p) => navItem({
       view: 'product', product: p, icon: '•', label: p,
       count: state.orders.filter((o) => o.product === p).length,
     })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}
   </details>`;
+  html += navItem({ view: 'products', icon: '🏷️', label: 'المنتجات', count: (state.catalog || []).length });
   html += '<div class="nav-section">التوصيل والإدارة</div>';
   html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
   html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
@@ -332,7 +348,7 @@ function statsOf(orders) {
   const byStatus = {};
   orders.forEach((o) => { const k = o.status || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; });
   // المؤكدة من أصل الواردة في الفترة: من أُكّدت ثم رُفعت للشركة تبقى مؤكدة
-  const confirmed = orders.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
+  const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
   const ids = new Set(orders.map((o) => o.id));
   const ships = state.shipments.filter((s) => ids.has(s.order_id));
   const delivered = ships.filter((s) => s.status_code === 'DTR');
@@ -340,8 +356,8 @@ function statsOf(orders) {
   return {
     total: orders.length, confirmed: confirmed.length, byStatus,
     rate: orders.length ? Math.round(confirmed.length / orders.length * 1000) / 10 : 0,
-    cancelled: byStatus['ملغاة'] || 0,
-    noAnswer: orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length,
+    cancelled: orders.filter((o) => isCancelledStatus(o.status)).length,
+    noAnswer: orders.filter((o) => isNoAnswerStatus(o.status)).length,
     confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),
     shipped: ships.length, delivered: delivered.length, returned: returned.length,
     // نسبة التوصيل = المسلّمة ÷ المرفوعة
@@ -401,6 +417,9 @@ function variantOptions(o) {
   };
   (state.settings.studies || []).filter(studyMatches)
     .forEach((study) => addCombos(variantList(study.colors), variantList(study.sizes)));
+  // متغيرات قسم «المنتجات» المرتبطة باسم الشيت تدخل الخيارات تلقائيًا
+  (state.catalog || []).filter((pr) => String(pr.sheet_name || '').trim().toLowerCase() === product)
+    .forEach((pr) => (pr.variants || []).forEach((v) => add(v.variant_name)));
   const known = (state.orders || [])
     .filter((x) => String(x.product || '').trim().toLowerCase() === product)
     .map(orderVariant).filter(Boolean);
@@ -424,8 +443,10 @@ function variantSelect(o, style = 'max-width:150px') {
 }
 // خانة «المنتج»: منتجات شركة التوصيل فقط، دون أي قيمة أخرى في القائمة
 function companyProductSelect(o, style = 'max-width:150px') {
-  const products = [...new Set(state.companyProducts || [])];
-  if (!canConfirm()) return products.includes(o.notes) ? esc(o.notes) : '—';
+  // منتجات شركة التوصيل + متغيرات قسم «المنتجات» بمعرفات SKU
+  const products = [...new Set([...(state.companyProducts || []),
+    ...(state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => v.variant_name))])];
+  if (!canConfirm()) return o.notes ? esc(o.notes) : '—';
   return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="منتج شركة التوصيل">
     <option value="">اختر المنتج</option>
     ${products.map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}</select>`;
@@ -433,9 +454,10 @@ function companyProductSelect(o, style = 'max-width:150px') {
 
 // ---------- العرض الرئيسي ----------
 function render() {
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
+  if (state.view === 'products') return renderProducts();
   if (state.view === 'shipments') return renderShipments();
   if (state.view === 'fees') return renderFees();
   if (state.view === 'inventory') return renderInventory();
@@ -598,6 +620,13 @@ function renderDashboard() {
   const shipmentProductName = (x) => {
     const ord = orderByRef.get(x.ref_number);
     if (ord?.product) return ord.product;
+    // تجميع عبر كل معرفات متغيرات المنتج: وصف الشحنة اسم متغير عند الشركة،
+    // فيُعرض تحت اسم المنتج في الشيت
+    const descBase = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim().toLowerCase();
+    const catalogHit = (state.catalog || []).find((pr) =>
+      String(pr.sheet_name || '').trim().toLowerCase() === descBase
+      || (pr.variants || []).some((v) => String(v.variant_name || '').trim().toLowerCase() === descBase));
+    if (catalogHit) return catalogHit.sheet_name;
     const study = studyOfShipment(x);
     if (study) return canonicalStudyName(study);
     const alias = Object.entries(PRODUCT_ALIASES).find(([, arr]) =>
@@ -616,23 +645,24 @@ function renderDashboard() {
       product: shipmentProductName(x),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
       status: x.status_name || x.status_code || '—', value }; };
-  const confirmedOrders = scoped.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
+  const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));
   // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
   // ثم نسبة التأكيد (المؤكدة ÷ الواردة)، ثم نسبة التوصيل (المسلّمة ÷ المرفوعة
   // من بيانات شركة التوصيل في الفترة نفسها). الأول في الترتيب يُعرض أولًا بعلامة «الأفضل».
   const bestProductMap = new Map();
   const bestProductOf = (name) => {
     const key = String(name || '').trim() || 'غير مصنّف';
-    if (!bestProductMap.has(key)) bestProductMap.set(key, { name: key, incoming: 0, confirmed: 0, uploaded: 0, delivered: 0 });
+    if (!bestProductMap.has(key)) bestProductMap.set(key, { name: key, incoming: 0, confirmed: 0, uploaded: 0, delivered: 0, returned: 0 });
     return bestProductMap.get(key);
   };
   scoped.forEach((o) => {
     const row = bestProductOf(o.product);
     row.incoming++;
-    if (['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status)) row.confirmed++;
+    if (isConfirmedStatus(o.status)) row.confirmed++;
   });
   cUploaded.forEach((x) => { bestProductOf(shipmentProductName(x)).uploaded++; });
   cDelivered.forEach((x) => { bestProductOf(shipmentProductName(x)).delivered++; });
+  cReturned.forEach((x) => { bestProductOf(shipmentProductName(x)).returned++; });
   const rate1 = (a, b) => b ? Math.round(a / b * 1000) / 10 : null;
   const bestProducts = [...bestProductMap.values()]
     .filter((row) => row.incoming > 0)
@@ -655,7 +685,7 @@ function renderDashboard() {
           <div class="best-rank">${i + 1}</div>
           <div class="best-product-main">
             <div class="best-product-name">${esc(row.name)}${i === 0 ? ' <span class="best-flag">⭐ الأفضل</span>' : ''}</div>
-            <div class="best-product-counts">واردة <b>${row.incoming}</b> · مؤكدة <b>${row.confirmed}</b> · مرفوعة <b>${row.uploaded}</b> · مسلّمة <b>${row.delivered}</b></div>
+            <div class="best-product-counts">واردة <b>${row.incoming}</b> · مؤكدة <b>${row.confirmed}</b> · مرفوعة <b>${row.uploaded}</b> · مسلّمة <b>${row.delivered}</b> · مرتجعة <b>${row.returned}</b></div>
             ${bestRateBar('نسبة التأكيد', row.confirmationRate, '#65B800')}
             ${bestRateBar('نسبة التوصيل', row.deliveryRate, '#7C3AED')}
           </div>
@@ -763,13 +793,13 @@ function renderDashboard() {
   const oldestDelayed = delayed.reduce((a, x) => Math.max(a, ageDays(x) || 0), 0);
   const unpaidDelivered = allCsScoped.filter((x) => x.status_code === 'DTR' && !x.paid_to_customer);
   const unpaidDue = unpaidDelivered.reduce((a, x) => a + (x.customer_due || 0), 0);
-  const retryOrders = scoped.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية', 'مؤجلة'].includes(o.status));
-  const pendingOrders = scoped.filter((o) => o.status === 'مؤكدة'
+  const retryOrders = scoped.filter((o) => isNoAnswerStatus(o.status) || o.status === 'مؤجلة');
+  const pendingOrders = scoped.filter((o) => isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل'
     && !state.shipments.some((s) => s.order_id === o.id));
   const pendingValue = pendingOrders.reduce((a, o) => a + (o.total || 0), 0);
   // أرقام مكررة محتملة: نفس آخر 9 أرقام في أكثر من طلب حيّ (ليس ملغاة/مكررًا)
   const byPhone = new Map();
-  scoped.filter((o) => !['ملغاة', 'مكرر'].includes(o.status)).forEach((o) => {
+  scoped.filter((o) => !isCancelledStatus(o.status) && o.status !== 'مكرر').forEach((o) => {
     const p = normPhone(o.phone);
     if (p.length === 9) byPhone.set(p, [...(byPhone.get(p) || []), o]);
   });
@@ -806,9 +836,9 @@ function renderDashboard() {
     </div>`;
   const statusStrip = Object.entries(st.byStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
-      style="background:${STATUS_COLORS[s2] || '#9AA3AB'}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
+      style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
   const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
-    `<div><span class="dot" style="background:${STATUS_COLORS[k]}"></span>${k} <b>${k === 'مؤكدة' ? st.confirmed : (st.byStatus[k] || 0)}</b></div>`).join('');
+    `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
 
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
@@ -898,17 +928,17 @@ function ordersTable(orders, fst) {
         ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="سعر المنتج وحده" style="width:84px">`
         : `<div class="cell-main" title="سعر المنتج وحده">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
         <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
-      <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}">
+      <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}" title="حالة الطلب من عمود L في الشيت">
             <option value="">بدون حالة</option>
-            ${state.statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
-          </select>` : `<span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span>`}
+            ${[...new Set([o.status, ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === o.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(o.status || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
       <td>${variantSelect(o)}</td>
       <td>${companyProductSelect(o)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
       </div></td>
     </tr>`;
   }).join('');
@@ -917,7 +947,7 @@ function ordersTable(orders, fst) {
     return `<div class="order-card">
       <div style="display:flex;justify-content:space-between;gap:8px">
         <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
-        <span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></div>
+        <span class="pill" style="background:${statusColor(o.status)}">${esc(o.status || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">المقاسات والألوان${variantSelect(o, 'width:100%')}</label>
@@ -927,7 +957,7 @@ function ordersTable(orders, fst) {
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && o.status === 'مؤكدة' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
       </div></div>`;
   }).join('');
 
@@ -1021,8 +1051,8 @@ function openFilterModal() {
   const f = state.filters;
   openModal(`<h2>فلاتر الطلبات</h2>
     <label>حالة ما قبل الشحن</label>
-    <div class="chip-select">${['', ...state.statuses, 'بدون حالة'].map((s) =>
-      `<button data-fstatus="${esc(s)}" style="border-color:${STATUS_COLORS[s] || '#9AA3AB'};color:${f.status === s ? '#fff' : (STATUS_COLORS[s] || '#334155')};background:${f.status === s ? (STATUS_COLORS[s] || '#9AA3AB') : 'transparent'}">${s || 'الكل'}</button>`).join('')}</div>
+    <div class="chip-select">${['', ...new Set([...state.orders.map((o) => o.status).filter(Boolean), ...state.statuses]), 'بدون حالة'].map((s) =>
+      `<button data-fstatus="${esc(s)}" style="border-color:${statusColor(s)};color:${f.status === s ? '#fff' : statusColor(s)};background:${f.status === s ? statusColor(s) : 'transparent'}">${s || 'الكل'}</button>`).join('')}</div>
     <div class="form-grid">
       <label>من يوم<input type="date" id="f-from" value="${f.from}"></label>
       <label>إلى يوم<input type="date" id="f-to" value="${f.to}"></label>
@@ -1036,8 +1066,8 @@ function openFilterModal() {
     chosen = el.dataset.fstatus;
     document.querySelectorAll('[data-fstatus]').forEach((b) => {
       const s = b.dataset.fstatus, on = s === chosen;
-      b.style.background = on ? (STATUS_COLORS[s] || '#9AA3AB') : 'transparent';
-      b.style.color = on ? '#fff' : (STATUS_COLORS[s] || '#334155');
+      b.style.background = on ? statusColor(s) : 'transparent';
+      b.style.color = on ? '#fff' : statusColor(s);
     });
   }));
   $('#f-reset').addEventListener('click', () => {
@@ -1070,9 +1100,10 @@ async function openOrderDetail(id) {
       ${(() => { const pp = orderPriceParts(o); return `<dt>سعر المنتج</dt><dd>${pp.product === null ? '—' : fmt(pp.product)}</dd>
       <dt>سعر الشحن</dt><dd>${pp.shipping === null ? '—' : fmt(pp.shipping)}</dd>
       <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
-      <dt>حالة ما قبل الشحن</dt><dd><span class="pill" style="background:${STATUS_COLORS[o.status] || '#9AA3AB'}">${esc(o.status || 'بدون حالة')}</span></dd>
+      <dt>حالة الطلب (الشيت L)</dt><dd><span class="pill" style="background:${statusColor(o.status)}">${esc(o.sheet_status || o.status || 'بدون حالة')}</span></dd>
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
-      <dt>المنتج</dt><dd>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</dd>
+      <dt>المنتج</dt><dd>${esc(o.notes) || '—'}</dd>
+      ${o.sheet_notes ? `<dt>ملاحظات الشيت</dt><dd>${esc(o.sheet_notes)}</dd>` : ''}
       <dt>المقاسات والألوان</dt><dd>${esc(orderVariant(o)) || '—'}</dd>
       ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
         ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن الشركة: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total)}` : ''}
@@ -1208,10 +1239,18 @@ async function openShipModal(orderIds) {
       if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
   });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
-  const noProduct = orders.filter((o) => !(state.companyProducts || []).includes(o.notes));
+  const catalogVariantNames = (state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => v.variant_name));
+  const chosenProductOf = (o) => o.notes || catalogVariantNames.find((n) =>
+    (state.catalog || []).some((pr) => pr.sheet_name === o.product
+      && (pr.variants || []).length === 1 && pr.variants[0].variant_name === n)) || '';
+  const skuOf = (o) => { const pr = (state.catalog || []).find((x) => x.sheet_name === o.product);
+    const v = pr?.variants?.find((x) => x.variant_name === o.notes || x.variant_name === o.variant)
+      || (pr?.variants?.length === 1 ? pr.variants[0] : null);
+    return v ? ` · SKU ${v.sku}` : ''; };
+  const noProduct = orders.filter((o) => !chosenProductOf(o));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
     <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
-      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${(state.companyProducts || []).includes(o.notes) ? esc(o.notes) : '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
+      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}${esc(skuOf(o))}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
     <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
     ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا منتج مختار في خانة «المنتج» — اختر منتج شركة التوصيل أولًا في جدول الطلبات، فهو الذي يُرسل للشركة.</div>` : ''}
@@ -1233,6 +1272,106 @@ async function openShipModal(orderIds) {
       closeModal(); await refresh();
     } catch (e) { toast(e.message, true); $('#ship-go').disabled = false; }
   });
+}
+
+// ---------- قسم «المنتجات»: اسم الشيت + متغيرات شركة التوصيل بمعرفات SKU ----------
+// التجميع على مستوى المنتج عبر كل معرفات متغيراته: مثال 4 متغيرات، كل متغير
+// 4 مسلّمة و3 مرتجعة، فيظهر المنتج 16 مسلّمة و12 مرتجعًا، وتفصيل كل متغير تحتها.
+// كل شيء محفوظ في قاعدة البيانات (المنتجات والمتغيرات ولقطات الإحصائيات).
+let editingCatalogId = null;
+function catalogVariantRow(v = {}) {
+  return `<div class="catalog-variant-row">
+    <label>اسم/وصف المتغير عند شركة التوصيل<input class="cv-name" value="${esc(v.variant_name || '')}" placeholder="مثال: أسود / XL"></label>
+    <label>معرف SKU (productId)<input class="cv-sku" dir="ltr" inputmode="numeric" value="${esc(v.sku || '')}" placeholder="12345"></label>
+    <button type="button" class="btn danger small cv-del" title="حذف هذا المتغير من النموذج">حذف</button>
+  </div>`;
+}
+function renderProducts() {
+  const catalog = state.catalog || [];
+  const statsLine = (st) => `مرفوعة <b>${st?.uploaded || 0}</b> · مسلّمة <b>${st?.delivered || 0}</b> · مرتجعة <b>${st?.returned || 0}</b> · قيد التوصيل <b>${st?.inTransit || 0}</b>`
+    + ` · نسبة التوصيل <b>${st?.deliveryRate === null || st?.deliveryRate === undefined ? '—' : st.deliveryRate + '%'}</b>`
+    + ` · المستحق <b>${fmt(st?.due || 0)}</b> · المحصّل <b>${fmt(st?.collected || 0)}</b> · رسوم مرتجعات <b>${fmt(st?.returnFees || 0)}</b>`;
+  const editing = catalog.find((pr) => pr.id === editingCatalogId);
+  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+    ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
+      <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
+      ثم جميع متغيراته عند شركة التوصيل، كل متغير بمعرفه SKU وحده. الإحصائيات تُجمَّع
+      على مستوى المنتج عبر كل معرفات متغيراته، وكل شيء يُحفظ في قاعدة البيانات.</p>
+      <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
+      <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
+      <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
+      <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير بمعرف SKU</button>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومتغيراته'}</button>
+        ${editing ? '<button type="button" class="btn" id="cat-cancel-edit">إلغاء التعديل</button>' : ''}
+      </div></form>` : `<div class="card"><h3>🏷️ المنتجات</h3>
+      <p class="muted">الإضافة والتعديل والحذف للمدير فقط. الإحصائيات مجمّعة على مستوى
+      المنتج عبر كل معرفات متغيراته عند شركة التوصيل.</p></div>`}
+    <div class="card"><h3>المنتجات المسجلة (${catalog.length})</h3>
+      ${catalog.map((pr) => `<div class="order-card study-card catalog-card">
+        <div class="study-head"><b>🏷️ ${esc(pr.sheet_name)}</b>
+          <span class="chip">${(pr.variants || []).length} متغير</span>
+          <span class="chip">مسلّمة ${pr.stats?.delivered || 0}</span>
+          <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
+        <div class="catalog-total">إجمالي المنتج عبر كل متغيراته: ${statsLine(pr.stats)}</div>
+        ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
+          <th>المتغير</th><th>SKU</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
+          <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name)}</td><td dir="ltr">${esc(v.sku)}</td>
+            <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
+            <td>${v.stats?.inTransit || 0}</td>
+            <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
+            <td>${fmt(v.stats?.due || 0)}</td></tr>`).join('')}
+          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف على متغير</td><td>—</td>
+            <td>${pr.unassigned.uploaded}</td><td>${pr.unassigned.delivered}</td><td>${pr.unassigned.returned}</td>
+            <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td></tr>` : ''}
+          </tbody></table></div>` : '<p class="muted">لا متغيرات بعد — عدّل المنتج وأضف معرفات SKU</p>'}
+        ${isAdmin() ? `<div class="study-actions">
+          <button class="btn small" data-edit-catalog="${pr.id}">✏️ تعديل</button>
+          <button class="btn danger small" data-del-catalog="${pr.id}">حذف</button></div>` : ''}
+      </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت ومتغيراته بمعرفات SKU</p>'}
+    </div></div>`;
+  const bindVariantDeletes = () => document.querySelectorAll('.cv-del').forEach((el) =>
+    el.addEventListener('click', () => { el.closest('.catalog-variant-row')?.remove(); }));
+  bindVariantDeletes();
+  $('#cat-add-variant')?.addEventListener('click', () => {
+    $('#cat-variants').insertAdjacentHTML('beforeend', catalogVariantRow());
+    bindVariantDeletes();
+    $('#cat-variants .catalog-variant-row:last-child .cv-name')?.focus();
+  });
+  $('#cat-cancel-edit')?.addEventListener('click', () => { editingCatalogId = null; renderProducts(); });
+  $('#catalog-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const variants = [...document.querySelectorAll('.catalog-variant-row')].map((row) => ({
+      variant_name: row.querySelector('.cv-name').value.trim(),
+      sku: row.querySelector('.cv-sku').value.trim(),
+    })).filter((v) => v.variant_name || v.sku);
+    const body = { sheetName: $('#cat-sheet-name').value.trim(), variants };
+    try {
+      const r = editingCatalogId
+        ? await api(`/api/products/${editingCatalogId}`, { method: 'PATCH', body })
+        : await api('/api/products', { method: 'POST', body });
+      state.catalog = r.productCatalog || state.catalog;
+      editingCatalogId = null;
+      toast('حُفظ المنتج ومتغيراته بمعرفات SKU في قاعدة البيانات بنجاح');
+      renderNav(); renderProducts();
+    } catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-edit-catalog]').forEach((el) => el.addEventListener('click', () => {
+    editingCatalogId = Number(el.dataset.editCatalog);
+    renderProducts();
+    window.scrollTo(0, 0);
+  }));
+  document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
+    const pr = catalog.find((x) => x.id === Number(el.dataset.delCatalog));
+    if (!await confirmPopup(`حذف المنتج «${pr?.sheet_name || ''}» ومتغيراته من قسم المنتجات؟ الطلبيات والإحصائيات التاريخية لا تُحذف.`)) return;
+    try {
+      const r = await api(`/api/products/${el.dataset.delCatalog}`, { method: 'DELETE' });
+      state.catalog = r.productCatalog || [];
+      if (editingCatalogId === Number(el.dataset.delCatalog)) editingCatalogId = null;
+      toast('حُذف المنتج من قسم المنتجات بنجاح');
+      renderNav(); renderProducts();
+    } catch (err) { toast(err.message, true); }
+  }));
 }
 
 // ---------- المخزون ----------
@@ -1966,7 +2105,7 @@ async function syncChannelsAutomatic(dueOnly = false) {
   try {
     const r = await api('/api/channels/sync-all', { method: 'POST', body: { dueOnly } });
     state.channels = r.channels || state.channels;
-    if (r.results.some((x) => x.inserted > 0)) await refresh(true);
+    if (r.results.some((x) => x.inserted > 0 || x.updated > 0 || x.statusChanged > 0)) await refresh(true);
     else if (r.results.length) { renderNav(); if (state.view === 'channels') render(); }
   } catch { /* صامت: المحاولة التالية بعد 3 دقائق */ }
   finally { channelAutoSyncRunning = false; }

@@ -4,6 +4,26 @@ import { nowIso, addEvent } from './db.js';
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
+// حالة الطلب تأتي حرفيًا من عمود L «حالة الطلب» في الشيت وتُعرض كما هي،
+// لكن الحساب يعرف صيغها: مؤكدة/مؤكد/تم التأكيد تُحسب مؤكدة، ولا يرد/لم يتم
+// الرد/مغلق/خارج التغطية تُحسب لا رد، وملغاة/ملغي تُحسب إلغاءً. «غير مؤكدة»
+// ليست مؤكدة رغم احتوائها الكلمة. المرفوعة لشركة التوصيل مؤكدة أصلًا.
+const normStatus = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+export function isConfirmedStatus(status) {
+  const st = normStatus(status);
+  if (!st || /^(غير|ليست|ليس|لم يتم|لم)\s/.test(st)) return false;
+  return st === 'مرفوعة لشركة التوصيل' || st.includes('مؤكد') || st.includes('تم التأكيد')
+    || st.includes('تأكيد الطلب') || st === 'confirmed' || st === 'confirmé';
+}
+export function isNoAnswerStatus(status) {
+  const st = normStatus(status);
+  return ['لم يتم الرد', 'لا يرد', 'لا يجيب', 'مغلق', 'خارج التغطية', 'لا رد', 'no answer'].some((k) => st.includes(k));
+}
+export function isCancelledStatus(status) {
+  const st = normStatus(status);
+  return st.includes('ملغ') || st.includes('إلغاء') || st.includes('الغاء') || st === 'cancelled' || st === 'canceled';
+}
+
 // صيغة تاريخ الشيت: 15/12 - 14H : 11M (يوم/شهر - ساعة:دقيقة، بلا سنة)
 // وقد يصل ISO (خلية تاريخ في الشيت تُسلسل من Apps Script getValues)
 // مثل 2026-12-20T09:11:00.000Z أو 20/12/2026 — بدون دعمهما يضيع
@@ -50,7 +70,12 @@ export function rowToOrder(row, sheetRow) {
     quantity: Math.max(1, Math.round(num(row[6])) || 1),
     variant: clean(row[7]), offer: '',
     price, delevery, total,
-    status: clean(row[11]), calls: clean(row[12]),
+    // عمود L «حالة الطلب» حرفيًا: هي حالة الطلب قبل الشحن وتُعرض كما هي
+    status: clean(row[11]), sheet_status: clean(row[11]), sheet_status_present: row.length > 11,
+    calls: clean(row[12]), sheet_calls_present: row.length > 12,
+    sheet_notes: clean(row[13]),
+    // كل خلايا الصف كما هي في الشيت، بلا إسقاط أي عمود
+    sheet_data: JSON.stringify((row || []).map((c) => String(c ?? ''))),
     notes: '', signals: '', // خانة «المنتج» فارغة دائمًا حتى يملأها شخص ما
   };
 }
@@ -138,13 +163,20 @@ export function channelRowsToOrders(rows, channel) {
       // variant من عموده، أو من اللون/المقاس إن جاءا منفصلين من المتجر
       const variant = clean(get('variant',''))
         || [clean(get('color','')), clean(get('size',''))].filter(Boolean).join('/');
+      // عمود L «حالة الطلب» بعنوانه أينما كان، وإن غاب العنوان فالعمود L نفسه
+      const statusRaw = map.status !== undefined ? row[map.status] : row[11];
+      const callsRaw = map.calls !== undefined ? row[map.calls] : row[12];
       o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
         product: clean(get('product','')), customer_name: clean(get('customer_name','')),
         phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
         quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1),
         variant, offer: clean(get('offer','')), price, delevery, total,
-        status: clean(get('status','')), calls: clean(get('calls','')),
-        // خانة «المنتج» فارغة دائمًا حتى يملأها شخص ما؛ اللون/المقاس في variant فقط
+        status: clean(statusRaw), sheet_status: clean(statusRaw),
+        sheet_status_present: map.status !== undefined || row.length > 11,
+        calls: clean(callsRaw), sheet_calls_present: map.calls !== undefined || row.length > 12,
+        // ملاحظات الشيت تُحفظ وحدها؛ خانة «المنتج» فارغة حتى يملأها شخص ما
+        sheet_notes: clean(map.notes !== undefined ? row[map.notes] : row[13]),
+        sheet_data: JSON.stringify((row || []).map((c) => String(c ?? ''))),
         notes: '',
         signals: '' };
     } else o = rowToOrder(row, r + 1);
@@ -225,17 +257,19 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
-     quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+     quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at,
+     sheet_status, sheet_notes, sheet_data)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
-    calls=?, signals=?, updated_at=? WHERE id=?`);
+    calls=?, signals=?, sheet_status=?, sheet_notes=?, sheet_data=?, updated_at=? WHERE id=?`);
+  const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
   // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
   // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
   // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.
   const fillEmpty = (existing, o, { sheetRow = false } = {}) => {
     const sets = [], vals = [];
-    for (const f of ['date_raw', 'product', 'customer_name', 'phone', 'wilaya', 'commune', 'variant', 'offer', 'status', 'calls']) {
+    for (const f of ['date_raw', 'product', 'customer_name', 'phone', 'wilaya', 'commune', 'variant', 'offer']) {
       if (!existing[f] && o[f]) { sets.push(`${f}=?`); vals.push(o[f]); existing[f] = o[f]; }
     }
     if (!existing.day && o.day) { sets.push('day=?', 'hour=?'); vals.push(o.day, o.hour); existing.day = o.day; }
@@ -252,6 +286,36 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     if (!sets.length) return false;
     db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
     return true;
+  };
+  // حالة الشيت (عمود L) هي حالة الطلب قبل الشحن حرفيًا: عند تغيّرها في
+  // الشيت تنعكس هنا مع حدث دورة حياة، وعدد الاتصالات (M) وملاحظات الشيت
+  // وكل خلايا الصف تُحدَّث معها. المرفوعة لشركة التوصيل لا تُمسّ: حالتها
+  // بعد الشحن من الشركة، ولا تعود «مؤكدة» في الجدول ولا تُرفع مرتين.
+  const syncSheetStatus = (existing, o) => {
+    const sets = [], vals = [];
+    let changed = false;
+    const uploaded = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
+    if (o.sheet_status_present && !uploaded && (existing.status || '') !== (o.status || '')) {
+      sets.push('status=?'); vals.push(o.status || '');
+      addEvent(db, existing.id, { type: 'status', from: existing.status || '', to: o.status || '', source, actor, note: 'حالة الطلب من عمود L في الشيت' });
+      existing.status = o.status || '';
+      changed = true; statusChanged++;
+    }
+    if (o.sheet_status_present && (existing.sheet_status || '') !== (o.sheet_status || '')) {
+      sets.push('sheet_status=?'); vals.push(o.sheet_status || ''); existing.sheet_status = o.sheet_status || '';
+    }
+    if (o.sheet_calls_present && !uploaded && (existing.calls || '') !== (o.calls || '')) {
+      sets.push('calls=?'); vals.push(o.calls || ''); existing.calls = o.calls || ''; changed = true;
+    }
+    if ((existing.sheet_notes || '') !== (o.sheet_notes || '')) {
+      sets.push('sheet_notes=?'); vals.push(o.sheet_notes || ''); existing.sheet_notes = o.sheet_notes || '';
+    }
+    if ((existing.sheet_data || '') !== (o.sheet_data || '')) {
+      sets.push('sheet_data=?'); vals.push(o.sheet_data || ''); existing.sheet_data = o.sheet_data || '';
+    }
+    if (!sets.length) return false;
+    db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
+    return changed;
   };
   // مفتاح dedupe فيه رقم الصف: حذف/إدراج صف في الشيت يزيح كل الصفوف
   // فتتكرر كل الطلبيات. بصمة (هاتف+منتج+تاريخ) بعدّاد: كل نسخة موجودة
@@ -301,13 +365,20 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const poolKey = insertOnly && fp ? `${o.channel_id ?? ''}|${fp}` : null;
       const pool = poolKey ? fpPool.get(poolKey) : null;
       if (existing) {
-        if (insertOnly) { if (fillEmpty(existing, o)) updated++; else skipped++; continue; }
+        if (insertOnly) {
+          const filled = fillEmpty(existing, o);
+          const statusSynced = syncSheetStatus(existing, o);
+          if (filled || statusSynced) updated++; else skipped++;
+          continue;
+        }
       } else if (pool?.length && !(fpAllowance.get(poolKey) > 0)) {
         // نفس الطلبية موجودة برقم صف آخر (انزياح صفوف الشيت): لا تكرار.
         // إن زاد ظهور البصمة في الشيت عن الموجود فهي طلبية جديدة متماثلة
         // وتُدخل عاديًا (ينقص المسموح واحدًا).
         const matched = pool.shift();
-        if (fillEmpty(matched, o, { sheetRow: true })) updated++; else skipped++;
+        const filledShifted = fillEmpty(matched, o, { sheetRow: true });
+        const statusSyncedShifted = syncSheetStatus(matched, o);
+        if (filledShifted || statusSyncedShifted) updated++; else skipped++;
         continue;
       } else if (poolKey && fpAllowance.get(poolKey) > 0) {
         fpAllowance.set(poolKey, fpAllowance.get(poolKey) - 1);
@@ -315,7 +386,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       if (!existing) {
         const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
           o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,
-          o.signals, source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso());
+          o.signals, source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso(),
+          o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '');
         addEvent(db, Number(info.lastInsertRowid), {
           type: 'created', to: o.status || 'جديد', source, actor,
           note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
@@ -324,11 +396,14 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       } else if (insertOnly) {
         skipped++;
       } else {
+        // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة
+        const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
         update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
-          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls,
-          o.signals, nowIso(), existing.id);
-        if (existing.status !== o.status) {
-          addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor });
+          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total,
+          uploadedExisting ? existing.status : o.status, o.calls,
+          o.signals, o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '', nowIso(), existing.id);
+        if (!uploadedExisting && existing.status !== o.status) {
+          addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
           statusChanged++;
         }
         updated++;
@@ -375,7 +450,7 @@ export function ordersToCsv(orders) {
   const head = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
   const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = orders.map((o) => [o.date_raw, o.product, o.customer_name, o.phone, o.wilaya, o.commune,
-    o.quantity, o.variant || '', o.price ?? '', o.delevery ?? '', o.total, o.status, o.calls, o.notes].map(esc).join(','));
+    o.quantity, o.variant || '', o.price ?? '', o.delevery ?? '', o.total, o.sheet_status || o.status, o.calls, o.sheet_notes || ''].map(esc).join(','));
   return '\uFEFF' + [head.join(','), ...lines].join('\n');
 }
 
@@ -386,8 +461,8 @@ export function computeStats(orders, shipments) {
   const byStatus = {};
   for (const o of orders) byStatus[o.status || 'بدون حالة'] = (byStatus[o.status || 'بدون حالة'] || 0) + 1;
   // المؤكدة من أصل الواردة: من أُكّدت ثم رُفعت تبقى مؤكدة في الحساب
-  const confirmed = orders.filter((o) => ['مؤكدة', 'مرفوعة لشركة التوصيل'].includes(o.status));
-  const noAnswer = orders.filter((o) => ['لم يتم الرد', 'مغلق', 'خارج التغطية'].includes(o.status)).length;
+  const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
+  const noAnswer = orders.filter((o) => isNoAnswerStatus(o.status)).length;
   const orderIds = new Set(orders.map((o) => o.id));
   const rel = shipments.filter((s) => orderIds.has(s.order_id));
   const delivered = rel.filter((s) => DELIVERED_CODES.includes(s.status_code));
@@ -396,7 +471,7 @@ export function computeStats(orders, shipments) {
     total: orders.length,
     confirmed: confirmed.length,
     confirmationRate: orders.length ? Math.round((confirmed.length / orders.length) * 1000) / 10 : 0,
-    cancelled: byStatus['ملغاة'] || 0,
+    cancelled: orders.filter((o) => isCancelledStatus(o.status)).length,
     noAnswer,
     byStatus,
     confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),

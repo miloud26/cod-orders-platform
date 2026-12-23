@@ -128,6 +128,45 @@ export function openDb(dbPath) {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL DEFAULT ''
     );
+    -- قسم «المنتجات»: كل منتج مرتبط باسمه في الشيت (هو الاسم الظاهر في
+    -- الإحصائيات)، ومتغيراته عند شركة التوصيل كلٌّ بمعرفه SKU/productId وحده.
+    CREATE TABLE IF NOT EXISTS products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sheet_name TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS product_variants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      variant_name TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants(sku) WHERE sku <> '';
+    -- لقطات الإحصائيات المجمّعة على مستوى المنتج وكل متغير: تُحفظ في قاعدة
+    -- البيانات فتبقى بعد التحديثات وإعادة النشر، إضافة/تحديث فقط بلا تصفير.
+    CREATE TABLE IF NOT EXISTS catalog_stats_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER,
+      variant_id INTEGER,
+      variant_key TEXT NOT NULL,
+      sheet_name TEXT NOT NULL DEFAULT '',
+      variant_name TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '',
+      uploaded INTEGER NOT NULL DEFAULT 0,
+      delivered INTEGER NOT NULL DEFAULT 0,
+      returned INTEGER NOT NULL DEFAULT 0,
+      in_transit INTEGER NOT NULL DEFAULT 0,
+      due REAL NOT NULL DEFAULT 0,
+      collected REAL NOT NULL DEFAULT 0,
+      return_fees REAL NOT NULL DEFAULT 0,
+      delivery_rate REAL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(product_id, variant_key)
+    );
     CREATE TABLE IF NOT EXISTS payouts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       amount REAL NOT NULL CHECK (amount > 0),
@@ -160,7 +199,9 @@ export function openDb(dbPath) {
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
-for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL']]) {
+for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
+  // حالة الطلب كما هي في عمود L بالشيت + ملاحظات الشيت + كل خلايا الصف حرفيًا
+  ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }

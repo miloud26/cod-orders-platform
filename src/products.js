@@ -1,0 +1,248 @@
+// قسم «المنتجات»: كل منتج مرتبط باسمه في الشيت (هو الاسم الظاهر في
+// إحصائيات المنصة)، ومنتجات شركة التوصيل من نفس النوع لها متغيرات، كل
+// متغير منفرد بمعرفه SKU/productId. الإحصائيات تُجمَّع على مستوى المنتج
+// عبر كل معرفات متغيراته، مع تفصيل كل متغير تحتها.
+import { nowIso } from './db.js';
+
+export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+// وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
+export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
+
+export function listCatalog(db) {
+  const products = db.prepare('SELECT * FROM products ORDER BY sheet_name').all();
+  const variants = db.prepare('SELECT * FROM product_variants ORDER BY id').all();
+  return products.map((p) => ({
+    ...p,
+    variants: variants.filter((v) => v.product_id === p.id),
+  }));
+}
+
+function cleanVariants(variants) {
+  if (!Array.isArray(variants)) throw Object.assign(new Error('المتغيرات يجب أن تكون قائمة'), { status: 400 });
+  if (variants.length > 100) throw Object.assign(new Error('متغيرات كثيرة جدًا (100 كحد أقصى)'), { status: 400 });
+  const out = [];
+  const seenSku = new Set();
+  for (const v of variants) {
+    const variantName = String(v?.variant_name ?? v?.name ?? '').trim().slice(0, 200);
+    const sku = String(v?.sku ?? v?.productId ?? '').trim();
+    if (!variantName && !sku) continue; // صف فارغ في النموذج
+    if (!variantName) throw Object.assign(new Error('أدخل اسم/وصف كل متغير'), { status: 400 });
+    if (!/^\d+$/.test(sku)) {
+      throw Object.assign(new Error(`معرف SKU للمتغير «${variantName}» يجب أن يكون رقم productId في شركة التوصيل`), { status: 400 });
+    }
+    if (seenSku.has(sku)) throw Object.assign(new Error(`معرف SKU ${sku} مكرر داخل نفس المنتج`), { status: 400 });
+    seenSku.add(sku);
+    out.push({ variant_name: variantName, sku });
+  }
+  return out;
+}
+
+export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) {
+  const sheet_name = String(sheetName ?? '').trim().slice(0, 200);
+  if (!sheet_name) throw Object.assign(new Error('أدخل اسم المنتج في الشيت'), { status: 400 });
+  const clean = cleanVariants(variants || []);
+  const dupName = db.prepare('SELECT id FROM products WHERE sheet_name = ?').get(sheet_name);
+  if (dupName && Number(dupName.id) !== Number(id)) {
+    throw Object.assign(new Error(`المنتج «${sheet_name}» مسجل أصلًا في قسم المنتجات`), { status: 409 });
+  }
+  for (const v of clean) {
+    const dupSku = db.prepare(`SELECT pv.id, p.sheet_name FROM product_variants pv
+      JOIN products p ON p.id = pv.product_id WHERE pv.sku = ?`).get(v.sku);
+    if (dupSku && (!id || db.prepare('SELECT product_id FROM product_variants WHERE id = ?').get(dupSku.id)?.product_id !== Number(id))) {
+      // معرف واحد لمتغير واحد: لا ينتقل بصمت لمنتج آخر فيختل التجميع
+      if (!id || dupSku.sheet_name !== sheet_name) {
+        throw Object.assign(new Error(`معرف SKU ${v.sku} مسجل أصلًا لمنتج «${dupSku.sheet_name}»`), { status: 409 });
+      }
+    }
+  }
+  let productId = Number(id) || null;
+  db.exec('BEGIN');
+  try {
+    if (productId) {
+      const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(productId);
+      if (!existing) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
+      db.prepare('UPDATE products SET sheet_name=?, updated_at=? WHERE id=?').run(sheet_name, nowIso(), productId);
+      db.prepare('DELETE FROM product_variants WHERE product_id = ?').run(productId);
+    } else {
+      const info = db.prepare('INSERT INTO products(sheet_name, created_at, updated_at) VALUES(?,?,?)')
+        .run(sheet_name, nowIso(), nowIso());
+      productId = Number(info.lastInsertRowid);
+    }
+    const ins = db.prepare(`INSERT INTO product_variants(product_id, variant_name, sku, created_at, updated_at)
+      VALUES(?,?,?,?,?)`);
+    for (const v of clean) ins.run(productId, v.variant_name, v.sku, nowIso(), nowIso());
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return listCatalog(db).find((p) => p.id === productId);
+}
+
+export function deleteCatalogProduct(db, id) {
+  const info = db.prepare('DELETE FROM products WHERE id = ?').run(Number(id));
+  return Number(info.changes || 0);
+}
+
+// مطابقة طلبية بمنتج مسجل ومتغيره: اسم الشيت أولًا، ثم المتغير المختار
+// صراحة (variantId/SKU)، ثم مقاس/لون الطلبية، ثم خانة «المنتج» المختارة
+// يدويًا، ثم المتغير الوحيد إن لم يوجد غيره. بلا مطابقة يرجع null ويبقى
+// سلوك الرفع الحالي كما هو دون كسر.
+export function resolveShipmentVariant(catalog, order, params = {}) {
+  const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
+  if (!product || !product.variants?.length) return null;
+  const variants = product.variants;
+  const byId = params.variantId ? variants.find((v) => Number(v.id) === Number(params.variantId)) : null;
+  if (byId) return { product, variant: byId };
+  const bySku = params.sku ? variants.find((v) => String(v.sku) === String(params.sku)) : null;
+  if (bySku) return { product, variant: bySku };
+  const orderVariant = normName(order.variant);
+  if (orderVariant) {
+    const exact = variants.find((v) => normName(v.variant_name) === orderVariant);
+    if (exact) return { product, variant: exact };
+    const contained = variants
+      .filter((v) => { const n = normName(v.variant_name); return n && (orderVariant.includes(n) || n.includes(orderVariant)); })
+      .sort((a, b) => normName(b.variant_name).length - normName(a.variant_name).length)[0];
+    if (contained) return { product, variant: contained };
+  }
+  const chosen = baseDescription(order.notes);
+  if (chosen) {
+    const byChosen = variants.find((v) => normName(v.variant_name) === chosen);
+    if (byChosen) return { product, variant: byChosen };
+  }
+  if (variants.length === 1) return { product, variant: variants[0] };
+  return null;
+}
+
+// shipmentProducts لشركة التوصيل: productId الرقمي من SKU المتغير.
+// بلا SKU رقمي لا نرسل شيئًا ويبقى الرفع بالوصف كما كان.
+export function buildShipmentProducts(order, resolved, productPrice) {
+  const sku = resolved?.variant?.sku;
+  if (!sku || !/^\d+$/.test(String(sku))) return undefined;
+  return [{
+    productId: Number(sku),
+    price: Number(productPrice) || 0,
+    quantity: Math.max(1, Math.round(Number(order?.quantity) || 1)),
+    typeCode: 'OUT',
+  }];
+}
+
+const RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
+const emptyStats = () => ({
+  uploaded: 0, delivered: 0, returned: 0, inTransit: 0,
+  due: 0, collected: 0, returnFees: 0, deliveryRate: null,
+});
+function addShipment(stats, x) {
+  stats.uploaded++;
+  if (x.status_code === 'DTR') stats.delivered++;
+  else if (RETURNED_CODES.includes(x.status_code)) stats.returned++;
+  else stats.inTransit++;
+  stats.due += Number(x.customer_due) || 0;
+  stats.collected += Number(x.collected_amount ?? x.delivered_amount) || 0;
+  stats.returnFees += Number(x.return_fees) || 0;
+}
+function finishStats(stats) {
+  stats.deliveryRate = stats.uploaded
+    ? Math.round((stats.delivered / stats.uploaded) * 1000) / 10 : null;
+  return stats;
+}
+
+// تجميع إحصائيات شركة التوصيل على مستوى المنتج عبر كل معرفات متغيراته:
+// مثال 4 متغيرات، كل متغير 4 مسلّمة و3 مرتجعة، فيظهر المنتج 16 مسلّمة
+// و12 مرتجعًا، وتفصيل كل متغير تحتها. الشحنة تُحسب مرة واحدة فقط:
+// المطابقة بمعرف SKU إن وُجد في بياناتها، ثم بمرجع طلبية المنصة
+// (منتج الشيت + متغيرها)، ثم بوصف الشركة مطابقًا لاسم متغير، ثم لاسم الشيت.
+export function aggregateCatalogStats(catalog, companyShipments = [], orders = []) {
+  const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
+  const result = (catalog || []).map((p) => ({
+    ...p,
+    variants: (p.variants || []).map((v) => ({ ...v, stats: emptyStats() })),
+    unassigned: emptyStats(),
+    stats: emptyStats(),
+  }));
+  const bySheet = new Map(result.map((p) => [normName(p.sheet_name), p]));
+  const bySku = new Map();
+  const byVariantName = new Map();
+  for (const p of result) {
+    for (const v of p.variants) {
+      if (v.sku) bySku.set(String(v.sku), { product: p, variant: v });
+      const n = normName(v.variant_name);
+      if (n && !byVariantName.has(n)) byVariantName.set(n, { product: p, variant: v });
+    }
+  }
+  for (const x of companyShipments || []) {
+    let target = null;
+    const sku = x.sku ?? x.product_id ?? x.productId;
+    if (sku !== undefined && sku !== null && bySku.has(String(sku))) target = bySku.get(String(sku));
+    if (!target && x.ref_number && orderByRef.has(x.ref_number)) {
+      const o = orderByRef.get(x.ref_number);
+      const product = bySheet.get(normName(o.product));
+      if (product) {
+        const resolved = resolveShipmentVariant([product], o);
+        target = resolved
+          ? { product, variant: product.variants.find((v) => v.id === resolved.variant.id) }
+          : { product, variant: null };
+      }
+    }
+    if (!target) {
+      const desc = baseDescription(x.description);
+      if (desc && byVariantName.has(desc)) target = byVariantName.get(desc);
+      else if (desc && bySheet.has(desc)) target = { product: bySheet.get(desc), variant: null };
+      else if (desc) {
+        // وصف يحتوي اسم متغير كاملًا (أطول اسم يفوز حتى لا يختلط متغيران)
+        const contained = [...byVariantName.entries()]
+          .filter(([n]) => n && desc.includes(n))
+          .sort((a, b) => b[0].length - a[0].length)[0];
+        if (contained) target = contained[1];
+      }
+    }
+    if (!target) continue;
+    addShipment(target.product.stats, x);
+    addShipment(target.variant ? target.variant.stats : target.product.unassigned, x);
+  }
+  for (const p of result) {
+    finishStats(p.stats);
+    finishStats(p.unassigned);
+    p.variants.forEach((v) => finishStats(v.stats));
+  }
+  return result;
+}
+
+// حفظ لقطة الإحصائيات المجمّعة في قاعدة البيانات: صف للمنتج كله وصف لكل
+// متغير (وغير المصنّف إن وُجد). تُكتب فقط إن تغيّر رقم، فلا تُعدّ القاعدة
+// معدَّلة عند كل فتح، وتبقى اللقطات بعد التحديثات وإعادة النشر (Turso).
+export function saveCatalogStatsSnapshots(db, aggregated) {
+  const find = db.prepare('SELECT * FROM catalog_stats_snapshots WHERE product_id = ? AND variant_key = ?');
+  const upsert = db.prepare(`INSERT INTO catalog_stats_snapshots
+    (product_id, variant_id, variant_key, sheet_name, variant_name, sku, uploaded, delivered,
+     returned, in_transit, due, collected, return_fees, delivery_rate, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(product_id, variant_key) DO UPDATE SET
+      variant_id=excluded.variant_id, sheet_name=excluded.sheet_name,
+      variant_name=excluded.variant_name, sku=excluded.sku, uploaded=excluded.uploaded,
+      delivered=excluded.delivered, returned=excluded.returned, in_transit=excluded.in_transit,
+      due=excluded.due, collected=excluded.collected, return_fees=excluded.return_fees,
+      delivery_rate=excluded.delivery_rate, updated_at=excluded.updated_at`);
+  let written = 0;
+  const writeOne = (product, variant, variantKey, stats) => {
+    const row = {
+      product_id: product.id, variant_id: variant?.id ?? null, variant_key: variantKey,
+      sheet_name: product.sheet_name, variant_name: variant?.variant_name || '',
+      sku: variant?.sku || '', uploaded: stats.uploaded || 0, delivered: stats.delivered || 0,
+      returned: stats.returned || 0, in_transit: stats.inTransit || 0,
+      due: stats.due || 0, collected: stats.collected || 0,
+      return_fees: stats.returnFees || 0, delivery_rate: stats.deliveryRate ?? null,
+    };
+    const old = find.get(row.product_id, row.variant_key);
+    if (old && Object.keys(row).every((k) => String(old[k] ?? '') === String(row[k] ?? ''))) return;
+    upsert.run(row.product_id, row.variant_id, row.variant_key, row.sheet_name, row.variant_name,
+      row.sku, row.uploaded, row.delivered, row.returned, row.in_transit, row.due,
+      row.collected, row.return_fees, row.delivery_rate, nowIso());
+    written++;
+  };
+  for (const product of aggregated || []) {
+    writeOne(product, null, 'product', product.stats || {});
+    for (const variant of product.variants || []) {
+      writeOne(product, variant, `sku:${variant.sku}`, variant.stats || {});
+    }
+    if ((product.unassigned?.uploaded || 0) > 0) writeOne(product, null, 'unassigned', product.unassigned);
+  }
+  return written;
+}

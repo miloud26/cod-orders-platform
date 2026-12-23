@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots } from './src/products.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
@@ -248,10 +249,21 @@ function setSessionCookie(req, res, token, expires) {
 
 const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
 const allShipments = () => db.prepare('SELECT * FROM shipments ORDER BY id DESC').all();
+// قسم «المنتجات»: منتج الشيت ومتغيراته بمعرفات SKU عند شركة التوصيل،
+// وإحصائيات الشركة مجمعة على مستوى المنتج عبر كل متغيراته
+const catalogWithStats = (orders, companyShipments) => {
+  const aggregated = aggregateCatalogStats(listCatalog(db), companyShipments, orders);
+  // لقطات الإحصائيات المجمّعة تُحفظ في قاعدة البيانات (تُكتب عند التغيّر فقط)
+  saveCatalogStatsSnapshots(db, aggregated);
+  return aggregated;
+};
 
 // ---------- منطق الشحن ----------
 async function shipOrder(order, params, actor) {
-  if (order.status !== 'مؤكدة') throw new Error(`الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  // حالة الشيت حرفيًا: مؤكدة/تم التأكيد كلها تأكيد، والمرفوعة لا تُرفع ثانية
+  if (!isConfirmedStatus(order.status) || order.status === 'مرفوعة لشركة التوصيل') {
+    throw new Error(`الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  }
   if (db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id)) {
     throw new Error(`الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
   }
@@ -279,10 +291,20 @@ async function shipOrder(order, params, actor) {
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
-  if (!String(order.notes || '').trim()) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
-  const knownCompanyProducts = [...new Set(db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
-    .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
-  if (knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
+  // ربط SKU: إن طابق اسم منتج الشيت منتجًا مسجلًا في قسم «المنتجات»
+  // واختير متغيره (بالمقاس/اللون أو خانة «المنتج» أو صراحة) يُرسل
+  // shipmentProducts بمعرف productId الصحيح. بلا SKU يبقى السلوك الحالي.
+  const catalog = listCatalog(db);
+  const resolvedVariant = resolveShipmentVariant(catalog, order, params);
+  const shipmentProducts = buildShipmentProducts(order, resolvedVariant, productPrice);
+  if (!String(order.notes || '').trim() && !shipmentProducts) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
+  const knownCompanyProducts = [...new Set([
+    ...db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
+      .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
+    // متغيرات قسم «المنتجات» منتجات شركة توصيل بمعرفاتها، تُختار في خانة «المنتج»
+    ...catalog.flatMap((pr) => pr.variants.map((v) => v.variant_name)),
+  ])];
+  if (String(order.notes || '').trim() && knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
     throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
   }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
@@ -313,7 +335,8 @@ async function shipOrder(order, params, actor) {
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
-    description: `${order.notes} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    description: `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    ...(shipmentProducts ? { shipmentProducts } : {}),
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
       });
@@ -346,7 +369,7 @@ async function shipOrder(order, params, actor) {
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
       created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
-      `${order.notes} × ${order.quantity}`,
+      `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}`,
       JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
@@ -583,6 +606,7 @@ async function syncChannel(channel, actor = 'auto') {
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
   const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`
+    + (result.statusChanged ? `، ${result.statusChanged} تغيّرت حالتها من عمود L في الشيت` : '')
     + (result.updated ? `، ${result.updated} اكتملت بياناتها من الشيت` : '')
     + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
@@ -740,13 +764,41 @@ const server = createServer(async (req, res) => {
       backfillPayoutShipmentDetails();
       detectStoredCompanyPayoutOnce();
       const orders = allOrders(), shipments = allShipments();
+      const companyShipments = db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all();
       return sendJson(res, 200, {
-        user, orders, shipments, companyShipments: db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), settings: publicSettings(),
+        user, orders, shipments, companyShipments, settings: publicSettings(),
+        productCatalog: catalogWithStats(orders, companyShipments),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: computeStats(orders, shipments),
         statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), payouts: allPayouts(), zones: deliveryZonesStatic.zones,
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
+    }
+    // --- قسم «المنتجات»: اسم الشيت + متغيرات شركة التوصيل بمعرفات SKU ---
+    if (path === '/api/products' && req.method === 'GET') {
+      if (!need('read')) return;
+      return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all()) });
+    }
+    if (path === '/api/products' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const product = saveCatalogProduct(db, { sheetName: body.sheetName, variants: body.variants });
+      return sendJson(res, 201, { product, productCatalog: catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all()) });
+    }
+    const catalogMatch = path.match(/^\/api\/products\/(\d+)$/);
+    if (catalogMatch && req.method === 'PATCH') {
+      if (!need('admin')) return;
+      const product = saveCatalogProduct(db, { id: Number(catalogMatch[1]), sheetName: body.sheetName, variants: body.variants });
+      return sendJson(res, 200, { product, productCatalog: catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all()) });
+    }
+    if (catalogMatch && req.method === 'DELETE') {
+      if (!need('admin')) return;
+      const count = deleteCatalogProduct(db, Number(catalogMatch[1]));
+      if (!count) return fail(res, 404, 'المنتج غير موجود');
+      return sendJson(res, 200, { ok: true, count, productCatalog: catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all()) });
     }
     // --- معاملات مالية: سحبات payout من شركة التوصيل ---
     if (path === '/api/payouts' && req.method === 'GET') {
@@ -834,8 +886,9 @@ const server = createServer(async (req, res) => {
       if (!need('confirm')) return;
       const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
-      const status = body.status !== undefined ? String(body.status) : order.status;
-      if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
+      const status = body.status !== undefined ? String(body.status).trim().slice(0, 80) : order.status;
+      // حالات الشيت حرفيًا مقبولة كما هي (عمود L)، لا قائمة مغلقة فقط
+      if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
       const calls = body.calls !== undefined ? String(body.calls) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
       if (body.quantity !== undefined && (!Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1)) return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
@@ -935,7 +988,7 @@ const server = createServer(async (req, res) => {
       }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username });
-      return sendJson(res, 200, { ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث` });
+      return sendJson(res, 200, { ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث، ${result.statusChanged || 0} تغيّرت حالتها من عمود L` });
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;
@@ -965,7 +1018,10 @@ const server = createServer(async (req, res) => {
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
         const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
-        const products = [...new Set(rows.map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
+        const products = [...new Set([
+          ...rows.map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
+          ...listCatalog(db).flatMap((pr) => pr.variants.map((v) => v.variant_name)),
+        ])];
         return sendJson(res, 200, { products });
       }
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
