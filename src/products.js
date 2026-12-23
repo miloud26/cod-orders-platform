@@ -536,6 +536,34 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
   });
 }
 
+// منع الرفع عند نفاد المخزون المعروف: إن كان باقي المتغير/المعرف المختار
+// صفرًا أو أقل من كمية الطلبية لا تُرسل شحنة لشركة التوصيل أصلًا. إن لم
+// تُدخل كمية مخزون («—») فالباقي غير معروف ولا يُمنع الرفع. مخزون المنتج
+// القديم على مستوى المنتج يُحترم إن لم تُدخل كمية المتغير. يُستدعى من
+// shipOrder وحده، فيشمل الرفع المفرد والجماعي (الجماعي يتخطى الناقص
+// ويخبر عنه، وكل رفع ناجح ينقص الباقي للطلبية التالية في نفس الدفعة).
+export function assertShipmentStockAvailable(catalog, companyShipments, orders, order, resolved) {
+  const quantity = Math.max(1, Math.round(Number(order?.quantity) || 1));
+  const product = resolved?.product
+    || (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
+  if (!product) return { known: false, quantity, remaining: null };
+  const inventoryProduct = computeCatalogInventory([product], companyShipments || [], orders || [])[0];
+  const variantInventory = resolved?.variant
+    ? inventoryProduct?.variants?.find((v) => Number(v.id) === Number(resolved.variant.id))?.inventory
+    : null;
+  const remaining = variantInventory?.remaining ?? inventoryProduct?.inventory?.remaining ?? null;
+  if (remaining === null) return { known: false, quantity, remaining: null };
+  if (remaining < quantity) {
+    const label = resolved?.variant?.variant_name
+      ? `${product.sheet_name} — ${resolved.variant.variant_name}`
+      : product.sheet_name;
+    throw Object.assign(new Error(
+      `الطلب ${order.id}: المنتج غير متوفر في المخزن (${label}) — الباقي ${remaining} قطعة والطلبية تحتاج ${quantity} قطعة`),
+    { status: 409 });
+  }
+  return { known: true, quantity, remaining };
+}
+
 // تكلفة شراء القطع المسلّمة بسعر شراء المعرف المرتبط بكل شحنة: شحنة
 // مربوطة بمتغير بلا سعر شراء تجعل التكلفة غير معروفة (known=false)
 // فيظهر الربح «—» ولا يُخترع رقم. piecesOf تحسب قطع الشحنة.

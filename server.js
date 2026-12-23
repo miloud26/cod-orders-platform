@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
-import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory } from './src/products.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
@@ -385,6 +385,10 @@ async function shipOrder(order, params, actor) {
     throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
   }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
+  // المخزون المعروف صفرًا أو أقل من كمية الطلبية: لا رفع ولا شحنة للشركة،
+  // والخطأ يظهر توستًا أحمر في المفرد والجماعي. بلا كمية مدخلة لا منع.
+  assertShipmentStockAvailable(catalog,
+    db.prepare('SELECT * FROM company_shipments').all(), ordersForLink(), order, resolvedVariant);
   const shipmentDescription = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);

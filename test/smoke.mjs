@@ -40,10 +40,48 @@ const metaMock = createMockServer((req, res) => {
   res.end(JSON.stringify({ data: byAccount[account] || [] }));
 });
 await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
+// محاكاة شركة التوصيل والشيت محليًا فقط: لا شحنة ولا صف حقيقي في الاختبار
+const deliveryCreateInputs = [];
+let deliveryCodeSeq = 0;
+const deliveryMock = createMockServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    const { query = '', variables = {} } = JSON.parse(body || '{}');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (query.includes('login')) return res.end(JSON.stringify({ data: { login: { token: 'fake-delivery-token' } } }));
+    if (query.includes('saveShipment')) {
+      deliveryCreateInputs.push(variables.input);
+      deliveryCodeSeq++;
+      return res.end(JSON.stringify({ data: { saveShipment: {
+        id: deliveryCodeSeq, code: `TEST-SHIP-${deliveryCodeSeq}`, trackingUrl: '',
+        status: { code: 'PKR', name: 'طلب شحن' } } } }));
+    }
+    if (query.includes('calculateShipmentFees')) {
+      return res.end(JSON.stringify({ data: { calculateShipmentFees:
+        { amount: 15, delivery: 15, weight: 0, collection: 0, total: 115 } } }));
+    }
+    if (query.includes('listShipments')) {
+      return res.end(JSON.stringify({ data: { listShipments: {
+        paginatorInfo: { currentPage: 1, lastPage: 1, total: 0, hasMorePages: false }, data: [] } } }));
+    }
+    return res.end(JSON.stringify({ data: {} }));
+  });
+});
+await new Promise((resolveMock) => deliveryMock.listen(3219, resolveMock));
+const sheetMock = createMockServer((req, res) => {
+  req.resume();
+  req.on('end', () => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, rows: [] }));
+  });
+});
+await new Promise((resolveMock) => sheetMock.listen(3220, resolveMock));
 const server = spawn('node', ['server.js'], {
   cwd: ROOT,
   env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
     MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218',
+    APPS_SCRIPT_URL: 'http://localhost:3220/exec', APPS_SCRIPT_PUSH_URL: 'http://localhost:3220/exec',
     // فاصل قصير في الاختبار فقط لإثبات أن مؤقّت الخادم يسحب ويحفظ وحده
     META_ADS_AUTO_SYNC_INTERVAL_MS: '1000' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -1060,6 +1098,117 @@ try {
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });
   await call(`/api/products/${campProductB.id}`, { method: 'DELETE', cookie: admin });
+  // ---------- منع الرفع عند نفاد المخزون المعروف ----------
+  // مخزون 0 يمنع، كمية أكبر من الباقي تمنع، مخزون كافٍ يرفع، وبلا كمية
+  // مدخلة («—») يرفع. الجماعي يتخطى الناقص ويخبر عنه، وكل رفع ناجح
+  // ينقص الباقي للطلبية التالية في نفس الدفعة. الشركة والشيت محاكاة محلية.
+  const { encryptSecret } = await import('../src/auth.js');
+  const shipDb = openDb(join(tmp, 'test.db'));
+  const setShipSetting = shipDb.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+  setShipSetting.run('accuratessEndpoint', 'http://localhost:3219/graphql');
+  setShipSetting.run('accuratessUsername', 'fake-delivery-user');
+  setShipSetting.run('accuratessPasswordEnc',
+    encryptSecret('test-secret-for-smoke-only', 'fake-delivery-password'));
+  setShipSetting.run('appsScriptUrl', 'http://localhost:3220/exec');
+  setShipSetting.run('appsScriptPushUrl', 'http://localhost:3220/exec');
+  shipDb.close();
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج منع الرفع',
+    variants: [
+      { variant_name: 'نافد', sku: '601' },
+      { variant_name: 'قليل', sku: '602' },
+      { variant_name: 'كافٍ', sku: '603' },
+      { variant_name: 'غير معروف', sku: '604' },
+    ] } });
+  const stockGateProduct = r.data.product;
+  const [gateZero, gateLow, gateEnough, gateUnknown] = stockGateProduct.variants;
+  await call(`/api/products/variants/${gateZero.id}/stock`,
+    { method: 'PATCH', cookie: admin, body: { initial: 0 } });
+  await call(`/api/products/variants/${gateLow.id}/stock`,
+    { method: 'PATCH', cookie: admin, body: { initial: 1 } });
+  await call(`/api/products/variants/${gateEnough.id}/stock`,
+    { method: 'PATCH', cookie: admin, body: { initial: 5 } });
+  const gateCsv = [
+    'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب',
+    '23/12 - 09H: 00M,منتج منع الرفع,زبون نافد,0960000001,طرابلس,طرابلس,1,نافد,100,15,115,مؤكدة',
+    '23/12 - 09H: 05M,منتج منع الرفع,زبون قليل,0960000002,طرابلس,طرابلس,2,قليل,200,0,200,مؤكدة',
+    '23/12 - 09H: 10M,منتج منع الرفع,زبون كافٍ,0960000003,طرابلس,طرابلس,2,كافٍ,200,0,200,مؤكدة',
+    '23/12 - 09H: 15M,منتج منع الرفع,زبون مجهول,0960000004,طرابلس,طرابلس,5,غير معروف,500,0,500,مؤكدة',
+    '23/12 - 09H: 20M,منتج منع الرفع,زبون جماعي أ,0960000005,طرابلس,طرابلس,2,كافٍ,200,0,200,مؤكدة',
+    '23/12 - 09H: 25M,منتج منع الرفع,زبون جماعي ب,0960000006,طرابلس,طرابلس,2,كافٍ,200,0,200,مؤكدة',
+  ].join('\n');
+  r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv: gateCsv } });
+  r = await call('/api/bootstrap', { cookie: admin });
+  const gateOrders = Object.fromEntries(r.data.orders
+    .filter((o) => o.product === 'منتج منع الرفع')
+    .map((o) => [o.customer_name, o]));
+  const gateChoice = {
+    'زبون نافد': gateZero, 'زبون قليل': gateLow, 'زبون كافٍ': gateEnough,
+    'زبون مجهول': gateUnknown, 'زبون جماعي أ': gateEnough, 'زبون جماعي ب': gateEnough,
+  };
+  for (const [name, variant] of Object.entries(gateChoice)) {
+    await call(`/api/orders/${gateOrders[name].id}`,
+      { method: 'PATCH', cookie: admin, body: { notes: `variant:${variant.id}` } });
+  }
+  r = await call(`/api/orders/${gateOrders['زبون نافد'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  check('مخزون 0 يمنع الرفع بخطأ المنتج غير متوفر في المخزن ولا شحنة للشركة',
+    r.status === 409 && String(r.data.error || '').includes('المنتج غير متوفر في المخزن')
+      && deliveryCreateInputs.length === 0,
+    `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
+  r = await call(`/api/orders/${gateOrders['زبون قليل'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  check('كمية أكبر من الباقي تمنع الرفع ولا شحنة للشركة',
+    r.status === 409 && String(r.data.error || '').includes('المنتج غير متوفر في المخزن')
+      && String(r.data.error || '').includes('الباقي 1 قطعة')
+      && deliveryCreateInputs.length === 0,
+    `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
+  r = await call(`/api/orders/${gateOrders['زبون كافٍ'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  check('مخزون كافٍ يرفع للشركة بمعرف المتغير',
+    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 1
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.productId === 603
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2,
+    `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
+  r = await call(`/api/orders/${gateOrders['زبون مجهول'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  check('بلا كمية مخزون مدخلة («—») لا يُمنع الرفع',
+    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 2
+      && deliveryCreateInputs[1].shipmentProducts?.[0]?.productId === 604,
+    `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
+  // الباقي للكافي الآن 3: جماعي أ (2) ينجح فيصير الباقي 1، وجماعي ب (2)
+  // والنافد يُتخطيان ويُخبر عنهما، ولا شحنة لهما عند الشركة
+  r = await call('/api/orders/ship-bulk', { method: 'POST', cookie: admin, body: {
+    orderIds: [gateOrders['زبون جماعي أ'].id, gateOrders['زبون جماعي ب'].id,
+      gateOrders['زبون نافد'].id] } });
+  const bulkById = Object.fromEntries((r.data.results || []).map((x) => [x.orderId, x]));
+  check('الرفع الجماعي يتخطى الناقص ويخبر عنه وينقص الباقي داخل الدفعة',
+    r.status === 200
+      && bulkById[gateOrders['زبون جماعي أ'].id]?.ok === true
+      && bulkById[gateOrders['زبون جماعي ب'].id]?.ok === false
+      && String(bulkById[gateOrders['زبون جماعي ب'].id]?.error || '')
+        .includes('المنتج غير متوفر في المخزن')
+      && bulkById[gateOrders['زبون نافد'].id]?.ok === false
+      && String(bulkById[gateOrders['زبون نافد'].id]?.error || '')
+        .includes('المنتج غير متوفر في المخزن')
+      && deliveryCreateInputs.length === 3
+      && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
+      && appJs.includes('catch (e) { toast(e.message, true);'),
+    JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));
+  r = await call('/api/bootstrap', { cookie: admin });
+  const gateAfter = Object.fromEntries(r.data.orders
+    .filter((o) => o.product === 'منتج منع الرفع')
+    .map((o) => [o.customer_name, o]));
+  const gateShipments = (r.data.shipments || [])
+    .filter((x) => Object.values(gateOrders).some((o) => o.id === x.order_id));
+  check('الممنوعة بقيت مؤكدة بلا شحنة والمرفوعة وحدها لها شحنات',
+    gateAfter['زبون نافد'].status === 'مؤكدة'
+      && gateAfter['زبون قليل'].status === 'مؤكدة'
+      && gateAfter['زبون جماعي ب'].status === 'مؤكدة'
+      && gateShipments.length === 3,
+    JSON.stringify({ statuses: Object.fromEntries(Object.entries(gateAfter)
+      .map(([k, o]) => [k, o.status])), shipments: gateShipments.length }));
   // سبب الرجوع: ملاحظة رجل التوصيل من الشركة تُحفظ وتظهر، وwebhook
   // قرار الرجوع النهائي يحفظ ملاحظته وسبب الإلغاء كما وصلا.
   const noteDb = openDb(join(tmp, 'test.db'));
