@@ -42,6 +42,8 @@ const metaMock = createMockServer((req, res) => {
 await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
 // محاكاة شركة التوصيل والشيت محليًا فقط: لا شحنة ولا صف حقيقي في الاختبار
 const deliveryCreateInputs = [];
+let feeSyncEnabled = false;
+const feeDetailCodes = [];
 let deliveryCodeSeq = 0;
 const deliveryMock = createMockServer((req, res) => {
   let body = '';
@@ -62,8 +64,37 @@ const deliveryMock = createMockServer((req, res) => {
         { amount: 15, delivery: 15, weight: 0, collection: 0, total: 115 } } }));
     }
     if (query.includes('listShipments')) {
+      const data = feeSyncEnabled ? [{
+        id: 9001, code: 'RACK-FEE-1', refNumber: '', status: { code: 'DTR', name: 'تم التسليم' },
+        priceType: { code: 'EXCLD', name: 'EXCLD' }, price: 299, totalAmount: 314,
+        deliveredAmount: 314, collectedAmount: 314, customerDue: 293,
+        description: 'حامل تجفيف الملابس × 1', notes: '', attempts: 1, hasProducts: true,
+        recipientName: 'زبون ناشر', recipientMobile: '0950000001', recipientAddress: 'طرابلس',
+        recipientZone: { id: 1, name: 'طرابلس' }, recipientSubzone: { id: 1, name: 'طرابلس' },
+        deliveredOrReturnedDate: '2026-12-23T10:00:00.000Z', createdAt: '2026-12-22T10:00:00.000Z',
+        updatedAt: '2026-12-23T10:00:00.000Z', collected: true, paidToCustomer: false,
+      }] : [];
       return res.end(JSON.stringify({ data: { listShipments: {
-        paginatorInfo: { currentPage: 1, lastPage: 1, total: 0, hasMorePages: false }, data: [] } } }));
+        paginatorInfo: { currentPage: 1, lastPage: 1, total: data.length, hasMorePages: false }, data } } }));
+    }
+    if (query.includes('shipment(code')) {
+      const code = variables.code || '';
+      if (query.includes('history')) {
+        return res.end(JSON.stringify({ data: { shipment: { code, notes: '', adminNotes: '', history: [] } } }));
+      }
+      feeDetailCodes.push(code);
+      const old = code === 'OLD-FEE-1';
+      return res.end(JSON.stringify({ data: { shipment: {
+        code, refNumber: '', status: { code: 'DTR', name: 'تم التسليم' },
+        priceType: { code: 'EXCLD', name: 'EXCLD' },
+        price: 299, amount: old ? 324 : 314, totalAmount: old ? 324 : 314,
+        deliveryFees: old ? 25 : 15, extraWeightFees: 0, collectionFees: 6, collectedFees: 0,
+        deliveredAmount: old ? 324 : 314, collectedAmount: old ? 324 : 314,
+        customerDue: 293, pendingCollectionAmount: 0, returnFees: 0,
+        returningDueFees: 0, returnedValue: 0, allDueFees: old ? 31 : 21,
+        postFees: 0, tax: 0, deliveryCommission: 0,
+        description: 'حامل تجفيف الملابس × 1', notes: '', attempts: 1,
+      } } }));
     }
     return res.end(JSON.stringify({ data: {} }));
   });
@@ -723,8 +754,8 @@ try {
       && rackAgg[0].stats.shortfallFromPrice === 6 && rackAgg[0].stats.collectionFees === 6
       && rackAgg[0].variants[0].stats.shortfallFromPrice === 6
       && serverJs.includes("price: productPrice") && serverJs.includes("priceTypeCode: 'EXCLD'")
-      && serverJs.includes('extra_weight_fees=excluded.extra_weight_fees')
-      && serverJs.includes('delivery_commission=excluded.delivery_commission')
+      && serverJs.includes('extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees)')
+      && serverJs.includes('delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission)')
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
       && appJs.includes('اقتطاعات الشركة عن المسلّمة'),
     JSON.stringify(rackAgg[0].stats));
@@ -1289,6 +1320,43 @@ try {
       && appJs.includes('أسباب الرجوع كما كتبها رجل التوصيل')
       && appJs.includes('ملاحظة رجل التوصيل'),
     JSON.stringify(retNotes.map((x) => [x.code, x.company_notes, x.cancellation_reason_id])));
+  // اقتطاعات الشركة من API: القائمة بلا بنود والتفاصيل فيها البنود،
+  // وشحنة موجودة قبل الإصلاح بلا بنود تُستكمل من التفاصيل عند الجلب،
+  // وتظهر تحت كل طلبية في بوب ابات الخانات لا جدول الشحنات فقط.
+  const feeDb = openDb(join(tmp, 'test.db'));
+  feeDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, price,
+      total_amount, collected_amount, customer_due, description,
+      delivered_or_returned_date, company_created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run('OLD-FEE-1', 'DTR', 'تم التسليم', 299,
+    324, 324, 293, 'حامل تجفيف الملابس × 1', noteNow, noteNow, noteNow);
+  feeDb.close();
+  feeSyncEnabled = true;
+  r = await call('/api/shipments/refresh', { method: 'POST', cookie: admin, body: {} });
+  const feeRefresh = r.data;
+  r = await call('/api/bootstrap', { cookie: admin });
+  const rackFee = (r.data.companyShipments || []).find((x) => x.code === 'RACK-FEE-1');
+  const oldFee = (r.data.companyShipments || []).find((x) => x.code === 'OLD-FEE-1');
+  const feeCallsAfterFirst = feeDetailCodes.filter((c) => ['RACK-FEE-1', 'OLD-FEE-1'].includes(c)).length;
+  r = await call('/api/shipments/refresh', { method: 'POST', cookie: admin, body: {} });
+  r = await call('/api/bootstrap', { cookie: admin });
+  const rackFee2 = (r.data.companyShipments || []).find((x) => x.code === 'RACK-FEE-1');
+  check('اقتطاعات API: قائمة بلا بنود تُستكمل من التفاصيل للجديدة والموجودة وتظهر في بوب اب الخانات',
+    (feeRefresh.feesFetched >= 2 || feeRefresh.skipped === true || feeRefresh.feesFetched === 0) // الجلب التلقائي قد يسبق اليدوي فيملأها قبله
+      && rackFee?.delivery_fees === 15 && rackFee?.collection_fees === 6
+      && rackFee?.all_due_fees === 21 && rackFee?.customer_due === 293
+      && oldFee?.delivery_fees === 25 && oldFee?.collection_fees === 6
+      && oldFee?.all_due_fees === 31 && oldFee?.customer_due === 293
+      && feeCallsAfterFirst === 2
+      && feeDetailCodes.filter((c) => ['RACK-FEE-1', 'OLD-FEE-1'].includes(c)).length === 2
+      && rackFee2?.delivery_fees === 15 && rackFee2?.collection_fees === 6
+      && appJs.includes('deductions: companyDeductionsLine(x)')
+      && appJs.includes('r.deductions ?')
+      && appJs.includes('المحصّل ${fmt(collected)}')
+      && appJs.includes('اقتطاعات الشركة ${fmt(collected - due)}')
+      && appJs.includes('المستحق لك ${fmt(due)}')
+      && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
+    JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
+  feeSyncEnabled = false;
   // تشخيص الملاحظات الفارغة: notes في القائمة ملاحظة التاجر للسائق،
   // وملاحظة السائق في history/adminNotes أو webhook فقط.
   const { Accuratess, courierNoteOf } = await import('../src/accuratess.js');

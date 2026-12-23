@@ -587,6 +587,43 @@ function detectStoredCompanyPayoutOnce() {
     AND code NOT IN (SELECT code FROM company_paid_shipments)`).all(algiersToday());
   return recordDetectedCompanyPayout(rows);
 }
+
+// بنود اقتطاعات الشركة كما هي في نوع Shipment بالوثائق: القائمة والتفاصيل
+// تطلبانها كلها، لكن شحنة موجودة قبل إصلاح الحفظ قد تكون بنودها فارغة،
+// أو ترجع القائمة بلا بنود وتصل في التفاصيل فقط. نحفظ ما يصل من التفاصيل
+// ولا نمسح بندًا محفوظًا بقيمة فارغة من قائمة لاحقة.
+const COMPANY_FEE_FIELDS = [
+  ['price', 'price'], ['amount', 'amount'], ['total_amount', 'totalAmount'],
+  ['delivery_fees', 'deliveryFees'], ['extra_weight_fees', 'extraWeightFees'],
+  ['collection_fees', 'collectionFees'], ['collected_fees', 'collectedFees'],
+  ['delivered_amount', 'deliveredAmount'], ['collected_amount', 'collectedAmount'],
+  ['customer_due', 'customerDue'], ['pending_collection_amount', 'pendingCollectionAmount'],
+  ['return_fees', 'returnFees'], ['returning_due_fees', 'returningDueFees'],
+  ['returned_value', 'returnedValue'], ['all_due_fees', 'allDueFees'],
+  ['post_fees', 'postFees'], ['tax', 'tax'], ['delivery_commission', 'deliveryCommission'],
+];
+function saveCompanyShipmentFees(code, detail) {
+  if (!code || !detail) return false;
+  const sets = COMPANY_FEE_FIELDS.map(([col]) => `${col}=COALESCE(?, ${col})`).join(', ');
+  const values = COMPANY_FEE_FIELDS.map(([, field]) => detail[field] ?? null);
+  const info = db.prepare(`UPDATE company_shipments SET ${sets},
+    price_type_code=CASE WHEN ? <> '' THEN ? ELSE price_type_code END,
+    company_fees_checked_at=?, company_fees_checked_status=COALESCE(NULLIF(?, ''), status_code)
+    WHERE code=?`).run(...values, detail.priceType?.code || '', detail.priceType?.code || '',
+    nowIso(), detail.status?.code || '', code);
+  // لقطة طرد السحب إن وُجدت: املأ بنودها الفارغة من نفس التفاصيل
+  const paidSets = COMPANY_FEE_FIELDS
+    .filter(([col]) => col !== 'pending_collection_amount')
+    .map(([col]) => `${col}=COALESCE(${col}, ?)`).join(', ');
+  const paidValues = COMPANY_FEE_FIELDS
+    .filter(([col]) => col !== 'pending_collection_amount')
+    .map(([, field]) => detail[field] ?? null);
+  db.prepare(`UPDATE company_paid_shipments SET ${paidSets},
+    price_type_code=CASE WHEN price_type_code = '' THEN ? ELSE price_type_code END
+    WHERE code=?`).run(...paidValues, detail.priceType?.code || '', code);
+  return info.changes > 0;
+}
+
 const COMPANY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 let companySyncRunning = false;
 function companySyncDue() {
@@ -649,7 +686,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
           db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, company_notes, amount, extra_weight_fees, collection_fees, returning_due_fees, returned_value, post_fees, tax, delivery_commission, price_type_code, raw_json, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, amount=excluded.amount, extra_weight_fees=excluded.extra_weight_fees, collection_fees=excluded.collection_fees, returning_due_fees=excluded.returning_due_fees, returned_value=excluded.returned_value, post_fees=excluded.post_fees, tax=excluded.tax, delivery_commission=excluded.delivery_commission, price_type_code=excluded.price_type_code, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=COALESCE(excluded.price, company_shipments.price), total_amount=COALESCE(excluded.total_amount, company_shipments.total_amount), delivery_fees=COALESCE(excluded.delivery_fees, company_shipments.delivery_fees), delivered_amount=COALESCE(excluded.delivered_amount, company_shipments.delivered_amount), collected_amount=COALESCE(excluded.collected_amount, company_shipments.collected_amount), collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=COALESCE(excluded.customer_due, company_shipments.customer_due), pending_collection_amount=COALESCE(excluded.pending_collection_amount, company_shipments.pending_collection_amount), return_fees=COALESCE(excluded.return_fees, company_shipments.return_fees), all_due_fees=COALESCE(excluded.all_due_fees, company_shipments.all_due_fees), collected_fees=COALESCE(excluded.collected_fees, company_shipments.collected_fees), attempts=excluded.attempts, description=excluded.description, amount=COALESCE(excluded.amount, company_shipments.amount), extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees), collection_fees=COALESCE(excluded.collection_fees, company_shipments.collection_fees), returning_due_fees=COALESCE(excluded.returning_due_fees, company_shipments.returning_due_fees), returned_value=COALESCE(excluded.returned_value, company_shipments.returned_value), post_fees=COALESCE(excluded.post_fees, company_shipments.post_fees), tax=COALESCE(excluded.tax, company_shipments.tax), delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission), price_type_code=CASE WHEN excluded.price_type_code <> '' THEN excluded.price_type_code ELSE company_shipments.price_type_code END, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
             .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', r.notes || '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', rawJson, nowIso());
         }
         if (existingCompany?.raw_json === rawJson
@@ -720,9 +757,36 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         .run(nowIso(), row.status_code, row.code);
       changed++;
     }
+
+    // اقتطاعات الشركة للموجودة: مسلّمة/مرتجعة بلا بنود رسوم (حُفظت قبل
+    // الإصلاح، أو القائمة رجعت بلا بنود) تُطلب تفاصيلها من API وتُحفظ
+    // بنودها، حتى تظهر في بوب ابات الخانات لا للجديدة فقط. حد 25 في
+    // الجلب الواحد، وتُعاد المحاولة عند تغيّر الحالة أو بعد يوم.
+    let feesFetched = 0;
+    const feeMissing = COMPANY_FEE_FIELDS.map(([col]) => `${col} IS NULL`).join(' OR ');
+    const needFees = db.prepare(`SELECT code, status_code FROM company_shipments
+      WHERE status_code IN ('DTR','RTRN','RCV','RTS','OTR','DEX')
+        AND (${feeMissing})
+        AND (company_fees_checked_at IS NULL
+          OR company_fees_checked_status <> status_code
+          OR company_fees_checked_at < datetime('now','-1 day'))
+      ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
+    for (const row of needFees) {
+      try {
+        const detail = await client.shipmentDetail(row.code);
+        if (detail && saveCompanyShipmentFees(row.code, detail)) feesFetched++;
+        else db.prepare(`UPDATE company_shipments SET company_fees_checked_at=?, company_fees_checked_status=? WHERE code=?`)
+          .run(nowIso(), row.status_code, row.code);
+      } catch (e) {
+        console.warn('تعذر جلب اقتطاعات الشحنة', row.code, e.message);
+        db.prepare(`UPDATE company_shipments SET company_fees_checked_at=?, company_fees_checked_status=? WHERE code=?`)
+          .run(nowIso(), row.status_code, row.code);
+      }
+      changed++;
+    }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
     const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
-    return { checked, changed, imported, notesFetched, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
+    return { checked, changed, imported, notesFetched, feesFetched, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
       companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
   } finally { companySyncRunning = false; }
 }
@@ -1546,6 +1610,7 @@ const server = createServer(async (req, res) => {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code) return fail(res, 400, 'أدخل كود الشحنة');
         const detail = await client.shipmentDetail(code);
+        saveCompanyShipmentFees(code, detail);
         // ملاحظة السائق قد لا تكون في notes الأساسية: جرّب adminNotes/history
         // واحفظ ما يصل حتى تظهر في قائمة المرتجعات أيضًا.
         try {

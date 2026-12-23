@@ -294,7 +294,9 @@ for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']
 }
 // تتبع محاولة جلب ملاحظة رجل التوصيل لكل مرتجع حتى لا تُطلب تفاصيله
 // كل ساعة إلى الأبد: تُعاد المحاولة عند تغيّر الحالة أو بعد يوم.
-for (const [col, type] of [['company_notes_checked_at','TEXT'],['company_notes_checked_status',"TEXT NOT NULL DEFAULT ''"]]) {
+for (const [col, type] of [['company_notes_checked_at','TEXT'],['company_notes_checked_status',"TEXT NOT NULL DEFAULT ''"],
+  // تتبع جلب بنود اقتطاعات الشركة من تفاصيل الشحنة للموجودة قبل الإصلاح
+  ['company_fees_checked_at','TEXT'],['company_fees_checked_status',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 // مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،

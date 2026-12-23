@@ -412,18 +412,33 @@ function periodBar(current, id) {
 // مثلًا) والشركة تحصّل السعر+الشحن وتأخذ حقها، فيبقى المستحق. إن كان
 // المستحق أقل من سعر المنتج فالفرق اقتُطع من السعر نفسه (تحصيل/عمولة/وزن…).
 function companyDeductionsLine(x) {
-  const price = Number(x.price) || 0;
-  const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
-  const due = Number(x.customer_due) || 0;
-  if (!price && !collected && !due) return '';
+  const price = x.price === null || x.price === undefined ? null : Number(x.price);
+  const collectedRaw = x.collected_amount ?? x.delivered_amount;
+  const collected = collectedRaw === null || collectedRaw === undefined ? null : Number(collectedRaw);
+  const due = x.customer_due === null || x.customer_due === undefined ? null : Number(x.customer_due);
   const parts = [
     ['توصيل', x.delivery_fees], ['وزن زائد', x.extra_weight_fees],
     ['تحصيل', x.collection_fees], ['رسوم محصّلة', x.collected_fees],
     ['عمولة توصيل', x.delivery_commission], ['بريد', x.post_fees], ['ضريبة', x.tax],
+    ['رجوع', x.return_fees],
   ].filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${fmt(v)}`);
-  const shortfall = price - due;
-  return `اقتطاعات الشركة: ${fmt(collected - due)}${parts.length ? ` (${parts.join(' · ')})` : ''}`
-    + (shortfall > 0 ? ` · الفرق عن سعر المنتج ${fmt(price)}: −${fmt(shortfall)}` : '');
+  if (collected === null && due === null && !parts.length) return '';
+  const bits = [];
+  if (collected !== null) bits.push(`المحصّل ${fmt(collected)}`);
+  if (collected !== null && due !== null) {
+    bits.push(`اقتطاعات الشركة ${fmt(collected - due)}${parts.length ? ` (${parts.join(' · ')})` : ''}`);
+  } else if (parts.length) {
+    bits.push(`اقتطاعات الشركة (${parts.join(' · ')})`);
+  }
+  if (due !== null) bits.push(`المستحق لك ${fmt(due)}`);
+  // الفرق عن سعر المنتج وحده من المحصّل/المستحق حتى إن لم ترسل الشركة بندًا
+  if (price !== null && due !== null) {
+    const shortfall = price - due;
+    bits.push(shortfall > 0
+      ? `الفرق عن سعر المنتج ${fmt(price)}: −${fmt(shortfall)}`
+      : `الفرق عن سعر المنتج ${fmt(price)}: ${fmt(0)}`);
+  }
+  return bits.join(' · ');
 }
 // ---------- سحبات شركة التوصيل (payout) ----------
 // السحب يُوزَّع على أقدم مستحقات شركة التوصيل أولًا (مسلّمة/مرتجعة بتاريخها):
@@ -846,7 +861,7 @@ function renderDashboard() {
       product: shipmentProductName(x),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
       status: x.status_name || x.status_code || '—', value,
-      note: x.company_notes || '', attempts: x.attempts ?? null,
+      note: x.company_notes || '', attempts: x.attempts ?? null, deductions: companyDeductionsLine(x),
       reasonId: x.cancellation_reason_id ?? null }; };
   const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));
   // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
@@ -922,7 +937,7 @@ function renderDashboard() {
       note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
-      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
+      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل، وتحت كل طلبية اقتطاعات الشركة ببنودها من API والمستحق لك والفرق عن سعر المنتج.' },
     inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
       periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
       rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
@@ -975,7 +990,7 @@ function renderDashboard() {
         <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th><th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
-          <td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
+          <td><b>${esc(r.value)}</b>${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
