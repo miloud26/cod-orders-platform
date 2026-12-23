@@ -44,7 +44,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [],
+  selected: new Set(), showHidden: false, setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [],
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -281,6 +281,8 @@ function filteredOrders() {
   const f = state.filters, q = f.search.toLowerCase();
   return scopedOrders().filter((o) => {
     if (isUploadedOrder(o)) return false;
+    // الحذف الافتراضي: مخفية من الجدول فقط، باقية في القاعدة والإحصائيات
+    if (o.hidden_from_table && !state.showHidden) return false;
     if (f.status && (canonicalStatus(o.status) || 'بدون حالة') !== canonicalStatus(f.status)) return false;
     if (f.from && o.day < f.from) return false;
     if (f.to && o.day > f.to) return false;
@@ -535,7 +537,7 @@ function renderDashboard() {
   // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
   state.selected.forEach((id) => {
     const o = state.orders.find((x) => x.id === id);
-    if (!o || isUploadedOrder(o)) state.selected.delete(id);
+    if (!o || isUploadedOrder(o) || (o.hidden_from_table && !state.showHidden)) state.selected.delete(id);
   });
   const st = statsOf(scoped);
   const fst = statsOf(orders);
@@ -1017,15 +1019,18 @@ function ordersTable(orders, fst) {
 
   return `<div class="card table-card">
     <div class="toolbar">
-      <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().filter((o) => !isUploadedOrder(o)).length} ظاهرة)</span></h3>
+      <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden)).length} ظاهرة)</span></h3>
       <span class="chip grey">مؤكدة بالفلتر: ${fst.confirmed}</span>
       <div class="spacer"></div>
       ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
       <a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
+      ${(() => { const hn = scopedOrders().filter((o) => o.hidden_from_table && !isUploadedOrder(o)).length;
+        return hn ? `<button class="btn outline" id="toggle-hidden">${state.showHidden ? 'إخفاء المخفية' : `إظهار المخفية (${hn})`} 🙈</button>` : ''; })()}
       ${state.selected.size ? `<span class="chip">محددة: ${state.selected.size}</span>
       <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
       ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
+      ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? 'إظهار المحددة في الجدول 👁' : 'إخفاء المحددة من الجدول 🙈'}</button>` : ''}
       ${isAdmin() ? '<button class="btn danger" id="bulk-delete">حذف المحددة 🗑</button>' : ''}` : ''}
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
@@ -1077,6 +1082,19 @@ function bindTable() {
   });
   $('#bulk-ship')?.addEventListener('click', async () => {
     if (await confirmPopup(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`)) openShipModal([...state.selected]);
+  });
+  $('#toggle-hidden')?.addEventListener('click', () => { state.showHidden = !state.showHidden; render(); });
+  $('#bulk-hide')?.addEventListener('click', async () => {
+    const ids = [...state.selected];
+    const unhide = ids.every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table);
+    if (!await confirmPopup(unhide
+      ? `إظهار ${ids.length} طلبية في جدول الطلبات من جديد؟`
+      : `إخفاء ${ids.length} طلبية من جدول الطلبات فقط؟ لن تُحذف من قاعدة البيانات وستبقى محسوبة في الإحصائيات.`)) return;
+    try { const r = await api('/api/orders/bulk-hide', { method: 'POST', body: { orderIds: ids, hidden: !unhide } });
+      state.selected.clear();
+      toast(unhide ? `تم إظهار ${r.count} طلبية في الجدول` : `تم إخفاء ${r.count} طلبية من الجدول دون حذفها`);
+      await refresh();
+    } catch (e) { toast(e.message, true); }
   });
   $('#bulk-delete')?.addEventListener('click', async () => {
     if (!await confirmPopup(`حذف ${state.selected.size} طلبية نهائيًا من قاعدة البيانات؟`)) return;
@@ -1174,8 +1192,8 @@ async function openOrderDetail(id) {
   $('#drawer-close').addEventListener('click', close);
   $('#drawer-scrim').addEventListener('click', close);
 }
-const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل' }[e.type] || e.type);
-const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول' }[e.type] || e.type);
+const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', bulk: 'تحديد جماعي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
 
 // ---------- مودال عام ----------
 function openModal(html, className = '') {

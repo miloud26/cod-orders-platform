@@ -206,7 +206,9 @@ export function openDb(dbPath) {
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
 for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
   // حالة الطلب كما هي في عمود L بالشيت + ملاحظات الشيت + كل خلايا الصف حرفيًا
-  ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"]]) {
+  ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"],
+  // حذف افتراضي: إخفاء من جدول الطلبات فقط دون أي حذف فعلي من قاعدة البيانات
+  ['hidden_from_table','INTEGER NOT NULL DEFAULT 0']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }

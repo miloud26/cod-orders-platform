@@ -971,6 +971,26 @@ const server = createServer(async (req, res) => {
       catch (e) { db.exec('ROLLBACK'); throw e; }
       return sendJson(res, 200, { ok: true, count: ids.length });
     }
+    if (path === '/api/orders/bulk-hide' && req.method === 'POST') {
+      if (!need('confirm')) return;
+      if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
+      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
+      // حذف افتراضي: تُمحى من جدول الطلبات فقط، بلا أي حذف فعلي من قاعدة
+      // البيانات وبلا شواهد حذف؛ تبقى الطلبية محسوبة في كل الإحصائيات.
+      const hidden = body.hidden === false ? 0 : 1;
+      const upd = db.prepare('UPDATE orders SET hidden_from_table=?, updated_at=? WHERE id=? AND hidden_from_table<>?');
+      let count = 0;
+      db.exec('BEGIN');
+      try {
+        for (const id of ids) {
+          const info = upd.run(hidden, nowIso(), id, hidden);
+          if (info.changes) { count++; addEvent(db, id, { type: hidden ? 'hide' : 'unhide', from: hidden ? 'ظاهرة في الجدول' : 'مخفية من الجدول', to: hidden ? 'مخفية من الجدول' : 'ظاهرة في الجدول', source: 'bulk', actor: user.username }); }
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return sendJson(res, 200, { ok: true, count, hidden: Boolean(hidden) });
+    }
     if (path === '/api/orders/bulk-delete' && req.method === 'POST') {
       if (!need('admin')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');

@@ -190,6 +190,41 @@ try {
   check('الجلب اليدوي الكامل لعامل الشحن فقط', r.status === 403);
   r = await call('/api/bootstrap', { cookie: admin });
   check('آخر جلب لشحنات الشركة في البيانات', 'companyLastSyncAt' in r.data);
+  // الحذف الافتراضي: إخفاء جماعي من الجدول فقط، بلا حذف فعلي وبلا شواهد حذف،
+  // والطلبية باقية في قاعدة البيانات ومحسوبة في الإحصائيات
+  r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: viewer, body: { orderIds: [target.id] } });
+  check('المشاهد لا يخفي من الجدول', r.status === 403);
+  r = await call('/api/bootstrap', { cookie: admin });
+  const statsBeforeHide = r.data.stats;
+  r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: admin, body: { orderIds: [target.id] } });
+  check('إخفاء جماعي من الجدول (حذف افتراضي)', r.status === 200 && r.data.count === 1 && r.data.hidden === true,
+    `count=${r.data.count}`);
+  r = await call('/api/bootstrap', { cookie: admin });
+  const hiddenOrder = r.data.orders.find((o) => o.id === target.id);
+  check('المخفية باقية في القاعدة ومحسوبة في الإحصائيات',
+    r.data.orders.length === 5 && hiddenOrder?.hidden_from_table === 1
+      && r.data.stats.total === statsBeforeHide.total && r.data.stats.confirmed === statsBeforeHide.confirmed
+      && r.data.stats.confirmationRate === statsBeforeHide.confirmationRate,
+    `orders=${r.data.orders.length} total=${r.data.stats.total} confirmed=${r.data.stats.confirmed}`);
+  { // إعادة فتح قاعدة البيانات (كما بعد إعادة التشغيل/النشر): الإخفاء باقٍ
+    const { openDb: reopenDb } = await import('../src/db.js');
+    const db2 = reopenDb(join(tmp, 'test.db'));
+    const row = db2.prepare('SELECT hidden_from_table FROM orders WHERE id=?').get(target.id);
+    const tomb = db2.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
+    check('الإخفاء يبقى بعد إعادة فتح القاعدة وبلا شواهد حذف', row?.hidden_from_table === 1 && tomb === 0,
+      `hidden=${row?.hidden_from_table} tombstones=${tomb}`);
+    db2.close();
+  }
+  const appJsHide = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  check('الواجهة: زر إخفاء جماعي وإظهار المخفية والجدول يستثني المخفية',
+    appJsHide.includes('إخفاء المحددة من الجدول') && appJsHide.includes('إظهار المخفية')
+      && appJsHide.includes('o.hidden_from_table && !state.showHidden')
+      && appJsHide.includes("'/api/orders/bulk-hide'"));
+  r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: admin, body: { orderIds: [target.id], hidden: false } });
+  check('إظهار المخفية في الجدول من جديد', r.status === 200 && r.data.count === 1 && r.data.hidden === false);
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('المُظهَرة عادت ظاهرة وبقيت محسوبة',
+    r.data.orders.find((o) => o.id === target.id)?.hidden_from_table === 0 && r.data.stats.total === 5);
   // الحذف نهائي من قاعدة البيانات ولا تعود الطلبية مع إعادة الاستيراد/سحب القنوات
   r = await call('/api/orders/bulk-delete', { method: 'POST', cookie: admin, body: { orderIds: [target.id] } });
   check('حذف جماعي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
