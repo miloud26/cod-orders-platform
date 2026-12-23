@@ -5,6 +5,7 @@
 // والمعرف يظهران في قسمي المنتجات والمخزون بطلب ميلود، وباقي الواجهات
 // باسم المنتج من الشيت.
 import { nowIso } from './db.js';
+import { cleanCampaignNames, normCampaignName } from './meta-ads.js';
 
 export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
@@ -13,9 +14,12 @@ export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]
 export function listCatalog(db) {
   const products = db.prepare('SELECT * FROM products ORDER BY sheet_name').all();
   const variants = db.prepare('SELECT * FROM product_variants ORDER BY id').all();
+  const campaigns = db.prepare('SELECT * FROM product_campaigns ORDER BY id').all();
   return products.map((p) => ({
     ...p,
     variants: variants.filter((v) => v.product_id === p.id),
+    // أسماء حملاته في Ads Manager: بها يُنسب إنفاق Meta له وحده
+    campaign_names: campaigns.filter((c) => c.product_id === p.id).map((c) => c.campaign_name),
   }));
 }
 
@@ -53,10 +57,25 @@ function cleanVariants(variants) {
   return out;
 }
 
-export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) {
+export function saveCatalogProduct(db, { id = null, sheetName, variants, campaignNames } = {}) {
   const sheet_name = String(sheetName ?? '').trim().slice(0, 200);
   if (!sheet_name) throw Object.assign(new Error('أدخل اسم المنتج في الشيت'), { status: 400 });
   const clean = cleanVariants(variants || []);
+  // أسماء الحملات: غياب الحقل يبقي المحفوظة، وإرسالها يستبدلها كلها
+  const cleanCampaigns = cleanCampaignNames(campaignNames);
+  if (cleanCampaigns) {
+    const existingCampaigns = db.prepare(`SELECT pc.product_id, p.sheet_name, pc.campaign_name
+      FROM product_campaigns pc JOIN products p ON p.id = pc.product_id`).all();
+    for (const name of cleanCampaigns) {
+      // اسم حملة واحد لمنتج واحد: لا يُنسب إنفاقها لمنتجين فيختل الحساب
+      const dup = existingCampaigns.find((row) =>
+        normCampaignName(row.campaign_name) === normCampaignName(name)
+        && Number(row.product_id) !== Number(id));
+      if (dup) {
+        throw Object.assign(new Error(`الحملة «${name}» مسجلة أصلًا لمنتج «${dup.sheet_name}»`), { status: 409 });
+      }
+    }
+  }
   const dupName = db.prepare('SELECT id FROM products WHERE sheet_name = ?').get(sheet_name);
   if (dupName && Number(dupName.id) !== Number(id)) {
     throw Object.assign(new Error(`المنتج «${sheet_name}» مسجل أصلًا في قسم المنتجات`), { status: 409 });
@@ -103,6 +122,12 @@ export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) 
       const price = v.hasPurchasePrice ? v.purchase_price : (old?.purchase_price ?? null);
       if (old) upd.run(name, price, nowIso(), old.id);
       else ins.run(productId, name, v.sku, price, nowIso(), nowIso());
+    }
+    if (cleanCampaigns) {
+      db.prepare('DELETE FROM product_campaigns WHERE product_id = ?').run(productId);
+      const insCampaign = db.prepare(`INSERT INTO product_campaigns
+        (product_id, campaign_name, created_at, updated_at) VALUES(?,?,?,?)`);
+      for (const name of cleanCampaigns) insCampaign.run(productId, name, nowIso(), nowIso());
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

@@ -7,6 +7,7 @@ import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bump
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory } from './src/products.js';
+import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf } from './src/accuratess.js';
@@ -238,6 +239,10 @@ function publicSettings() {
   try { studies = JSON.parse(getSetting(db, 'studies', '[]')); } catch { /* */ }
   try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
+  // قسم «التطبيقات»: اتصالات Meta Ads (توكن + حسابات متعددة لنفس التوكن)
+  // محفوظة في قاعدة البيانات، ولا يرجع التوكن للواجهة أبدًا — «محفوظ» فقط.
+  const metaApps = listMetaConnections(db).map(publicMetaConnection);
+  const appAccounts = metaApps.filter((a) => a.active).flatMap((a) => a.adAccounts);
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
@@ -249,8 +254,12 @@ function publicSettings() {
     accuratessUsername: getSetting(db, 'accuratessUsername'),
     deliveryConfigured: !!((getSetting(db, 'accuratessUsername') || ACCURATESS_DEFAULT_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
-    productWeights, studies, adAccounts,
-    metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN),
+    productWeights, studies,
+    // الحسابات القديمة في الإعدادات + حسابات تطبيقات Meta Ads، بلا تكرار
+    adAccounts: [...new Set([...adAccounts, ...appAccounts].map((a) => String(a).replace(/^act_/, '')))],
+    metaApps,
+    metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN
+      || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
   };
 }
 
@@ -924,7 +933,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/products' && req.method === 'POST') {
       if (!need('admin')) return;
-      const product = saveCatalogProduct(db, { sheetName: body.sheetName, variants: body.variants });
+      const product = saveCatalogProduct(db, { sheetName: body.sheetName, variants: body.variants, campaignNames: body.campaignNames });
       return sendJson(res, 201, { product, productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
     }
@@ -945,7 +954,7 @@ const server = createServer(async (req, res) => {
     const catalogMatch = path.match(/^\/api\/products\/(\d+)$/);
     if (catalogMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
-      const product = saveCatalogProduct(db, { id: Number(catalogMatch[1]), sheetName: body.sheetName, variants: body.variants });
+      const product = saveCatalogProduct(db, { id: Number(catalogMatch[1]), sheetName: body.sheetName, variants: body.variants, campaignNames: body.campaignNames });
       return sendJson(res, 200, { product, productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
     }
@@ -955,6 +964,46 @@ const server = createServer(async (req, res) => {
       if (!count) return fail(res, 404, 'المنتج غير موجود');
       return sendJson(res, 200, { ok: true, count, productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
+    }
+    // --- قسم «التطبيقات»: أول تطبيق Meta Ads ---
+    // إنشاء/فتح: توكن + حسابات إعلانية متعددة لنفس التوكن، واتصالات
+    // متعددة، وكل شيء محفوظ في قاعدة البيانات. التوكن يُحفظ مشفرًا بمفتاح
+    // الخادم ولا يرجع للواجهة أبدًا (يظهر «محفوظ» فقط)، والمدير فقط.
+    if (path === '/api/apps' && req.method === 'GET') {
+      if (!need('admin')) return;
+      return sendJson(res, 200, { apps: listMetaConnections(db).map(publicMetaConnection),
+        settings: publicSettings() });
+    }
+    if (path === '/api/apps/meta-ads' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const token = String(body.token || '').trim();
+      const app = saveMetaConnection(db, {
+        name: body.name,
+        tokenEnc: token ? encryptSecret(APP_SECRET, token) : '',
+        adAccounts: body.adAccounts, active: body.active,
+      });
+      return sendJson(res, 201, { app, apps: listMetaConnections(db).map(publicMetaConnection),
+        settings: publicSettings() });
+    }
+    const metaAppMatch = path.match(/^\/api\/apps\/meta-ads\/(\d+)$/);
+    if (metaAppMatch && req.method === 'PATCH') {
+      if (!need('admin')) return;
+      const token = String(body.token || '').trim();
+      const app = saveMetaConnection(db, {
+        id: Number(metaAppMatch[1]), name: body.name,
+        // فارغ عند التعديل: يبقى التوكن المحفوظ كما هو دون عرضه
+        tokenEnc: token ? encryptSecret(APP_SECRET, token) : '',
+        adAccounts: body.adAccounts, active: body.active,
+      });
+      return sendJson(res, 200, { app, apps: listMetaConnections(db).map(publicMetaConnection),
+        settings: publicSettings() });
+    }
+    if (metaAppMatch && req.method === 'DELETE') {
+      if (!need('admin')) return;
+      const count = deleteMetaConnection(db, Number(metaAppMatch[1]));
+      if (!count) return fail(res, 404, 'اتصال Meta Ads غير موجود');
+      return sendJson(res, 200, { ok: true, count,
+        apps: listMetaConnections(db).map(publicMetaConnection), settings: publicSettings() });
     }
     // --- معاملات مالية: سحبات payout من شركة التوصيل ---
     if (path === '/api/payouts' && req.method === 'GET') {
@@ -1310,31 +1359,58 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
     }
 
-    // --- إنفاق ميتا عبر التوكن في متغير البيئة MetaToken ---
+    // --- إنفاق Meta Ads: تطبيقات «التطبيقات» (توكن + حسابات متعددة) +
+    // التوكن القديم في متغير البيئة MetaToken وحسابات الإعدادات كما كان ---
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('read')) return;
-      const token = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
-      if (!token) return fail(res, 400, 'متغير MetaToken غير مضبوط في Vercel');
-      let accounts = [];
-      try { accounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+      const sources = [];
+      for (const conn of listMetaConnections(db)) {
+        if (!conn.active) continue;
+        const pub = publicMetaConnection(conn);
+        const token = decryptSecret(APP_SECRET, conn.token_enc);
+        if (token && pub.adAccounts.length) {
+          sources.push({ token, accounts: pub.adAccounts, connectionId: conn.id, connectionName: pub.name });
+        }
+      }
+      const envToken = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
+      if (envToken) {
+        let legacyAccounts = [];
+        try { legacyAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+        if (legacyAccounts.length) sources.push({ token: envToken, accounts: legacyAccounts, connectionId: null, connectionName: 'MetaToken' });
+      }
+      if (!sources.length) {
+        return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
+      }
       const PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
       const preset = PRESETS.includes(url.searchParams.get('preset')) ? url.searchParams.get('preset') : 'last_30d';
+      const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
       const campaigns = [];
-      for (const acc of accounts) {
-        const id = String(acc).replace(/^act_/, '');
-        const u = `https://graph.facebook.com/v21.0/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
-        let r;
-        try { r = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) }); }
-        catch { return fail(res, 502, 'ميتا: تعذر الاتصال أو انتهت المهلة، حاول مجددًا'); }
-        const j = await r.json().catch(() => ({}));
-        if (j.error) return fail(res, 502, `ميتا (${id}): ${j.error.message || 'خطأ'}`);
-        for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
-          name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
-          clicks: Number(row.clicks || 0),
-          purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
-            .reduce((a, x) => a + Number(x.value || 0), 0) });
+      const fetchedAccounts = new Set(); // حساب واحد يُسحب مرة واحدة ولو تكرر
+      for (const source of sources) {
+        for (const acc of source.accounts) {
+          const id = String(acc).replace(/^act_/, '');
+          if (fetchedAccounts.has(id)) continue;
+          fetchedAccounts.add(id);
+          const u = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
+          let r;
+          try { r = await fetch(u, { headers: { Authorization: `Bearer ${source.token}` }, signal: AbortSignal.timeout(20000) }); }
+          catch { return fail(res, 502, 'ميتا: تعذر الاتصال أو انتهت المهلة، حاول مجددًا'); }
+          const j = await r.json().catch(() => ({}));
+          if (j.error) return fail(res, 502, `ميتا (${id}): ${j.error.message || 'خطأ'}`);
+          for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
+            connectionId: source.connectionId,
+            name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
+            clicks: Number(row.clicks || 0),
+            purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
+              .reduce((a, x) => a + Number(x.value || 0), 0) });
+        }
       }
-      return sendJson(res, 200, { campaigns, preset });
+      // النسبة للمنتجات بأسماء حملاتها في قسم «المنتجات»: كل منتج بياناته
+      // فقط، وحملاته المتعددة عبر حساباته تُجمع كلها له
+      const attribution = attributeCampaignSpend(listCatalog(db), campaigns);
+      return sendJson(res, 200, { campaigns, preset,
+        byProduct: attribution.byProduct, unassigned: attribution.unassigned,
+        totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend });
     }
 
     // --- الإعدادات ---

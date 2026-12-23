@@ -458,3 +458,6 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .catalog-total{margin:8px 0;font-size:13px;line-height:1.9}
 .catalog-table{min-width:480px}
 @media(max-width:820px){.catalog-variant-row{grid-template-columns:1fr 1fr}}
+.catalog-campaign-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;margin-bottom:4px}
+.catalog-campaign-row label{margin-bottom:8px}
+.catalog-campaign-row .cc-del{margin-bottom:8px}

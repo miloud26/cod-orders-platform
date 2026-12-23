@@ -9,9 +9,31 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 3217;
 const BASE = `http://localhost:${PORT}`;
 const tmp = mkdtempSync(join(tmpdir(), 'cod-platform-test-'));
+// محاكاة Meta Graph محليًا فقط: لا توكن حقيقي ولا اتصال خارجي في الاختبار
+const { createServer: createMockServer } = await import('node:http');
+const metaAuthSeen = [];
+const metaMock = createMockServer((req, res) => {
+  metaAuthSeen.push(req.headers.authorization || '');
+  const byAccount = {
+    111: [
+      { campaign_id: 'c1', campaign_name: 'Camp A1', spend: '10', impressions: '100', clicks: '5', actions: [] },
+      { campaign_id: 'c2', campaign_name: 'Camp B', spend: '100', impressions: '900', clicks: '50', actions: [] },
+      { campaign_id: 'c3', campaign_name: 'Unregistered Camp', spend: '7', impressions: '10', clicks: '1', actions: [] },
+    ],
+    222: [
+      { campaign_id: 'c4', campaign_name: 'Camp A2', spend: '5', impressions: '50', clicks: '2', actions: [] },
+      { campaign_id: 'c5', campaign_name: 'camp a1', spend: '1', impressions: '10', clicks: '1', actions: [] },
+    ],
+  };
+  const account = req.url.match(/act_(\d+)\//)?.[1];
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ data: byAccount[account] || [] }));
+});
+await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
 const server = spawn('node', ['server.js'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '' },
+  env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
+    MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let failures = 0;
@@ -898,6 +920,71 @@ try {
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });
   check('حذف المنتج للمدير مع تأكيد الواجهة', r.status === 200 && r.data.count === 1
     && appJs.includes('data-del-catalog') && appJs.includes('confirmPopup'));
+  // ---------- التطبيقات: Meta Ads + أسماء حملات المنتج ----------
+  // منتج بحملتين وحسابين يجمع إنفاقه وحده، وحملة منتج آخر لا تدخل فيه.
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج حملات A', variants: [{ sku: '501' }],
+    campaignNames: ['Camp A'] } });
+  const campProductA = r.data.product;
+  check('منتج بكلمة مفتاحية واحدة لحملاته محفوظة',
+    r.status === 201 && campProductA.campaign_names.join(',') === 'Camp A',
+    JSON.stringify(campProductA?.campaign_names));
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج حملات B', variants: [{ sku: '502' }], campaignNames: ['Camp B'] } });
+  const campProductB = r.data.product;
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج حملات C', variants: [], campaignNames: ['camp a'] } });
+  check('اسم حملة مسجل لمنتج آخر مرفوض', r.status === 409);
+  r = await call('/api/apps/meta-ads', { method: 'POST', cookie: viewer,
+    body: { token: 'fake-token-for-test-only', adAccounts: ['111'] } });
+  check('المشاهد لا ينشئ اتصال Meta Ads', r.status === 403);
+  r = await call('/api/apps/meta-ads', { method: 'POST', cookie: admin, body: {
+    name: 'Meta Ads الرئيسي', token: 'fake-token-for-test-only',
+    adAccounts: ['act_111', '222', '111'] } });
+  const metaApp = r.data.app;
+  check('إنشاء اتصال Meta Ads: توكن + حسابات متعددة، والتوكن لا يرجع للواجهة',
+    r.status === 201 && metaApp.tokenSaved === true
+      && metaApp.adAccounts.join(',') === '111,222'
+      && !JSON.stringify(r.data).includes('fake-token-for-test-only')
+      && r.data.settings.metaConfigured === true
+      && r.data.settings.adAccounts.join(',') === '111,222',
+    JSON.stringify(metaApp));
+  const tokenDb = openDb(join(tmp, 'test.db'));
+  const storedToken = tokenDb.prepare('SELECT token_enc FROM meta_ads_connections WHERE id = ?')
+    .get(metaApp.id).token_enc;
+  tokenDb.close();
+  check('التوكن محفوظ مشفرًا في قاعدة البيانات لا نصًا صريحًا',
+    storedToken.startsWith('enc:') && !storedToken.includes('fake-token-for-test-only'));
+  r = await call('/api/bootstrap', { cookie: admin });
+  check('التطبيقات في البيانات بلا توكن، وخانة التطبيقات والحملات في الواجهة',
+    (r.data.settings.metaApps || []).length === 1
+      && !JSON.stringify(r.data).includes('fake-token-for-test-only')
+      && appJs.includes("navItem({ view: 'apps', icon: '🧩', label: 'التطبيقات'")
+      && appJs.includes('function renderApps()')
+      && appJs.includes('+ إنشاء اتصال Meta Ads')
+      && appJs.includes('الحسابات الإعلانية لهذا التوكن')
+      && appJs.includes('كلمة مفتاحية في اسم الحملة في Ads Manager')
+      && appJs.includes('cc-name') && appJs.includes('campaignNames'));
+  r = await call('/api/meta/spend?preset=last_30d', { cookie: admin });
+  const spendA = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات A');
+  const spendB = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات B');
+  check('كلمة واحدة تجمع حملتي المنتج عبر حسابيه وتستبعد غيرها: 10+5+1=16، وحملة B وحدها 100',
+    r.status === 200 && spendA?.spend === 16 && spendA.campaigns.length === 3
+      && spendB?.spend === 100 && r.data.totalSpend === 116
+      && r.data.unassignedSpend === 7
+      && metaAuthSeen.length >= 2
+      && metaAuthSeen.every((h) => h === 'Bearer fake-token-for-test-only')
+      && !JSON.stringify(r.data).includes('fake-token-for-test-only'),
+    JSON.stringify({ a: spendA?.spend, b: spendB?.spend, total: r.data.totalSpend }));
+  r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'PATCH', cookie: admin, body: {
+    name: 'Meta Ads الرئيسي', token: '', adAccounts: ['111', '222'], active: true } });
+  check('تعديل الاتصال بتوكن فارغ يبقي المحفوظ دون عرضه',
+    r.status === 200 && r.data.app.tokenSaved === true
+      && !JSON.stringify(r.data).includes('fake-token-for-test-only'));
+  r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
+  check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
+  await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });
+  await call(`/api/products/${campProductB.id}`, { method: 'DELETE', cookie: admin });
   // سبب الرجوع: ملاحظة رجل التوصيل من الشركة تُحفظ وتظهر، وwebhook
   // قرار الرجوع النهائي يحفظ ملاحظته وسبب الإلغاء كما وصلا.
   const noteDb = openDb(join(tmp, 'test.db'));

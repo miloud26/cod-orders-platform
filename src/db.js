@@ -153,6 +153,28 @@ export function openDb(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants(sku) WHERE sku <> '';
+    -- أسماء حملات المنتج في Ads Manager: يعرف النظام كل حملة مسحوبة لأي
+    -- منتج فيحسب فقط بياناته، وإن كانت أكثر من حملة جمعها كلها له.
+    CREATE TABLE IF NOT EXISTS product_campaigns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      campaign_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_campaigns_product ON product_campaigns(product_id);
+    -- قسم «التطبيقات»: أول تطبيق Meta Ads — توكن واحد وحسابات إعلانية
+    -- متعددة لنفس التوكن، واتصالات متعددة. التوكن مشفر بمفتاح الخادم
+    -- ولا يرجع للواجهة أبدًا.
+    CREATE TABLE IF NOT EXISTS meta_ads_connections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL DEFAULT 'Meta Ads',
+      token_enc TEXT NOT NULL DEFAULT '',
+      ad_account_ids TEXT NOT NULL DEFAULT '[]',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     -- لقطات الإحصائيات المجمّعة على مستوى المنتج وكل متغير: تُحفظ في قاعدة
     -- البيانات فتبقى بعد التحديثات وإعادة النشر، إضافة/تحديث فقط بلا تصفير.
     CREATE TABLE IF NOT EXISTS catalog_stats_snapshots (

@@ -46,14 +46,14 @@ const statusColor = (status) => STATUS_COLORS[status]
     : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
 
 const state = {
-  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null,
+  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null,
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
   selected: new Set(), showHidden: false, setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [],
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'members', 'settings'];
+const ROUTES = ['overview', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
 function routeFor(view, product) {
   return view === 'product' && product ? `#/product/${encodeURIComponent(product)}` : `#/${view}`;
 }
@@ -65,7 +65,7 @@ function parseRoute() {
 }
 function applyRoute() {
   const r = parseRoute();
-  if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels') && !isAdmin()) { state.view = 'overview'; state.product = null; }
+  if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
 }
@@ -254,6 +254,7 @@ function renderNav() {
   html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
   html += navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية', count: (state.payouts || []).length });
   if (isAdmin()) html += navItem({ view: 'channels', icon: '🛒', label: 'قنوات البيع', count: (state.channels || []).length });
+  if (isAdmin()) html += navItem({ view: 'apps', icon: '🧩', label: 'التطبيقات', count: (state.settings.metaApps || []).length });
   if (isAdmin()) {
     html += navItem({ view: 'members', icon: '👥', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: '⚙', label: 'الإعدادات' });
@@ -510,7 +511,7 @@ function companyProductSelect(o, style = 'max-width:150px') {
 
 // ---------- العرض الرئيسي ----------
 function render() {
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'products') return renderProducts();
@@ -519,6 +520,7 @@ function render() {
   if (state.view === 'inventory') return renderInventory();
   if (state.view === 'payouts') return renderPayouts();
   if (state.view === 'channels') return renderChannels();
+  if (state.view === 'apps') return renderApps();
   if (state.view === 'members') return renderMembers();
   if (state.view === 'settings') return renderSettings();
   renderDashboard();
@@ -596,7 +598,18 @@ function renderDashboard() {
     .filter(([name]) => state.view !== 'product' || name === state.product)
     .forEach(([name, amount]) => addSpend(name, amount));
   let adSpend = [...spendMap.values()].reduce((a, b) => a + b, 0);
-  if (state.metaCampaigns && studies.length) {
+  // أسماء حملات المنتج في قسم «المنتجات» أولًا: يُنسب إنفاق Meta لكل منتج
+  // بحملاته وحدها وتُجمع حملاته المتعددة عبر حساباته؛ بلا أسماء حملات
+  // مسجلة يبقى حساب الدراسات القديم كما كان
+  const catalogCampaignProducts = (state.catalog || []).filter((pr) => (pr.campaign_names || []).length);
+  if (state.metaCampaigns && catalogCampaignProducts.length) {
+    spendMap.clear();
+    for (const entry of state.metaByProduct || []) {
+      if (state.view === 'product' && entry.sheet_name !== state.product) continue;
+      addSpend(entry.sheet_name, entry.spend);
+    }
+    adSpend = [...spendMap.values()].reduce((a, b) => a + b, 0);
+  } else if (state.metaCampaigns && studies.length) {
     const matchStudy = (st2) => state.metaCampaigns.filter((c) =>
       kwList(st2.adsKeywords).some((k) => c.name.toLowerCase().includes(k)))
       .reduce((a, c) => a + c.spend, 0);
@@ -609,7 +622,7 @@ function renderDashboard() {
     adSpend = [...spendMap.values()].reduce((a, b) => a + b, 0);
   }
   const spendByProduct = [...spendMap.entries()].map(([name, amount]) => ({ name, amount }));
-  const adSpendIsPeriod = !!(state.metaCampaigns && studies.length) || ['month','all'].includes(state.period);
+  const adSpendIsPeriod = !!(state.metaCampaigns && (catalogCampaignProducts.length || studies.length)) || ['month','all'].includes(state.period);
   const finalCostUsd = cDelivered.length && adSpendIsPeriod ? adSpend / cDelivered.length : 0;
   // عدد القطع في الشحنة: piecesCount من الشركة، أو «×N» في الوصف، وإلا قطعة واحدة
   const piecesOf = (x) => {
@@ -979,7 +992,7 @@ function renderDashboard() {
   if ((state.settings.adAccounts || []).length && state.metaPeriod !== state.period) {
     state.metaPeriod = state.period;
     const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
-    api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`).then((r) => { state.metaCampaigns = r.campaigns; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
+    api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`).then((r) => { state.metaCampaigns = r.campaigns; state.metaByProduct = r.byProduct || null; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
   }
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
@@ -1403,6 +1416,12 @@ function catalogVariantRow(v = {}) {
     <button type="button" class="btn danger small cv-del" title="حذف هذا المتغير من النموذج">حذف</button>
   </div>`;
 }
+function catalogCampaignRow(name = '') {
+  return `<div class="catalog-campaign-row">
+    <label>كلمة مفتاحية في اسم الحملة في Ads Manager<input class="cc-name" dir="ltr" value="${esc(name)}" placeholder="مثال: Korat"></label>
+    <button type="button" class="btn danger small cc-del" title="حذف هذه الحملة من النموذج">حذف</button>
+  </div>`;
+}
 function renderProducts() {
   const catalog = state.catalog || [];
   const statsLine = (st) => `مرفوعة <b>${st?.uploaded || 0}</b> · مسلّمة <b>${st?.delivered || 0}</b> · مرتجعة <b>${st?.returned || 0}</b> · قيد التوصيل <b>${st?.inTransit || 0}</b>`
@@ -1414,11 +1433,16 @@ function renderProducts() {
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
       ثم كل متغير باسمه ومعرفه SKU عند شركة التوصيل وسعر شرائه الخاص،
       فيُحسب الربح بسعر شراء المعرف المسلّم تلقائيًا. لكل متغير مخزونه
-      الخاص في قسم المخزون، وكل شيء يُحفظ في قاعدة البيانات.</p>
+      الخاص في قسم المخزون، وكل شيء يُحفظ في قاعدة البيانات. وأضف أسماء
+      حملاته في Ads Manager — ليس شرطًا كل حملة، تكفي كلمة واحدة يبحث
+      عنها في أسماء الحملات — فيعرف النظام كل حملة تحتويها لأي منتج ويحسب
+      فقط بياناته، ويجمع كل حملاته التي فيها الكلمة.</p>
       <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
       <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
       <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
       <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير</button>
+      <div id="cat-campaigns">${(editing?.campaign_names?.length ? editing.campaign_names : ['']).map(catalogCampaignRow).join('')}</div>
+      <button type="button" class="btn outline full" id="cat-add-campaign">+ إضافة كلمة مفتاحية</button>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومعرفاته'}</button>
         ${editing ? '<button type="button" class="btn" id="cat-cancel-edit">إلغاء التعديل</button>' : ''}
@@ -1432,6 +1456,7 @@ function renderProducts() {
           <span class="chip">مسلّمة ${pr.stats?.delivered || 0}</span>
           <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
         <div class="catalog-total">إجمالي ${esc(pr.sheet_name)}: ${statsLine(pr.stats)}</div>
+        ${(pr.campaign_names || []).length ? `<div class="study-keys"><span>📣 كلمات حملاته في Ads Manager: ${pr.campaign_names.map((n) => esc(n)).join('، ')}</span></div>` : '<div class="muted">📣 لا كلمات حملات بعد — عدّل المنتج وأضف كلمة من أسماء حملاته في Ads Manager</div>'}
         ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
           <th>المتغير</th><th>المعرف SKU</th><th>سعر الشراء</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
           <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name || '—')}</td>
@@ -1454,6 +1479,14 @@ function renderProducts() {
   const bindVariantDeletes = () => document.querySelectorAll('.cv-del').forEach((el) =>
     el.addEventListener('click', () => { el.closest('.catalog-variant-row')?.remove(); }));
   bindVariantDeletes();
+  const bindCampaignDeletes = () => document.querySelectorAll('.cc-del').forEach((el) =>
+    el.addEventListener('click', () => { el.closest('.catalog-campaign-row')?.remove(); }));
+  bindCampaignDeletes();
+  $('#cat-add-campaign')?.addEventListener('click', () => {
+    $('#cat-campaigns').insertAdjacentHTML('beforeend', catalogCampaignRow());
+    bindCampaignDeletes();
+    $('#cat-campaigns .catalog-campaign-row:last-child .cc-name')?.focus();
+  });
   $('#cat-add-variant')?.addEventListener('click', () => {
     $('#cat-variants').insertAdjacentHTML('beforeend', catalogVariantRow());
     bindVariantDeletes();
@@ -1468,12 +1501,15 @@ function renderProducts() {
       purchase_price: row.querySelector('.cv-purchase').value === ''
         ? null : Number(row.querySelector('.cv-purchase').value),
     })).filter((v) => v.sku);
-    const body = { sheetName: $('#cat-sheet-name').value.trim(), variants };
+    const campaignNames = [...document.querySelectorAll('.catalog-campaign-row .cc-name')]
+      .map((el) => el.value.trim()).filter(Boolean);
+    const body = { sheetName: $('#cat-sheet-name').value.trim(), variants, campaignNames };
     try {
       const r = editingCatalogId
         ? await api(`/api/products/${editingCatalogId}`, { method: 'PATCH', body })
         : await api('/api/products', { method: 'POST', body });
       state.catalog = r.productCatalog || state.catalog;
+      state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
       editingCatalogId = null;
       toast('حُفظ المنتج في قاعدة البيانات بنجاح');
       renderNav(); renderProducts();
@@ -2158,6 +2194,98 @@ function renderChannels() {
   });
 }
 
+// ---------- قسم «التطبيقات»: أول تطبيق Meta Ads ----------
+// إنشاء/فتح يفتح وضع التوكن وحسابات إعلانية متعددة لنفس التوكن، واتصالات
+// متعددة، وكل شيء محفوظ في قاعدة البيانات. التوكن لا يظهر بعد الحفظ أبدًا:
+// «محفوظ» فقط، وتركه فارغًا عند التعديل يبقيه كما هو.
+let editingMetaAppId = null;
+let metaAppFormOpen = false;
+function renderApps() {
+  const apps = state.settings.metaApps || [];
+  const editing = apps.find((a) => a.id === editingMetaAppId);
+  const showForm = metaAppFormOpen || !!editing;
+  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+    <div class="card"><h3>🧩 التطبيقات</h3>
+      <div class="order-card study-card">
+        <div class="study-head"><b>📣 Meta Ads</b>
+          <span class="chip ${apps.some((a) => a.active && a.tokenSaved) ? '' : 'red'}">${apps.some((a) => a.active && a.tokenSaved) ? 'مربوط' : 'غير مربوط بعد'}</span>
+          <span class="chip">${apps.length} اتصال</span></div>
+        <p class="muted">توكن واحد وحسابات إعلانية متعددة لنفس التوكن، ويمكنك إنشاء
+        أكثر من اتصال. عند سحب البيانات تُنسب كل حملة لمنتجها بأسماء حملاته
+        في قسم «المنتجات»، وتُجمع حملات المنتج المتعددة عبر حساباته.</p>
+        <button class="btn primary full" id="meta-app-create">+ إنشاء اتصال Meta Ads</button>
+      </div>
+      ${apps.map((a) => `<div class="order-card study-card">
+        <div class="study-head"><b>📣 ${esc(a.name)}</b>
+          <span class="chip ${a.active ? '' : 'red'}">${a.active ? 'نشط' : 'موقوف'}</span>
+          <span class="chip">🔒 التوكن ${a.tokenSaved ? 'محفوظ' : 'غير محفوظ'}</span></div>
+        <div class="study-keys"><span>الحسابات الإعلانية (${a.adAccounts.length}):
+          <span dir="ltr">${a.adAccounts.map((x) => esc(x)).join('، ') || '—'}</span></span></div>
+        <div class="study-actions">
+          <button class="btn small" data-edit-meta-app="${a.id}">✏️ فتح / تعديل</button>
+          <button class="btn danger small" data-del-meta-app="${a.id}">حذف</button></div></div>`).join('')
+        || '<p class="muted">لا اتصالات بعد — اضغط إنشاء وضع التوكن وحساباته</p>'}
+    </div>
+    ${showForm ? `<form class="card" id="meta-app-form"><h3>📣 ${editing ? 'تعديل اتصال Meta Ads' : 'إنشاء اتصال Meta Ads'}</h3>
+      <label>اسم الاتصال<input id="meta-app-name" value="${esc(editing?.name || '')}" placeholder="Meta Ads"></label>
+      <label>التوكن<input id="meta-app-token" type="password" dir="ltr" autocomplete="off"
+        placeholder="${editing?.tokenSaved ? '🔒 محفوظ — اتركه فارغًا للإبقاء عليه' : 'الصق التوكن هنا'}"></label>
+      <p class="muted">التوكن يُحفظ مشفرًا في قاعدة البيانات ولا يظهر بعد الحفظ أبدًا.</p>
+      <label>الحسابات الإعلانية لهذا التوكن (معرف في كل سطر)
+        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="2295736347934484">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="meta-app-active" ${!editing || editing.active ? 'checked' : ''} style="width:auto"> نشط (يُسحب إنفاقه)</label>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn primary" type="submit" style="flex:1">💾 حفظ</button>
+        <button type="button" class="btn" id="meta-app-cancel">إلغاء</button>
+      </div></form>` : `<div class="card"><h3>📣 Meta Ads</h3>
+      <p class="muted">اضغط «إنشاء اتصال Meta Ads» فيفتح لك وضع التوكن وحساباته
+      الإعلانية المتعددة، ثم احفظ وكل شيء يبقى في الإعدادات وقاعدة البيانات.</p></div>`}
+  </div>`;
+  $('#meta-app-create').addEventListener('click', () => {
+    editingMetaAppId = null; metaAppFormOpen = true; renderApps();
+    $('#meta-app-token')?.focus();
+  });
+  $('#meta-app-cancel')?.addEventListener('click', () => {
+    editingMetaAppId = null; metaAppFormOpen = false; renderApps();
+  });
+  document.querySelectorAll('[data-edit-meta-app]').forEach((el) => el.addEventListener('click', () => {
+    editingMetaAppId = Number(el.dataset.editMetaApp); metaAppFormOpen = true;
+    renderApps(); window.scrollTo(0, 0);
+  }));
+  document.querySelectorAll('[data-del-meta-app]').forEach((el) => el.addEventListener('click', async () => {
+    const app = apps.find((a) => a.id === Number(el.dataset.delMetaApp));
+    if (!await confirmPopup(`حذف اتصال «${app?.name || 'Meta Ads'}» وتوكنه المحفوظ؟ حساباته لن تُسحب بعدها.`)) return;
+    try {
+      const r = await api(`/api/apps/meta-ads/${el.dataset.delMetaApp}`, { method: 'DELETE' });
+      state.settings = r.settings;
+      state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
+      if (editingMetaAppId === Number(el.dataset.delMetaApp)) { editingMetaAppId = null; metaAppFormOpen = false; }
+      toast('حُذف اتصال Meta Ads'); renderNav(); renderApps();
+    } catch (err) { toast(err.message, true); }
+  }));
+  $('#meta-app-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      name: $('#meta-app-name').value.trim(),
+      token: $('#meta-app-token').value.trim(),
+      adAccounts: $('#meta-app-accounts').value.split(/[\s,،;]+/).map((x) => x.trim()).filter(Boolean),
+      active: $('#meta-app-active').checked,
+    };
+    if (!editingMetaAppId && !body.token) return toast('أدخل التوكن أولًا', true);
+    if (!body.adAccounts.length) return toast('أضف حسابًا إعلانيًا واحدًا على الأقل لهذا التوكن', true);
+    try {
+      const r = editingMetaAppId
+        ? await api(`/api/apps/meta-ads/${editingMetaAppId}`, { method: 'PATCH', body })
+        : await api('/api/apps/meta-ads', { method: 'POST', body });
+      state.settings = r.settings;
+      state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
+      editingMetaAppId = null; metaAppFormOpen = false;
+      toast('حُفظ اتصال Meta Ads في قاعدة البيانات');
+      renderNav(); renderApps();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 function renderSettings() {
   const s = state.settings;
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
@@ -2188,7 +2316,8 @@ function renderSettings() {
         <button class="btn danger small" data-del-study="${i}">حذف</button></div></div>`).join('') || '<p class="muted">لا دراسات بعد — أضف أول منتج</p>'}</div>
       <button class="btn primary full" id="add-study">+ إضافة دراسة</button></div>
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
-      <p>التوكن MetaToken: ${s.metaConfigured ? '<span class="chip">مضبوط في Vercel</span>' : '<span class="chip red">غير مضبوط</span>'}</p>
+      <p>Meta Ads: ${s.metaConfigured ? '<span class="chip">مربوط</span>' : '<span class="chip red">غير مربوط</span>'}
+      <span class="muted">التوكن وحساباته من قسم «التطبيقات» في الجانب، وهذه الحسابات القديمة تبقى تعمل كما كانت.</span></p>
       <div>${(s.adAccounts || []).map((a, i) => `<div class="order-card" style="margin-bottom:8px"><b dir="ltr">${esc(a)}</b>
         <button class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات بعد</p>'}</div>
       <label>معرف الحساب الإعلاني<input id="acc-id" dir="ltr" placeholder="2295736347934484"></label>
@@ -2220,7 +2349,7 @@ function renderSettings() {
   });
   const saveSettings = async (patch) => {
     const r = await api('/api/settings', { method: 'PUT', body: patch });
-    state.settings = r.settings; state.metaCampaigns = null; state.metaPeriod = null; renderSettings(); toast('تحدّثت المعلومات فورًا');
+    state.settings = r.settings; state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null; renderSettings(); toast('تحدّثت المعلومات فورًا');
   };
   let editingStudy = -1;
   $('#add-study').addEventListener('click', () => { editingStudy = -1;
