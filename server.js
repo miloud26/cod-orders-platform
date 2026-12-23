@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
-import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots } from './src/products.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus } from './src/products.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
@@ -131,6 +131,31 @@ if (!getSetting(db, 'wipeOrdersRealWork20261219c')) {
   setSetting(db, 'wipeOrdersRealWork20261219c', '1');
   bootMigrated = true;
 }
+// تصفير مرة واحدة (2026-12-23): حذف سجل الطلبات كله وبيانات شركة التوصيل
+// فقط لإعادة جلبها بلا خلط، وتصفير معلومات الشيت بحذف الطلبات نفسها.
+// الحذف عبر deleteOrders حتى تبقى شواهد الحذف فلا تعود صفوف الشيت القديمة.
+// يبقى حرفيًا: المستخدمون والإعدادات والدراسات وقنوات البيع والمنتجات
+// ومتغيرات SKU والمعاملات المالية payouts (لا تُحذف أبدًا). تُمسح لقطات
+// الإحصائيات لأنها مبنية على بيانات الشركة المحذوفة وتُعاد من الجلب الجديد.
+// يُصفَّر توقيت جلب الشركة حتى تُجلب بياناتها عند أول فحص بعد الإقلاع،
+// ويُعلَّم كشف سحب اليوم منجزًا حتى لا يُسجَّل سحب محفوظ أصلًا مرة ثانية
+// عند إعادة جلب شحنات مدفوعة؛ السحبات الجديدة تُكشف من انتقالها كالمعتاد.
+if (!getSetting(db, 'wipeOrdersAndCompany20261223')) {
+  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
+  db.exec(`DELETE FROM order_events;
+    DELETE FROM shipments;
+    DELETE FROM company_shipments;
+    DELETE FROM company_paid_shipments;
+    DELETE FROM catalog_stats_snapshots;
+    DELETE FROM sqlite_sequence
+      WHERE name IN ('orders','shipments','order_events','catalog_stats_snapshots');`);
+  setSetting(db, 'companyShipmentsLastSyncAt', '');
+  if (!getSetting(db, 'companyPayoutBackfill20261220')) {
+    setSetting(db, 'companyPayoutBackfill20261220', nowIso());
+  }
+  setSetting(db, 'wipeOrdersAndCompany20261223', '1');
+  bootMigrated = true;
+}
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
@@ -252,7 +277,8 @@ const allShipments = () => db.prepare('SELECT * FROM shipments ORDER BY id DESC'
 // قسم «المنتجات»: منتج الشيت ومتغيراته بمعرفات SKU عند شركة التوصيل،
 // وإحصائيات الشركة مجمعة على مستوى المنتج عبر كل متغيراته
 const catalogWithStats = (orders, companyShipments) => {
-  const aggregated = aggregateCatalogStats(listCatalog(db), companyShipments, orders);
+  const catalog = listCatalog(db);
+  const aggregated = aggregateCatalogStats(catalog, enrichCompanyShipments(catalog, companyShipments, orders), orders);
   // لقطات الإحصائيات المجمّعة تُحفظ في قاعدة البيانات (تُكتب عند التغيّر فقط)
   saveCatalogStatsSnapshots(db, aggregated);
   return aggregated;
@@ -303,13 +329,13 @@ async function shipOrder(order, params, actor) {
       .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
     // معرفات قسم «المنتجات» تُختار في خانة «المنتج» بالمعرف فقط،
     // والاسم الداخلي القديم يبقى مقبولًا لاختيارات سابقة دون أن يظهر في النموذج
-    ...catalog.flatMap((pr) => pr.variants.flatMap((v) => [`SKU ${v.sku}`, v.variant_name].filter(Boolean))),
+    ...catalog.flatMap((pr) => [pr.sheet_name, ...pr.variants.flatMap((v) => [`variant:${v.id}`, `SKU ${v.sku}`, v.variant_name].filter(Boolean))]),
   ])];
   if (String(order.notes || '').trim() && knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
     throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
   }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
-  const shipmentDescription = `${/^SKU\s*\d+$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product)} × ${order.quantity}`;
+  const shipmentDescription = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
   const client = deliveryClient();
@@ -359,19 +385,23 @@ async function shipOrder(order, params, actor) {
   } catch { /* الرسوم اختيارية عند الرفع */ }
   const statusCode = created?.status?.code || 'PKR';
   db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
-    subzone_name, status_code, status_name, price, shipping_fee, tracking_url, raw_json, created_at, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
+    subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
     Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
     created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
-    created?.trackingUrl || '', JSON.stringify(created || {}), nowIso(), nowIso());
+    created?.trackingUrl || '', resolvedVariant?.variant?.sku || '',
+    resolvedVariant?.product?.sheet_name || order.product || '', JSON.stringify(created || {}), nowIso(), nowIso());
   if (created?.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
     price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
-    recipient_zone, recipient_subzone, description, raw_json, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING`)
+    recipient_zone, recipient_subzone, description, sku, sheet_product_name, raw_json, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET
+      sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END,
+      sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
       created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
-      shipmentDescription,
+      shipmentDescription, resolvedVariant?.variant?.sku || '',
+      resolvedVariant?.product?.sheet_name || order.product || '',
       JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
@@ -429,7 +459,7 @@ const algiersToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/
 // والمرتجعة ومستحق كل طرد كما كان وقت السحب، لا كما صار لاحقًا.
 const PAYOUT_SHIPMENT_TEXT_FIELDS = ['status_code', 'status_name', 'ref_number',
   'recipient_name', 'recipient_mobile', 'recipient_zone', 'recipient_subzone',
-  'service_name', 'description'];
+  'service_name', 'description', 'sku', 'sheet_product_name'];
 const PAYOUT_SHIPMENT_FIELDS = [...PAYOUT_SHIPMENT_TEXT_FIELDS,
   'price', 'total_amount', 'delivery_fees', 'delivered_amount', 'collected_amount',
   'return_fees', 'attempts', 'delivered_or_returned_date', 'company_created_at'];
@@ -462,9 +492,10 @@ function payoutDetails(id) {
   backfillPayoutShipmentDetails(id);
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(id);
   if (!payout) return null;
-  const shipments = db.prepare(`SELECT * FROM company_paid_shipments WHERE payout_id = ?
+  const stored = db.prepare(`SELECT * FROM company_paid_shipments WHERE payout_id = ?
     ORDER BY CASE WHEN status_code = 'DTR' THEN 0
       WHEN status_code IN ('RTRN','RTS','RCV','OTR') THEN 1 ELSE 2 END, code`).all(id);
+  const shipments = enrichCompanyShipments(listCatalog(db), stored, allOrders());
   return { payout, shipments };
 }
 function recordDetectedCompanyPayout(candidates) {
@@ -516,6 +547,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
   companySyncRunning = true;
   let checked = 0, changed = 0, imported = 0;
   const paidTransitions = [];
+  const catalog = listCatalog(db);
+  const ordersForLink = allOrders();
   try {
     for (let page = 1; page <= 50; page++) {
       const remote = await client.listShipments(page, 100);
@@ -524,7 +557,14 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         checked++;
         // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها)
         const rawJson = JSON.stringify(r);
-        const existingCompany = db.prepare('SELECT raw_json, paid_to_customer FROM company_shipments WHERE code = ?').get(r.code);
+        const existingCompany = db.prepare('SELECT raw_json, paid_to_customer, sku, sheet_product_name FROM company_shipments WHERE code = ?').get(r.code);
+        // الربط بالمعرف في الكواليس: من رد الشركة إن وُجد، وإلا من طلبية
+        // المنصة التي رفعت الشحنة؛ المعروض لاحقًا اسم منتج الشيت فقط.
+        const linked = enrichCompanyShipments(catalog, [{
+          code: r.code, ref_number: r.refNumber || '', description: r.description || '',
+          sku: extractShipmentSkus(r)[0] || existingCompany?.sku || '',
+          sheet_product_name: existingCompany?.sheet_product_name || '', raw_json: rawJson,
+        }], ordersForLink)[0];
         if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
           paidTransitions.push({
             code: r.code, amount: r.customerDue,
@@ -539,14 +579,25 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
             recipient_zone: r.recipientZone?.name || '',
             recipient_subzone: r.recipientSubzone?.name || '',
             service_name: r.service?.name || '', description: r.description || '',
+            sku: linked.sku || '', sheet_product_name: linked.sheet_product_name || '',
             company_created_at: r.createdAt || null,
           });
         }
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
-          db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, raw_json, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', rawJson, nowIso());
+          db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, raw_json, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', rawJson, nowIso());
+        }
+        if (existingCompany?.raw_json === rawJson
+            && ((linked.sku && !existingCompany.sku)
+              || (linked.sheet_product_name && !existingCompany.sheet_product_name))) {
+          changed++;
+          db.prepare(`UPDATE company_shipments SET
+            sku=CASE WHEN ? <> '' THEN ? ELSE sku END,
+            sheet_product_name=CASE WHEN ? <> '' THEN ? ELSE sheet_product_name END
+            WHERE code=?`).run(linked.sku || '', linked.sku || '',
+            linked.sheet_product_name || '', linked.sheet_product_name || '', r.code);
         }
         // ربط شحنة المنصة بطلبيتها عبر refNumber وتحديث حالتها من نفس الجلب
         const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
@@ -556,13 +607,22 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         const existing = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
         if (!existing) {
           db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
-            delivered_amount, collected_amount, paid_to_customer, tracking_url, raw_json, created_at, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
+            delivered_amount, collected_amount, paid_to_customer, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
             r.status?.name || '', r.deliveredAmount ?? null, r.collectedAmount ?? null,
-            r.paidToCustomer ? 1 : 0, r.trackingUrl || '', rawJson, nowIso(), nowIso());
+            r.paidToCustomer ? 1 : 0, r.trackingUrl || '', linked.sku || '',
+            linked.sheet_product_name || '', rawJson, nowIso(), nowIso());
           imported++;
-        } else if (r.status?.code) {
-          updateShipmentStatus(existing, {
+        } else {
+          if ((linked.sku && !existing.sku)
+              || (linked.sheet_product_name && !existing.sheet_product_name)) {
+            db.prepare(`UPDATE shipments SET
+              sku=CASE WHEN ? <> '' THEN ? ELSE sku END,
+              sheet_product_name=CASE WHEN ? <> '' THEN ? ELSE sheet_product_name END
+              WHERE id=?`).run(linked.sku || '', linked.sku || '',
+              linked.sheet_product_name || '', linked.sheet_product_name || '', existing.id);
+          }
+          if (r.status?.code) updateShipmentStatus(existing, {
             statusCode: r.status.code, statusName: r.status.name,
             deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
             paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
@@ -765,8 +825,11 @@ const server = createServer(async (req, res) => {
       if (!need('read')) return;
       backfillPayoutShipmentDetails();
       detectStoredCompanyPayoutOnce();
-      const orders = allOrders(), shipments = allShipments();
-      const companyShipments = db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all();
+      const orders = allOrders();
+      const catalog = listCatalog(db);
+      const shipments = enrichCompanyShipments(catalog, allShipments(), orders);
+      const companyShipments = enrichCompanyShipments(catalog,
+        db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), orders);
       return sendJson(res, 200, {
         user, orders, shipments, companyShipments, settings: publicSettings(),
         productCatalog: catalogWithStats(orders, companyShipments),
@@ -1019,9 +1082,9 @@ const server = createServer(async (req, res) => {
       else if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
-        const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
-        const products = [...new Set(rows.map((r) => String(r.description)
-          .replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
+        const rows = db.prepare("SELECT DISTINCT sheet_product_name FROM company_shipments WHERE sheet_product_name <> ''").all();
+        const products = [...new Set([...listCatalog(db).map((pr) => pr.sheet_name),
+          ...rows.map((r) => r.sheet_product_name)].filter(Boolean))];
         return sendJson(res, 200, { products });
       }
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
@@ -1029,7 +1092,12 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code) return fail(res, 400, 'أدخل كود الشحنة');
-        return sendJson(res, 200, { shipment: await client.shipmentDetail(code) });
+        const detail = await client.shipmentDetail(code);
+        const linked = enrichCompanyShipments(listCatalog(db), [{
+          code, ref_number: detail?.refNumber || '', description: detail?.description || '',
+          sku: extractShipmentSkus(detail)[0] || '', raw_json: JSON.stringify(detail || {}),
+        }], allOrders())[0];
+        return sendJson(res, 200, { shipment: { ...detail, sheet_product_name: linked.sheet_product_name || '' } });
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة

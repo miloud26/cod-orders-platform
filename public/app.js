@@ -438,16 +438,52 @@ function variantSelect(o, style = 'max-width:150px') {
     <option value="">اختر اللون/المقاس</option>
     ${options.map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
 }
-// خانة «المنتج»: منتجات شركة التوصيل فقط، ومعرفات SKU من قسم «المنتجات»
-// (التعامل مع الشركة بالمعرفات، بلا اسم/وصف متغير)
+// اسم منتج الشيت المرتبط بشحنة شركة: الربط بالمعرف في الكواليس،
+// والمعروض للمستخدم اسم المنتج فقط ولا يظهر رقم المعرف أبدًا.
+function sheetProductNameOf(x) {
+  if (!x) return '';
+  if (x.sheet_product_name) return x.sheet_product_name;
+  const bySku = (state.catalog || []).find((pr) =>
+    (pr.variants || []).some((v) => String(v.sku) === String(x.sku || '')));
+  if (bySku) return bySku.sheet_name;
+  const ord = (state.orders || []).find((o) => `ORD-${o.id}` === x.ref_number);
+  if (ord?.product) return ord.product;
+  const desc = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
+  const byDesc = (state.catalog || []).find((pr) =>
+    String(pr.sheet_name || '').trim().toLowerCase() === desc.toLowerCase());
+  return byDesc?.sheet_name || '';
+}
+// خانة «المنتج»: يظهر اسم المنتج فقط؛ قيمة الخيار الداخلية قد تكون المعرف
+// حتى يعمل الربط في الكواليس دون أن يراه المستخدم.
 function companyProductSelect(o, style = 'max-width:150px') {
-  const products = [...new Set([...(state.companyProducts || []),
-    ...(state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => `SKU ${v.sku}`)),
-    ...(o.notes ? [o.notes] : [])])];
-  if (!canConfirm()) return o.notes ? esc(o.notes) : '—';
-  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="منتج شركة التوصيل">
+  const options = [];
+  const seen = new Set();
+  const addOption = (value, label) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value); options.push({ value, label: label || value });
+  };
+  (state.companyProducts || []).forEach((name) => addOption(name, name));
+  (state.catalog || []).forEach((pr) => {
+    if (pr.variants?.length) pr.variants.forEach((v) => addOption(`variant:${v.id}`, pr.sheet_name));
+    else addOption(pr.sheet_name, pr.sheet_name);
+  });
+  const legacySku = String(o.notes || '').match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
+  const legacyVariant = legacySku ? (state.catalog || []).flatMap((pr) => pr.variants || [])
+    .find((v) => String(v.sku) === legacySku) : null;
+  const currentValue = legacyVariant ? `variant:${legacyVariant.id}` : (o.notes || '');
+  if (o.notes && !legacyVariant) {
+    const label = sheetProductNameOf({ description: o.notes })
+      || (/^(?:SKU\s*)?\d+$/i.test(String(o.notes).trim()) ? o.product : o.notes);
+    addOption(/^(?:SKU\s*)?\d+$/i.test(String(o.notes).trim()) ? 'chosen-product' : o.notes, label);
+  }
+  if (!canConfirm()) {
+    const current = options.find((x) => x.value === currentValue
+      || (x.value === 'chosen-product' && legacySku));
+    return current ? esc(current.label) : '—';
+  }
+  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="المنتج">
     <option value="">اختر المنتج</option>
-    ${products.map((pr) => `<option value="${esc(pr)}" ${pr === o.notes ? 'selected' : ''}>${esc(pr)}</option>`).join('')}</select>`;
+    ${options.map((pr) => `<option value="${esc(pr.value)}" ${pr.value === currentValue || (pr.value === 'chosen-product' && legacySku) ? 'selected' : ''}>${esc(pr.label)}</option>`).join('')}</select>`;
 }
 
 // ---------- العرض الرئيسي ----------
@@ -505,7 +541,7 @@ function renderDashboard() {
   // المرفوعة بتاريخ إنشاء الشحنة عند الشركة، والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
   const RETURNED_CODES = ['RTRN','RTS','RCV','OTR'];
   let companyScoped = state.companyShipments || [];
-  if (state.view === 'product') companyScoped = companyScoped.filter((x) => productOrderIds.has(x.ref_number) || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)));
+  if (state.view === 'product') companyScoped = companyScoped.filter((x) => productOrderIds.has(x.ref_number) || sheetProductNameOf(x) === state.product || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)));
   const cUploaded = companyScoped.filter((x) => inPeriod(x.company_created_at, state.period));
   // مرتجعة في طريق الرجوع (RTS/OTR) قد لا تحمل تاريخ رجوع بعد: تُحسب في فترة تشمل اليوم فقط
   const periodIncludesToday = state.period !== 'yesterday';
@@ -616,6 +652,8 @@ function renderDashboard() {
   // منتج الشحنة: من طلبيتها أولًا، ثم دراسة التوصيل، ثم أسماء المنتجات عند الشركة،
   // ثم رقم الهاتف إن كان لمنتج واحد، وأخيرًا وصف الشحنة كما هو حتى لا تختفي أي شحنة من التفاصيل
   const shipmentProductName = (x) => {
+    const linkedName = sheetProductNameOf(x);
+    if (linkedName) return linkedName;
     const ord = orderByRef.get(x.ref_number);
     if (ord?.product) return ord.product;
     // التجميع عبر كل معرفات SKU للمنتج، ويُعرض تحت اسم المنتج في الشيت
@@ -1236,17 +1274,16 @@ async function openShipModal(orderIds) {
   });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
   const catalogOf = (o) => (state.catalog || []).find((pr) => pr.sheet_name === o.product);
-  const chosenProductOf = (o) => o.notes
-    || (catalogOf(o)?.variants?.length === 1 ? `SKU ${catalogOf(o).variants[0].sku}` : '');
-  const skuOf = (o) => { const pr = catalogOf(o);
-    const chosenSku = String(o.notes || '').trim().match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
-    const v = pr?.variants?.find((x) => String(x.sku) === chosenSku)
-      || (pr?.variants?.length === 1 ? pr.variants[0] : null);
-    return v && !String(o.notes || '').trim().toUpperCase().startsWith('SKU') ? ` · SKU ${v.sku}` : ''; };
+  // المعروض اسم المنتج فقط، والمعرف يعمل في الكواليس
+  const chosenProductOf = (o) => {
+    if (catalogOf(o)?.variants?.length) return catalogOf(o).sheet_name;
+    if (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(o.notes || '').trim())) return o.product || '';
+    return o.notes || '';
+  };
   const noProduct = orders.filter((o) => !chosenProductOf(o));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
     <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
-      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}${esc(skuOf(o))}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
+      return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
     <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
     ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا منتج مختار في خانة «المنتج» — اختر منتج شركة التوصيل أولًا في جدول الطلبات، فهو الذي يُرسل للشركة.</div>` : ''}
@@ -1301,29 +1338,29 @@ function renderProducts() {
         ${editing ? '<button type="button" class="btn" id="cat-cancel-edit">إلغاء التعديل</button>' : ''}
       </div></form>` : `<div class="card"><h3>🏷️ المنتجات</h3>
       <p class="muted">الإضافة والتعديل والحذف للمدير فقط. الإحصائيات مجمّعة على مستوى
-      المنتج عبر كل معرفات SKU عند شركة التوصيل.</p></div>`}
+      المنتج عبر كل متغيراته عند شركة التوصيل.</p></div>`}
     <div class="card"><h3>المنتجات المسجلة (${catalog.length})</h3>
       ${catalog.map((pr) => `<div class="order-card study-card catalog-card">
         <div class="study-head"><b>🏷️ ${esc(pr.sheet_name)}</b>
-          <span class="chip">${(pr.variants || []).length} معرف SKU</span>
+          <span class="chip">${(pr.variants || []).length} متغير</span>
           <span class="chip">مسلّمة ${pr.stats?.delivered || 0}</span>
           <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
-        <div class="catalog-total">إجمالي المنتج عبر كل معرفاته: ${statsLine(pr.stats)}</div>
+        <div class="catalog-total">إجمالي ${esc(pr.sheet_name)}: ${statsLine(pr.stats)}</div>
         ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
-          <th>SKU</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
-          <tbody>${pr.variants.map((v) => `<tr><td dir="ltr">${esc(v.sku)}</td>
+          <th>المنتج</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
+          <tbody>${pr.variants.map((v) => `<tr><td>${esc(pr.sheet_name)}</td>
             <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
             <td>${fmt(v.stats?.due || 0)}</td></tr>`).join('')}
-          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف على معرف</td>
+          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>${esc(pr.sheet_name)}</td>
             <td>${pr.unassigned.uploaded}</td><td>${pr.unassigned.delivered}</td><td>${pr.unassigned.returned}</td>
             <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td></tr>` : ''}
-          </tbody></table></div>` : '<p class="muted">لا معرفات بعد — عدّل المنتج وأضف معرفات SKU</p>'}
+          </tbody></table></div>` : '<p class="muted">لا متغيرات بعد — عدّل المنتج وأضف متغيراته</p>'}
         ${isAdmin() ? `<div class="study-actions">
           <button class="btn small" data-edit-catalog="${pr.id}">✏️ تعديل</button>
           <button class="btn danger small" data-del-catalog="${pr.id}">حذف</button></div>` : ''}
-      </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت ومعرفات SKU</p>'}
+      </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت</p>'}
     </div></div>`;
   const bindVariantDeletes = () => document.querySelectorAll('.cv-del').forEach((el) =>
     el.addEventListener('click', () => { el.closest('.catalog-variant-row')?.remove(); }));
@@ -1346,7 +1383,7 @@ function renderProducts() {
         : await api('/api/products', { method: 'POST', body });
       state.catalog = r.productCatalog || state.catalog;
       editingCatalogId = null;
-      toast('حُفظ المنتج ومعرفات SKU في قاعدة البيانات بنجاح');
+      toast('حُفظ المنتج في قاعدة البيانات بنجاح');
       renderNav(); renderProducts();
     } catch (err) { toast(err.message, true); }
   });
@@ -1357,7 +1394,7 @@ function renderProducts() {
   }));
   document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
     const pr = catalog.find((x) => x.id === Number(el.dataset.delCatalog));
-    if (!await confirmPopup(`حذف المنتج «${pr?.sheet_name || ''}» ومعرفاته من قسم المنتجات؟ الطلبيات والإحصائيات التاريخية لا تُحذف.`)) return;
+    if (!await confirmPopup(`حذف المنتج «${pr?.sheet_name || ''}» من قسم المنتجات؟ الطلبيات والإحصائيات التاريخية لا تُحذف.`)) return;
     try {
       const r = await api(`/api/products/${el.dataset.delCatalog}`, { method: 'DELETE' });
       state.catalog = r.productCatalog || [];
@@ -1380,14 +1417,15 @@ function renderInventory() {
     return m ? Math.max(1, Number(m[1])) : 1;
   };
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
-  const rowsData = [...new Set([...(state.companyProducts || []),
+  const rowsData = [...new Set([...(state.catalog || []).map((pr) => pr.sheet_name),
+    ...(state.companyProducts || []),
     ...(state.settings.studies || []).filter((x) => Number(x.stock || 0) > 0).map((x) => x.name)])].map((name) => {
     const st = (state.settings.studies || []).find((x) => matches(kw(x.deliveryKeywords).length ? kw(x.deliveryKeywords) : [x.name], { description: name }));
     return { name, keys: [name], stock: Number(st?.stock || 0), baselineAt: st?.stockBaselineAt || null, hasStock: Number(st?.stock || 0) > 0 };
   });
   const allCs = state.companyShipments || [];
   const rows = rowsData.map((st) => {
-    const cs = allCs.filter((x) => x.status_code !== 'RJCT' && matches(st.keys, x));
+    const cs = allCs.filter((x) => x.status_code !== 'RJCT' && (sheetProductNameOf(x) === st.name || matches(st.keys, x)));
     const delivered = cs.filter((x) => x.status_code === 'DTR');
     const returned = cs.filter((x) => ['RTRN', 'RCV'].includes(x.status_code));
     const inTransit = cs.filter((x) => !['DTR', 'RTRN', 'RCV'].includes(x.status_code));
@@ -1435,7 +1473,7 @@ function renderShipments() {
     const o = state.orders.find((x) => x.id === s.order_id) || {};
     return `<tr>
       <td><div class="cell-main">${esc(s.code)}</div><div class="cell-sub">${esc(s.ref_number)}</div></td>
-      <td><div class="cell-main">${esc(o.customer_name || '')}</div><div class="cell-sub">${esc(o.product || '')} · ${esc(s.zone_name)} / ${esc(s.subzone_name)}</div></td>
+      <td><div class="cell-main">${esc(o.customer_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(s) || o.product || '')} · ${esc(s.zone_name)} / ${esc(s.subzone_name)}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[s.status_code] || '#9AA3AB'}">${esc(s.status_name || s.status_code)}</span></td>
       <td><div class="cell-main">${fmt(s.price)}</div><div class="cell-sub">شحن: ${s.shipping_fee === null || s.shipping_fee === undefined ? '—' : fmt(s.shipping_fee)}</div></td>
       <td>${fmt(s.collected_amount || s.delivered_amount || 0)}</td>
@@ -1461,10 +1499,10 @@ function renderShipments() {
   const cDueRemaining = remainingDue(cDue, state.shipPeriod);
   const cReturnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   const cFilter = state.companyFilter || 'all'; const cSearch = (state.companySearch || '').trim();
-  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter || (cFilter === 'paid' && x.paid_to_customer) || (cFilter === 'unpaid' && !x.paid_to_customer && x.status_code === 'DTR')) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone].join(' ').includes(cSearch)));
+  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter || (cFilter === 'paid' && x.paid_to_customer) || (cFilter === 'unpaid' && !x.paid_to_customer && x.status_code === 'DTR')) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone, sheetProductNameOf(x)].join(' ').includes(cSearch)));
   const cRows = csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
-      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
+      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span></td>
       <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(x.customer_due || 0)}</div></td>
@@ -1489,7 +1527,7 @@ function renderShipments() {
         <option value="unpaid" ${cFilter === 'unpaid' ? 'selected' : ''}>مسلّمة غير مدفوعة لك</option>
         <option value="paid" ${cFilter === 'paid' ? 'selected' : ''}>مدفوعة لك</option>
       </select>
-      <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة" value="${esc(cSearch)}">
+      <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
       ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
       ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : '<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>اضغط زر الجلب لعرض كل الشحنات والمبالغ</div></div>'}
@@ -1522,7 +1560,7 @@ function renderShipments() {
       openModal(`<h3>شحنة ${esc(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
         ${row('الزبون', d.recipientName)}${row('الهاتف', d.recipientMobile)}${row('العنوان', d.recipientAddress)}
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
-        ${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
+        ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
         ${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
         ${row('المحصّل', fmt(d.collectedAmount))}${row('المستحق لك', fmt(d.customerDue))}
         ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
@@ -1645,7 +1683,7 @@ function payoutDetailsHtml(detailsList) {
       : (r.status_name || r.status_code || 'غير مخزنة'));
     // صف طرد واحد بكل تفاصيله المخزنة: مبلغه المستحق والمحصّل ورسوم
     // الإرجاع وتاريخ التسليم/الرجوع والزبون والهاتف والمنطقة والمنتج.
-    const shipmentRow = (r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, r.description].filter(Boolean).join(' ').toLowerCase())}">
+    const shipmentRow = (r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r)].filter(Boolean).join(' ').toLowerCase())}">
         <td><div class="cell-main">${esc(r.code)}</div>
           ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}
           <div class="cell-sub"><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>${r.status_name && r.status_name !== kindLabel(r) ? ` ${esc(r.status_name)}` : ''}</div></td>
@@ -1656,7 +1694,7 @@ function payoutDetailsHtml(detailsList) {
         <td><div class="cell-main">${esc(r.recipient_name) || '—'}</div>
           ${r.recipient_mobile ? `<div class="cell-sub" dir="ltr">${esc(r.recipient_mobile)}</div>` : ''}
           <div class="cell-sub">${esc([r.recipient_zone, r.recipient_subzone].filter(Boolean).join(' / ')) || '—'}</div></td>
-        <td>${esc(r.description) || '—'}</td>
+        <td>${esc(sheetProductNameOf(r)) || '—'}</td>
         <td><div class="cell-sub">${[
           r.price !== null && r.price !== undefined ? `السعر: ${fmt(r.price)}` : '',
           r.total_amount !== null && r.total_amount !== undefined ? `الإجمالي: ${fmt(r.total_amount)}` : '',
@@ -1782,7 +1820,7 @@ function bindPayoutDetailTools(detailsList) {
     section.querySelector('.payout-csv')?.addEventListener('click', (e) => {
       const btn = e.currentTarget; const old = btn.textContent; btn.textContent = 'جارٍ التصدير…';
       const head = ['كود الطرد','المرجع','الحالة','المستحق','المحصّل','تاريخ التسليم/الرجوع','الزبون','المنطقة','المنطقة الفرعية','الهاتف','المنتج','السعر','الإجمالي','رسوم التوصيل','رسوم الإرجاع'];
-      const lines = [head, ...(shipments || []).map((r) => [r.code, r.ref_number, payoutShipmentKind(r) === 'delivered' ? 'مسلّمة' : payoutShipmentKind(r) === 'returned' ? 'مرتجعة' : (r.status_name || r.status_code || ''), r.amount, r.collected_amount ?? r.delivered_amount ?? '', String(r.delivered_or_returned_date || '').slice(0, 10), r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, r.description, r.price ?? '', r.total_amount ?? '', r.delivery_fees ?? '', r.return_fees ?? ''])]
+      const lines = [head, ...(shipments || []).map((r) => [r.code, r.ref_number, payoutShipmentKind(r) === 'delivered' ? 'مسلّمة' : payoutShipmentKind(r) === 'returned' ? 'مرتجعة' : (r.status_name || r.status_code || ''), r.amount, r.collected_amount ?? r.delivered_amount ?? '', String(r.delivered_or_returned_date || '').slice(0, 10), r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r), r.price ?? '', r.total_amount ?? '', r.delivery_fees ?? '', r.return_fees ?? ''])]
         .map((line) => line.map(csvCell).join(',')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines], { type: 'text/csv;charset=utf-8' }));

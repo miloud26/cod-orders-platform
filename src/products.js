@@ -31,9 +31,9 @@ function cleanVariants(variants) {
     const sku = String((v && typeof v === 'object' ? (v.sku ?? v.productId ?? '') : v) ?? '').trim();
     if (!sku) continue; // صف فارغ في النموذج
     if (!/^\d+$/.test(sku)) {
-      throw Object.assign(new Error(`معرف SKU «${sku}» يجب أن يكون رقم productId في شركة التوصيل`), { status: 400 });
+      throw Object.assign(new Error('المعرف المدخل يجب أن يكون رقمًا كما هو عند شركة التوصيل'), { status: 400 });
     }
-    if (seenSku.has(sku)) throw Object.assign(new Error(`معرف SKU ${sku} مكرر داخل نفس المنتج`), { status: 400 });
+    if (seenSku.has(sku)) throw Object.assign(new Error('هذا المعرف مكرر داخل نفس المنتج'), { status: 400 });
     seenSku.add(sku);
     out.push({ variant_name: variantName, sku });
   }
@@ -54,7 +54,7 @@ export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) 
     if (dupSku && (!id || db.prepare('SELECT product_id FROM product_variants WHERE id = ?').get(dupSku.id)?.product_id !== Number(id))) {
       // معرف واحد لمتغير واحد: لا ينتقل بصمت لمنتج آخر فيختل التجميع
       if (!id || dupSku.sheet_name !== sheet_name) {
-        throw Object.assign(new Error(`معرف SKU ${v.sku} مسجل أصلًا لمنتج «${dupSku.sheet_name}»`), { status: 409 });
+        throw Object.assign(new Error(`هذا المعرف مسجل أصلًا لمنتج «${dupSku.sheet_name}»`), { status: 409 });
       }
     }
   }
@@ -94,6 +94,13 @@ export function deleteCatalogProduct(db, id) {
 // لبيانات قديمة، ثم المعرف الوحيد إن لم يوجد غيره. بلا مطابقة يرجع null ويبقى
 // سلوك الرفع الحالي كما هو دون كسر.
 export function resolveShipmentVariant(catalog, order, params = {}) {
+  const chosenVariantId = String(order?.notes || '').trim().match(/^variant:(\d+)$/i)?.[1];
+  if (chosenVariantId) {
+    for (const p of catalog || []) {
+      const variant = (p.variants || []).find((v) => Number(v.id) === Number(chosenVariantId));
+      if (variant) return { product: p, variant };
+    }
+  }
   const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
   if (!product || !product.variants?.length) return null;
   const variants = product.variants;
@@ -138,6 +145,78 @@ export function buildShipmentProducts(order, resolved, productPrice) {
   }];
 }
 
+// استخراج معرفات المنتجات من رد شركة التوصيل إن وُجدت مستقبلًا في أي شكل
+// معروف. وثائق الشركة الحالية لا تعيد منتجات الشحنة في مخرجاتها (hasProducts
+// فقط)، فلا نخترع معرفًا؛ عند غيابه يُربط من طلبية المنصة التي رفعت الشحنة.
+export function extractShipmentSkus(raw) {
+  let data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch { return []; }
+  }
+  const out = [];
+  const add = (v) => {
+    const sku = String(v ?? '').trim();
+    if (/^\d+$/.test(sku) && !out.includes(sku)) out.push(sku);
+  };
+  const visit = (node, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 5) return;
+    if (Array.isArray(node)) { node.forEach((x) => visit(x, depth + 1)); return; }
+    for (const [key, value] of Object.entries(node)) {
+      if (['sku', 'productId', 'product_id'].includes(key)) add(value);
+      else if (['shipmentProducts', 'products', 'items', 'lines', 'product'].includes(key)) visit(value, depth + 1);
+    }
+  };
+  visit(data);
+  return out;
+}
+
+// ربط شحنة شركة بمعرفها واسم منتج الشيت المرتبط به، في الكواليس فقط:
+// المعرف المسجل يعطي اسم الشيت، وغير المسجل يبقى بلا اسم مخترع، وبلا
+// معرف تُربط بطلبية المنصة (مرجع ORD) واسم منتجها في الشيت إن وُجد.
+export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
+  const bySku = new Map();
+  const bySheet = new Map();
+  const byVariantName = new Map();
+  for (const product of catalog || []) {
+    bySheet.set(normName(product.sheet_name), product);
+    for (const variant of product.variants || []) {
+      if (variant.sku) bySku.set(String(variant.sku), product);
+      const name = normName(variant.variant_name);
+      if (name && !byVariantName.has(name)) byVariantName.set(name, product);
+    }
+  }
+  const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
+  return (shipments || []).map((x) => {
+    const rawSkus = extractShipmentSkus(x.raw_json || x);
+    const sku = String(x.sku || x.product_id || x.productId || rawSkus[0] || '').trim();
+    let product = sku ? bySku.get(sku) : null;
+    const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
+    let resolvedSku = sku;
+    if (order) {
+      const orderProduct = bySheet.get(normName(order.product));
+      if (orderProduct) {
+        product = product || orderProduct;
+        if (!resolvedSku) {
+          const resolved = resolveShipmentVariant([orderProduct], order);
+          if (resolved?.variant?.sku) resolvedSku = String(resolved.variant.sku);
+        }
+      }
+    }
+    if (!product) {
+      const desc = baseDescription(x.description);
+      product = bySheet.get(desc) || byVariantName.get(desc) || null;
+      if (product && !resolvedSku && product.variants?.length === 1) {
+        resolvedSku = String(product.variants[0].sku || '');
+      }
+    }
+    return {
+      ...x,
+      sku: resolvedSku,
+      sheet_product_name: product?.sheet_name || x.sheet_product_name || '',
+    };
+  });
+}
+
 const RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
 const emptyStats = () => ({
   uploaded: 0, delivered: 0, returned: 0, inTransit: 0,
@@ -164,6 +243,7 @@ function finishStats(stats) {
 // المطابقة بمعرف SKU إن وُجد في بياناتها، ثم بمرجع طلبية المنصة
 // (منتج الشيت + متغيرها)، ثم بوصف الشركة مطابقًا لاسم متغير، ثم لاسم الشيت.
 export function aggregateCatalogStats(catalog, companyShipments = [], orders = []) {
+  companyShipments = enrichCompanyShipments(catalog, companyShipments, orders);
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
   const result = (catalog || []).map((p) => ({
     ...p,

@@ -82,6 +82,7 @@ export function openDb(dbPath) {
       collected_amount REAL,
       paid_to_customer INTEGER NOT NULL DEFAULT 0,
       tracking_url TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '', sheet_product_name TEXT NOT NULL DEFAULT '',
       raw_json TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -103,6 +104,7 @@ export function openDb(dbPath) {
       recipient_subzone TEXT NOT NULL DEFAULT '', service_name TEXT NOT NULL DEFAULT '',
       customer_due REAL, pending_collection_amount REAL, return_fees REAL, all_due_fees REAL,
       collected_fees REAL, attempts INTEGER, description TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '', sheet_product_name TEXT NOT NULL DEFAULT '',
       raw_json TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
@@ -195,6 +197,7 @@ export function openDb(dbPath) {
       recipient_name TEXT NOT NULL DEFAULT '', recipient_mobile TEXT NOT NULL DEFAULT '',
       recipient_zone TEXT NOT NULL DEFAULT '', recipient_subzone TEXT NOT NULL DEFAULT '',
       service_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '', sheet_product_name TEXT NOT NULL DEFAULT '',
       company_created_at TEXT
     );
   `);
@@ -214,6 +217,7 @@ for (const [col, type] of [['status_code',"TEXT NOT NULL DEFAULT ''"],['status_n
   ['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recipient_mobile',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_zone',"TEXT NOT NULL DEFAULT ''"],['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],
   ['service_name',"TEXT NOT NULL DEFAULT ''"],['description',"TEXT NOT NULL DEFAULT ''"],
+  ['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_name',"TEXT NOT NULL DEFAULT ''"],
   ['company_created_at','TEXT']]) {
   try { db.exec(`ALTER TABLE company_paid_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
@@ -221,8 +225,12 @@ for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recip
   ['recipient_address',"TEXT NOT NULL DEFAULT ''"],['recipient_zone',"TEXT NOT NULL DEFAULT ''"],
   ['recipient_subzone',"TEXT NOT NULL DEFAULT ''"],['service_name',"TEXT NOT NULL DEFAULT ''"],
   ['customer_due','REAL'],['pending_collection_amount','REAL'],['return_fees','REAL'],
-  ['all_due_fees','REAL'],['collected_fees','REAL'],['attempts','INTEGER'],['description',"TEXT NOT NULL DEFAULT ''"]]) {
+  ['all_due_fees','REAL'],['collected_fees','REAL'],['attempts','INTEGER'],['description',"TEXT NOT NULL DEFAULT ''"],
+  ['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_name',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
+for (const [col, type] of [['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_name',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
   return db;
 }

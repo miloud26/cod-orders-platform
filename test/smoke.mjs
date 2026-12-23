@@ -134,12 +134,14 @@ try {
       && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
   check('خانة المنتج فيها منتجات شركة التوصيل فقط',
     appJs.includes('function companyProductSelect(o')
-      && appJs.includes('const products = [...new Set([...(state.companyProducts || []),')
+      && appJs.includes('addOption(`variant:${v.id}`, pr.sheet_name)')
+      && !appJs.includes('`SKU ${v.sku}`')
       && appJs.includes('<option value="">اختر المنتج</option>'));
   check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض غير منتج الشركة',
     serverJs.includes('clearLegacyProductField20261219')
       && serverJs.includes('knownCompanyProducts.includes(String(order.notes).trim())')
-      && appJs.includes("المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}${esc(skuOf(o))}</b>"));
+      && appJs.includes("المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}</b>")
+      && !appJs.includes('skuOf(o)'));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
     serverJs.includes('price: productPrice')
       && serverJs.includes("priceTypeCode: 'EXCLD'")
@@ -441,7 +443,7 @@ try {
   check('SKU غير رقمي مرفوض', r.status === 400);
   // مثال ميلود بالضبط: 4 متغيرات × (4 مسلّمة + 3 مرتجعة) = 16 مسلّمة و12 مرتجعًا
   const { aggregateCatalogStats, resolveShipmentVariant, buildShipmentProducts,
-    saveCatalogStatsSnapshots } = await import('../src/products.js');
+    saveCatalogStatsSnapshots, extractShipmentSkus, enrichCompanyShipments } = await import('../src/products.js');
   const catalogExample = [{ id: 1, sheet_name: 'منتج A', variants: [1, 2, 3, 4].map((n) => ({
     id: n, product_id: 1, sku: String(100 + n) })) }];
   const exampleShipments = [];
@@ -507,9 +509,41 @@ try {
       && appJs.includes("'products'") && appJs.includes('function renderProducts()')
       && appJs.includes('اسم المنتج في الشيت') && appJs.includes('معرف SKU (productId)')
       && appJs.includes('+ إضافة معرف SKU')
-      && appJs.includes('إجمالي المنتج عبر كل معرفاته')
+      && appJs.includes('إجمالي ${esc(pr.sheet_name)}')
       && !appJs.includes('اسم/وصف المتغير') && !appJs.includes('cv-name')
       && !appJs.includes('variant_name'));
+
+  // الربط بالمعرف في الكواليس والعرض باسم الشيت فقط: المسجل يعطي الاسم،
+  // وغير المسجل بلا اسم مخترع، والمعرف لا يظهر خارج نموذج الإدخال.
+  const linkedShipments = enrichCompanyShipments(catalogExample, [
+    { code: 'L1', sku: '103', description: 'وصف شركة', ref_number: '' },
+    { code: 'L2', sku: '999999', description: 'وصف شركة', ref_number: '' },
+    { code: 'L3', description: 'وصف شركة', ref_number: '',
+      raw_json: JSON.stringify({ shipmentProducts: [{ productId: 102, quantity: 1 }] }) },
+  ], []);
+  const productsPageSeg = appJs.slice(appJs.indexOf('function renderProducts()'),
+    appJs.indexOf('// ---------- المخزون ----------'));
+  const productsDisplaySeg = productsPageSeg.slice(productsPageSeg.indexOf('المنتجات المسجلة'),
+    productsPageSeg.indexOf('const bindVariantDeletes'));
+  check('شحنة الشركة تُربط بمعرفها ويظهر اسم الشيت فقط',
+    linkedShipments[0].sheet_product_name === 'منتج A'
+      && linkedShipments[1].sheet_product_name === ''
+      && linkedShipments[2].sku === '102' && linkedShipments[2].sheet_product_name === 'منتج A'
+      && extractShipmentSkus({ shipmentProducts: [{ productId: 101 }] }).join(',') === '101'
+      && appJs.includes('function sheetProductNameOf(x)')
+      && appJs.includes('esc(sheetProductNameOf(x) ||')
+      && appJs.includes('esc(sheetProductNameOf(r))')
+      && !productsDisplaySeg.includes('v.sku') && !productsDisplaySeg.includes('<th>SKU</th>')
+      && !appJs.includes('skuOf(o)') && !appJs.includes('`SKU ${v.sku}`')
+      && appJs.includes('معرف SKU (productId)'),
+    JSON.stringify(linkedShipments.map((x) => [x.code, x.sheet_product_name])));
+  check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
+    serverJs.includes("wipeOrdersAndCompany20261223")
+      && serverJs.includes('DELETE FROM company_shipments')
+      && serverJs.includes('DELETE FROM company_paid_shipments')
+      && serverJs.includes('DELETE FROM catalog_stats_snapshots')
+      && !serverJs.includes('DELETE FROM payouts')
+      && !serverJs.includes('DELETE FROM products'));
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف منتجًا', r.status === 403);
   // ---------- سحب الشيت كاملًا وعمود L «حالة الطلب» حرفيًا ----------
