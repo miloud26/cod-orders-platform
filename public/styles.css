@@ -298,7 +298,7 @@ button.loading{opacity:.65;pointer-events:none}
 button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.3}}
 
-.grid.kpi{gap:10px}.grid.kpi .card{padding:12px 14px}.grid.kpi .kpi-num{font-size:24px}
+.grid.kpi{gap:10px;align-items:start;align-content:start}.grid.kpi .card{padding:12px 14px}.grid.kpi .kpi-num{font-size:24px}
 
 .orders-scroll table{width:100%;font-size:14px}.orders-scroll td,.orders-scroll th{padding:10px 12px;vertical-align:middle}
 
@@ -315,7 +315,7 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 
 /* خانات KPI في نصف الصفحة + مربع أفضل المنتجات في النصف الآخر */
 .dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin-bottom:16px}
-.dashboard-top .grid.kpi{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:0;height:100%}
+.dashboard-top .grid.kpi{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:0;height:auto;align-items:start;align-content:start}
 .dashboard-top .kpi-card{gap:8px;padding:11px 12px;min-width:0}
 .dashboard-top .kpi-chip{width:34px;height:34px;border-radius:10px;font-size:17px}
 .dashboard-top .kpi-num{font-size:20px;overflow-wrap:anywhere}
