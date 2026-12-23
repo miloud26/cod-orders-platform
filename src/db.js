@@ -246,6 +246,11 @@ for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']
     try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
   }
 }
+// تتبع محاولة جلب ملاحظة رجل التوصيل لكل مرتجع حتى لا تُطلب تفاصيله
+// كل ساعة إلى الأبد: تُعاد المحاولة عند تغيّر الحالة أو بعد يوم.
+for (const [col, type] of [['company_notes_checked_at','TEXT'],['company_notes_checked_status',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
 // مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،
 // إضافة فقط لقواعد موجودة فلا يُمسح مخزون عند التحديث أبدًا.
 for (const [col, type] of [['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {

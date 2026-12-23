@@ -9,7 +9,7 @@ import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrd
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory } from './src/products.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
-import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
+import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf } from './src/accuratess.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
@@ -670,9 +670,35 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
       }
       if (!remote?.paginatorInfo?.hasMorePages) break;
     }
+    // ملاحظة رجل التوصيل للمرتجعات: notes في القائمة ملاحظة التاجر للسائق
+    // وترجع فارغة، فنجلب تفاصيل كل مرتجع بلا ملاحظة (adminNotes/history)
+    // ونحفظ ما يصل. حد 25 في الجلب الواحد، وتُعاد المحاولة عند تغيّر
+    // الحالة أو بعد يوم، فتُحدَّث الشحنات الموجودة لا الجديدة فقط.
+    let notesFetched = 0;
+    const needNotes = db.prepare(`SELECT code, status_code FROM company_shipments
+      WHERE status_code IN ('RTS','OTR','RCV','RTRN','DEX')
+        AND TRIM(COALESCE(company_notes,'')) = ''
+        AND (company_notes_checked_at IS NULL
+          OR company_notes_checked_status <> status_code
+          OR company_notes_checked_at < datetime('now','-1 day'))
+      ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
+    for (const row of needNotes) {
+      try {
+        const note = courierNoteOf(await client.shipmentNotes(row.code));
+        if (note) notesFetched++;
+        for (const table of ['company_shipments', 'shipments']) {
+          db.prepare(`UPDATE ${table} SET
+            company_notes=CASE WHEN ? <> '' AND TRIM(COALESCE(company_notes,'')) = '' THEN ? ELSE company_notes END
+            WHERE code=?`).run(note, note, row.code);
+        }
+      } catch (e) { console.warn('تعذر جلب ملاحظة المرتجع', row.code, e.message); }
+      db.prepare(`UPDATE company_shipments SET company_notes_checked_at=?, company_notes_checked_status=? WHERE code=?`)
+        .run(nowIso(), row.status_code, row.code);
+      changed++;
+    }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
     const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
-    return { checked, changed, imported, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
+    return { checked, changed, imported, notesFetched, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
       companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
   } finally { companySyncRunning = false; }
 }
@@ -1178,6 +1204,18 @@ const server = createServer(async (req, res) => {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code) return fail(res, 400, 'أدخل كود الشحنة');
         const detail = await client.shipmentDetail(code);
+        // ملاحظة السائق قد لا تكون في notes الأساسية: جرّب adminNotes/history
+        // واحفظ ما يصل حتى تظهر في قائمة المرتجعات أيضًا.
+        try {
+          const note = courierNoteOf(await client.shipmentNotes(code));
+          if (note) {
+            detail.notes = note;
+            for (const table of ['company_shipments', 'shipments']) {
+              db.prepare(`UPDATE ${table} SET company_notes=? WHERE code=? AND TRIM(COALESCE(company_notes,'')) = ''`)
+                .run(note, code);
+            }
+          }
+        } catch { /* التفاصيل الأساسية تكفي */ }
         const linked = enrichCompanyShipments(listCatalog(db), [{
           code, ref_number: detail?.refNumber || '', description: detail?.description || '',
           sku: extractShipmentSkus(detail)[0] || '', raw_json: JSON.stringify(detail || {}),

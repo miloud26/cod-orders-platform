@@ -121,6 +121,27 @@ export class Accuratess {
     } }`, { code });
     return d.shipment;
   }
+  // ملاحظة رجل التوصيل: حقل notes في مخرجات Shipment هو ملاحظة التاجر
+  // للسائق (نفس حقل الإدخال «notes for the courier»)، لذلك يرجع فارغًا
+  // غالبًا. ملاحظة السائق نفسها موثقة في webhook فقط، وقد تظهر في
+  // adminNotes أو لقطات history. نجرّب الموسّع أولًا، وإن رفضه الحساب
+  // (unauthorized) نرجع للأساسي دون كسر الجلب.
+  async shipmentNotes(code) {
+    if (!this.notesExtendedDenied) {
+      try {
+        const d = await this.gql(`query Notes($code: String) { shipment(code: $code) {
+          code notes adminNotes
+          history { status { code name } notes adminNotes createdAt updatedAt }
+        } }`, { code });
+        return { ...d.shipment, extended: true };
+      } catch (e) {
+        if (/unauthor|غير مصرح|لا تملك/i.test(e.message)) this.notesExtendedDenied = true;
+        else throw e;
+      }
+    }
+    const d = await this.gql('query Notes($code: String) { shipment(code: $code) { code notes } }', { code });
+    return { ...d.shipment, extended: false };
+  }
   async track(code) {
     const d = await this.gql(
       `query Track($code: String) { shipment(code: $code) {
@@ -149,4 +170,17 @@ export class Accuratess {
       { page, first });
     return d.listShipments;
   }
+}
+
+// استخراج ملاحظة رجل التوصيل من تفاصيل شحنة: آخر ملاحظة غير فارغة في
+// سجل الحالات (قرار الرجوع النهائي آخرها)، ثم adminNotes، ثم notes.
+// لا يُخترع سبب: إن لم يصل شيء ترجع ''.
+export function courierNoteOf(detail) {
+  const clean = (v) => String(v || '').trim();
+  const hist = Array.isArray(detail?.history) ? detail.history : [];
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const n = clean(hist[i]?.adminNotes) || clean(hist[i]?.notes);
+    if (n) return n;
+  }
+  return clean(detail?.adminNotes) || clean(detail?.notes);
 }

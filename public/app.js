@@ -804,7 +804,7 @@ function renderDashboard() {
           if (n) counts.set(n, (counts.get(n) || 0) + 1); });
         const top = [...counts.entries()].sort((a, b) => b[1] - a[1]);
         return top.length ? `<div class="info-banner">📝 أسباب الرجوع كما كتبها رجل التوصيل: ${top.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(' · ')}</div>`
-          : '<div class="info-banner">📝 لا ملاحظة رجل توصيل محفوظة لهذه المرتجعات بعد — تظهر هنا عند وصولها من الشركة.</div>'; })(),
+          : '<div class="info-banner">📝 الشركة لم ترسل ملاحظة رجل توصيل لهذه المرتجعات بعد — تُطلب تفاصيل كل مرتجع عند كل جلب، وتظهر هنا فور وصولها.</div>'; })(),
       note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     spend: { title: '📣 إنفاق إعلانات ميتا', total: '$' + adSpend.toFixed(2),
       rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),

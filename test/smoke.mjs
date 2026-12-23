@@ -923,6 +923,33 @@ try {
       && appJs.includes('أسباب الرجوع كما كتبها رجل التوصيل')
       && appJs.includes('ملاحظة رجل التوصيل'),
     JSON.stringify(retNotes.map((x) => [x.code, x.company_notes, x.cancellation_reason_id])));
+  // تشخيص الملاحظات الفارغة: notes في القائمة ملاحظة التاجر للسائق،
+  // وملاحظة السائق في history/adminNotes أو webhook فقط.
+  const { Accuratess, courierNoteOf } = await import('../src/accuratess.js');
+  check('استخراج ملاحظة السائق من آخر سجل حالة للمرتجع',
+    courierNoteOf({ notes: '', adminNotes: '', history: [
+      { status: { code: 'DEX' }, notes: 'لا يرد', adminNotes: '' },
+      { status: { code: 'RTRN' }, notes: '', adminNotes: 'الزبون رفض الاستلام عند الباب' }] })
+      === 'الزبون رفض الاستلام عند الباب'
+    && courierNoteOf({ notes: '', history: [] }) === '');
+  const realFetch = globalThis.fetch;
+  let noteCalls = 0;
+  globalThis.fetch = async (url, opts) => {
+    noteCalls++;
+    const q = JSON.parse(opts.body).query;
+    const payload = q.includes('login') ? { data: { login: { token: 't' } } }
+      : q.includes('history') ? { errors: [{ message: 'This action is unauthorized.' }] }
+      : { data: { shipment: { code: 'RET-X', notes: 'ملاحظة أساسية' } } };
+    return { ok: true, json: async () => payload };
+  };
+  try {
+    const client = new Accuratess({ username: 'u', password: 'p' });
+    const got = await client.shipmentNotes('RET-X');
+    const got2 = await client.shipmentNotes('RET-X');
+    check('رفض history/adminNotes يرجع للأساسي دون كسر ودون إعادة المحاولة الموسعة',
+      got.extended === false && got.notes === 'ملاحظة أساسية' && got2.notes === 'ملاحظة أساسية'
+      && noteCalls === 4, String(noteCalls));
+  } finally { globalThis.fetch = realFetch; }
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
