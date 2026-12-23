@@ -1366,8 +1366,15 @@ try {
       && feeCallsAfterFirst === 2
       && feeDetailCodes.filter((c) => ['RACK-FEE-1', 'OLD-FEE-1'].includes(c)).length === 2
       && rackFee2?.delivery_fees === 15 && rackFee2?.collection_fees === 6
-      && appJs.includes('deductions: companyDeductionsLine(x)')
+      && appJs.includes('const shipRow = (x, value, includeDeductions = false)')
+      && appJs.includes('deductions: includeDeductions ? companyDeductionsLine(x) :')
+      && appJs.includes('shipRow(x, fmt(effectiveDue(x)), true)')
+      && !appJs.includes("rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0), true))")
       && appJs.includes('r.deductions ?')
+      && !appJs.includes("'إنفاق إعلانات ميتا', '', 'spend'")
+      && !appJs.includes("'الكوست النهائي بعد التسليم', '', 'finalCost'")
+      && !appJs.includes("spend: { title: '📣 إنفاق إعلانات ميتا'")
+      && !appJs.includes("finalCost: { title: '🎯 الكوست النهائي بعد التسليم'")
       && appJs.includes('المحصّل ${fmt(collected)}')
       && appJs.includes('اقتطاعات الشركة كما في API: ${parts.join')
       && appJs.includes('المستحق لك ${fmt(due)}')

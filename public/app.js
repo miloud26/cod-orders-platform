@@ -858,12 +858,14 @@ function renderDashboard() {
   const orderRow = (o, value) => ({ num: '#' + o.id, customer: o.customer_name || '—', product: o.product || '—',
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
     status: canonicalStatus(o.status) || '—', value });
-  const shipRow = (x, value) => { const ord = orderByRef.get(x.ref_number);
+  // ملاحظات الاقتطاعات في خانة «🏦 المستحق لك» فقط، لا في باقي الخانات.
+  const shipRow = (x, value, includeDeductions = false) => { const ord = orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
       product: shipmentProductName(x),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
       status: x.status_name || x.status_code || '—', value,
-      note: x.company_notes || '', attempts: x.attempts ?? null, deductions: companyDeductionsLine(x),
+      note: x.company_notes || '', attempts: x.attempts ?? null,
+      deductions: includeDeductions ? companyDeductionsLine(x) : '',
       reasonId: x.cancellation_reason_id ?? null }; };
   const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));
   // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
@@ -939,14 +941,14 @@ function renderDashboard() {
       note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
-      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل، وتحت كل طلبية اقتطاعات الشركة ببنودها كما في API والمستحق كما في API والفرق عن سعر المنتج عرضًا فقط.' },
+      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
     inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
       periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
       rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
       note: 'فقط الطلبات في طريقها إلى الزبون الآن أيًا كانت حالتها الوسيطة: في المستودع، خرجت للتوصيل، محاولة، بانتظار إعادة التوصيل… المرتجع لا يُحسب إطلاقًا ولا المسلّمة ولا المرفوضة. الحالة كما هي عند الشركة، والقيمة سعر الطلبية.' },
     due: { title: '🏦 المستحق لك', total: fmt(dueAfterPayout),
       totalLabel: withdrawnInPeriod && state.view !== 'product' ? 'المتبقي بعد السحب' : 'الإجمالي',
-      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)))),
+      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
       note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات لكل شحنة. المستحق قبل السحب في الفترة: '
         + fmt(fromCompany) + '، سُحب منها (payout): ' + fmt(withdrawnInPeriod)
         + '، والمتبقي المستحق لك: ' + fmt(dueAfterPayout) + '.' },
@@ -960,17 +962,6 @@ function renderDashboard() {
         return top.length ? `<div class="info-banner">📝 أسباب الرجوع كما كتبها رجل التوصيل: ${top.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(' · ')}</div>`
           : '<div class="info-banner">📝 الشركة لم ترسل ملاحظة رجل توصيل لهذه المرتجعات بعد — تُطلب تفاصيل كل مرتجع عند كل جلب، وتظهر هنا فور وصولها.</div>'; })(),
       note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
-    spend: { title: '📣 إنفاق إعلانات ميتا', total: adSpendKnown ? '$' + adSpend.toFixed(2) : '—',
-      rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
-      note: adSpendKnown
-        ? 'الإنفاق المنسوب بكلمات الحملات في الفترة موزعًا على الطلبيات المسلّمة: قيمة كل طلبية هي حصتها من الإنفاق (الكوست النهائي).'
-        : 'لم تُسحب بيانات Ads Manager لهذه الفترة بعد — تُسحب أوتوماتيكيًا كل 15 دقيقة، أو اضغط زر السحب في قسم «التطبيقات».' },
-    finalCost: { title: '🎯 الكوست النهائي بعد التسليم', totalLabel: 'الإجمالي العام',
-      total: finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—',
-      rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
-      note: finalCostUsd !== null
-        ? 'الكوست النهائي = إنفاق إعلانات ميتا في الفترة ÷ عدد الطلبيات المسلّمة أدناه.'
-        : 'لا يمكن حساب الكوست النهائي حاليًا: اسحب بيانات Ads Manager أولًا وتأكد من وجود مسلّمات في الفترة.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
       rows: cDelivered.map((x) => { const collected = effectiveDue(x);
@@ -1105,8 +1096,8 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(dueAfterPayout), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)',
         withdrawnInPeriod && state.view !== 'product' ? `<div class="kpi-sub">قبل السحب ${fmt(fromCompany)} · سُحب ${fmt(withdrawnInPeriod)}</div>` : '', 'due')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
-      ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا', '', 'spend')}
-      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', 'finalCost')}
+      ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم')}
       ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit')}
     </div>
     ${bestProductsPanel}
