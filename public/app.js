@@ -423,15 +423,15 @@ function companyDeductionsLine(x) {
   const due = x.customer_due === null || x.customer_due === undefined ? null : Number(x.customer_due);
   const parts = [
     ['توصيل', x.delivery_fees], ['وزن زائد', x.extra_weight_fees],
-    ['تحصيل', x.collection_fees], ['رسوم محصّلة', x.collected_fees],
-    ['عمولة توصيل', x.delivery_commission], ['بريد', x.post_fees], ['ضريبة', x.tax],
+    ['تحصيل', x.collection_fees], ['رسوم شحن محصّلة من الزبون', x.collected_fees],
+    ['عمولة توصيل (لا تُجمع فوق كل الرسوم المستحقة)', x.delivery_commission], ['بريد', x.post_fees], ['ضريبة', x.tax],
     ['رجوع', x.return_fees], ['كل الرسوم المستحقة', x.all_due_fees],
   ].filter(([, v]) => v !== null && v !== undefined && Number(v) !== 0)
     .map(([k, v]) => `${k} ${fmt(v)}`);
   if (collected === null && due === null && !parts.length) return '';
   const bits = [];
   if (collected !== null) bits.push(`المحصّل ${fmt(collected)}`);
-  if (parts.length) bits.push(`اقتطاعات الشركة كما في API: ${parts.join(' · ')}`);
+  if (parts.length) bits.push(`بنود رسوم الشركة كما في API (كل الرسوم المستحقة إجماليها، لا تُجمع مع بنودها): ${parts.join(' · ')}`);
   if (due !== null) bits.push(`المستحق لك ${fmt(due)}`);
   if (price !== null && due !== null) {
     const shortfall = price - due;
@@ -1575,8 +1575,8 @@ function renderProducts() {
   const statsLine = (st) => `مرفوعة <b>${st?.uploaded || 0}</b> · مسلّمة <b>${st?.delivered || 0}</b> · مرتجعة <b>${st?.returned || 0}</b> · قيد التوصيل <b>${st?.inTransit || 0}</b>`
     + ` · نسبة التوصيل <b>${st?.deliveryRate === null || st?.deliveryRate === undefined ? '—' : st.deliveryRate + '%'}</b>`
     + ` · المستحق <b>${fmt(st?.due || 0)}</b> · المحصّل <b>${fmt(st?.collected || 0)}</b> · رسوم مرتجعات <b>${fmt(st?.returnFees || 0)}</b>`
-    + ((st?.delivered || 0) > 0 ? `<br>🧾 اقتطاعات الشركة عن المسلّمة: سعر المنتج <b>${fmt(st.deliveredPrice || 0)}</b> · محصّل من الزبائن <b>${fmt(st.deliveredCollected || 0)}</b> · كل الرسوم المستحقة كما في API <b>${fmt(st.companyDeductions || 0)}</b>`
-      + ` (توصيل ${fmt(st.deliveryFees || 0)} · تحصيل ${fmt(st.collectionFees || 0)} · وزن زائد ${fmt(st.extraWeightFees || 0)} · عمولة ${fmt(st.deliveryCommission || 0)} · ضريبة/بريد ${fmt((st.tax || 0) + (st.postFees || 0))})`
+    + ((st?.delivered || 0) > 0 ? `<br>🧾 بنود رسوم الشركة عن المسلّمة: سعر المنتج <b>${fmt(st.deliveredPrice || 0)}</b> · محصّل من الزبائن <b>${fmt(st.deliveredCollected || 0)}</b> · كل الرسوم المستحقة كما في API <b>${fmt(st.companyDeductions || 0)}</b>`
+      + ` (توصيل ${fmt(st.deliveryFees || 0)} · تحصيل ${fmt(st.collectionFees || 0)} · وزن زائد ${fmt(st.extraWeightFees || 0)} · عمولة توصيل (لا تُجمع فوق كل الرسوم المستحقة) ${fmt(st.deliveryCommission || 0)} · ضريبة/بريد ${fmt((st.tax || 0) + (st.postFees || 0))})`
       + ` · المستحق <b>${fmt(st.deliveredDue || 0)}</b> · الفرق عن سعر المنتج <b>${(st.shortfallFromPrice || 0) > 0 ? '−' + fmt(st.shortfallFromPrice) : fmt(0)}</b>` : '');
   const editing = catalog.find((pr) => pr.id === editingCatalogId);
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
@@ -1944,8 +1944,8 @@ function renderShipments() {
         ${row('المحصّل من الزبون', fmt(d.collectedAmount))}${row('المستحق لك', fmt(effDue))}
         ${row('الفرق عن سعر المنتج', (Number(d.price) || 0) - effDue > 0 ? `−${fmt((Number(d.price) || 0) - effDue)}` : '0')}
         ${row('رسوم التوصيل', fmt(d.deliveryFees))}${row('رسوم الوزن الزائد', fmt(d.extraWeightFees))}
-        ${row('رسوم التحصيل', fmt(d.collectionFees))}${row('الرسوم المحصّلة', fmt(d.collectedFees))}
-        ${row('عمولة التوصيل', fmt(d.deliveryCommission))}${row('البريد', fmt(d.postFees))}${row('الضريبة', fmt(d.tax))}
+        ${row('رسوم التحصيل', fmt(d.collectionFees))}${row('رسوم الشحن المحصّلة من الزبون', fmt(d.collectedFees))}
+        ${row('عمولة التوصيل (لا تُجمع فوق كل الرسوم المستحقة)', fmt(d.deliveryCommission))}${row('البريد', fmt(d.postFees))}${row('الضريبة', fmt(d.tax))}
         ${row('كل الرسوم المستحقة', fmt(d.allDueFees))}${row('نوع السعر', d.priceType?.code || d.priceType?.name)}
         ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
         ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}

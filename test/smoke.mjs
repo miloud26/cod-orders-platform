@@ -757,7 +757,7 @@ try {
       && serverJs.includes('extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees)')
       && serverJs.includes('delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission)')
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
-      && appJs.includes('اقتطاعات الشركة عن المسلّمة'),
+      && appJs.includes('بنود رسوم الشركة عن المسلّمة'),
     JSON.stringify(rackAgg[0].stats));
   // تصحيح ميلود: لا حساب من عندنا. أرقام API كما هي ولو اختلف مجموع
   // البنود (توصيل 25 + عمولة 10) عن فرق المحصّل 324 والمستحق 299،
@@ -773,7 +773,7 @@ try {
       && rackAgg2[0].stats.due === 299 && rackAgg2[0].stats.shortfallFromPrice === 0
       && rackAgg2[0].stats.deliveryFees === 25 && rackAgg2[0].stats.deliveryCommission === 10
       && !appJs.includes('companyFeeItemsTotal')
-      && appJs.includes('اقتطاعات الشركة كما في API')
+      && appJs.includes('بنود رسوم الشركة كما في API') && appJs.includes('لا تُجمع فوق كل الرسوم المستحقة') && appJs.includes('رسوم شحن محصّلة من الزبون')
       && appJs.includes('return Number(x.customer_due) || 0;'),
     JSON.stringify(rackAgg2[0].stats));
   check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
@@ -1376,7 +1376,7 @@ try {
       && !appJs.includes("spend: { title: '📣 إنفاق إعلانات ميتا'")
       && !appJs.includes("finalCost: { title: '🎯 الكوست النهائي بعد التسليم'")
       && appJs.includes('المحصّل ${fmt(collected)}')
-      && appJs.includes('اقتطاعات الشركة كما في API: ${parts.join')
+      && appJs.includes('بنود رسوم الشركة كما في API (كل الرسوم المستحقة إجماليها، لا تُجمع مع بنودها): ${parts.join')
       && appJs.includes('المستحق لك ${fmt(due)}')
       && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
