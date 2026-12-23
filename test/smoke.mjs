@@ -759,6 +759,19 @@ try {
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
       && appJs.includes('اقتطاعات الشركة عن المسلّمة'),
     JSON.stringify(rackAgg[0].stats));
+  // مثال ميلود: محصّل 324، توصيل 25 + عمولة توصيل 10 = اقتطاعات 35،
+  // المستحق 289 لا 299، والفرق عن سعر المنتج 299 هو −10.
+  const rackAgg2 = aggregateCatalogStats(
+    [{ id: 9, sheet_name: 'حامل تجفيف الملابس', variants: [{ id: 91, product_id: 9, sku: '777' }] }],
+    [{ code: 'RACK2', status_code: 'DTR', sku: '777', description: 'حامل تجفيف الملابس × 1',
+      price: 299, total_amount: 324, collected_amount: 324, customer_due: 299,
+      delivery_fees: 25, delivery_commission: 10, collection_fees: 0,
+      extra_weight_fees: 0, tax: 0, post_fees: 0, all_due_fees: 25 }], []);
+  check('اقتطاعات 25+10=35 والمستحق 289 والفرق عن 299 هو −10',
+    rackAgg2[0].stats.companyDeductions === 35 && rackAgg2[0].stats.deliveredDue === 289
+      && rackAgg2[0].stats.due === 289 && rackAgg2[0].stats.shortfallFromPrice === 10
+      && appJs.includes('companyFeeItemsTotal') && appJs.includes('effectiveDue(x)'),
+    JSON.stringify(rackAgg2[0].stats));
   check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
     serverJs.includes("wipeOrdersAndCompany20261223")
       && serverJs.includes('DELETE FROM company_shipments')
@@ -1352,7 +1365,7 @@ try {
       && appJs.includes('deductions: companyDeductionsLine(x)')
       && appJs.includes('r.deductions ?')
       && appJs.includes('المحصّل ${fmt(collected)}')
-      && appJs.includes('اقتطاعات الشركة ${fmt(collected - due)}')
+      && appJs.includes('اقتطاعات الشركة ${fmt(companyFeeItemsTotal(x))}')
       && appJs.includes('المستحق لك ${fmt(due)}')
       && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));

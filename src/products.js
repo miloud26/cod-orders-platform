@@ -306,18 +306,29 @@ const emptyStats = () => ({
   postFees: 0, tax: 0, deliveryCommission: 0, allDueFees: 0,
   companyDeductions: 0, shortfallFromPrice: 0,
 });
+// كل بنود رسوم الشركة تُجمع كلها (توصيل + عمولة + تحصيل + وزن + …)،
+// ولا يُعتبر أي بند داخلًا في آخر: 25 + 10 = 35، والمستحق = المحصّل − 35.
+// all_due_fees مجموع جاهز فلا يُضاف فوق البنود.
+const FEE_ITEM_FIELDS = ['delivery_fees', 'extra_weight_fees', 'collection_fees',
+  'collected_fees', 'delivery_commission', 'post_fees', 'tax', 'return_fees'];
+export function effectiveDue(x) {
+  const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
+  const fees = FEE_ITEM_FIELDS.reduce((a, f) => a + (Number(x[f]) || 0), 0);
+  if (collected > 0 && fees > 0) return collected - fees;
+  return Number(x.customer_due) || 0;
+}
 function addShipment(stats, x) {
   stats.uploaded++;
   if (x.status_code === 'DTR') stats.delivered++;
   else if (RETURNED_CODES.includes(x.status_code)) stats.returned++;
   else stats.inTransit++;
-  stats.due += Number(x.customer_due) || 0;
+  stats.due += effectiveDue(x);
   stats.collected += Number(x.collected_amount ?? x.delivered_amount) || 0;
   stats.returnFees += Number(x.return_fees) || 0;
   if (x.status_code === 'DTR') {
     const price = Number(x.price) || 0;
     const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
-    const due = Number(x.customer_due) || 0;
+    const due = effectiveDue(x);
     stats.deliveredPrice += price;
     stats.deliveredCollected += collected;
     stats.deliveredDue += due;
@@ -329,9 +340,8 @@ function addShipment(stats, x) {
     stats.tax += Number(x.tax) || 0;
     stats.deliveryCommission += Number(x.delivery_commission) || 0;
     stats.allDueFees += Number(x.all_due_fees) || 0;
-    // حق الشركة الفعلي = المحصّل − المستحق، والفرق عن سعر المنتج =
-    // السعر − المستحق: إن كان موجبًا فالشركة اقتطعت من الـ299 نفسها
-    // (رسوم تحصيل/عمولة/وزن…) فوق الشحن الذي دفعه الزبون.
+    // اقتطاعات الشركة = مجموع كل بنود الرسوم، والمستحق = المحصّل − المجموع،
+    // والفرق عن سعر المنتج = السعر − المستحق.
     stats.companyDeductions += collected - due;
     stats.shortfallFromPrice += price - due;
   }
