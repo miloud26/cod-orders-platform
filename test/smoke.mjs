@@ -1381,6 +1381,25 @@ try {
       && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
   feeSyncEnabled = false;
+  // «المبلغ المحصّل الصافي» بعد «🏦 المستحق لك»: مستحق المسلّمة من API
+  // أصلًا بعد حقوق التوصيل كلها (293 من محصّل 314 وحقوق 21) مع مستحق
+  // المرتجعة السالب كما أرسلته الشركة (−20) = 273، دون خصم الحقوق مرتين.
+  const netSimDelivered = [{ customer_due: 293, collected_amount: 314, all_due_fees: 21 }];
+  const netSimReturned = [{ customer_due: -20, return_fees: 20 }];
+  const netSimTotal = [...netSimDelivered, ...netSimReturned]
+    .reduce((a, x) => a + (Number(x.customer_due) || 0), 0);
+  const dueKpiAt = appJs.indexOf("'due')}");
+  const netKpiAt = appJs.indexOf("'المبلغ المحصّل الصافي'");
+  const returnedKpiAt = appJs.indexOf("'returned')}");
+  check('المبلغ المحصّل الصافي بعد المستحق لك من مستحق API دون خصم حقوق التوصيل مرتين',
+    netSimTotal === 273
+      && appJs.includes('const deliveredNetDue = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);')
+      && appJs.includes('const returnedNetDue = cReturned.reduce((a, x) => a + effectiveDue(x), 0);')
+      && appJs.includes('const netCollectedTotal = deliveredNetDue + returnedNetDue;')
+      && appJs.includes("netCollected: { title: '💰 المبلغ المحصّل الصافي', total: fmt(netCollectedTotal),")
+      && appJs.includes('rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),\n      note: \'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي:')
+      && dueKpiAt > -1 && netKpiAt > dueKpiAt && returnedKpiAt > netKpiAt,
+    JSON.stringify({ netSimTotal, dueKpiAt, netKpiAt, returnedKpiAt }));
   // تشخيص الملاحظات الفارغة: notes في القائمة ملاحظة التاجر للسائق،
   // وملاحظة السائق في history/adminNotes أو webhook فقط.
   const { Accuratess, courierNoteOf } = await import('../src/accuratess.js');

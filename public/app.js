@@ -801,7 +801,15 @@ function renderDashboard() {
     if (!pc.known) purchaseKnown = false;
   });
   // المستحق لك في الفترة: مستحق المسلّمة فيها بعد حق الشركة، ناقص مستحق مرتجعاتها (سالب عند الشركة)
-  const fromCompany = [...cDelivered, ...cReturned].reduce((a, x) => a + effectiveDue(x), 0);
+  // «المبلغ المحصّل الصافي»: صافي ما يصله فعليًا في الفترة من أرقام API
+  // كما هي. مستحق المسلّمة customerDue أصلًا بعد اقتطاع حق خدمة التوصيل
+  // وحقوق التوصيل كلها، فلا تُخصم مرة ثانية باجتهاد من عندنا؛ ويُجمع معه
+  // مستحق المرتجعات كما أرسلته الشركة (سالب بكلفتها وحقوقها). هذا قبل
+  // خصم سحبات payout، بخلاف «🏦 المستحق لك» التي تعرض المتبقي بعد السحب.
+  const deliveredNetDue = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);
+  const returnedNetDue = cReturned.reduce((a, x) => a + effectiveDue(x), 0);
+  const netCollectedTotal = deliveredNetDue + returnedNetDue;
+  const fromCompany = netCollectedTotal;
   // سحبات payout المرتبطة بفترة الفلتر تُخصم من المستحق فيُعاد ضبطه من جديد:
   // من جمع مال آخر شهر وسحبه لا يراه في فلتر شهر لأنه سُحب بالفعل.
   // السحب عام لكل المنتجات، فلا يُخصم من مستحق منتج واحد في صفحة المنتج.
@@ -858,7 +866,7 @@ function renderDashboard() {
   const orderRow = (o, value) => ({ num: '#' + o.id, customer: o.customer_name || '—', product: o.product || '—',
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
     status: canonicalStatus(o.status) || '—', value });
-  // ملاحظات الاقتطاعات في خانة «🏦 المستحق لك» فقط، لا في باقي الخانات.
+  // ملاحظات الاقتطاعات في خانتي «🏦 المستحق لك» و«المبلغ المحصّل الصافي» فقط، لا في باقي الخانات.
   const shipRow = (x, value, includeDeductions = false) => { const ord = orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
       product: shipmentProductName(x),
@@ -952,6 +960,13 @@ function renderDashboard() {
       note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات لكل شحنة. المستحق قبل السحب في الفترة: '
         + fmt(fromCompany) + '، سُحب منها (payout): ' + fmt(withdrawnInPeriod)
         + '، والمتبقي المستحق لك: ' + fmt(dueAfterPayout) + '.' },
+    netCollected: { title: '💰 المبلغ المحصّل الصافي', total: fmt(netCollectedTotal),
+      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
+      note: 'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي: مستحق المسلّمة '
+        + fmt(deliveredNetDue) + ' (وهو أصلًا بعد اقتطاع حق خدمة التوصيل وحقوق التوصيل كلها، '
+        + 'فلا تُخصم مرة ثانية) مع مستحق المرتجعات ' + fmt(returnedNetDue)
+        + ' كما أرسلته الشركة، فيكون المبلغ المحصّل الصافي ' + fmt(netCollectedTotal)
+        + ' قبل خصم سحبات payout؛ والمتبقي بعد السحب في خانة «🏦 المستحق لك».' },
     returned: { title: '↩️ الطلبات المرتجعة',
       total: `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
       rows: cReturned.map((x) => shipRow(x, fmt(x.return_fees || 0))),
@@ -1095,6 +1110,8 @@ function renderDashboard() {
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(dueAfterPayout), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)',
         withdrawnInPeriod && state.view !== 'product' ? `<div class="kpi-sub">قبل السحب ${fmt(fromCompany)} · سُحب ${fmt(withdrawnInPeriod)}</div>` : '', 'due')}
+      ${kpi('💰', 'rgba(22,163,74,.14)', fmt(netCollectedTotal), 'المبلغ المحصّل الصافي',
+        `<div class="kpi-sub">بعد المرتجعات وحقوق التوصيل كلها</div>`, 'netCollected')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم')}
