@@ -1,7 +1,8 @@
 // قسم «المنتجات»: كل منتج مرتبط باسمه في الشيت (هو الاسم الظاهر في
-// إحصائيات المنصة)، ومنتجات شركة التوصيل من نفس النوع لها متغيرات، كل
-// متغير منفرد بمعرفه SKU/productId. الإحصائيات تُجمَّع على مستوى المنتج
-// عبر كل معرفات متغيراته، مع تفصيل كل متغير تحتها.
+// إحصائيات المنصة)، والتعامل مع شركة التوصيل بالمعرفات فقط: كل متغير
+// منفرد بمعرفه SKU/productId، بلا حقل اسم/وصف للمتغير يُطلب أو يظهر.
+// الإحصائيات تُجمَّع على مستوى المنتج عبر كل معرفات متغيراته، مع تفصيل
+// كل معرف تحتها. variant_name عمود داخلي اختياري لبيانات قديمة فقط.
 import { nowIso } from './db.js';
 
 export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -18,17 +19,19 @@ export function listCatalog(db) {
 }
 
 function cleanVariants(variants) {
-  if (!Array.isArray(variants)) throw Object.assign(new Error('المتغيرات يجب أن تكون قائمة'), { status: 400 });
-  if (variants.length > 100) throw Object.assign(new Error('متغيرات كثيرة جدًا (100 كحد أقصى)'), { status: 400 });
+  if (!Array.isArray(variants)) throw Object.assign(new Error('معرفات SKU يجب أن تكون قائمة'), { status: 400 });
+  if (variants.length > 100) throw Object.assign(new Error('معرفات SKU كثيرة جدًا (100 كحد أقصى)'), { status: 400 });
   const out = [];
   const seenSku = new Set();
   for (const v of variants) {
-    const variantName = String(v?.variant_name ?? v?.name ?? '').trim().slice(0, 200);
-    const sku = String(v?.sku ?? v?.productId ?? '').trim();
-    if (!variantName && !sku) continue; // صف فارغ في النموذج
-    if (!variantName) throw Object.assign(new Error('أدخل اسم/وصف كل متغير'), { status: 400 });
+    // كل متغير = معرف SKU فقط. الاسم الداخلي القديم إن وصل من بيانات
+    // سابقة يُحفظ كما هو في قاعدة البيانات، لكنه لا يُطلب ولا يظهر.
+    const variantName = (v && typeof v === 'object'
+      ? String(v.variant_name ?? v.name ?? '') : '').trim().slice(0, 200);
+    const sku = String((v && typeof v === 'object' ? (v.sku ?? v.productId ?? '') : v) ?? '').trim();
+    if (!sku) continue; // صف فارغ في النموذج
     if (!/^\d+$/.test(sku)) {
-      throw Object.assign(new Error(`معرف SKU للمتغير «${variantName}» يجب أن يكون رقم productId في شركة التوصيل`), { status: 400 });
+      throw Object.assign(new Error(`معرف SKU «${sku}» يجب أن يكون رقم productId في شركة التوصيل`), { status: 400 });
     }
     if (seenSku.has(sku)) throw Object.assign(new Error(`معرف SKU ${sku} مكرر داخل نفس المنتج`), { status: 400 });
     seenSku.add(sku);
@@ -61,6 +64,11 @@ export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) 
     if (productId) {
       const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(productId);
       if (!existing) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
+      // التعديل بالمعرفات فقط لا يمحو بيانات موجودة: الاسم الداخلي القديم
+      // لكل SKU باقٍ يُحفظ كما هو إن لم يصل اسم في الطلب.
+      const oldNames = new Map(db.prepare('SELECT sku, variant_name FROM product_variants WHERE product_id = ?')
+        .all(productId).map((v) => [String(v.sku), v.variant_name || '']));
+      for (const v of clean) if (!v.variant_name) v.variant_name = oldNames.get(v.sku) || '';
       db.prepare('UPDATE products SET sheet_name=?, updated_at=? WHERE id=?').run(sheet_name, nowIso(), productId);
       db.prepare('DELETE FROM product_variants WHERE product_id = ?').run(productId);
     } else {
@@ -81,9 +89,9 @@ export function deleteCatalogProduct(db, id) {
   return Number(info.changes || 0);
 }
 
-// مطابقة طلبية بمنتج مسجل ومتغيره: اسم الشيت أولًا، ثم المتغير المختار
-// صراحة (variantId/SKU)، ثم مقاس/لون الطلبية، ثم خانة «المنتج» المختارة
-// يدويًا، ثم المتغير الوحيد إن لم يوجد غيره. بلا مطابقة يرجع null ويبقى
+// مطابقة طلبية بمنتج مسجل ومعرفه: اسم الشيت أولًا، ثم المعرف المختار
+// صراحة (variantId/SKU أو «SKU …» في خانة «المنتج»)، ثم مقاس/لون الطلبية
+// لبيانات قديمة، ثم المعرف الوحيد إن لم يوجد غيره. بلا مطابقة يرجع null ويبقى
 // سلوك الرفع الحالي كما هو دون كسر.
 export function resolveShipmentVariant(catalog, order, params = {}) {
   const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
@@ -104,6 +112,12 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
   }
   const chosen = baseDescription(order.notes);
   if (chosen) {
+    // خانة «المنتج» تتعامل بالمعرف: «SKU 12345» أو الرقم وحده
+    const skuMatch = chosen.match(/^(?:sku\s*)?(\d+)$/);
+    if (skuMatch) {
+      const byChosenSku = variants.find((v) => String(v.sku) === skuMatch[1]);
+      if (byChosenSku) return { product, variant: byChosenSku };
+    }
     const byChosen = variants.find((v) => normName(v.variant_name) === chosen);
     if (byChosen) return { product, variant: byChosen };
   }

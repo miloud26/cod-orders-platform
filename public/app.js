@@ -417,9 +417,6 @@ function variantOptions(o) {
   };
   (state.settings.studies || []).filter(studyMatches)
     .forEach((study) => addCombos(variantList(study.colors), variantList(study.sizes)));
-  // متغيرات قسم «المنتجات» المرتبطة باسم الشيت تدخل الخيارات تلقائيًا
-  (state.catalog || []).filter((pr) => String(pr.sheet_name || '').trim().toLowerCase() === product)
-    .forEach((pr) => (pr.variants || []).forEach((v) => add(v.variant_name)));
   const known = (state.orders || [])
     .filter((x) => String(x.product || '').trim().toLowerCase() === product)
     .map(orderVariant).filter(Boolean);
@@ -441,11 +438,12 @@ function variantSelect(o, style = 'max-width:150px') {
     <option value="">اختر اللون/المقاس</option>
     ${options.map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
 }
-// خانة «المنتج»: منتجات شركة التوصيل فقط، دون أي قيمة أخرى في القائمة
+// خانة «المنتج»: منتجات شركة التوصيل فقط، ومعرفات SKU من قسم «المنتجات»
+// (التعامل مع الشركة بالمعرفات، بلا اسم/وصف متغير)
 function companyProductSelect(o, style = 'max-width:150px') {
-  // منتجات شركة التوصيل + متغيرات قسم «المنتجات» بمعرفات SKU
   const products = [...new Set([...(state.companyProducts || []),
-    ...(state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => v.variant_name))])];
+    ...(state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => `SKU ${v.sku}`)),
+    ...(o.notes ? [o.notes] : [])])];
   if (!canConfirm()) return o.notes ? esc(o.notes) : '—';
   return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="منتج شركة التوصيل">
     <option value="">اختر المنتج</option>
@@ -620,12 +618,10 @@ function renderDashboard() {
   const shipmentProductName = (x) => {
     const ord = orderByRef.get(x.ref_number);
     if (ord?.product) return ord.product;
-    // تجميع عبر كل معرفات متغيرات المنتج: وصف الشحنة اسم متغير عند الشركة،
-    // فيُعرض تحت اسم المنتج في الشيت
+    // التجميع عبر كل معرفات SKU للمنتج، ويُعرض تحت اسم المنتج في الشيت
     const descBase = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim().toLowerCase();
     const catalogHit = (state.catalog || []).find((pr) =>
-      String(pr.sheet_name || '').trim().toLowerCase() === descBase
-      || (pr.variants || []).some((v) => String(v.variant_name || '').trim().toLowerCase() === descBase));
+      String(pr.sheet_name || '').trim().toLowerCase() === descBase);
     if (catalogHit) return catalogHit.sheet_name;
     const study = studyOfShipment(x);
     if (study) return canonicalStudyName(study);
@@ -1239,14 +1235,14 @@ async function openShipModal(orderIds) {
       if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
   });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
-  const catalogVariantNames = (state.catalog || []).flatMap((pr) => (pr.variants || []).map((v) => v.variant_name));
-  const chosenProductOf = (o) => o.notes || catalogVariantNames.find((n) =>
-    (state.catalog || []).some((pr) => pr.sheet_name === o.product
-      && (pr.variants || []).length === 1 && pr.variants[0].variant_name === n)) || '';
-  const skuOf = (o) => { const pr = (state.catalog || []).find((x) => x.sheet_name === o.product);
-    const v = pr?.variants?.find((x) => x.variant_name === o.notes || x.variant_name === o.variant)
+  const catalogOf = (o) => (state.catalog || []).find((pr) => pr.sheet_name === o.product);
+  const chosenProductOf = (o) => o.notes
+    || (catalogOf(o)?.variants?.length === 1 ? `SKU ${catalogOf(o).variants[0].sku}` : '');
+  const skuOf = (o) => { const pr = catalogOf(o);
+    const chosenSku = String(o.notes || '').trim().match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
+    const v = pr?.variants?.find((x) => String(x.sku) === chosenSku)
       || (pr?.variants?.length === 1 ? pr.variants[0] : null);
-    return v ? ` · SKU ${v.sku}` : ''; };
+    return v && !String(o.notes || '').trim().toUpperCase().startsWith('SKU') ? ` · SKU ${v.sku}` : ''; };
   const noProduct = orders.filter((o) => !chosenProductOf(o));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
     <div class="info-banner">${orders.map((o) => { const pp = orderPriceParts(o);
@@ -1274,16 +1270,15 @@ async function openShipModal(orderIds) {
   });
 }
 
-// ---------- قسم «المنتجات»: اسم الشيت + متغيرات شركة التوصيل بمعرفات SKU ----------
+// ---------- قسم «المنتجات»: اسم الشيت + معرفات SKU فقط ----------
 // التجميع على مستوى المنتج عبر كل معرفات متغيراته: مثال 4 متغيرات، كل متغير
 // 4 مسلّمة و3 مرتجعة، فيظهر المنتج 16 مسلّمة و12 مرتجعًا، وتفصيل كل متغير تحتها.
 // كل شيء محفوظ في قاعدة البيانات (المنتجات والمتغيرات ولقطات الإحصائيات).
 let editingCatalogId = null;
 function catalogVariantRow(v = {}) {
   return `<div class="catalog-variant-row">
-    <label>اسم/وصف المتغير عند شركة التوصيل<input class="cv-name" value="${esc(v.variant_name || '')}" placeholder="مثال: أسود / XL"></label>
     <label>معرف SKU (productId)<input class="cv-sku" dir="ltr" inputmode="numeric" value="${esc(v.sku || '')}" placeholder="12345"></label>
-    <button type="button" class="btn danger small cv-del" title="حذف هذا المتغير من النموذج">حذف</button>
+    <button type="button" class="btn danger small cv-del" title="حذف هذا المعرف من النموذج">حذف</button>
   </div>`;
 }
 function renderProducts() {
@@ -1295,40 +1290,40 @@ function renderProducts() {
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
-      ثم جميع متغيراته عند شركة التوصيل، كل متغير بمعرفه SKU وحده. الإحصائيات تُجمَّع
-      على مستوى المنتج عبر كل معرفات متغيراته، وكل شيء يُحفظ في قاعدة البيانات.</p>
+      ثم جميع معرفات SKU لمتغيراته عند شركة التوصيل، فالتعامل مع الشركة بالمعرفات فقط.
+      الإحصائيات تُجمَّع على مستوى المنتج عبر كل معرفاته، وكل شيء يُحفظ في قاعدة البيانات.</p>
       <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
       <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
       <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
-      <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير بمعرف SKU</button>
+      <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة معرف SKU</button>
       <div style="display:flex;gap:8px;margin-top:10px">
-        <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومتغيراته'}</button>
+        <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومعرفاته'}</button>
         ${editing ? '<button type="button" class="btn" id="cat-cancel-edit">إلغاء التعديل</button>' : ''}
       </div></form>` : `<div class="card"><h3>🏷️ المنتجات</h3>
       <p class="muted">الإضافة والتعديل والحذف للمدير فقط. الإحصائيات مجمّعة على مستوى
-      المنتج عبر كل معرفات متغيراته عند شركة التوصيل.</p></div>`}
+      المنتج عبر كل معرفات SKU عند شركة التوصيل.</p></div>`}
     <div class="card"><h3>المنتجات المسجلة (${catalog.length})</h3>
       ${catalog.map((pr) => `<div class="order-card study-card catalog-card">
         <div class="study-head"><b>🏷️ ${esc(pr.sheet_name)}</b>
-          <span class="chip">${(pr.variants || []).length} متغير</span>
+          <span class="chip">${(pr.variants || []).length} معرف SKU</span>
           <span class="chip">مسلّمة ${pr.stats?.delivered || 0}</span>
           <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
-        <div class="catalog-total">إجمالي المنتج عبر كل متغيراته: ${statsLine(pr.stats)}</div>
+        <div class="catalog-total">إجمالي المنتج عبر كل معرفاته: ${statsLine(pr.stats)}</div>
         ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
-          <th>المتغير</th><th>SKU</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
-          <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name)}</td><td dir="ltr">${esc(v.sku)}</td>
+          <th>SKU</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
+          <tbody>${pr.variants.map((v) => `<tr><td dir="ltr">${esc(v.sku)}</td>
             <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
             <td>${fmt(v.stats?.due || 0)}</td></tr>`).join('')}
-          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف على متغير</td><td>—</td>
+          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف على معرف</td>
             <td>${pr.unassigned.uploaded}</td><td>${pr.unassigned.delivered}</td><td>${pr.unassigned.returned}</td>
             <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td></tr>` : ''}
-          </tbody></table></div>` : '<p class="muted">لا متغيرات بعد — عدّل المنتج وأضف معرفات SKU</p>'}
+          </tbody></table></div>` : '<p class="muted">لا معرفات بعد — عدّل المنتج وأضف معرفات SKU</p>'}
         ${isAdmin() ? `<div class="study-actions">
           <button class="btn small" data-edit-catalog="${pr.id}">✏️ تعديل</button>
           <button class="btn danger small" data-del-catalog="${pr.id}">حذف</button></div>` : ''}
-      </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت ومتغيراته بمعرفات SKU</p>'}
+      </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت ومعرفات SKU</p>'}
     </div></div>`;
   const bindVariantDeletes = () => document.querySelectorAll('.cv-del').forEach((el) =>
     el.addEventListener('click', () => { el.closest('.catalog-variant-row')?.remove(); }));
@@ -1336,15 +1331,14 @@ function renderProducts() {
   $('#cat-add-variant')?.addEventListener('click', () => {
     $('#cat-variants').insertAdjacentHTML('beforeend', catalogVariantRow());
     bindVariantDeletes();
-    $('#cat-variants .catalog-variant-row:last-child .cv-name')?.focus();
+    $('#cat-variants .catalog-variant-row:last-child .cv-sku')?.focus();
   });
   $('#cat-cancel-edit')?.addEventListener('click', () => { editingCatalogId = null; renderProducts(); });
   $('#catalog-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const variants = [...document.querySelectorAll('.catalog-variant-row')].map((row) => ({
-      variant_name: row.querySelector('.cv-name').value.trim(),
       sku: row.querySelector('.cv-sku').value.trim(),
-    })).filter((v) => v.variant_name || v.sku);
+    })).filter((v) => v.sku);
     const body = { sheetName: $('#cat-sheet-name').value.trim(), variants };
     try {
       const r = editingCatalogId
@@ -1352,7 +1346,7 @@ function renderProducts() {
         : await api('/api/products', { method: 'POST', body });
       state.catalog = r.productCatalog || state.catalog;
       editingCatalogId = null;
-      toast('حُفظ المنتج ومتغيراته بمعرفات SKU في قاعدة البيانات بنجاح');
+      toast('حُفظ المنتج ومعرفات SKU في قاعدة البيانات بنجاح');
       renderNav(); renderProducts();
     } catch (err) { toast(err.message, true); }
   });
@@ -1363,7 +1357,7 @@ function renderProducts() {
   }));
   document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
     const pr = catalog.find((x) => x.id === Number(el.dataset.delCatalog));
-    if (!await confirmPopup(`حذف المنتج «${pr?.sheet_name || ''}» ومتغيراته من قسم المنتجات؟ الطلبيات والإحصائيات التاريخية لا تُحذف.`)) return;
+    if (!await confirmPopup(`حذف المنتج «${pr?.sheet_name || ''}» ومعرفاته من قسم المنتجات؟ الطلبيات والإحصائيات التاريخية لا تُحذف.`)) return;
     try {
       const r = await api(`/api/products/${el.dataset.delCatalog}`, { method: 'DELETE' });
       state.catalog = r.productCatalog || [];

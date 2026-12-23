@@ -292,7 +292,7 @@ async function shipOrder(order, params, actor) {
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
   // ربط SKU: إن طابق اسم منتج الشيت منتجًا مسجلًا في قسم «المنتجات»
-  // واختير متغيره (بالمقاس/اللون أو خانة «المنتج» أو صراحة) يُرسل
+  // واختير معرفه («SKU …» في خانة «المنتج» أو صراحة) يُرسل
   // shipmentProducts بمعرف productId الصحيح. بلا SKU يبقى السلوك الحالي.
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
@@ -301,13 +301,15 @@ async function shipOrder(order, params, actor) {
   const knownCompanyProducts = [...new Set([
     ...db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
       .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
-    // متغيرات قسم «المنتجات» منتجات شركة توصيل بمعرفاتها، تُختار في خانة «المنتج»
-    ...catalog.flatMap((pr) => pr.variants.map((v) => v.variant_name)),
+    // معرفات قسم «المنتجات» تُختار في خانة «المنتج» بالمعرف فقط،
+    // والاسم الداخلي القديم يبقى مقبولًا لاختيارات سابقة دون أن يظهر في النموذج
+    ...catalog.flatMap((pr) => pr.variants.flatMap((v) => [`SKU ${v.sku}`, v.variant_name].filter(Boolean))),
   ])];
   if (String(order.notes || '').trim() && knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
     throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
   }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
+  const shipmentDescription = `${/^SKU\s*\d+$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product)} × ${order.quantity}`;
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
   const client = deliveryClient();
@@ -335,7 +337,7 @@ async function shipOrder(order, params, actor) {
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
-    description: `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     ...(shipmentProducts ? { shipmentProducts } : {}),
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
@@ -369,7 +371,7 @@ async function shipOrder(order, params, actor) {
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
       created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
-      `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}`,
+      shipmentDescription,
       JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
@@ -774,7 +776,7 @@ const server = createServer(async (req, res) => {
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
     }
-    // --- قسم «المنتجات»: اسم الشيت + متغيرات شركة التوصيل بمعرفات SKU ---
+    // --- قسم «المنتجات»: اسم الشيت + معرفات SKU فقط ---
     if (path === '/api/products' && req.method === 'GET') {
       if (!need('read')) return;
       return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
@@ -1018,10 +1020,8 @@ const server = createServer(async (req, res) => {
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
         const rows = db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all();
-        const products = [...new Set([
-          ...rows.map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
-          ...listCatalog(db).flatMap((pr) => pr.variants.map((v) => v.variant_name)),
-        ])];
+        const products = [...new Set(rows.map((r) => String(r.description)
+          .replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
         return sendJson(res, 200, { products });
       }
       if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });

@@ -113,7 +113,8 @@ try {
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المنتج في خانة «المنتج» أولًا')
-      && serverJs.includes('description: `${order.notes || resolvedVariant?.variant?.variant_name || order.product} × ${order.quantity}')
+      && serverJs.includes('const shipmentDescription =')
+      && serverJs.includes('description: `${shipmentDescription}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
   check('خانات KPI في نصف الصفحة وأفضل المنتجات في النصف الآخر',
@@ -415,42 +416,43 @@ try {
     && !bannerSeg.includes('<a ')
     && appJs.includes("$('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)))")
     && !appJs.includes('payout-add-banner'));
-  // ---------- قسم «المنتجات»: اسم الشيت + متغيرات SKU + تجميع عبر المتغيرات ----------
+  // ---------- قسم «المنتجات»: اسم الشيت + معرفات SKU فقط + تجميع عبر المعرفات ----------
   r = await call('/api/products', { method: 'POST', cookie: viewer,
-    body: { sheetName: 'منتج A', variants: [{ variant_name: 'متغير 1', sku: '101' }] } });
+    body: { sheetName: 'منتج A', variants: [{ sku: '101' }] } });
   check('المشاهد لا يضيف منتجًا', r.status === 403);
   r = await call('/api/products', { method: 'POST', cookie: admin, body: {
     sheetName: 'منتج A',
-    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })),
+    variants: [1, 2, 3, 4].map((n) => ({ sku: String(100 + n) })),
   } });
-  check('إنشاء منتج بأربعة متغيرات SKU', r.status === 201 && r.data.product.sheet_name === 'منتج A'
+  check('إنشاء منتج بأربعة معرفات SKU فقط بلا اسم متغير', r.status === 201 && r.data.product.sheet_name === 'منتج A'
     && r.data.product.variants.length === 4
-    && r.data.product.variants.map((v) => v.sku).join(',') === '101,102,103,104',
+    && r.data.product.variants.map((v) => v.sku).join(',') === '101,102,103,104'
+    && r.data.product.variants.every((v) => !v.variant_name),
     JSON.stringify(r.data.product || r.data));
   const catalogId = r.data.product.id;
   r = await call('/api/products', { method: 'POST', cookie: admin,
     body: { sheetName: 'منتج A', variants: [] } });
   check('اسم شيت مكرر مرفوض', r.status === 409);
   r = await call('/api/products', { method: 'POST', cookie: admin,
-    body: { sheetName: 'منتج B', variants: [{ variant_name: 'أحمر', sku: '101' }] } });
+    body: { sheetName: 'منتج B', variants: [{ sku: '101' }] } });
   check('معرف SKU مكرر لمنتج آخر مرفوض', r.status === 409);
   r = await call('/api/products', { method: 'POST', cookie: admin,
-    body: { sheetName: 'منتج B', variants: [{ variant_name: 'أحمر', sku: 'ABC' }] } });
+    body: { sheetName: 'منتج B', variants: [{ sku: 'ABC' }] } });
   check('SKU غير رقمي مرفوض', r.status === 400);
   // مثال ميلود بالضبط: 4 متغيرات × (4 مسلّمة + 3 مرتجعة) = 16 مسلّمة و12 مرتجعًا
   const { aggregateCatalogStats, resolveShipmentVariant, buildShipmentProducts,
     saveCatalogStatsSnapshots } = await import('../src/products.js');
   const catalogExample = [{ id: 1, sheet_name: 'منتج A', variants: [1, 2, 3, 4].map((n) => ({
-    id: n, product_id: 1, variant_name: `متغير ${n}`, sku: String(100 + n) })) }];
+    id: n, product_id: 1, sku: String(100 + n) })) }];
   const exampleShipments = [];
   for (let v = 1; v <= 4; v++) {
-    for (let i = 0; i < 4; i++) exampleShipments.push({ code: `A${v}D${i}`, status_code: 'DTR',
-      description: `متغير ${v} × 1`, customer_due: 100, collected_amount: 120, return_fees: 0 });
-    for (let i = 0; i < 3; i++) exampleShipments.push({ code: `A${v}R${i}`, status_code: 'RTRN',
-      description: `متغير ${v} × 1`, customer_due: -20, collected_amount: 0, return_fees: 20 });
+    for (let i = 0; i < 4; i++) exampleShipments.push({ code: `A${v}D${i}`, status_code: 'DTR', sku: 100 + v,
+      description: 'منتج A × 1', customer_due: 100, collected_amount: 120, return_fees: 0 });
+    for (let i = 0; i < 3; i++) exampleShipments.push({ code: `A${v}R${i}`, status_code: 'RTRN', sku: 100 + v,
+      description: 'منتج A × 1', customer_due: -20, collected_amount: 0, return_fees: 20 });
   }
   const aggregated = aggregateCatalogStats(catalogExample, exampleShipments, []);
-  check('تجميع المنتج عبر متغيراته: 16 مسلّمة و12 مرتجعًا',
+  check('تجميع المنتج عبر معرفاته: 16 مسلّمة و12 مرتجعًا',
     aggregated[0].stats.delivered === 16 && aggregated[0].stats.returned === 12
       && aggregated[0].stats.uploaded === 28
       && aggregated[0].variants.every((v) => v.stats.delivered === 4 && v.stats.returned === 3),
@@ -459,7 +461,7 @@ try {
   const snapDb = openDb(join(tmp, 'snap.db'));
   const { saveCatalogProduct } = await import('../src/products.js');
   const savedProduct = saveCatalogProduct(snapDb, { sheetName: 'منتج A',
-    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })) });
+    variants: [1, 2, 3, 4].map((n) => ({ sku: String(100 + n) })) });
   const snapAgg = aggregateCatalogStats([savedProduct], exampleShipments, []);
   saveCatalogStatsSnapshots(snapDb, snapAgg);
   saveCatalogStatsSnapshots(snapDb, snapAgg); // بلا تغيّر: لا كتابة مكررة
@@ -472,11 +474,17 @@ try {
       && snapRows.filter((x) => x.variant_key.startsWith('sku:'))
         .every((x) => x.delivered === 4 && x.returned === 3),
     JSON.stringify(snapRows.map((x) => [x.variant_key, x.delivered, x.returned])));
+  const legacyProduct = saveCatalogProduct(snapDb2, { sheetName: 'منتج قديم',
+    variants: [{ variant_name: 'أسود / XL', sku: '999' }] });
+  saveCatalogProduct(snapDb2, { id: legacyProduct.id, sheetName: 'منتج قديم',
+    variants: [{ sku: '999' }] });
+  check('التعديل بالمعرف فقط لا يمحو الاسم الداخلي القديم من قاعدة البيانات',
+    snapDb2.prepare("SELECT variant_name FROM product_variants WHERE sku = '999'").get().variant_name === 'أسود / XL');
   snapDb2.close();
   // ربط الرفع بـSKU وبلا SKU لا ينكسر
   const resolved = resolveShipmentVariant(catalogExample,
-    { product: 'منتج A', variant: 'متغير 3', notes: '', quantity: 2 });
-  check('اختيار المتغير بالمقاس/اللون يرسل shipmentProducts بمعرفه',
+    { product: 'منتج A', variant: '', notes: 'SKU 103', quantity: 2 });
+  check('اختيار المعرف في خانة المنتج يرسل shipmentProducts بمعرفه',
     resolved?.variant?.sku === '103'
       && JSON.stringify(buildShipmentProducts({ quantity: 2 }, resolved, 250))
         === JSON.stringify([{ productId: 103, price: 250, quantity: 2, typeCode: 'OUT' }]));
@@ -489,16 +497,19 @@ try {
   check('المشاهد لا يعدّل منتجًا', r.status === 403);
   r = await call(`/api/products/${catalogId}`, { method: 'PATCH', cookie: admin, body: {
     sheetName: 'منتج A',
-    variants: [1, 2, 3, 4].map((n) => ({ variant_name: `متغير ${n}`, sku: String(100 + n) })),
+    variants: [1, 2, 3, 4].map((n) => ({ sku: String(100 + n) })),
   } });
-  check('تعديل المنتج ومتغيراته للمدير', r.status === 200 && r.data.product.variants.length === 4);
+  check('تعديل المنتج ومعرفاته للمدير', r.status === 200 && r.data.product.variants.length === 4);
   r = await call('/api/bootstrap', { cookie: admin });
   check('قسم المنتجات في البيانات واسم الشيت هو الظاهر',
     (r.data.productCatalog || []).some((pr) => pr.sheet_name === 'منتج A' && pr.variants.length === 4)
       && appJs.includes("navItem({ view: 'products', icon: '🏷️', label: 'المنتجات'")
       && appJs.includes("'products'") && appJs.includes('function renderProducts()')
       && appJs.includes('اسم المنتج في الشيت') && appJs.includes('معرف SKU (productId)')
-      && appJs.includes('إجمالي المنتج عبر كل متغيراته'));
+      && appJs.includes('+ إضافة معرف SKU')
+      && appJs.includes('إجمالي المنتج عبر كل معرفاته')
+      && !appJs.includes('اسم/وصف المتغير') && !appJs.includes('cv-name')
+      && !appJs.includes('variant_name'));
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف منتجًا', r.status === 403);
   // ---------- سحب الشيت كاملًا وعمود L «حالة الطلب» حرفيًا ----------
