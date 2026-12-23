@@ -744,6 +744,39 @@ try {
       && accuratessJs.includes('hasProducts')
       && !/listShipments[\s\S]*?shipmentProducts\s*\{/.test(accuratessJs),
     JSON.stringify(docAgg[0].stats));
+  // اسم المتغير الفرعي في بوب اب المرتجعات: شحنات رُفعت قبل تسجيل
+  // المنتجات/المعرفات لا تحمل SKU ولا مرجعًا صالحًا، فيُربط الاسم من
+  // مقاس/لون الشيت أو وصف الشركة أو طلبية بنفس الهاتف والمنتج،
+  // والغامض/المجهول يبقى فارغًا فيظهر «—» دون اختراع.
+  const variantCatalog = [{ id: 5, sheet_name: 'جيلي رجالي أنيق', variants: [
+    { id: 51, product_id: 5, sku: '501', variant_name: 'أسود / XL' },
+    { id: 52, product_id: 5, sku: '502', variant_name: 'أبيض / L' },
+  ] }];
+  const variantOrders = [
+    { id: 900, product: 'جيلي رجالي أنيق', variant: 'أسود/XL', notes: '', phone: '0911111111' },
+    { id: 901, product: 'جيلي رجالي أنيق', variant: 'أبيض / L', notes: '', phone: '0922222222' },
+    { id: 902, product: 'منتج بلا تسجيل', variant: 'أحمر / M', notes: '', phone: '0933333333' },
+  ];
+  const variantEnriched = enrichCompanyShipments(variantCatalog, [
+    { code: 'V1', status_code: 'RTRN', sku: '502', description: 'وصف شركة', ref_number: '' },
+    { code: 'V2', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: 'ORD-900' },
+    { code: 'V3', status_code: 'RTRN', description: 'جيلي رجالي أنيق أبيض / L × 1', ref_number: '' },
+    { code: 'V4', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: 'ORD-9999',
+      recipient_mobile: '218911111111' },
+    { code: 'V5', status_code: 'RTRN', description: 'منتج بلا تسجيل × 1', ref_number: 'ORD-902' },
+    { code: 'V6', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: '',
+      recipient_mobile: '0999999999' },
+  ], variantOrders);
+  check('اسم المتغير الفرعي يظهر للمرتجع من SKU والشيت والوصف والهاتف',
+    variantEnriched[0].variant_name === 'أبيض / L'
+      && variantEnriched[1].variant_name === 'أسود / XL'
+      && variantEnriched[2].variant_name === 'أبيض / L'
+      && variantEnriched[3].variant_name === 'أسود / XL'
+      && variantEnriched[4].variant_name === 'أحمر / M'
+      && variantEnriched[5].variant_name === ''
+      && appJs.includes('showVariant: true') && appJs.includes("'<th>اسم المتغير</th>'")
+      && appJs.includes('x.variant_name') && appJs.includes('ord?.variant'),
+    JSON.stringify(variantEnriched.map((x) => [x.code, x.variant_name])));
   // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
   // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
   // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.

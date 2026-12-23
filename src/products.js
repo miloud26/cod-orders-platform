@@ -7,7 +7,10 @@
 import { nowIso } from './db.js';
 import { cleanCampaignNames, normCampaignName } from './meta-ads.js';
 
-export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+// «أسود/XL» في الشيت هي «أسود / XL» المسجلة نفسها: المسافات حول الشرطة
+// لا تفرّق في المطابقة، والعرض يبقى بالاسم المسجل حرفيًا.
+export const normName = (v) => String(v ?? '').trim().toLowerCase()
+  .replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
 export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
 
@@ -258,6 +261,28 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     }
   }
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
+  // طلبية بديلة لاسم المتغير فقط، لشحنات رُفعت قبل تسجيل المنتجات أو انكسر
+  // مرجعها بعد إعادة سحب الشيت: نفس الهاتف ونفس المنتج. لا تُستعمل لنسب
+  // الشحنة لمنتج/معرف في الإحصائيات، بل لعرض متغيرها الفرعي حرفيًا فقط،
+  // وعند تعارض متغيرات المرشحين لا يُخترع اسم.
+  const phoneKey = (v) => String(v ?? '').replace(/\D/g, '').slice(-9);
+  const ordersByPhone = new Map();
+  for (const o of orders || []) {
+    const ph = phoneKey(o.phone);
+    if (!ph) continue;
+    if (!ordersByPhone.has(ph)) ordersByPhone.set(ph, []);
+    ordersByPhone.get(ph).push(o);
+  }
+  const variantNameOfOrder = (order) => {
+    if (!order) return '';
+    const product = bySheet.get(normName(order.product));
+    if (product) {
+      const resolved = resolveShipmentVariant([product], order);
+      if (resolved?.variant?.variant_name) return resolved.variant.variant_name;
+    }
+    // مقاس/لون الطلبية من الشيت حرفيًا هو متغيرها الفرعي كما هو
+    return String(order.variant || '').trim();
+  };
   return (shipments || []).map((x) => {
     const rawSkus = extractShipmentSkus(x.raw_json || x);
     const sku = String(x.sku || x.product_id || x.productId || rawSkus[0] || '').trim();
@@ -286,10 +311,48 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
         resolvedSku = String(product.variants[0].sku || '');
       }
     }
+    // اسم المتغير الفرعي حرفيًا ليعرف ميلود هل يشتري منه أو ينتظر
+    // المرتجعات: بمعرف SKU أولًا، ثم اختيار الطلبية ومقاسها/لونها من
+    // الشيت مطابقًا لمتغير مسجل، ثم اسم متغير داخل وصف الشركة، ثم
+    // طلبية بنفس الهاتف والمنتج إن اتفق متغيرها، وأخيرًا مقاس/لون
+    // الشيت حرفيًا. غير المعروف فارغ فيظهر «—» دون اختراع.
+    let variantName = String(x.variant_name || '').trim();
+    if (!variantName && resolvedSku) {
+      const owner = bySku.get(resolvedSku);
+      const hit = (owner?.variants || []).find((v) => String(v.sku) === resolvedSku);
+      if (hit?.variant_name) variantName = hit.variant_name;
+    }
+    if (!variantName && order) variantName = variantNameOfOrder(order);
+    if (!variantName) {
+      const desc = normName(x.description);
+      const pool = product ? [product] : (catalog || []);
+      const hits = pool.flatMap((p) => (p.variants || [])
+        .filter((v) => normName(v.variant_name) && desc.includes(normName(v.variant_name)))
+        .map((v) => v.variant_name));
+      const unique = [...new Set(hits.map((n) => normName(n)))];
+      if (unique.length === 1) variantName = hits[0];
+      else if (hits.length) {
+        variantName = hits.sort((a, b) => normName(b).length - normName(a).length)[0];
+        // اسمان مختلفان بنفس الطول داخل الوصف: غموض، لا نخترع
+        if (unique.length > 1
+          && normName(hits[1] || '').length === normName(variantName).length) variantName = '';
+      }
+    }
+    if (!variantName && !order) {
+      const ph = phoneKey(x.recipient_mobile);
+      const desc = baseDescription(x.description);
+      const candidates = (ordersByPhone.get(ph) || []).filter((o) =>
+        normName(o.product) && (normName(o.product) === desc
+          || normName(o.product) === normName(product?.sheet_name)
+          || normName(o.product) === normName(x.sheet_product_name)));
+      const names = [...new Set(candidates.map((o) => variantNameOfOrder(o)).filter(Boolean))];
+      if (names.length === 1) variantName = names[0];
+    }
     return {
       ...x,
       sku: resolvedSku,
       sheet_product_name: product?.sheet_name || x.sheet_product_name || '',
+      variant_name: variantName,
     };
   });
 }

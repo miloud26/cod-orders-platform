@@ -871,9 +871,12 @@ function renderDashboard() {
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
     status: canonicalStatus(o.status) || '—', value });
   // ملاحظات الاقتطاعات في خانتي «🏦 المستحق لك» و«المبلغ المحصّل الصافي» فقط، لا في باقي الخانات.
-  // اسم المتغير المرتبط بالشحنة/الطلبية في قسم المنتجات: بمعرف SKU المحفوظ
-  // على الشحنة أولًا، ثم اختيار المتغير المحفوظ على الطلبية. غير المعروف «—».
+  // اسم المتغير الفرعي حرفيًا ليعرف ميلود هل يشتري منه أو ينتظر
+  // المرتجعات: ما ربطه الخادم أولًا، ثم معرف SKU، ثم اختيار الطلبية،
+  // ثم مقاس/لون الطلبية من الشيت مطابقًا لمتغير مسجل أو حرفيًا كما هو،
+  // ثم اسم متغير داخل وصف الشركة. غير المعروف «—» دون اختراع.
   const shipmentVariantName = (x, ord) => {
+    if (String(x.variant_name || '').trim()) return x.variant_name;
     const bySku = x.sku ? variantBySku.get(String(x.sku)) : null;
     if (bySku?.variant?.variant_name) return bySku.variant.variant_name;
     const chosen = String(ord?.notes || '').trim();
@@ -887,6 +890,30 @@ function renderDashboard() {
     if (skuMatch) {
       const hit = variantBySku.get(skuMatch[1]);
       if (hit?.variant?.variant_name) return hit.variant.variant_name;
+    }
+    const sheetVariant = String(ord?.variant || '').trim();
+    if (sheetVariant) {
+      const product = (state.catalog || []).find((pr) =>
+        normAr(pr.sheet_name) === normAr(ord?.product)
+        || normAr(pr.sheet_name) === normAr(shipmentProductName(x)));
+      const variants = product?.variants || [];
+      const exact = variants.find((v) => normAr(v.variant_name) === normAr(sheetVariant));
+      if (exact?.variant_name) return exact.variant_name;
+      const contained = variants
+        .filter((v) => normAr(v.variant_name)
+          && (normAr(sheetVariant).includes(normAr(v.variant_name))
+            || normAr(v.variant_name).includes(normAr(sheetVariant))))
+        .sort((a, b) => normAr(b.variant_name).length - normAr(a.variant_name).length)[0];
+      if (contained?.variant_name) return contained.variant_name;
+      return sheetVariant;
+    }
+    const desc = normAr(x.description);
+    const hits = (state.catalog || []).flatMap((pr) => (pr.variants || [])
+      .filter((v) => normAr(v.variant_name) && desc.includes(normAr(v.variant_name)))
+      .map((v) => v.variant_name));
+    if (hits.length) {
+      const sorted = hits.sort((a, b) => normAr(b).length - normAr(a).length);
+      if (sorted.length === 1 || normAr(sorted[1]).length < normAr(sorted[0]).length) return sorted[0];
     }
     return '—';
   };
