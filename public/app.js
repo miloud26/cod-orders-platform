@@ -855,10 +855,15 @@ function renderDashboard() {
   const dupPhones = [...byPhone.entries()].filter(([, list]) => list.length > 1)
     .sort((a, b) => b[1].length - a[1].length);
   const dupOrdersCount = dupPhones.reduce((a, [, list]) => a + list.length, 0);
-  const lowStock = studies.filter((x) => Number(x.stock || 0) > 0)
+  const catalogLow = (state.catalog || [])
+    .filter((pr) => pr.inventory && pr.inventory.remaining !== null && pr.inventory.remaining !== undefined)
+    .filter((pr) => state.view !== 'product' || pr.sheet_name === state.product)
+    .map((pr) => ({ name: pr.sheet_name, left: pr.inventory.remaining })).filter((x) => x.left <= 10);
+  const lowStock = [...catalogLow, ...studies.filter((x) => Number(x.stock || 0) > 0)
+    .filter((x) => !catalogLow.some((c) => c.name === x.name))
     .filter((x) => state.view !== 'product' || kw2(x.sheetKeywords).some((k) =>
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())))
-    .map((x) => ({ name: x.name, left: stockOf(x) })).filter((x) => x.left <= 10);
+    .map((x) => ({ name: x.name, left: stockOf(x) })).filter((x) => x.left <= 10)];
   const followItems = [];
   if (pendingOrders.length) followItems.push({ icon: '🚚', tone: 'green', action: 'status:مؤكدة',
     title: `${pendingOrders.length} مؤكدة بانتظار الرفع`, sub: `قيمتها ${fmt(pendingValue)} بدون شحن — انقر لعرضها ورفعها` });
@@ -1432,14 +1437,33 @@ function renderInventory() {
     return m ? Math.max(1, Number(m[1])) : 1;
   };
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
-  const rowsData = [...new Set([...(state.catalog || []).map((pr) => pr.sheet_name),
-    ...(state.companyProducts || []),
-    ...(state.settings.studies || []).filter((x) => Number(x.stock || 0) > 0).map((x) => x.name)])].map((name) => {
+  const allCs = state.companyShipments || [];
+  const remColorOf = (remaining) => remaining === null || remaining === undefined ? '#9AA3AB'
+    : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
+  // المنتجات المسجلة: المخزون عبر كل معرفاتها مجمّعًا، ويظهر اسم الشيت فقط
+  // والمعرف في الكواليس. المتبقي من الخادم: الابتدائي − المرفوعة + المرتجعة
+  // فعليًا بعد لحظة الضبط، وبلا ابتدائي يظهر «—» ولا يُخترع رقم.
+  const catalogRows = (state.catalog || []).map((pr) => {
+    const inv = pr.inventory || {};
+    const remaining = inv.remaining ?? null;
+    return `<tr><td><div class="cell-main">📦 ${esc(pr.sheet_name)}</div></td>
+      <td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
+        <input type="number" class="catalog-stock-inp" data-id="${pr.id}" min="0" step="1"
+          value="${inv.initial ?? ''}" placeholder="الابتدائي" style="width:84px"
+          title="المخزون الابتدائي عندك الآن لهذا المنتج" ${isAdmin() ? '' : 'disabled'}></td>
+      <td><span class="chip">${inv.uploadedPieces || 0}</span></td>
+      <td><span class="pill" style="background:#16A34A">${inv.deliveredPieces || 0}</span></td>
+      <td><span class="pill" style="background:#E11D48">${inv.returnedPieces || 0}</span></td>
+      <td><span class="pill" style="background:#2563EB">${inv.inTransitPieces || 0}</span></td></tr>`;
+  }).join('');
+  const catalogNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
+  const rowsData = [...new Set([...(state.companyProducts || []),
+    ...(state.settings.studies || []).filter((x) => Number(x.stock || 0) > 0).map((x) => x.name)])]
+    .filter((name) => !catalogNames.has(name)).map((name) => {
     const st = (state.settings.studies || []).find((x) => matches(kw(x.deliveryKeywords).length ? kw(x.deliveryKeywords) : [x.name], { description: name }));
     return { name, keys: [name], stock: Number(st?.stock || 0), baselineAt: st?.stockBaselineAt || null, hasStock: Number(st?.stock || 0) > 0 };
   });
-  const allCs = state.companyShipments || [];
-  const rows = rowsData.map((st) => {
+  const legacyRows = rowsData.map((st) => {
     const cs = allCs.filter((x) => x.status_code !== 'RJCT' && (sheetProductNameOf(x) === st.name || matches(st.keys, x)));
     const delivered = cs.filter((x) => x.status_code === 'DTR');
     const returned = cs.filter((x) => ['RTRN', 'RCV'].includes(x.status_code));
@@ -1451,21 +1475,29 @@ function renderInventory() {
       ? Math.max(0, st.stock - after.reduce((a, x) => a + piecesOf(x), 0)
           + after.filter((x) => ['RTRN', 'RCV'].includes(x.status_code)).reduce((a, x) => a + piecesOf(x), 0))
       : null;
-    const remColor = remaining === null ? '#9AA3AB' : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
     return `<tr><td><div class="cell-main">📦 ${esc(st.name)}</div></td>
-      <td><span class="pill" style="background:${remColor}">${remaining === null ? '—' : remaining}</span>
+      <td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
         <input type="number" class="stock-inp" data-name="${esc(st.name)}" min="0" value="${st.stock || 0}" style="width:72px" title="المخزون الحالي عندك"></td>
       <td><span class="chip">${cs.length}</span></td>
       <td><span class="pill" style="background:#16A34A">${delivered.length}</span></td>
       <td><span class="pill" style="background:#E11D48">${returned.length}</span></td>
       <td><span class="pill" style="background:#2563EB">${inTransit.length}</span></td></tr>`;
   }).join('');
+  const rows = catalogRows + legacyRows;
   $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>📦 المخزون</h3>
-    <span class="chip grey">المنتجات والشحنات من بيانات شركة التوصيل عبر API، والباقي من مخزونك المُدخل</span>
+    <span class="chip grey">المخزون الابتدائي تُدخله أنت لكل منتج، والمتبقي = الابتدائي − المرفوعة عبر معرفاته + المرتجعة فعليًا</span>
     <div class="spacer"></div><button class="btn primary" id="inv-refresh">🔄 تحديث من الشركة</button></div>
     <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">لا منتجات بعد — اجلب بيانات شركة التوصيل من صفحة الشحنات، أو أضف دراسة من الإعدادات</td></tr>'}</tbody></table></div></div>`;
+    <tbody>${rows || '<tr><td colspan="6">لا منتجات بعد — سجّل منتجًا بمعرفاته في قسم المنتجات، أو اجلب بيانات شركة التوصيل من صفحة الشحنات</td></tr>'}</tbody></table></div></div>`;
+  document.querySelectorAll('.catalog-stock-inp').forEach((el) => el.addEventListener('change', async () => {
+    el.disabled = true;
+    try {
+      const r = await api(`/api/products/${el.dataset.id}/stock`, { method: 'PATCH',
+        body: { initial: el.value === '' ? null : Number(el.value) } });
+      state.catalog = r.productCatalog || state.catalog; toast('حُفظ المخزون الابتدائي'); render();
+    } catch (e) { toast(e.message, true); el.disabled = false; }
+  }));
   document.querySelectorAll('.stock-inp').forEach((el) => el.addEventListener('change', async () => {
     const studies = [...(state.settings.studies || [])];
     let st = studies.find((x) => x.name === el.dataset.name);

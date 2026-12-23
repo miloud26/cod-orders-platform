@@ -135,6 +135,8 @@ export function openDb(dbPath) {
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       sheet_name TEXT NOT NULL UNIQUE,
+      stock_initial INTEGER,
+      stock_baseline_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -231,6 +233,11 @@ for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recip
 }
 for (const [col, type] of [['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_name',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
+// مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،
+// إضافة فقط لقواعد موجودة فلا يُمسح مخزون عند التحديث أبدًا.
+for (const [col, type] of [['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
+  try { db.exec(`ALTER TABLE products ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
   return db;
 }

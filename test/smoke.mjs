@@ -693,6 +693,37 @@ try {
     uploadedAfter.status === 'مرفوعة لشركة التوصيل' && uploadedAfter.sheet_status === 'لا يرد'
       && deletedBack === 0, JSON.stringify({ uploadedAfter, deletedBack }));
   sheetDb.close();
+  // ---------- المخزون عبر SKU: ابتدائي لكل منتج، حركة مجمّعة عبر معرفاته ----------
+  const { computeCatalogInventory, setProductStock } = await import('../src/products.js');
+  const invCatalog = [{ id: 7, sheet_name: 'منتج مخزون', stock_initial: 100,
+    stock_baseline_at: '2026-01-01T00:00:00.000Z',
+    variants: [{ id: 1, sku: '201' }, { id: 2, sku: '202' }] }];
+  const invShipments = [
+    { code: 'S1', status_code: 'DTR', sku: '201', description: 'منتج مخزون × 2', company_created_at: '2026-01-02T00:00:00.000Z' },
+    { code: 'S2', status_code: 'RTRN', sku: '202', description: 'منتج مخزون × 3', company_created_at: '2026-01-03T00:00:00.000Z' },
+    { code: 'S3', status_code: 'OTD', sku: '202', description: 'منتج مخزون × 1', company_created_at: '2026-01-04T00:00:00.000Z' },
+    { code: 'S4', status_code: 'DTR', sku: '999', description: 'منتج آخر × 50', company_created_at: '2026-01-04T00:00:00.000Z' },
+    { code: 'S5', status_code: 'DTR', sku: '201', description: 'منتج مخزون × 40', company_created_at: '2025-12-31T00:00:00.000Z' },
+  ];
+  const inv = computeCatalogInventory(invCatalog, invShipments, [])[0].inventory;
+  check('المخزون مجمّع عبر المعرفين باسم المنتج: 100 − 6 مرفوعة + 3 مرتجعة = 97',
+    inv.uploadedPieces === 6 && inv.deliveredPieces === 2 && inv.returnedPieces === 3
+      && inv.inTransitPieces === 1 && inv.remaining === 97, JSON.stringify(inv));
+  const invNoInitial = computeCatalogInventory(
+    [{ ...invCatalog[0], stock_initial: null, stock_baseline_at: null }], invShipments, [])[0].inventory;
+  check('بلا مخزون ابتدائي المتبقي null فيظهر — ولا يُخترع رقم',
+    invNoInitial.initial === null && invNoInitial.remaining === null);
+  r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: viewer, body: { initial: 50 } });
+  check('المشاهد لا يضبط المخزون الابتدائي', r.status === 403);
+  r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: admin, body: { initial: 50 } });
+  const stocked = (r.data.productCatalog || []).find((pr) => pr.id === catalogId);
+  check('ضبط الابتدائي للمدير والمتبقي باسم الشيت في البيانات',
+    r.status === 200 && stocked?.inventory?.initial === 50 && stocked?.inventory?.remaining === 50
+      && appJs.includes('catalog-stock-inp') && appJs.includes('المخزون الابتدائي تُدخله أنت'),
+    JSON.stringify(stocked?.inventory));
+  r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: admin, body: { initial: null } });
+  check('مسح الابتدائي يعيد المتبقي إلى —',
+    (r.data.productCatalog || []).find((pr) => pr.id === catalogId)?.inventory?.remaining === null);
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });
   check('حذف المنتج للمدير مع تأكيد الواجهة', r.status === 200 && r.data.count === 1
     && appJs.includes('data-del-catalog') && appJs.includes('confirmPopup'));

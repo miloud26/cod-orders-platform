@@ -345,3 +345,72 @@ export function saveCatalogStatsSnapshots(db, aggregated) {
   }
   return written;
 }
+
+// ---------- المخزون عبر SKU ----------
+// الـAPI لا يعطي مخزون شركة التوصيل ولا معرفات الشحنات عند الجلب، فالحساب:
+// مخزون ابتدائي يدخله ميلود لكل منتج مسجل، ثم المتبقي = الابتدائي
+// − القطع المرفوعة لشركة التوصيل عبر كل معرفات المنتج بعد لحظة الضبط
+// + القطع المرتجعة فعليًا (RTRN/RCV). بلا ابتدائي: المتبقي null ويظهر «—».
+export function setProductStock(db, id, initial) {
+  const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
+  if (!product) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
+  let value = null;
+  if (initial !== null && initial !== undefined && initial !== '') {
+    value = Number(initial);
+    if (!Number.isInteger(value) || value < 0 || value > 100000000) {
+      throw Object.assign(new Error('المخزون الابتدائي يجب أن يكون عددًا صحيحًا صفرًا أو أكثر'), { status: 400 });
+    }
+  }
+  if ((product.stock_initial ?? null) !== value) {
+    db.prepare('UPDATE products SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
+      .run(value, value === null ? null : nowIso(), nowIso(), Number(id));
+  }
+  return listCatalog(db).find((p) => p.id === Number(id));
+}
+
+function shipmentPieces(x, orderByRef) {
+  const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
+  if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
+  let raw = x.raw_json;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+  const fromRaw = Number(raw?.piecesCount)
+    || (Array.isArray(raw?.shipmentProducts)
+      ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0);
+  if (fromRaw > 0) return Math.round(fromRaw);
+  const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
+  return m ? Math.max(1, Number(m[1])) : 1;
+}
+
+// حركة كل منتج مجمّعة عبر معرفات متغيراته كلها، والعرض باسم الشيت فقط.
+// الشحنة تُحسب مرة واحدة: بمعرفها إن كان مسجلًا لهذا المنتج، وإلا باسم
+// منتج الشيت المرتبط بها عبر مرجع الطلبية/الوصف كما هو منفّذ في الربط.
+export function computeCatalogInventory(catalog, companyShipments = [], orders = []) {
+  const enriched = enrichCompanyShipments(catalog, companyShipments, orders);
+  const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
+  return (catalog || []).map((product) => {
+    const skus = new Set((product.variants || []).map((v) => String(v.sku)).filter(Boolean));
+    const baseline = product.stock_baseline_at ? Date.parse(product.stock_baseline_at) : null;
+    const inv = {
+      initial: product.stock_initial ?? null,
+      baselineAt: product.stock_baseline_at || null,
+      uploadedPieces: 0, deliveredPieces: 0, returnedPieces: 0, inTransitPieces: 0,
+      remaining: null,
+    };
+    for (const x of enriched) {
+      if (x.status_code === 'RJCT') continue;
+      const mine = (x.sku && skus.has(String(x.sku)))
+        || normName(x.sheet_product_name) === normName(product.sheet_name);
+      if (!mine) continue;
+      if (baseline && !(Date.parse(x.company_created_at || '') > baseline)) continue;
+      const pieces = shipmentPieces(x, orderByRef);
+      inv.uploadedPieces += pieces;
+      if (x.status_code === 'DTR') inv.deliveredPieces += pieces;
+      else if (['RTRN', 'RCV'].includes(x.status_code)) inv.returnedPieces += pieces;
+      else inv.inTransitPieces += pieces;
+    }
+    if (inv.initial !== null) {
+      inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
+    }
+    return { ...product, inventory: inv };
+  });
+}

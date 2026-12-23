@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
-import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus } from './src/products.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, computeCatalogInventory } from './src/products.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR } from './src/accuratess.js';
@@ -311,6 +311,9 @@ const catalogWithStats = (orders, companyShipments) => {
   const aggregated = aggregateCatalogStats(catalog, enrichCompanyShipments(catalog, companyShipments, linkedOrders), linkedOrders);
   // لقطات الإحصائيات المجمّعة تُحفظ في قاعدة البيانات (تُكتب عند التغيّر فقط)
   saveCatalogStatsSnapshots(db, aggregated);
+  // المخزون لكل منتج عبر معرفاته كلها، مجمّعًا ويظهر باسم الشيت فقط
+  const inventory = computeCatalogInventory(catalog, companyShipments, linkedOrders);
+  aggregated.forEach((pr, i) => { pr.inventory = inventory[i]?.inventory || null; });
   return aggregated;
 };
 
@@ -879,6 +882,13 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const product = saveCatalogProduct(db, { sheetName: body.sheetName, variants: body.variants });
       return sendJson(res, 201, { product, productCatalog: catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all()) });
+    }
+    const catalogStockMatch = path.match(/^\/api\/products\/(\d+)\/stock$/);
+    if (catalogStockMatch && req.method === 'PATCH') {
+      if (!need('admin')) return;
+      setProductStock(db, Number(catalogStockMatch[1]), body.initial);
+      return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
     }
     const catalogMatch = path.match(/^\/api\/products\/(\d+)$/);
