@@ -125,10 +125,16 @@ export class Accuratess {
     const d = await this.gql(
       `query Track($code: String) { shipment(code: $code) {
          id code refNumber status { code name } deliveredOrReturnedDate deliveredAmount
-         collectedAmount collected paidToCustomer trackingUrl deliveryFees totalAmount } }`,
+         collectedAmount collected paidToCustomer trackingUrl deliveryFees totalAmount hasProducts } }`,
       { code });
     return d.shipment;
   }
+  // ملاحظة موثقة (مرجع API الحالي): نوع Shipment في المخرجات لا يحمل
+  // منتجات الشحنة ولا معرفاتها productId/SKU — shipmentProducts موجود في
+  // الإدخال فقط (ShipmentInput)، والمخرجات فيها hasProducts Boolean فقط.
+  // لذلك لا نطلب حقل منتجات غير موجود (سيرد الخادم بخطأ)، ونطلب
+  // hasProducts لتوثيق وجود منتجات، والربط بالمعرف يتم من طلبية المنصة
+  // التي رفعت الشحنة (refNumber) ومعرفها المحفوظ عند الرفع.
   async listShipments(page = 1, first = 50) {
     const d = await this.gql(
       `query MyShipments($page: Int, $first: Int) { listShipments(first: $first, page: $page) {
@@ -137,7 +143,7 @@ export class Accuratess {
          deliveryType { code name } returnType { code name } service { id name } branch { name }
          price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount
          collectedFees customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax
-         collected paidToCustomer attempts description notes weight piecesCount
+         collected paidToCustomer attempts description notes weight piecesCount hasProducts
          recipientName recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
          senderName senderMobile deliveredOrReturnedDate deliveryDate trackingUrl createdAt updatedAt } } }`,
       { page, first });

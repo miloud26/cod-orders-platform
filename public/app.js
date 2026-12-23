@@ -9,13 +9,28 @@ const STATUS_COLORS = {
 };
 const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
-// حالة الطلب حرفيًا من عمود L في الشيت وتُعرض كما هي، والحساب يعرف صيغها
-const normStatus = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+// كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
+// و«تم التأكيد» تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة، ونص الشيت الأصلي
+// يبقى مخزَّنًا كما هو. «غير مؤكدة» وبانتظار التأكيد والملغاة ليست مؤكدة.
+const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
+  .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 function isConfirmedStatus(status) {
   const st = normStatus(status);
-  if (!st || /^(غير|ليست|ليس|لم يتم|لم)\s/.test(st)) return false;
-  return st === 'مرفوعة لشركة التوصيل' || st.includes('مؤكد') || st.includes('تم التأكيد')
-    || st.includes('تأكيد الطلب') || st === 'confirmed' || st === 'confirmé';
+  if (!st) return false;
+  if (st === 'مرفوعه لشركه التوصيل') return true;
+  if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(st)) return false;
+  if (st.includes('ملغ') || st.includes('الغاء')) return false;
+  return st.includes('موكد') || st.includes('تاكيد') || st.includes('اكد') || st.includes('اكيد')
+    || /(^| )confirm/.test(st);
+}
+function canonicalStatus(status) {
+  const raw = String(status ?? '').trim();
+  if (!raw) return raw;
+  if (normStatus(raw) === 'مرفوعه لشركه التوصيل') return 'مرفوعة لشركة التوصيل';
+  return isConfirmedStatus(raw) ? 'مؤكدة' : raw;
 }
 const isNoAnswerStatus = (status) => ['لم يتم الرد', 'لا يرد', 'لا يجيب', 'مغلق', 'خارج التغطية', 'لا رد']
   .some((k) => normStatus(status).includes(k));
@@ -266,7 +281,7 @@ function filteredOrders() {
   const f = state.filters, q = f.search.toLowerCase();
   return scopedOrders().filter((o) => {
     if (isUploadedOrder(o)) return false;
-    if (f.status && (o.status || 'بدون حالة') !== f.status) return false;
+    if (f.status && (canonicalStatus(o.status) || 'بدون حالة') !== canonicalStatus(f.status)) return false;
     if (f.from && o.day < f.from) return false;
     if (f.to && o.day > f.to) return false;
     if (f.hourFrom !== '' && (o.hour === null || o.hour < Number(f.hourFrom))) return false;
@@ -346,7 +361,7 @@ const payoutPeriodText = (x) => periodLabelOf(x.period)
   + (x.period_from || x.period_to ? ` (${x.period_from || '…'} ← ${x.period_to || '…'})` : '');
 function statsOf(orders) {
   const byStatus = {};
-  orders.forEach((o) => { const k = o.status || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; });
+  orders.forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; });
   // المؤكدة من أصل الواردة في الفترة: من أُكّدت ثم رُفعت للشركة تبقى مؤكدة
   const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
   const ids = new Set(orders.map((o) => o.id));
@@ -673,7 +688,7 @@ function renderDashboard() {
   };
   const orderRow = (o, value) => ({ num: '#' + o.id, customer: o.customer_name || '—', product: o.product || '—',
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
-    status: o.status || '—', value });
+    status: canonicalStatus(o.status) || '—', value });
   const shipRow = (x, value) => { const ord = orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
       product: shipmentProductName(x),
@@ -964,8 +979,8 @@ function ordersTable(orders, fst) {
         <div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
       <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}" title="حالة الطلب من عمود L في الشيت">
             <option value="">بدون حالة</option>
-            ${[...new Set([o.status, ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === o.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}
-          </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(o.status || 'بدون حالة')}</span>`}
+            ${[...new Set([canonicalStatus(o.status), ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === canonicalStatus(o.status) ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
       <td>${variantSelect(o)}</td>
       <td>${companyProductSelect(o)}</td>
@@ -981,7 +996,7 @@ function ordersTable(orders, fst) {
     return `<div class="order-card">
       <div style="display:flex;justify-content:space-between;gap:8px">
         <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
-        <span class="pill" style="background:${statusColor(o.status)}">${esc(o.status || 'بدون حالة')}</span></div>
+        <span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">المقاسات والألوان${variantSelect(o, 'width:100%')}</label>
@@ -1085,7 +1100,7 @@ function openFilterModal() {
   const f = state.filters;
   openModal(`<h2>فلاتر الطلبات</h2>
     <label>حالة ما قبل الشحن</label>
-    <div class="chip-select">${['', ...new Set([...state.orders.map((o) => o.status).filter(Boolean), ...state.statuses]), 'بدون حالة'].map((s) =>
+    <div class="chip-select">${['', ...new Set([...state.orders.map((o) => canonicalStatus(o.status)).filter(Boolean), ...state.statuses]), 'بدون حالة'].map((s) =>
       `<button data-fstatus="${esc(s)}" style="border-color:${statusColor(s)};color:${f.status === s ? '#fff' : statusColor(s)};background:${f.status === s ? statusColor(s) : 'transparent'}">${s || 'الكل'}</button>`).join('')}</div>
     <div class="form-grid">
       <label>من يوم<input type="date" id="f-from" value="${f.from}"></label>
@@ -1134,7 +1149,7 @@ async function openOrderDetail(id) {
       ${(() => { const pp = orderPriceParts(o); return `<dt>سعر المنتج</dt><dd>${pp.product === null ? '—' : fmt(pp.product)}</dd>
       <dt>سعر الشحن</dt><dd>${pp.shipping === null ? '—' : fmt(pp.shipping)}</dd>
       <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
-      <dt>حالة الطلب (الشيت L)</dt><dd><span class="pill" style="background:${statusColor(o.status)}">${esc(o.sheet_status || o.status || 'بدون حالة')}</span></dd>
+      <dt>حالة الطلب (الشيت L)</dt><dd><span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.sheet_status || o.status) || 'بدون حالة')}</span></dd>
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
       <dt>المنتج</dt><dd>${esc(o.notes) || '—'}</dd>
       ${o.sheet_notes ? `<dt>ملاحظات الشيت</dt><dd>${esc(o.sheet_notes)}</dd>` : ''}

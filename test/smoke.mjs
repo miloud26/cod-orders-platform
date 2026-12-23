@@ -165,6 +165,24 @@ try {
   check('نسبة التوصيل = المسلّمة ÷ المرفوعة', cs2.confirmed === 4 && cs2.confirmationRate === 80
     && cs2.delivered === 1 && cs2.deliveryRate === 50,
     `confirmed=${cs2.confirmed} confirmRate=${cs2.confirmationRate}% delivered=${cs2.delivered} deliveryRate=${cs2.deliveryRate}%`);
+  // كل صيغ التأكيد شيء واحد حرفيًا: مؤكدة/طلب مؤكدة/تأكيدهما/تم التأكيد
+  // تُحسب وتُعرض «مؤكدة» واحدة، و«غير مؤكدة» لا تُحسب، والنص الأصلي لا يتغير
+  const { isConfirmedStatus, canonicalStatus } = await import('../src/orders.js');
+  const variants = ['مؤكدة', 'طلب مؤكدة', 'تأكيدهما', 'تم التأكيد'];
+  const cs3 = computeStats([
+    ...variants.map((status, i) => ({ id: i + 1, status, total: 100 })),
+    { id: 5, status: 'غير مؤكدة', total: 100 },
+  ], []);
+  const appJs2 = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  check('صيغ التأكيد كلها مؤكدة واحدة وغير مؤكدة لا تُحسب',
+    variants.every((v) => isConfirmedStatus(v) && canonicalStatus(v) === 'مؤكدة')
+      && !isConfirmedStatus('غير مؤكدة') && canonicalStatus('غير مؤكدة') === 'غير مؤكدة'
+      && cs3.confirmed === 4 && cs3.confirmationRate === 80
+      && cs3.byStatus['مؤكدة'] === 4 && !('تأكيدهما' in cs3.byStatus) && !('طلب مؤكدة' in cs3.byStatus)
+      && appJs2.includes("st.includes('تاكيد')")
+      && appJs2.includes('canonicalStatus(o.status) || \'بدون حالة\'')
+      && appJs2.includes("(canonicalStatus(o.status) || 'بدون حالة') !== canonicalStatus(f.status)"),
+    JSON.stringify({ confirmed: cs3.confirmed, rate: cs3.confirmationRate, byStatus: cs3.byStatus }));
   // الجلب المستحق لشحنات الشركة (كل ساعة) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
   check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
@@ -537,6 +555,37 @@ try {
       && !appJs.includes('skuOf(o)') && !appJs.includes('`SKU ${v.sku}`')
       && appJs.includes('معرف SKU (productId)'),
     JSON.stringify(linkedShipments.map((x) => [x.code, x.sheet_product_name])));
+  // محاكاة رد شركة التوصيل بشكل الوثائق الحالية حرفيًا: Shipment بلا
+  // منتجات/معرفات في المخرجات (hasProducts فقط)، والربط بمرجع الطلبية
+  // ومعرفها المحفوظ عند الرفع — 4 معرفات لنفس المنتج = 16/12 باسمه
+  const accuratessJs = readFileSync(join(ROOT, 'src/accuratess.js'), 'utf8');
+  const docOrders = [];
+  const docShipments = [];
+  for (let v = 1; v <= 4; v++) {
+    for (let i = 0; i < 7; i++) {
+      const oid = v * 100 + i;
+      docOrders.push({ id: oid, product: 'منتج A', variant: '', notes: `SKU ${100 + v}`,
+        shipment_sku: String(100 + v) });
+      docShipments.push({ code: `DOC${oid}`, ref_number: `ORD-${oid}`,
+        status_code: i < 4 ? 'DTR' : 'RTRN', description: 'منتج A × 1',
+        customer_due: i < 4 ? 100 : -20, collected_amount: i < 4 ? 120 : 0,
+        return_fees: i < 4 ? 0 : 20,
+        raw_json: JSON.stringify({ code: `DOC${oid}`, refNumber: `ORD-${oid}`,
+          hasProducts: true, description: 'منتج A × 1',
+          status: { code: i < 4 ? 'DTR' : 'RTRN' } }) });
+    }
+  }
+  const docAgg = aggregateCatalogStats(catalogExample, docShipments, docOrders);
+  const docEnriched = enrichCompanyShipments(catalogExample, docShipments, docOrders);
+  check('رد الشركة بلا معرفات: التجميع بالمرجع والمعرف المحفوظ 16/12 باسم الشيت',
+    extractShipmentSkus(JSON.parse(docShipments[0].raw_json)).length === 0
+      && docAgg[0].sheet_name === 'منتج A'
+      && docAgg[0].stats.delivered === 16 && docAgg[0].stats.returned === 12
+      && docAgg[0].variants.every((v) => v.stats.delivered === 4 && v.stats.returned === 3)
+      && docEnriched.every((x) => x.sheet_product_name === 'منتج A')
+      && accuratessJs.includes('hasProducts')
+      && !/listShipments[\s\S]*?shipmentProducts\s*\{/.test(accuratessJs),
+    JSON.stringify(docAgg[0].stats));
   check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
     serverJs.includes("wipeOrdersAndCompany20261223")
       && serverJs.includes('DELETE FROM company_shipments')

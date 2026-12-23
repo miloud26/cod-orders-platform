@@ -193,6 +193,11 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
     let resolvedSku = sku;
     if (order) {
+      // المعرف المحفوظ على شحنة المنصة عند الرفع (shipment_sku) هو أقوى
+      // ربط متاح، لأن مخرجات شركة التوصيل لا تعيد معرفات المنتجات أصلًا
+      const orderSku = String(order.shipment_sku || order.sku || '').trim();
+      if (!resolvedSku && orderSku) resolvedSku = orderSku;
+      if (!product && resolvedSku) product = bySku.get(resolvedSku) || null;
       const orderProduct = bySheet.get(normName(order.product));
       if (orderProduct) {
         product = product || orderProduct;

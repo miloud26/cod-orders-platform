@@ -295,12 +295,20 @@ function setSessionCookie(req, res, token, expires) {
 }
 
 const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
+// طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
+// لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
+// لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
+const ordersForLink = () => db.prepare(`SELECT o.*, s.sku AS shipment_sku,
+  s.sheet_product_name AS shipment_sheet_product_name
+  FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
+  ORDER BY o.day DESC, o.hour DESC, o.id DESC`).all();
 const allShipments = () => db.prepare('SELECT * FROM shipments ORDER BY id DESC').all();
 // قسم «المنتجات»: منتج الشيت ومتغيراته بمعرفات SKU عند شركة التوصيل،
 // وإحصائيات الشركة مجمعة على مستوى المنتج عبر كل متغيراته
 const catalogWithStats = (orders, companyShipments) => {
   const catalog = listCatalog(db);
-  const aggregated = aggregateCatalogStats(catalog, enrichCompanyShipments(catalog, companyShipments, orders), orders);
+  const linkedOrders = ordersForLink();
+  const aggregated = aggregateCatalogStats(catalog, enrichCompanyShipments(catalog, companyShipments, linkedOrders), linkedOrders);
   // لقطات الإحصائيات المجمّعة تُحفظ في قاعدة البيانات (تُكتب عند التغيّر فقط)
   saveCatalogStatsSnapshots(db, aggregated);
   return aggregated;
@@ -517,7 +525,7 @@ function payoutDetails(id) {
   const stored = db.prepare(`SELECT * FROM company_paid_shipments WHERE payout_id = ?
     ORDER BY CASE WHEN status_code = 'DTR' THEN 0
       WHEN status_code IN ('RTRN','RTS','RCV','OTR') THEN 1 ELSE 2 END, code`).all(id);
-  const shipments = enrichCompanyShipments(listCatalog(db), stored, allOrders());
+  const shipments = enrichCompanyShipments(listCatalog(db), stored, ordersForLink());
   return { payout, shipments };
 }
 function recordDetectedCompanyPayout(candidates) {
@@ -570,7 +578,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
   let checked = 0, changed = 0, imported = 0;
   const paidTransitions = [];
   const catalog = listCatalog(db);
-  const ordersForLink = allOrders();
+  const ordersForLinkRows = ordersForLink();
   try {
     for (let page = 1; page <= 50; page++) {
       const remote = await client.listShipments(page, 100);
@@ -586,7 +594,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
           code: r.code, ref_number: r.refNumber || '', description: r.description || '',
           sku: extractShipmentSkus(r)[0] || existingCompany?.sku || '',
           sheet_product_name: existingCompany?.sheet_product_name || '', raw_json: rawJson,
-        }], ordersForLink)[0];
+        }], ordersForLinkRows)[0];
         if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
           paidTransitions.push({
             code: r.code, amount: r.customerDue,
@@ -849,9 +857,9 @@ const server = createServer(async (req, res) => {
       detectStoredCompanyPayoutOnce();
       const orders = allOrders();
       const catalog = listCatalog(db);
-      const shipments = enrichCompanyShipments(catalog, allShipments(), orders);
+      const shipments = enrichCompanyShipments(catalog, allShipments(), ordersForLink());
       const companyShipments = enrichCompanyShipments(catalog,
-        db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), orders);
+        db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), ordersForLink());
       return sendJson(res, 200, {
         user, orders, shipments, companyShipments, settings: publicSettings(),
         productCatalog: catalogWithStats(orders, companyShipments),
@@ -1118,7 +1126,7 @@ const server = createServer(async (req, res) => {
         const linked = enrichCompanyShipments(listCatalog(db), [{
           code, ref_number: detail?.refNumber || '', description: detail?.description || '',
           sku: extractShipmentSkus(detail)[0] || '', raw_json: JSON.stringify(detail || {}),
-        }], allOrders())[0];
+        }], ordersForLink())[0];
         return sendJson(res, 200, { shipment: { ...detail, sheet_product_name: linked.sheet_product_name || '' } });
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {

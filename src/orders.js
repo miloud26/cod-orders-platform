@@ -4,16 +4,32 @@ import { nowIso, addEvent } from './db.js';
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
-// حالة الطلب تأتي حرفيًا من عمود L «حالة الطلب» في الشيت وتُعرض كما هي،
-// لكن الحساب يعرف صيغها: مؤكدة/مؤكد/تم التأكيد تُحسب مؤكدة، ولا يرد/لم يتم
-// الرد/مغلق/خارج التغطية تُحسب لا رد، وملغاة/ملغي تُحسب إلغاءً. «غير مؤكدة»
-// ليست مؤكدة رغم احتوائها الكلمة. المرفوعة لشركة التوصيل مؤكدة أصلًا.
-const normStatus = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+// حالة الطلب تأتي حرفيًا من عمود L «حالة الطلب» في الشيت وتُخزَّن كما هي،
+// لكن كل صيغ التأكيد شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
+// و«تم التأكيد» وأي صيغة قريبة تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة
+// (canonicalStatus) في العرض والفلاتر ونسبة التأكيد وأفضل المنتجات وكل
+// الإحصائيات، دون تغيير نص الشيت الأصلي المخزَّن. «غير مؤكدة» وأخواتها
+// (لم/ليس/بدون/بانتظار التأكيد) ليست مؤكدة رغم احتوائها الكلمة، والملغاة
+// ليست مؤكدة. المرفوعة لشركة التوصيل مؤكدة أصلًا وتبقى باسمها.
+const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
+  .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 export function isConfirmedStatus(status) {
   const st = normStatus(status);
-  if (!st || /^(غير|ليست|ليس|لم يتم|لم)\s/.test(st)) return false;
-  return st === 'مرفوعة لشركة التوصيل' || st.includes('مؤكد') || st.includes('تم التأكيد')
-    || st.includes('تأكيد الطلب') || st === 'confirmed' || st === 'confirmé';
+  if (!st) return false;
+  if (st === 'مرفوعه لشركه التوصيل') return true;
+  if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(st)) return false;
+  if (st.includes('ملغ') || st.includes('الغاء')) return false;
+  return st.includes('موكد') || st.includes('تاكيد') || st.includes('اكد') || st.includes('اكيد')
+    || /(^| )confirm/.test(st);
+}
+export function canonicalStatus(status) {
+  const raw = String(status ?? '').trim();
+  if (!raw) return raw;
+  if (normStatus(raw) === 'مرفوعه لشركه التوصيل') return 'مرفوعة لشركة التوصيل';
+  return isConfirmedStatus(raw) ? 'مؤكدة' : raw;
 }
 export function isNoAnswerStatus(status) {
   const st = normStatus(status);
@@ -459,7 +475,7 @@ export const DELIVERED_CODES = ['DTR'];
 export const RETURNED_CODES = ['RTRN', 'RCV', 'OTR', 'RTS'];
 export function computeStats(orders, shipments) {
   const byStatus = {};
-  for (const o of orders) byStatus[o.status || 'بدون حالة'] = (byStatus[o.status || 'بدون حالة'] || 0) + 1;
+  for (const o of orders) { const k = canonicalStatus(o.status) || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; }
   // المؤكدة من أصل الواردة: من أُكّدت ثم رُفعت تبقى مؤكدة في الحساب
   const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
   const noAnswer = orders.filter((o) => isNoAnswerStatus(o.status)).length;
