@@ -748,13 +748,61 @@ try {
     [{ ...invCatalog[0], stock_initial: null, stock_baseline_at: null }], invShipments, [])[0].inventory;
   check('بلا مخزون ابتدائي المتبقي null فيظهر — ولا يُخترع رقم',
     invNoInitial.initial === null && invNoInitial.remaining === null);
+  // مثال ميلود بالضبط: ابتدائي 20، رفع 10 طلبيات (2×قطعتين + 8×قطعة = 12)
+  // فيبقى 8. تسليم 9 (واحد بقطعتين = 10 قطع مسلّمة) ومرتجع واحد بقطعتين:
+  // وهو في الطريق (RTS ثم OTR) يبقى المتبقي 8 والمرتجع في الطريق قطعتان،
+  // وبعد دخوله المخزن (RCV ثم RTRN) يصبح المتبقي 10 أوتوماتيكيًا.
+  const stockExampleCatalog = [{ id: 8, sheet_name: 'منتج المثال', stock_initial: 20,
+    stock_baseline_at: '2026-01-01T00:00:00.000Z',
+    variants: [{ id: 11, sku: '301' }, { id: 12, sku: '302' }] }];
+  const stockExampleQuantities = [2, 2, 1, 1, 1, 1, 1, 1, 1, 1];
+  const stockExampleOrders = stockExampleQuantities.map((quantity, i) => ({
+    id: i + 1, product: 'منتج المثال', quantity,
+    shipment_sku: i % 2 ? '302' : '301',
+  }));
+  const stockExampleShipments = stockExampleQuantities.map((quantity, i) => ({
+    code: `EX-${i + 1}`, ref_number: `ORD-${i + 1}`, status_code: 'OTD',
+    sku: i % 2 ? '302' : '301', description: `منتج المثال × ${quantity}`,
+    company_created_at: '2026-01-02T00:00:00.000Z',
+  }));
+  let stockExampleInv = computeCatalogInventory(stockExampleCatalog, stockExampleShipments, stockExampleOrders)[0].inventory;
+  check('مثال المخزون: 20 − 12 مرفوعة في 10 طلبيات = 8 باقية',
+    stockExampleInv.uploadedPieces === 12 && stockExampleInv.remaining === 8
+      && stockExampleInv.returningPieces === 0 && stockExampleInv.warehouseReturnedPieces === 0,
+    JSON.stringify(stockExampleInv));
+  stockExampleShipments.forEach((x, i) => { x.status_code = i === 1 ? 'RTS' : 'DTR'; });
+  stockExampleInv = computeCatalogInventory(stockExampleCatalog, stockExampleShipments, stockExampleOrders)[0].inventory;
+  check('المرتجع في الطريق RTS: مسلّمة 10 قطع، الباقي 8، وفي الطريق قطعتان',
+    stockExampleInv.deliveredPieces === 10 && stockExampleInv.remaining === 8
+      && stockExampleInv.returningPieces === 2 && stockExampleInv.warehouseReturnedPieces === 0
+      && stockExampleInv.remainingAfterReturns === 10 && stockExampleInv.inTransitPieces === 0,
+    JSON.stringify(stockExampleInv));
+  stockExampleShipments[1].status_code = 'OTR';
+  stockExampleInv = computeCatalogInventory(stockExampleCatalog, stockExampleShipments, stockExampleOrders)[0].inventory;
+  check('المرتجع في الطريق OTR لا يدخل المخزون بعد: الباقي 8',
+    stockExampleInv.remaining === 8 && stockExampleInv.returningPieces === 2
+      && stockExampleInv.warehouseReturnedPieces === 0, JSON.stringify(stockExampleInv));
+  stockExampleShipments[1].status_code = 'RCV';
+  stockExampleInv = computeCatalogInventory(stockExampleCatalog, stockExampleShipments, stockExampleOrders)[0].inventory;
+  check('دخول المرتجع المخزن RCV يرفع الباقي أوتوماتيكيًا إلى 10',
+    stockExampleInv.remaining === 10 && stockExampleInv.returningPieces === 0
+      && stockExampleInv.warehouseReturnedPieces === 2 && stockExampleInv.returnedPieces === 2,
+    JSON.stringify(stockExampleInv));
+  stockExampleShipments[1].status_code = 'RTRN';
+  stockExampleInv = computeCatalogInventory(stockExampleCatalog, stockExampleShipments, stockExampleOrders)[0].inventory;
+  check('حالة RTRN أيضًا مرتجع داخل المخزن: الباقي 10 وعرض الطريق منفصل',
+    stockExampleInv.remaining === 10 && stockExampleInv.returningPieces === 0
+      && stockExampleInv.warehouseReturnedPieces === 2
+      && appJs.includes('مرتجع في الطريق') && appJs.includes('مرتجع دخل المخزن')
+      && appJs.includes('بعد دخول المرتجع') && appJs.includes('returningPieces'),
+    JSON.stringify(stockExampleInv));
   r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: viewer, body: { initial: 50 } });
   check('المشاهد لا يضبط المخزون الابتدائي', r.status === 403);
   r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: admin, body: { initial: 50 } });
   const stocked = (r.data.productCatalog || []).find((pr) => pr.id === catalogId);
   check('ضبط الابتدائي للمدير والمتبقي باسم الشيت في البيانات',
     r.status === 200 && stocked?.inventory?.initial === 50 && stocked?.inventory?.remaining === 50
-      && appJs.includes('catalog-stock-inp') && appJs.includes('المخزون الابتدائي تُدخله أنت'),
+      && appJs.includes('catalog-stock-inp') && appJs.includes('المرتجع في الطريق لا يدخل حتى يصل المخزن'),
     JSON.stringify(stocked?.inventory));
   r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: admin, body: { initial: null } });
   check('مسح الابتدائي يعيد المتبقي إلى —',

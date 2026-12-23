@@ -1449,7 +1449,10 @@ function renderInventory() {
   const normAr = (v) => String(v || '').toLowerCase()
     .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[إأآ]/g, 'ا')
     .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
+  const orderByRef = new Map((state.orders || []).map((o) => [`ORD-${o.id}`, o]));
   const piecesOf = (x) => {
+    const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
+    if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
     try { const p = Number(JSON.parse(x.raw_json || 'null')?.piecesCount); if (p > 0) return p; } catch { /* وصف فقط */ }
     const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
     return m ? Math.max(1, Number(m[1])) : 1;
@@ -1459,19 +1462,24 @@ function renderInventory() {
   const remColorOf = (remaining) => remaining === null || remaining === undefined ? '#9AA3AB'
     : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
   // المنتجات المسجلة: المخزون عبر كل معرفاتها مجمّعًا، ويظهر اسم الشيت فقط
-  // والمعرف في الكواليس. المتبقي من الخادم: الابتدائي − المرفوعة + المرتجعة
-  // فعليًا بعد لحظة الضبط، وبلا ابتدائي يظهر «—» ولا يُخترع رقم.
+  // والمعرف في الكواليس. المتبقي الآن من الخادم: الابتدائي − المرفوعة
+  // + المرتجعة التي دخلت المخزن فعليًا (RTRN/RCV) بعد لحظة الضبط. المرتجع
+  // في الطريق (RTS/OTR) يظهر وحده ولا يدخل المتبقي حتى يدخل المخزن.
+  // بلا ابتدائي يظهر «—» ولا يُخترع رقم.
   const catalogRows = (state.catalog || []).map((pr) => {
     const inv = pr.inventory || {};
     const remaining = inv.remaining ?? null;
+    const returning = inv.returningPieces || 0;
     return `<tr><td><div class="cell-main">📦 ${esc(pr.sheet_name)}</div></td>
       <td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
         <input type="number" class="catalog-stock-inp" data-id="${pr.id}" min="0" step="1"
           value="${inv.initial ?? ''}" placeholder="الابتدائي" style="width:84px"
-          title="المخزون الابتدائي عندك الآن لهذا المنتج" ${isAdmin() ? '' : 'disabled'}></td>
+          title="المخزون الابتدائي عندك الآن لهذا المنتج" ${isAdmin() ? '' : 'disabled'}>
+        ${remaining !== null && returning ? `<div class="cell-sub">بعد دخول المرتجع: ${inv.remainingAfterReturns ?? remaining + returning}</div>` : ''}</td>
       <td><span class="chip">${inv.uploadedPieces || 0}</span></td>
       <td><span class="pill" style="background:#16A34A">${inv.deliveredPieces || 0}</span></td>
-      <td><span class="pill" style="background:#E11D48">${inv.returnedPieces || 0}</span></td>
+      <td><span class="pill" style="background:#E11D48">${inv.warehouseReturnedPieces ?? inv.returnedPieces ?? 0}</span></td>
+      <td><span class="pill" style="background:#F59E0B">${returning}</span></td>
       <td><span class="pill" style="background:#2563EB">${inv.inTransitPieces || 0}</span></td></tr>`;
   }).join('');
   const catalogNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
@@ -1483,31 +1491,40 @@ function renderInventory() {
   });
   const legacyRows = rowsData.map((st) => {
     const cs = allCs.filter((x) => x.status_code !== 'RJCT' && (sheetProductNameOf(x) === st.name || matches(st.keys, x)));
-    const delivered = cs.filter((x) => x.status_code === 'DTR');
-    const returned = cs.filter((x) => ['RTRN', 'RCV'].includes(x.status_code));
-    const inTransit = cs.filter((x) => !['DTR', 'RTRN', 'RCV'].includes(x.status_code));
-    // الباقي = المخزون لحظة إدخاله - قطع ما رُفع بعده + قطع ما رجع فعلًا
+    // الباقي الآن = المخزون لحظة إدخاله - قطع ما رُفع بعده + قطع المرتجع
+    // الذي دخل المخزن فعليًا (RTRN/RCV). المرتجع في الطريق (RTS/OTR)
+    // يظهر وحده ولا يدخل الباقي حتى يدخل المخزن.
     const baseline = st.baselineAt ? Date.parse(st.baselineAt) : null;
     const after = cs.filter((x) => !baseline || Date.parse(x.company_created_at || '') > baseline);
+    const piecesWhere = (codes) => after.filter((x) => codes.includes(x.status_code))
+      .reduce((a, x) => a + piecesOf(x), 0);
+    const uploadedPieces = after.reduce((a, x) => a + piecesOf(x), 0);
+    const deliveredPieces = piecesWhere(['DTR']);
+    const warehouseReturnedPieces = piecesWhere(['RTRN', 'RCV']);
+    const returningPieces = piecesWhere(['RTS', 'OTR']);
+    const inTransitPieces = after
+      .filter((x) => !['DTR', 'RTRN', 'RCV', 'RTS', 'OTR'].includes(x.status_code))
+      .reduce((a, x) => a + piecesOf(x), 0);
     const remaining = st.hasStock
-      ? Math.max(0, st.stock - after.reduce((a, x) => a + piecesOf(x), 0)
-          + after.filter((x) => ['RTRN', 'RCV'].includes(x.status_code)).reduce((a, x) => a + piecesOf(x), 0))
+      ? Math.max(0, st.stock - uploadedPieces + warehouseReturnedPieces)
       : null;
     return `<tr><td><div class="cell-main">📦 ${esc(st.name)}</div></td>
       <td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
-        <input type="number" class="stock-inp" data-name="${esc(st.name)}" min="0" value="${st.stock || 0}" style="width:72px" title="المخزون الحالي عندك"></td>
-      <td><span class="chip">${cs.length}</span></td>
-      <td><span class="pill" style="background:#16A34A">${delivered.length}</span></td>
-      <td><span class="pill" style="background:#E11D48">${returned.length}</span></td>
-      <td><span class="pill" style="background:#2563EB">${inTransit.length}</span></td></tr>`;
+        <input type="number" class="stock-inp" data-name="${esc(st.name)}" min="0" value="${st.stock || 0}" style="width:72px" title="المخزون الحالي عندك">
+        ${remaining !== null && returningPieces ? `<div class="cell-sub">بعد دخول المرتجع: ${remaining + returningPieces}</div>` : ''}</td>
+      <td><span class="chip">${uploadedPieces}</span></td>
+      <td><span class="pill" style="background:#16A34A">${deliveredPieces}</span></td>
+      <td><span class="pill" style="background:#E11D48">${warehouseReturnedPieces}</span></td>
+      <td><span class="pill" style="background:#F59E0B">${returningPieces}</span></td>
+      <td><span class="pill" style="background:#2563EB">${inTransitPieces}</span></td></tr>`;
   }).join('');
   const rows = catalogRows + legacyRows;
   $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>📦 المخزون</h3>
-    <span class="chip grey">المخزون الابتدائي تُدخله أنت لكل منتج، والمتبقي = الابتدائي − المرفوعة عبر معرفاته + المرتجعة فعليًا</span>
+    <span class="chip grey">الأرقام بالقطع: المتبقي الآن = الابتدائي − المرفوعة عبر معرفاته + المرتجع الذي دخل المخزن؛ المرتجع في الطريق لا يدخل حتى يصل المخزن</span>
     <div class="spacer"></div><button class="btn primary" id="inv-refresh">🔄 تحديث من الشركة</button></div>
-    <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي</th>
-    <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">لا منتجات بعد — سجّل منتجًا بمعرفاته في قسم المنتجات، أو اجلب بيانات شركة التوصيل من صفحة الشحنات</td></tr>'}</tbody></table></div></div>`;
+    <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي الآن</th>
+    <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجع دخل المخزن</th><th>مرتجع في الطريق</th><th>قيد التوصيل</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="7">لا منتجات بعد — سجّل منتجًا بمعرفاته في قسم المنتجات، أو اجلب بيانات شركة التوصيل من صفحة الشحنات</td></tr>'}</tbody></table></div></div>`;
   document.querySelectorAll('.catalog-stock-inp').forEach((el) => el.addEventListener('change', async () => {
     el.disabled = true;
     try {

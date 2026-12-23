@@ -348,9 +348,12 @@ export function saveCatalogStatsSnapshots(db, aggregated) {
 
 // ---------- المخزون عبر SKU ----------
 // الـAPI لا يعطي مخزون شركة التوصيل ولا معرفات الشحنات عند الجلب، فالحساب:
-// مخزون ابتدائي يدخله ميلود لكل منتج مسجل، ثم المتبقي = الابتدائي
+// مخزون ابتدائي يدخله ميلود لكل منتج مسجل، ثم المتبقي الآن = الابتدائي
 // − القطع المرفوعة لشركة التوصيل عبر كل معرفات المنتج بعد لحظة الضبط
-// + القطع المرتجعة فعليًا (RTRN/RCV). بلا ابتدائي: المتبقي null ويظهر «—».
+// + القطع التي دخلت المخزن فعليًا مرتجعة (RTRN/RCV فقط). المرتجع في طريق
+// الرجوع (RTS/OTR) يظهر وحده ولا يدخل المتبقي حتى تتغير حالته لدخول
+// المخزن، وعندها يزيد المتبقي أوتوماتيكيًا. بلا ابتدائي: المتبقي null
+// ويظهر «—».
 export function setProductStock(db, id, initial) {
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
   if (!product) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
@@ -393,8 +396,12 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
     const inv = {
       initial: product.stock_initial ?? null,
       baselineAt: product.stock_baseline_at || null,
-      uploadedPieces: 0, deliveredPieces: 0, returnedPieces: 0, inTransitPieces: 0,
-      remaining: null,
+      uploadedPieces: 0, deliveredPieces: 0,
+      // returnedPieces/warehouseReturnedPieces: دخل المخزن فعليًا فقط
+      returnedPieces: 0, warehouseReturnedPieces: 0,
+      // returningPieces: في طريق الرجوع ولم يدخل المخزون بعد
+      returningPieces: 0, inTransitPieces: 0,
+      remaining: null, remainingAfterReturns: null,
     };
     for (const x of enriched) {
       if (x.status_code === 'RJCT') continue;
@@ -405,11 +412,15 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
       const pieces = shipmentPieces(x, orderByRef);
       inv.uploadedPieces += pieces;
       if (x.status_code === 'DTR') inv.deliveredPieces += pieces;
-      else if (['RTRN', 'RCV'].includes(x.status_code)) inv.returnedPieces += pieces;
+      else if (['RTRN', 'RCV'].includes(x.status_code)) {
+        inv.returnedPieces += pieces;
+        inv.warehouseReturnedPieces += pieces;
+      } else if (['RTS', 'OTR'].includes(x.status_code)) inv.returningPieces += pieces;
       else inv.inTransitPieces += pieces;
     }
     if (inv.initial !== null) {
       inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
+      inv.remainingAfterReturns = inv.remaining + inv.returningPieces;
     }
     return { ...product, inventory: inv };
   });
