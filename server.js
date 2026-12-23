@@ -497,10 +497,10 @@ const algiersToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/
 // والمرتجعة ومستحق كل طرد كما كان وقت السحب، لا كما صار لاحقًا.
 const PAYOUT_SHIPMENT_TEXT_FIELDS = ['status_code', 'status_name', 'ref_number',
   'recipient_name', 'recipient_mobile', 'recipient_zone', 'recipient_subzone',
-  'service_name', 'description', 'sku', 'sheet_product_name'];
+  'service_name', 'description', 'sku', 'sheet_product_name', 'company_notes'];
 const PAYOUT_SHIPMENT_FIELDS = [...PAYOUT_SHIPMENT_TEXT_FIELDS,
   'price', 'total_amount', 'delivery_fees', 'delivered_amount', 'collected_amount',
-  'return_fees', 'attempts', 'delivered_or_returned_date', 'company_created_at'];
+  'return_fees', 'attempts', 'delivered_or_returned_date', 'company_created_at', 'cancellation_reason_id'];
 const payoutShipmentValue = (c, field) => (PAYOUT_SHIPMENT_TEXT_FIELDS.includes(field)
   ? String(c[field] || '') : (c[field] ?? null));
 // سحبات قديمة كُشفت قبل تخزين اللقطة: تُملأ الحقول الفارغة فقط من بيانات
@@ -618,14 +618,15 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
             recipient_subzone: r.recipientSubzone?.name || '',
             service_name: r.service?.name || '', description: r.description || '',
             sku: linked.sku || '', sheet_product_name: linked.sheet_product_name || '',
-            company_created_at: r.createdAt || null,
+            company_created_at: r.createdAt || null, company_notes: r.notes || '',
+            cancellation_reason_id: r.cancellationReasonId ?? null,
           });
         }
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
-          db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, raw_json, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', rawJson, nowIso());
+          db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, company_notes, raw_json, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=excluded.price, total_amount=excluded.total_amount, delivery_fees=excluded.delivery_fees, delivered_amount=excluded.delivered_amount, collected_amount=excluded.collected_amount, collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=excluded.customer_due, pending_collection_amount=excluded.pending_collection_amount, return_fees=excluded.return_fees, all_due_fees=excluded.all_due_fees, collected_fees=excluded.collected_fees, attempts=excluded.attempts, description=excluded.description, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', r.notes || '', rawJson, nowIso());
         }
         if (existingCompany?.raw_json === rawJson
             && ((linked.sku && !existingCompany.sku)
@@ -854,6 +855,18 @@ const server = createServer(async (req, res) => {
           statusCode: body.shipmentStatusCode,
           deliveredAmount: body.deliveredAmount, collectedAmount: body.deliveredAmount,
         }, 'webhook');
+      }
+      // ملاحظة رجل التوصيل عند قرار الحالة (ومنها الرجوع النهائي) وسبب
+      // الإلغاء يصلان في webhook فقط: يُحفظان كما هما دون اختراع سبب.
+      const whCode = String(body.shipmentCode || shipment?.code || '');
+      if (whCode && (body.notes || body.cancellationReasonId != null)) {
+        for (const table of ['company_shipments', 'shipments']) {
+          db.prepare(`UPDATE ${table} SET
+            company_notes=CASE WHEN ? <> '' THEN ? ELSE company_notes END,
+            cancellation_reason_id=COALESCE(?, cancellation_reason_id)
+            WHERE code=?`).run(String(body.notes || ''), String(body.notes || ''),
+            body.cancellationReasonId ?? null, whCode);
+        }
       }
       return sendJson(res, 200, { ok: true });
     }

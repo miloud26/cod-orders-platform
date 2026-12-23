@@ -898,6 +898,31 @@ try {
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });
   check('حذف المنتج للمدير مع تأكيد الواجهة', r.status === 200 && r.data.count === 1
     && appJs.includes('data-del-catalog') && appJs.includes('confirmPopup'));
+  // سبب الرجوع: ملاحظة رجل التوصيل من الشركة تُحفظ وتظهر، وwebhook
+  // قرار الرجوع النهائي يحفظ ملاحظته وسبب الإلغاء كما وصلا.
+  const noteDb = openDb(join(tmp, 'test.db'));
+  const noteNow = new Date().toISOString();
+  noteDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, attempts,
+      company_notes, delivered_or_returned_date, company_created_at, return_fees, description, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run('RET-NOTE-1', 'RTRN', 'تم الإرجاع', 3,
+    'الزبون رفض الاستلام', noteNow, noteNow, 20, 'منتج اختبار', noteNow);
+  noteDb.prepare(`INSERT INTO company_shipments(code, status_code, status_name, attempts,
+      delivered_or_returned_date, company_created_at, return_fees, description, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?)`).run('RET-NOTE-2', 'RTS', 'جارٍ الإرجاع', 2,
+    noteNow, noteNow, 20, 'منتج اختبار', noteNow);
+  noteDb.close();
+  r = await call('/api/webhooks/accuratess', { method: 'POST', body: {
+    shipmentCode: 'RET-NOTE-2', shipmentStatusCode: 'RTS',
+    notes: 'الهاتف لا يرد بعد 3 محاولات', cancellationReasonId: 7 } });
+  r = await call('/api/bootstrap', { cookie: admin });
+  const retNotes = (r.data.companyShipments || []).filter((x) => x.code.startsWith('RET-NOTE'));
+  check('ملاحظة رجل التوصيل للمرتجع محفوظة وتظهر مع تجميع الأسباب',
+    retNotes.find((x) => x.code === 'RET-NOTE-1')?.company_notes === 'الزبون رفض الاستلام'
+      && retNotes.find((x) => x.code === 'RET-NOTE-2')?.company_notes === 'الهاتف لا يرد بعد 3 محاولات'
+      && retNotes.find((x) => x.code === 'RET-NOTE-2')?.cancellation_reason_id === 7
+      && appJs.includes('أسباب الرجوع كما كتبها رجل التوصيل')
+      && appJs.includes('ملاحظة رجل التوصيل'),
+    JSON.stringify(retNotes.map((x) => [x.code, x.company_notes, x.cancellation_reason_id])));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

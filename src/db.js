@@ -239,6 +239,13 @@ for (const [col, type] of [['recipient_name',"TEXT NOT NULL DEFAULT ''"],['recip
 for (const [col, type] of [['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_name',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
+// ملاحظة رجل التوصيل (notes في API الشركة، وتأتي في webhook عند تغيّر
+// الحالة) + معرف سبب الإلغاء من webhook: إضافة فقط، لمعرفة سبب الرجوع.
+for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']) {
+  for (const [col, type] of [['company_notes', "TEXT NOT NULL DEFAULT ''"], ['cancellation_reason_id', 'INTEGER']]) {
+    try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+  }
+}
 // مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،
 // إضافة فقط لقواعد موجودة فلا يُمسح مخزون عند التحديث أبدًا.
 for (const [col, type] of [['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {

@@ -723,7 +723,9 @@ function renderDashboard() {
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
       product: shipmentProductName(x),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
-      status: x.status_name || x.status_code || '—', value }; };
+      status: x.status_name || x.status_code || '—', value,
+      note: x.company_notes || '', attempts: x.attempts ?? null,
+      reasonId: x.cancellation_reason_id ?? null }; };
   const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));
   // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
   // ثم نسبة التأكيد (المؤكدة ÷ الواردة)، ثم نسبة التوصيل (المسلّمة ÷ المرفوعة
@@ -797,7 +799,13 @@ function renderDashboard() {
     returned: { title: '↩️ الطلبات المرتجعة',
       total: `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
       rows: cReturned.map((x) => shipRow(x, fmt(x.return_fees || 0))),
-      note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع.' },
+      extraHtml: (() => { const counts = new Map();
+        cReturned.forEach((x) => { const n = String(x.company_notes || '').trim();
+          if (n) counts.set(n, (counts.get(n) || 0) + 1); });
+        const top = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        return top.length ? `<div class="info-banner">📝 أسباب الرجوع كما كتبها رجل التوصيل: ${top.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(' · ')}</div>`
+          : '<div class="info-banner">📝 لا ملاحظة رجل توصيل محفوظة لهذه المرتجعات بعد — تظهر هنا عند وصولها من الشركة.</div>'; })(),
+      note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     spend: { title: '📣 إنفاق إعلانات ميتا', total: '$' + adSpend.toFixed(2),
       rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),
       note: state.metaCampaigns
@@ -825,10 +833,11 @@ function renderDashboard() {
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
       <div class="info-banner">${d.periodText ? esc(d.periodText) : `الفترة: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
+      ${d.extraHtml || ''}
       ${d.rows.length ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table">
         <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th><th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
-          <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}</td>
+          <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
           <td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
@@ -1649,7 +1658,7 @@ function renderShipments() {
   const cRows = csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
-      <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span></td>
+      <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${x.company_notes ? `<div class="cell-sub">📝 ${esc(x.company_notes)}</div>` : ''}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
       <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(x.customer_due || 0)}</div></td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
@@ -1711,7 +1720,7 @@ function renderShipments() {
         ${row('المحصّل', fmt(d.collectedAmount))}${row('المستحق لك', fmt(d.customerDue))}
         ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
         ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}
-        ${row('ملاحظات', d.notes)}${row('ملاحظات الإدارة', d.adminNotes)}
+        ${row('ملاحظة رجل التوصيل', d.notes || (state.companyShipments || []).find((x) => x.code === d.code)?.company_notes)}${row('ملاحظات الإدارة', d.adminNotes)}
       </dl>
       ${d.history?.length ? `<h4>سجل الحالات</h4><div class="timeline">${d.history.map((h) => `<div class="timeline-item"><b>${esc(h.status?.name || '')}</b><div class="muted">${esc(h.createdAt || '')} ${esc(h.notes || '')}</div></div>`).join('')}</div>` : ''}
       <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إغلاق</button></div>`);
