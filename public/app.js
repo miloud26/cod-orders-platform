@@ -867,9 +867,28 @@ function renderDashboard() {
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
     status: canonicalStatus(o.status) || '—', value });
   // ملاحظات الاقتطاعات في خانتي «🏦 المستحق لك» و«المبلغ المحصّل الصافي» فقط، لا في باقي الخانات.
+  // اسم المتغير المرتبط بالشحنة/الطلبية في قسم المنتجات: بمعرف SKU المحفوظ
+  // على الشحنة أولًا، ثم اختيار المتغير المحفوظ على الطلبية. غير المعروف «—».
+  const shipmentVariantName = (x, ord) => {
+    const bySku = x.sku ? variantBySku.get(String(x.sku)) : null;
+    if (bySku?.variant?.variant_name) return bySku.variant.variant_name;
+    const chosen = String(ord?.notes || '').trim();
+    const idMatch = chosen.match(/^variant:(\d+)$/i);
+    if (idMatch) {
+      const hit = (state.catalog || []).flatMap((pr) => pr.variants || [])
+        .find((v) => String(v.id) === idMatch[1]);
+      if (hit?.variant_name) return hit.variant_name;
+    }
+    const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
+    if (skuMatch) {
+      const hit = variantBySku.get(skuMatch[1]);
+      if (hit?.variant?.variant_name) return hit.variant.variant_name;
+    }
+    return '—';
+  };
   const shipRow = (x, value, includeDeductions = false) => { const ord = orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
-      product: shipmentProductName(x),
+      product: shipmentProductName(x), variant: shipmentVariantName(x, ord),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
       status: x.status_name || x.status_code || '—', value,
       note: x.company_notes || '', attempts: x.attempts ?? null,
@@ -968,7 +987,7 @@ function renderDashboard() {
         + 'فلا تُخصم مرة ثانية) مع مستحق المرتجعات ' + fmt(returnedNetDue)
         + ' كما أرسلته الشركة، فيكون المبلغ المحصّل الصافي ' + fmt(netCollectedTotal)
         + ' قبل خصم سحبات payout؛ والمتبقي بعد السحب في خانة «🏦 المستحق لك».' },
-    returned: { title: '↩️ الطلبات المرتجعة',
+    returned: { title: '↩️ الطلبات المرتجعة', showVariant: true,
       total: `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
       rows: cReturned.map((x) => shipRow(x, fmt(x.return_fees || 0))),
       extraHtml: (() => { const counts = new Map();
@@ -996,11 +1015,11 @@ function renderDashboard() {
       <div class="info-banner">${d.periodText ? esc(d.periodText) : `الفترة: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
       ${d.extraHtml || ''}
       ${d.rows.length ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table">
-        <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th><th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
+        <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th>${d.showVariant ? '<th>اسم المتغير</th>' : ''}<th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
-          <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
+          <td>${esc(r.product)}</td>${d.showVariant ? `<td>${esc(r.variant || '—')}</td>` : ''}<td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
           <td><b>${esc(r.value)}</b>${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td></tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
+        <tfoot><tr><td colspan="${d.showVariant ? 6 : 5}">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
       <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`, 'kpi-detail-modal');
