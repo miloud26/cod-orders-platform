@@ -132,6 +132,20 @@ try {
       && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
       && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
       && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
+  // خانة قيد التوصيل الآن: كل الحالات الوسيطة لحظيًا بلا فلتر فترة،
+  // والمسلّمة والمرتجعة داخل المخزن والمرفوضة لا تُحسب
+  const inTransitFn = new Function(`${appJs.match(/const FINISHED_SHIP_CODES = \[[^\]]*\];/)[0]}
+    ${appJs.match(/const isInTransitShipment = [^;]+;/)[0]} return isInTransitShipment;`)();
+  const inTransitCases = ['PKR', 'RITS', 'PRPD', 'BMT', 'STD', 'OTD', 'DEX', 'HTR', 'RTS', 'OTR']
+    .map((status_code) => ({ status_code }));
+  const finishedCases = ['DTR', 'RTRN', 'RCV', 'RJCT', ''].map((status_code) => ({ status_code }));
+  check('قيد التوصيل الآن: الوسيطة كلها تُحسب والمنتهية لا تُحسب، بلا فترة',
+    inTransitCases.every((x) => inTransitFn(x)) && finishedCases.every((x) => !inTransitFn(x))
+      && appJs.includes('const cInTransitNow = companyScoped.filter(isInTransitShipment);')
+      && appJs.includes("'الطلبات قيد التوصيل الآن'")
+      && appJs.includes("periodText: 'الآن لحظيًا، لا حسب فلتر الفترة'")
+      && appJs.includes('rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0)))'),
+    `inTransit=${inTransitCases.filter((x) => inTransitFn(x)).length}/${inTransitCases.length}`);
   check('خانة المنتج فيها منتجات شركة التوصيل فقط',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('addOption(`variant:${v.id}`, pr.sheet_name)')

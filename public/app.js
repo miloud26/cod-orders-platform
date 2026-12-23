@@ -8,6 +8,11 @@ const STATUS_COLORS = {
   'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
 };
 const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
+// قيد التوصيل الآن: كل شحنة عند الشركة لم تنتهِ بعد، أيًا كانت حالتها الوسيطة
+// (في المستودع، خرجت للتوصيل، محاولة، مرتجع في الطريق…)؛ المنتهية فقط هي
+// المسلّمة DTR والمرتجعة داخل المخزن RTRN/RCV والمرفوضة نهائيًا RJCT.
+const FINISHED_SHIP_CODES = ['DTR', 'RTRN', 'RCV', 'RJCT'];
+const isInTransitShipment = (x) => !!x.status_code && !FINISHED_SHIP_CODES.includes(x.status_code);
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 // كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
 // و«تم التأكيد» تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة، ونص الشيت الأصلي
@@ -566,6 +571,8 @@ function renderDashboard() {
     || (!x.delivered_or_returned_date && periodIncludesToday && RETURNED_CODES.includes(x.status_code));
   const cDelivered = companyScoped.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.period));
   const cReturned = companyScoped.filter((x) => RETURNED_CODES.includes(x.status_code) && finishedInPeriod(x));
+  // قيد التوصيل الآن لحظيًا من كل شحنات الشركة المجلوبة، لا حسب فلتر الفترة
+  const cInTransitNow = companyScoped.filter(isInTransitShipment);
   // نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة المحددة (المؤكدة شاملة المرفوعة بعد تأكيدها)
   const deliveryRate = cUploaded.length ? Math.round(cDelivered.length / cUploaded.length * 1000) / 10 : 0;
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
@@ -777,6 +784,10 @@ function renderDashboard() {
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
       note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
+    inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
+      periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
+      rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
+      note: 'كل شحنات شركة التوصيل التي لم تُسلّم ولم تُرجع داخل المخزن ولم تُرفض نهائيًا بعد، أيًا كانت حالتها الآن: في المستودع، خرجت للتوصيل، محاولة، مرتجع في الطريق… الحالة كما هي عند الشركة، والقيمة سعر الطلبية.' },
     due: { title: '🏦 المستحق لك', total: fmt(dueAfterPayout),
       totalLabel: withdrawnInPeriod && state.view !== 'product' ? 'المتبقي بعد السحب' : 'الإجمالي',
       rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(x.customer_due || 0))),
@@ -813,14 +824,14 @@ function renderDashboard() {
     const d = kpiDetails[key];
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
-      <div class="info-banner">الفترة: <b>${esc(periodLabel)}</b>${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
+      <div class="info-banner">${d.periodText ? esc(d.periodText) : `الفترة: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
       ${d.rows.length ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table">
         <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th><th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td><td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}</td>
           <td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
-      </table></div>` : '<div class="empty"><div class="big">📭</div><b>لا طلبيات داخل هذه الخانة في الفترة المختارة</b></div>'}
+      </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
       <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`);
     $('#kpi-detail-close').addEventListener('click', closeModal);
@@ -927,6 +938,7 @@ function renderDashboard() {
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المسلّمة (${deliveryRate}%)`, '', 'delivered')}
+      ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(dueAfterPayout), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)',
         withdrawnInPeriod && state.view !== 'product' ? `<div class="kpi-sub">قبل السحب ${fmt(fromCompany)} · سُحب ${fmt(withdrawnInPeriod)}</div>` : '', 'due')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
