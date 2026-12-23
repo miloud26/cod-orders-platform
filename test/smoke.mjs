@@ -132,14 +132,14 @@ try {
       && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
       && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
       && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
-  // خانة قيد التوصيل الآن: كل الحالات الوسيطة لحظيًا بلا فلتر فترة،
-  // والمسلّمة والمرتجعة داخل المخزن والمرفوضة لا تُحسب
-  const inTransitFn = new Function(`${appJs.match(/const FINISHED_SHIP_CODES = \[[^\]]*\];/)[0]}
+  // خانة قيد التوصيل الآن: نحو الزبون فقط لحظيًا بلا فلتر فترة،
+  // والمرتجع بأي صيغة والمسلّمة والمرفوضة لا تُحسب إطلاقًا
+  const inTransitFn = new Function(`${appJs.match(/const NOT_TOWARD_CUSTOMER_SHIP_CODES = \[[^\]]*\];/)[0]}
     ${appJs.match(/const isInTransitShipment = [^;]+;/)[0]} return isInTransitShipment;`)();
-  const inTransitCases = ['PKR', 'RITS', 'PRPD', 'BMT', 'STD', 'OTD', 'DEX', 'HTR', 'RTS', 'OTR']
+  const inTransitCases = ['PKR', 'PKM', 'PKH', 'PKD', 'RITS', 'PRP', 'PRPD', 'BMT', 'BMR', 'STD', 'OTD', 'DEX', 'HTR']
     .map((status_code) => ({ status_code }));
-  const finishedCases = ['DTR', 'RTRN', 'RCV', 'RJCT', ''].map((status_code) => ({ status_code }));
-  check('قيد التوصيل الآن: الوسيطة كلها تُحسب والمنتهية لا تُحسب، بلا فترة',
+  const finishedCases = ['DTR', 'RTS', 'OTR', 'RTRN', 'RCV', 'RJCT', ''].map((status_code) => ({ status_code }));
+  check('قيد التوصيل الآن: نحو الزبون تُحسب والمرتجعة بأي صيغة لا تُحسب، بلا فترة',
     inTransitCases.every((x) => inTransitFn(x)) && finishedCases.every((x) => !inTransitFn(x))
       && appJs.includes('const cInTransitNow = companyScoped.filter(isInTransitShipment);')
       && appJs.includes("'الطلبات قيد التوصيل الآن'")

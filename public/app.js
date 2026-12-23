@@ -8,11 +8,11 @@ const STATUS_COLORS = {
   'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
 };
 const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
-// قيد التوصيل الآن: كل شحنة عند الشركة لم تنتهِ بعد، أيًا كانت حالتها الوسيطة
-// (في المستودع، خرجت للتوصيل، محاولة، مرتجع في الطريق…)؛ المنتهية فقط هي
-// المسلّمة DTR والمرتجعة داخل المخزن RTRN/RCV والمرفوضة نهائيًا RJCT.
-const FINISHED_SHIP_CODES = ['DTR', 'RTRN', 'RCV', 'RJCT'];
-const isInTransitShipment = (x) => !!x.status_code && !FINISHED_SHIP_CODES.includes(x.status_code);
+// قيد التوصيل الآن: فقط الطلبات في طريقها إلى الزبون، أيًا كانت حالتها الوسيطة
+// (في المستودع، خرجت للتوصيل، محاولة، بانتظار إعادة التوصيل…). المرتجع لا يُحسب
+// إطلاقًا بأي صيغة (RTS/OTR/RTRN/RCV)، ولا المسلّمة DTR ولا المرفوضة RJCT.
+const NOT_TOWARD_CUSTOMER_SHIP_CODES = ['DTR', 'RTS', 'OTR', 'RTRN', 'RCV', 'RJCT'];
+const isInTransitShipment = (x) => !!x.status_code && !NOT_TOWARD_CUSTOMER_SHIP_CODES.includes(x.status_code);
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 // كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
 // و«تم التأكيد» تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة، ونص الشيت الأصلي
@@ -571,7 +571,7 @@ function renderDashboard() {
     || (!x.delivered_or_returned_date && periodIncludesToday && RETURNED_CODES.includes(x.status_code));
   const cDelivered = companyScoped.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.period));
   const cReturned = companyScoped.filter((x) => RETURNED_CODES.includes(x.status_code) && finishedInPeriod(x));
-  // قيد التوصيل الآن لحظيًا من كل شحنات الشركة المجلوبة، لا حسب فلتر الفترة
+  // قيد التوصيل الآن لحظيًا: نحو الزبون فقط والمرتجع خارج الحساب، لا حسب فلتر الفترة
   const cInTransitNow = companyScoped.filter(isInTransitShipment);
   // نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة المحددة (المؤكدة شاملة المرفوعة بعد تأكيدها)
   const deliveryRate = cUploaded.length ? Math.round(cDelivered.length / cUploaded.length * 1000) / 10 : 0;
