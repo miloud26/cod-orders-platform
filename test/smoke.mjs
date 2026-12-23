@@ -965,6 +965,39 @@ try {
       && editedVariants[0].stock_initial === 20
       && editedVariants[1].stock_initial === 10,
     JSON.stringify(editedVariants));
+  // سعر عام أمام اسم الشيت مرة واحدة + سعر خاص أمام SKU مختلف
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج سعر عام', purchasePrice: 25,
+    variants: [
+      { variant_name: 'عادي', sku: '601' },
+      { variant_name: 'خاص', sku: '602', purchase_price: 40 },
+    ] } });
+  const generalProduct = r.data.product;
+  const generalShipments = [
+    { code: 'G1', status_code: 'DTR', sku: '601', description: 'منتج سعر عام × 2' },
+    { code: 'G2', status_code: 'DTR', sku: '602', description: 'منتج سعر عام × 1' },
+  ];
+  const generalCost = deliveredPurchaseCost([generalProduct], generalShipments, piecesFromDesc);
+  check('السعر العام يصل لكل متغير فارغ وسعر المتغير المختلف يفوز له وحده: 2×25 + 1×40 = 90',
+    r.status === 201 && generalProduct.purchase_price === 25
+      && generalProduct.variants[0].purchase_price === null
+      && generalProduct.variants[0].effective_purchase_price === 25
+      && generalProduct.variants[1].effective_purchase_price === 40
+      && generalCost.cost === 90 && generalCost.known === true
+      && appJs.includes('cat-purchase-price'),
+    JSON.stringify({ generalProduct, generalCost }));
+  r = await call(`/api/products/${generalProduct.id}`, { method: 'PATCH', cookie: admin, body: {
+    sheetName: 'منتج سعر عام', purchasePrice: 26,
+    variants: [
+      { variant_name: 'عادي', sku: '601', purchase_price: null },
+      { variant_name: 'خاص', sku: '602', purchase_price: 40 },
+    ] } });
+  const generalCost2 = deliveredPurchaseCost([r.data.product], generalShipments, piecesFromDesc);
+  check('تعديل السعر العام مرة واحدة يغيّر الفارغ فقط: 2×26 + 1×40 = 92',
+    r.status === 200 && r.data.product.purchase_price === 26
+      && generalCost2.cost === 92 && generalCost2.known === true,
+    JSON.stringify({ product: r.data.product, generalCost2 }));
+  r = await call(`/api/products/${generalProduct.id}`, { method: 'DELETE', cookie: admin });
   r = await call(`/api/products/${variantProduct.id}`, { method: 'DELETE', cookie: admin });
   check('حذف منتج المتغيرات للمدير', r.status === 200 && r.data.count === 1);
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });

@@ -11,16 +11,36 @@ export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
 export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
 
+// سعر الشراء الفعّال لمعرف: سعر المتغير إن أُدخل يفوز، وإن تُرك فارغًا
+// يأخذ سعر المنتج العام أمام اسم الشيت (يُدخل مرة واحدة إن كان ثابتًا لكل
+// متغير). بلا الاثنين null فيظهر الربح «—» ولا يُخترع رقم.
+export const effectivePurchasePrice = (product, variant) => {
+  const own = variant?.purchase_price;
+  if (own !== null && own !== undefined) return Number(own);
+  const general = product?.purchase_price;
+  return general === null || general === undefined ? null : Number(general);
+};
+
 export function listCatalog(db) {
   const products = db.prepare('SELECT * FROM products ORDER BY sheet_name').all();
   const variants = db.prepare('SELECT * FROM product_variants ORDER BY id').all();
   const campaigns = db.prepare('SELECT * FROM product_campaigns ORDER BY id').all();
   return products.map((p) => ({
     ...p,
-    variants: variants.filter((v) => v.product_id === p.id),
+    variants: variants.filter((v) => v.product_id === p.id)
+      .map((v) => ({ ...v, effective_purchase_price: effectivePurchasePrice(p, v) })),
     // أسماء حملاته في Ads Manager: بها يُنسب إنفاق Meta له وحده
     campaign_names: campaigns.filter((c) => c.product_id === p.id).map((c) => c.campaign_name),
   }));
+}
+
+function cleanPurchasePrice(rawPrice, label) {
+  if (rawPrice === null || rawPrice === '') return null;
+  const price = Number(rawPrice);
+  if (!Number.isFinite(price) || price < 0 || price > 100000000) {
+    throw Object.assign(new Error(`${label} يجب أن يكون رقمًا صفرًا أو أكثر`), { status: 400 });
+  }
+  return price;
 }
 
 function cleanVariants(variants) {
@@ -45,22 +65,22 @@ function cleanVariants(variants) {
     // فيظهر الربح «—» ولا يُخترع رقم.
     const rawPrice = obj ? (obj.purchase_price ?? obj.purchasePrice) : undefined;
     const hasPurchasePrice = rawPrice !== undefined;
-    let purchasePrice = null;
-    if (hasPurchasePrice && rawPrice !== null && rawPrice !== '') {
-      purchasePrice = Number(rawPrice);
-      if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || purchasePrice > 100000000) {
-        throw Object.assign(new Error('سعر شراء المتغير يجب أن يكون رقمًا صفرًا أو أكثر'), { status: 400 });
-      }
-    }
+    const purchasePrice = hasPurchasePrice
+      ? cleanPurchasePrice(rawPrice, 'سعر شراء المتغير') : null;
     out.push({ variant_name: variantName, hasName, sku, purchase_price: purchasePrice, hasPurchasePrice });
   }
   return out;
 }
 
-export function saveCatalogProduct(db, { id = null, sheetName, variants, campaignNames } = {}) {
+export function saveCatalogProduct(db, { id = null, sheetName, purchasePrice, variants, campaignNames } = {}) {
   const sheet_name = String(sheetName ?? '').trim().slice(0, 200);
   if (!sheet_name) throw Object.assign(new Error('أدخل اسم المنتج في الشيت'), { status: 400 });
   const clean = cleanVariants(variants || []);
+  // سعر المنتج العام أمام اسم الشيت: غياب الحقل يبقي المحفوظ عند التعديل،
+  // والفارغ يمسحه صراحة فيرجع كل متغير لسعره الخاص وحده.
+  const hasGeneralPrice = purchasePrice !== undefined;
+  const generalPrice = hasGeneralPrice
+    ? cleanPurchasePrice(purchasePrice, 'سعر شراء المنتج') : null;
   // أسماء الحملات: غياب الحقل يبقي المحفوظة، وإرسالها يستبدلها كلها
   const cleanCampaigns = cleanCampaignNames(campaignNames);
   if (cleanCampaigns) {
@@ -94,12 +114,14 @@ export function saveCatalogProduct(db, { id = null, sheetName, variants, campaig
   db.exec('BEGIN');
   try {
     if (productId) {
-      const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(productId);
+      const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
       if (!existing) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
-      db.prepare('UPDATE products SET sheet_name=?, updated_at=? WHERE id=?').run(sheet_name, nowIso(), productId);
+      db.prepare('UPDATE products SET sheet_name=?, purchase_price=?, updated_at=? WHERE id=?')
+        .run(sheet_name, hasGeneralPrice ? generalPrice : (existing.purchase_price ?? null),
+          nowIso(), productId);
     } else {
-      const info = db.prepare('INSERT INTO products(sheet_name, created_at, updated_at) VALUES(?,?,?)')
-        .run(sheet_name, nowIso(), nowIso());
+      const info = db.prepare('INSERT INTO products(sheet_name, purchase_price, created_at, updated_at) VALUES(?,?,?,?)')
+        .run(sheet_name, generalPrice, nowIso(), nowIso());
       productId = Number(info.lastInsertRowid);
     }
     // تعديل المعرفات في مكانها: المتغير الباقي يحتفظ بمعرفه الداخلي
@@ -564,25 +586,27 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
   return { known: true, quantity, remaining };
 }
 
-// تكلفة شراء القطع المسلّمة بسعر شراء المعرف المرتبط بكل شحنة: شحنة
-// مربوطة بمتغير بلا سعر شراء تجعل التكلفة غير معروفة (known=false)
+// تكلفة شراء القطع المسلّمة بالسعر الفعّال للمعرف المرتبط بكل شحنة:
+// سعر المتغير إن أُدخل، وإلا سعر المنتج العام. شحنة مربوطة بمتغير بلا
+// أي سعر تجعل التكلفة غير معروفة (known=false)
 // فيظهر الربح «—» ولا يُخترع رقم. piecesOf تحسب قطع الشحنة.
 export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf = () => 1) {
   const bySku = new Map();
   for (const product of catalog || []) {
     for (const variant of product.variants || []) {
-      if (variant.sku) bySku.set(String(variant.sku), variant);
+      if (variant.sku) bySku.set(String(variant.sku), { product, variant });
     }
   }
   let cost = 0;
   let known = true;
   let catalogLinked = 0;
   for (const x of deliveredShipments || []) {
-    const variant = x.sku ? bySku.get(String(x.sku)) : null;
-    if (!variant) continue;
+    const hit = x.sku ? bySku.get(String(x.sku)) : null;
+    if (!hit) continue;
     catalogLinked++;
-    if (variant.purchase_price === null || variant.purchase_price === undefined) known = false;
-    else cost += Number(variant.purchase_price) * piecesOf(x);
+    const price = effectivePurchasePrice(hit.product, hit.variant);
+    if (price === null) known = false;
+    else cost += price * piecesOf(x);
   }
   return { cost, known, catalogLinked };
 }

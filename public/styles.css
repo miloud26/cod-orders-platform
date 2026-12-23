@@ -452,6 +452,7 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 }
 
 /* قسم «المنتجات»: معرفات SKU فقط وتجميع الإحصائيات على مستوى المنتج */
+.catalog-product-row{display:grid;grid-template-columns:1fr .55fr;gap:10px;align-items:end}
 .catalog-variant-row{display:grid;grid-template-columns:1.2fr 1fr .8fr auto;gap:10px;align-items:end;margin-bottom:4px}
 .variant-stock-row td{background:rgba(100,116,139,.06)}
 .catalog-variant-row label{margin-bottom:8px}

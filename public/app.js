@@ -731,12 +731,13 @@ function renderDashboard() {
   const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
     normAr(x.description).includes(normAr(k))));
   // الفايدة الصافية = المحصّل - سعر شراء قطع المسلّمة - الكوست×12×المسلّمة - مصاريف 15×المسلّمة
-  // سعر الشراء من المعرف المرتبط بالشحنة المسلّمة نفسه، لا رقم عام:
-  // متغير بلا سعر شراء يجعل الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة
-  // بأي منتج مسجل تبقى على جملة دراستها كما كانت.
+  // سعر الشراء الفعّال للمعرف المرتبط بالشحنة المسلّمة: سعر المتغير إن
+  // أُدخل يفوز، وإن تُرك فارغًا يأخذ سعر المنتج العام أمام اسم الشيت.
+  // بلا الاثنين الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة بأي منتج
+  // مسجل تبقى على جملة دراستها كما كانت.
   const variantBySku = new Map();
   (state.catalog || []).forEach((pr) => (pr.variants || []).forEach((v) => {
-    if (v.sku) variantBySku.set(String(v.sku), v);
+    if (v.sku) variantBySku.set(String(v.sku), { product: pr, variant: v });
   }));
   const catalogSheetNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
   let productWholesaleRate = 0;
@@ -746,11 +747,12 @@ function renderDashboard() {
     productWholesaleRate = Number(stw?.wholesale || 0);
   }
   const purchaseCostOf = (x) => {
-    const variant = x.sku ? variantBySku.get(String(x.sku)) : null;
-    if (variant) {
-      return variant.purchase_price === null || variant.purchase_price === undefined
+    const hit = x.sku ? variantBySku.get(String(x.sku)) : null;
+    if (hit) {
+      const price = hit.variant.purchase_price ?? hit.product.purchase_price;
+      return price === null || price === undefined
         ? { cost: 0, known: false }
-        : { cost: Number(variant.purchase_price) * piecesOf(x), known: true };
+        : { cost: Number(price) * piecesOf(x), known: true };
     }
     if (catalogSheetNames.has(sheetProductNameOf(x))) return { cost: 0, known: false };
     const rate = state.view === 'product' ? productWholesaleRate
@@ -1515,7 +1517,7 @@ function catalogVariantRow(v = {}) {
   return `<div class="catalog-variant-row" data-variant-id="${v.id || ''}">
     <label>اسم المتغير<input class="cv-name" value="${esc(v.variant_name || '')}" placeholder="مثال: أسود / XL"></label>
     <label>معرف SKU (productId)<input class="cv-sku" dir="ltr" inputmode="numeric" value="${esc(v.sku || '')}" placeholder="12345"></label>
-    <label>سعر الشراء<input class="cv-purchase" type="number" min="0" step="0.01" value="${v.purchase_price ?? ''}" placeholder="—"></label>
+    <label>سعر الشراء<input class="cv-purchase" type="number" min="0" step="0.01" value="${v.purchase_price ?? ''}" placeholder="العام" title="اتركه فارغًا ليأخذ سعر المنتج العام"></label>
     <button type="button" class="btn danger small cv-del" title="حذف هذا المتغير من النموذج">حذف</button>
   </div>`;
 }
@@ -1534,13 +1536,18 @@ function renderProducts() {
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
-      ثم كل متغير باسمه ومعرفه SKU عند شركة التوصيل وسعر شرائه الخاص،
-      فيُحسب الربح بسعر شراء المعرف المسلّم تلقائيًا. لكل متغير مخزونه
+      وسعر شرائه العام مرة واحدة إن كان ثابتًا لكل متغير، ثم كل متغير
+      باسمه ومعرفه SKU عند شركة التوصيل وسعر شرائه أمام معرفه إن كان
+      مختلفًا — سعر المتغير يفوز، والفارغ يأخذ العام — فيُحسب الربح
+      بالسعر الفعّال للمعرف المسلّم تلقائيًا. لكل متغير مخزونه
       الخاص في قسم المخزون، وكل شيء يُحفظ في قاعدة البيانات. وأضف أسماء
       حملاته في Ads Manager — ليس شرطًا كل حملة، تكفي كلمة واحدة يبحث
       عنها في أسماء الحملات — فيعرف النظام كل حملة تحتويها لأي منتج ويحسب
       فقط بياناته، ويجمع كل حملاته التي فيها الكلمة.</p>
-      <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
+      <div class="catalog-product-row">
+        <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
+        <label>سعر الشراء<input id="cat-purchase-price" type="number" min="0" step="0.01" value="${editing?.purchase_price ?? ''}" placeholder="—" title="سعر ثابت لكل متغير يُدخل مرة واحدة"></label>
+      </div>
       <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
       <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
       <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير</button>
@@ -1559,12 +1566,13 @@ function renderProducts() {
           <span class="chip">مسلّمة ${pr.stats?.delivered || 0}</span>
           <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
         <div class="catalog-total">إجمالي ${esc(pr.sheet_name)}: ${statsLine(pr.stats)}</div>
+        ${pr.purchase_price === null || pr.purchase_price === undefined ? '' : `<div class="study-keys"><span>💰 سعر الشراء العام: ${fmt(pr.purchase_price)} (لكل متغير بلا سعر خاص)</span></div>`}
         ${(pr.campaign_names || []).length ? `<div class="study-keys"><span>📣 كلمات حملاته في Ads Manager: ${pr.campaign_names.map((n) => esc(n)).join('، ')}</span></div>` : '<div class="muted">📣 لا كلمات حملات بعد — عدّل المنتج وأضف كلمة من أسماء حملاته في Ads Manager</div>'}
         ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
           <th>المتغير</th><th>المعرف SKU</th><th>سعر الشراء</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
           <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name || '—')}</td>
             <td dir="ltr">${esc(v.sku)}</td>
-            <td>${v.purchase_price === null || v.purchase_price === undefined ? '—' : fmt(v.purchase_price)}</td>
+            <td>${(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === null || (v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === undefined ? '—' : fmt(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price)}</td>
             <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
@@ -1617,7 +1625,9 @@ function renderProducts() {
     })).filter((v) => v.sku);
     const campaignNames = [...document.querySelectorAll('.catalog-campaign-row .cc-name')]
       .map((el) => el.value.trim()).filter(Boolean);
-    const body = { sheetName: $('#cat-sheet-name').value.trim(), variants, campaignNames };
+    const body = { sheetName: $('#cat-sheet-name').value.trim(),
+      purchasePrice: $('#cat-purchase-price').value === '' ? null : Number($('#cat-purchase-price').value),
+      variants, campaignNames };
     try {
       const r = editingCatalogId
         ? await api(`/api/products/${editingCatalogId}`, { method: 'PATCH', body })
@@ -1650,7 +1660,7 @@ function renderProducts() {
     if (!await confirmPopup(`حذف المتغير «${v?.variant_name || v?.sku || ''}» من منتج «${pr?.sheet_name || ''}»؟ مخزونه وسعر شرائه يُحذفان معه.`)) return;
     try {
       const r = await api(`/api/products/${productId}`, { method: 'PATCH', body: {
-        sheetName: pr.sheet_name,
+        sheetName: pr.sheet_name, purchasePrice: pr.purchase_price ?? null,
         variants: (pr.variants || []).filter((x) => x.id !== variantId)
           .map((x) => ({ variant_name: x.variant_name, sku: x.sku, purchase_price: x.purchase_price })),
         campaignNames: pr.campaign_names || [] } });
@@ -1711,7 +1721,7 @@ function renderInventory() {
     const variantRows = (pr.variants || []).map((v) => {
       const vi = v.inventory || {};
       return `<tr class="variant-stock-row"><td><div class="cell-main">↳ ${esc(v.variant_name || '—')}</div>
-        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${v.purchase_price === null || v.purchase_price === undefined ? '' : ` · سعر الشراء: ${fmt(v.purchase_price)}`}</div></td>
+        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === null || (v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === undefined ? '' : ` · سعر الشراء: ${fmt(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price)}`}</div></td>
         ${invCells(vi, `<input type="number" class="variant-stock-inp" data-variant-id="${v.id}" min="0" step="1"
           value="${vi.initial ?? ''}" placeholder="الكمية" style="width:84px"
           title="كمية هذا المتغير عندك الآن" ${isAdmin() ? '' : 'disabled'}>`)}

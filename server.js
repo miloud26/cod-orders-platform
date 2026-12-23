@@ -1218,7 +1218,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/products' && req.method === 'POST') {
       if (!need('admin')) return;
-      const product = saveCatalogProduct(db, { sheetName: body.sheetName, variants: body.variants, campaignNames: body.campaignNames });
+      const product = saveCatalogProduct(db, { sheetName: body.sheetName, purchasePrice: body.purchasePrice, variants: body.variants, campaignNames: body.campaignNames });
       return sendJson(res, 201, { product, productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
     }
@@ -1239,7 +1239,7 @@ const server = createServer(async (req, res) => {
     const catalogMatch = path.match(/^\/api\/products\/(\d+)$/);
     if (catalogMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
-      const product = saveCatalogProduct(db, { id: Number(catalogMatch[1]), sheetName: body.sheetName, variants: body.variants, campaignNames: body.campaignNames });
+      const product = saveCatalogProduct(db, { id: Number(catalogMatch[1]), sheetName: body.sheetName, purchasePrice: body.purchasePrice, variants: body.variants, campaignNames: body.campaignNames });
       return sendJson(res, 200, { product, productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
     }

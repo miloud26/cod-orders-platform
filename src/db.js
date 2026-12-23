@@ -135,6 +135,7 @@ export function openDb(dbPath) {
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       sheet_name TEXT NOT NULL UNIQUE,
+      purchase_price REAL,
       stock_initial INTEGER,
       stock_baseline_at TEXT,
       created_at TEXT NOT NULL,
@@ -289,7 +290,7 @@ for (const [col, type] of [['company_notes_checked_at','TEXT'],['company_notes_c
 }
 // مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،
 // إضافة فقط لقواعد موجودة فلا يُمسح مخزون عند التحديث أبدًا.
-for (const [col, type] of [['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
+for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
   try { db.exec(`ALTER TABLE products ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 // كل SKU له مخزونه الخاص وسعر شرائه الخاص واسمه: إضافة فقط لقواعد موجودة.
