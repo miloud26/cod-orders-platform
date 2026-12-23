@@ -916,7 +916,8 @@ function renderDashboard() {
     .sort((a, b) => b.incoming - a.incoming
       || (b.confirmationRate ?? -1) - (a.confirmationRate ?? -1)
       || (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)
-      || a.name.localeCompare(b.name, 'ar'));
+      || a.name.localeCompare(b.name, 'ar'))
+    .slice(0, 3); // أفضل المنتجات: 3 الأولى فقط
   const bestRateBar = (label, value, color) => `<div class="best-rate">
       <span>${label}</span><b>${value === null ? '—' : value + '%'}</b>
       <span class="best-bar"><i style="width:${value === null ? 0 : Math.min(100, value)}%;background:${color}"></i></span>
@@ -1102,7 +1103,7 @@ function renderDashboard() {
     ${periodBar(state.period, 'period-bar')}
     ${payoutBanner}
     <div class="dashboard-top">
-    <div class="grid kpi kpi-half">
+    <div class="grid kpi kpi-half kpi-masonry">
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
@@ -1165,8 +1166,36 @@ function renderDashboard() {
     else if (kind === 'inventory') location.hash = '#/inventory';
     window.scrollTo(0, 0);
   }));
+  layoutKpiMasonry();
   bindTable(orders);
 }
+// خانات KPI متراصة بأسلوب masonry: كل خانة على قدر محتواها، والتالية
+// تلتصق تحتها في عمودها دون فراغ أبيض بجانب الخانة الطويلة. التوزيع
+// بالتناوب على الأعمدة فيبقى الترتيب كما هو (الأولى في الصف الأول)،
+// وعمودان على الجوال بدل ثلاثة.
+function layoutKpiMasonry() {
+  const box = document.querySelector('.dashboard-top .kpi-masonry');
+  if (!box) return;
+  const cards = [...box.querySelectorAll('.kpi-card')];
+  if (!cards.length) return;
+  cards.forEach((card, i) => { if (card.dataset.kpiOrder === undefined) card.dataset.kpiOrder = i; });
+  cards.sort((a, b) => Number(a.dataset.kpiOrder) - Number(b.dataset.kpiOrder));
+  const cols = window.innerWidth <= 820 ? 2 : 3;
+  if (Number(box.dataset.cols) === cols && box.querySelector('.kpi-masonry-col')) return;
+  box.dataset.cols = cols;
+  const colEls = Array.from({ length: cols }, () => {
+    const col = document.createElement('div');
+    col.className = 'kpi-masonry-col';
+    return col;
+  });
+  cards.forEach((card, i) => colEls[i % cols].appendChild(card));
+  box.replaceChildren(...colEls);
+}
+let kpiMasonryResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(kpiMasonryResizeTimer);
+  kpiMasonryResizeTimer = setTimeout(layoutKpiMasonry, 120);
+});
 function kpi(icon, bg, num, label, extra = '', key = '') {
   const clickable = key
     ? ` data-kpi="${esc(key)}" role="button" tabindex="0" title="اضغط لعرض الطلبيات" aria-label="${esc(label)} — اضغط لعرض الطلبيات"` : '';

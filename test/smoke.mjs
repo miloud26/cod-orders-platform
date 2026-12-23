@@ -220,13 +220,17 @@ try {
       && serverJs.includes('description: `${shipmentDescription}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
-  check('خانات KPI في نصف الصفحة وأفضل المنتجات في النصف الآخر',
+  check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
     appJs.includes('<div class="dashboard-top">')
-      && appJs.includes('<div class="grid kpi kpi-half">')
+      && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')
       && appJs.includes('${bestProductsPanel}')
+      && appJs.includes('function layoutKpiMasonry()')
+      && appJs.includes('const cols = window.innerWidth <= 820 ? 2 : 3;')
+      && appJs.includes('cards.forEach((card, i) => colEls[i % cols].appendChild(card));')
       && stylesCss.includes('.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)')
-      && stylesCss.includes('@media(max-width:820px)')
-      && stylesCss.includes('.dashboard-top .grid.kpi{grid-template-columns:1fr 1fr'));
+      && stylesCss.includes('.dashboard-top .grid.kpi.kpi-masonry{display:flex;gap:10px')
+      && stylesCss.includes('.kpi-masonry-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}')
+      && stylesCss.includes('@media(max-width:820px)'));
   check('أفضل المنتجات: الواردة أولًا ثم التأكيد ثم التوصيل والأول بعلامة الأفضل',
     appJs.includes('const bestProducts = [...bestProductMap.values()]')
       && appJs.includes('.sort((a, b) => b.incoming - a.incoming')
@@ -234,7 +238,8 @@ try {
       && appJs.includes('|| (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)')
       && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
       && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
-      && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)'));
+      && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)')
+      && appJs.includes('.slice(0, 3); // أفضل المنتجات: 3 الأولى فقط'));
   // خانة قيد التوصيل الآن: نحو الزبون فقط لحظيًا بلا فلتر فترة،
   // والمرتجع بأي صيغة والمسلّمة والمرفوضة لا تُحسب إطلاقًا
   const inTransitFn = new Function(`${appJs.match(/const NOT_TOWARD_CUSTOMER_SHIP_CODES = \[[^\]]*\];/)[0]}
