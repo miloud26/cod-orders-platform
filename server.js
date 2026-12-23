@@ -793,6 +793,273 @@ async function runAutomaticChannelSync() {
 setTimeout(() => { void runAutomaticChannelSync(); }, 5000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 
+// ---------- Ads Manager: سحب أوتوماتيكي كل 15 دقيقة + حفظ اللقطات ----------
+// مؤقّت الخادم يسحب إنفاق كل اتصالات Meta Ads وحساباتها لكل فترات العرض
+// ويحفظ لقطة لكل فترة في قاعدة البيانات؛ الواجهة المفتوحة تقرأ اللقطة
+// صامتًا فتتحدث الخانات في مكانها دون توست ودون تحديث الصفحة. زر السحب
+// اليدوي يبقى للسحب الفوري (force). احترام حدود Meta: سحب واحد فقط في
+// المرة عبر طابور، والحسابات تسلسليًا، وخطأ التوكن/الصلاحيات يهدّئ ذلك
+// الحساب ساعة كاملة في السحب الأوتوماتيكي فلا تتكرر المحاولة بعنف،
+// وخطأ حد الطلبات يهدّئه نصف ساعة. السحب اليدوي وحده يتجاوز التهدئة.
+const META_AUTO_INTERVAL_MS = Math.max(1000,
+  Number(process.env.META_ADS_AUTO_SYNC_INTERVAL_MS) || 15 * 60 * 1000);
+const META_SPEND_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
+const META_AUTO_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_30d', 'maximum'];
+let metaSyncQueue = Promise.resolve();
+let metaAutoCycleRunning = false;
+function enqueueMetaSync(task) {
+  const run = metaSyncQueue.then(task, task);
+  metaSyncQueue = run.catch(() => {});
+  return run;
+}
+const parseJsonArray = (raw) => {
+  try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+function collectMetaSources() {
+  const sources = [];
+  for (const conn of listMetaConnections(db)) {
+    if (!conn.active) continue;
+    const pub = publicMetaConnection(conn);
+    const token = decryptSecret(APP_SECRET, conn.token_enc);
+    if (token && pub.adAccounts.length) {
+      sources.push({ token, accounts: pub.adAccounts, connectionId: conn.id, connectionName: pub.name });
+    }
+  }
+  const envToken = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
+  if (envToken) {
+    let legacyAccounts = [];
+    try { legacyAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
+    if (legacyAccounts.length) {
+      sources.push({ token: envToken, accounts: legacyAccounts, connectionId: null, connectionName: 'MetaToken' });
+    }
+  }
+  return sources;
+}
+const metaSourceAccounts = (sources) => [...new Set(sources
+  .flatMap((s) => s.accounts.map((a) => String(a).replace(/^act_/, ''))))];
+function readMetaSnapshot(preset) {
+  const row = db.prepare('SELECT * FROM meta_spend_snapshots WHERE preset = ?').get(preset);
+  if (!row) return null;
+  return {
+    preset: row.preset,
+    fetchedAt: row.fetched_at || null,
+    lastAttemptAt: row.last_attempt_at || null,
+    campaigns: parseJsonArray(row.campaigns_json),
+    errors: parseJsonArray(row.errors_json),
+    accounts: parseJsonArray(row.accounts_json),
+    grossSpend: Number(row.gross_spend) || 0,
+  };
+}
+function metaSnapshotResponse(snapshot, preset, extra = {}) {
+  const campaigns = snapshot?.campaigns || [];
+  const attribution = attributeCampaignSpend(listCatalog(db), campaigns);
+  const lastAt = Date.parse(snapshot?.fetchedAt || snapshot?.lastAttemptAt || '') || 0;
+  return {
+    campaigns, preset, errors: snapshot?.errors || [],
+    fetchedAt: snapshot?.fetchedAt || null,
+    lastAttemptAt: snapshot?.lastAttemptAt || null,
+    accounts: snapshot?.accounts || [],
+    grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
+    byProduct: attribution.byProduct, unassigned: attribution.unassigned,
+    totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend,
+    autoSyncIntervalMs: META_AUTO_INTERVAL_MS,
+    nextAutoSyncAt: lastAt ? new Date(lastAt + META_AUTO_INTERVAL_MS).toISOString() : null,
+    ...extra,
+  };
+}
+function metaSnapshotDue(snapshot, accounts) {
+  if (!snapshot) return true;
+  const sameAccounts = [...(snapshot.accounts || [])].sort().join(',')
+    === [...accounts].sort().join(',');
+  if (!sameAccounts) return true;
+  const lastAt = Math.max(Date.parse(snapshot.fetchedAt || '') || 0,
+    Date.parse(snapshot.lastAttemptAt || '') || 0);
+  return !lastAt || Date.now() - lastAt >= META_AUTO_INTERVAL_MS;
+}
+function readMetaCooldowns() {
+  try {
+    const v = JSON.parse(getSetting(db, 'metaAdsCooldowns', '{}'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+// خطأ توكن/صلاحيات برسالة عربية واضحة + مدة تهدئة للسحب الأوتوماتيكي
+function metaErrorInfo(id, err) {
+  const code = Number(err?.code || 0);
+  const sub = Number(err?.error_subcode || 0);
+  if (code === 190 || sub === 463 || sub === 467) {
+    return { cooldownMs: 60 * 60 * 1000,
+      text: `الحساب ${id}: التوكن منتهي أو غير صالح — جدّد التوكن في قسم التطبيقات (Meta Ads) ثم اسحب من جديد` };
+  }
+  if (code === 10 || code === 200 || code === 294 || /permission|ads_read/i.test(err?.message || '')) {
+    return { cooldownMs: 60 * 60 * 1000,
+      text: `الحساب ${id}: التوكن بلا صلاحية قراءة الإعلانات (ads_read) أو الحساب غير مسند له — أصلح الصلاحية ثم اسحب من جديد` };
+  }
+  if (code === 17 || code === 32 || code === 613) {
+    return { cooldownMs: 30 * 60 * 1000,
+      text: `الحساب ${id}: ميتا حدّت الطلبات مؤقتًا — انتظر قليلًا ثم اسحب من جديد` };
+  }
+  return { cooldownMs: 0, text: `الحساب ${id}: ${err?.message || 'خطأ من ميتا'}` };
+}
+// سحب فترة واحدة وحفظ لقطتها. لا يُستدعى إلا داخل طابور metaSyncQueue
+// (سحب واحد في المرة)، ولا يمسك قفل قاعدة البيانات أثناء طلبات Meta حتى
+// لا تتجمد الواجهة؛ القفل لقراءة المصادر/اللقطة قبلًا وللحفظ بعدًا فقط.
+async function performMetaSpendSync(preset, { force = false, automatic = false } = {}) {
+  let sources = [], previous = null, cooldowns = {};
+  let release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    sources = collectMetaSources();
+    previous = readMetaSnapshot(preset);
+    cooldowns = readMetaCooldowns();
+  } finally { release(); }
+  if (!sources.length) {
+    return { configured: false, success: false, snapshot: previous,
+      errors: ['Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات'] };
+  }
+  const accounts = metaSourceAccounts(sources);
+  const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
+  const attempted = new Set();
+  const successful = new Set();
+  const failedOrSkipped = new Set();
+  const freshCampaigns = [];
+  const errors = [];
+  const cooldownUpdates = new Map(); // مفتاح -> {until,error} أو null للمسح
+  for (const source of sources) {
+    for (const acc of source.accounts) {
+      const id = String(acc).replace(/^act_/, '');
+      if (attempted.has(id) || successful.has(id)) continue;
+      const cooldownKey = `${source.connectionId ?? 'env'}:${id}`;
+      const cooldown = cooldowns[cooldownKey];
+      if (automatic && !force && cooldown && Date.parse(cooldown.until || '') > Date.now()) {
+        // تهدئة خطأ توكن/حد طلبات: لا طلب لميتا لهذا الحساب في هذه الدورة
+        failedOrSkipped.add(id);
+        if (cooldown.error) errors.push(cooldown.error);
+        continue;
+      }
+      attempted.add(id);
+      const accountCampaigns = [];
+      let accountError = null;
+      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
+      // كل صفحات الحملات، لا أول 200 فقط، وتسلسليًا حسابًا بعد حساب
+      for (let page = 0; nextUrl && page < 20; page++) {
+        let r;
+        try {
+          r = await fetch(nextUrl, { headers: { Authorization: `Bearer ${source.token}` },
+            signal: AbortSignal.timeout(20000) });
+        } catch {
+          accountError = { cooldownMs: 0,
+            text: `الحساب ${id}: تعذر الاتصال بميتا أو انتهت المهلة، حاول مجددًا` };
+          break;
+        }
+        const j = await r.json().catch(() => ({}));
+        if (j.error) { accountError = metaErrorInfo(id, j.error); break; }
+        for (const row of j.data || []) accountCampaigns.push({ accountId: id, campaignId: row.campaign_id,
+          connectionId: source.connectionId,
+          name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
+          clicks: Number(row.clicks || 0),
+          purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
+            .reduce((a, x) => a + Number(x.value || 0), 0) });
+        nextUrl = j.paging?.next || null;
+      }
+      if (accountError) {
+        failedOrSkipped.add(id);
+        errors.push(accountError.text);
+        if (accountError.cooldownMs) {
+          cooldownUpdates.set(cooldownKey, {
+            until: new Date(Date.now() + accountError.cooldownMs).toISOString(),
+            error: accountError.text,
+          });
+        }
+      } else {
+        successful.add(id);
+        failedOrSkipped.delete(id);
+        freshCampaigns.push(...accountCampaigns);
+        cooldownUpdates.set(cooldownKey, null);
+      }
+    }
+  }
+  const success = successful.size > 0;
+  // حساب فشل/مهدّأ تبقى حملاته من اللقطة السابقة كما هي مع تنبيه بالخطأ،
+  // فلا يهبط الإنفاق فجأة لصفر بسبب توكن حساب واحد
+  const keptCampaigns = (previous?.campaigns || [])
+    .filter((c) => failedOrSkipped.has(String(c.accountId)) && accounts.includes(String(c.accountId)));
+  const campaigns = success ? [...freshCampaigns, ...keptCampaigns] : (previous?.campaigns || []);
+  const uniqueErrors = [...new Set(errors)];
+  const attemptAt = nowIso();
+  const snapshot = {
+    preset,
+    fetchedAt: success ? attemptAt : (previous?.fetchedAt || null),
+    lastAttemptAt: attemptAt,
+    campaigns, errors: uniqueErrors, accounts,
+    grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
+  };
+  let response = null;
+  release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    const before = totalChanges(db);
+    db.prepare(`INSERT INTO meta_spend_snapshots
+      (preset, fetched_at, last_attempt_at, campaigns_json, errors_json, accounts_json, gross_spend, updated_at)
+      VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(preset) DO UPDATE SET fetched_at=excluded.fetched_at,
+        last_attempt_at=excluded.last_attempt_at, campaigns_json=excluded.campaigns_json,
+        errors_json=excluded.errors_json, accounts_json=excluded.accounts_json,
+        gross_spend=excluded.gross_spend, updated_at=excluded.updated_at`)
+      .run(preset, snapshot.fetchedAt, snapshot.lastAttemptAt, JSON.stringify(campaigns),
+        JSON.stringify(uniqueErrors), JSON.stringify(accounts), snapshot.grossSpend, attemptAt);
+    if (cooldownUpdates.size) {
+      const current = readMetaCooldowns();
+      for (const [key, value] of cooldownUpdates) {
+        if (value) current[key] = value; else delete current[key];
+      }
+      setSetting(db, 'metaAdsCooldowns', JSON.stringify(current));
+    }
+    setSetting(db, 'metaAdsLastAttemptAt', attemptAt);
+    if (success) setSetting(db, 'metaAdsLastSuccessAt', attemptAt);
+    setSetting(db, 'metaAdsLastError', uniqueErrors[0] || '');
+    response = metaSnapshotResponse(snapshot, preset, { cached: false, stale: !success });
+    if (totalChanges(db) !== before) {
+      bumpDbVersion(db);
+      await backupDb();
+    }
+  } finally { release(); }
+  // فشل كل الحسابات في سحب يدوي خطأ صريح كما كان؛ الأوتوماتيكي يبقي
+  // اللقطة السابقة ويسجل المحاولة/التهدئة دون إزعاج
+  if (force && !success) {
+    throw Object.assign(new Error(uniqueErrors.join(' · ') || 'تعذر سحب بيانات Ads Manager'),
+      { status: 502, snapshot, response });
+  }
+  return { configured: true, success, snapshot, response, errors: uniqueErrors };
+}
+const syncMetaSpendPreset = (preset, options = {}) =>
+  enqueueMetaSync(() => performMetaSpendSync(preset, options));
+// دورة أوتوماتيكية: الفترات المستحقة فقط (لقطتها أقدم من 15 دقيقة أو
+// حساباتها تغيّرت)، فترة بعد فترة داخل نفس الطابور فلا يتداخل سحبان
+async function runAutomaticMetaSync() {
+  if (metaAutoCycleRunning) return;
+  metaAutoCycleRunning = true;
+  try {
+    let duePresets = [];
+    const release = await acquireDbLock();
+    try {
+      await syncDbFromTurso();
+      const sources = collectMetaSources();
+      if (!sources.length) return;
+      const accounts = metaSourceAccounts(sources);
+      duePresets = META_AUTO_PRESETS.filter((preset) =>
+        metaSnapshotDue(readMetaSnapshot(preset), accounts));
+    } finally { release(); }
+    for (const preset of duePresets) {
+      await syncMetaSpendPreset(preset, { automatic: true });
+    }
+  } catch (e) {
+    console.warn('تعذر السحب الأوتوماتيكي من Ads Manager:', e.message);
+  } finally { metaAutoCycleRunning = false; }
+}
+setTimeout(() => { void runAutomaticMetaSync(); },
+  Math.min(META_AUTO_INTERVAL_MS, 10000)).unref?.();
+setInterval(() => { void runAutomaticMetaSync(); }, META_AUTO_INTERVAL_MS).unref?.();
+
 // ---------- الخادم ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
 
@@ -813,9 +1080,20 @@ const server = createServer(async (req, res) => {
 
     // طلبات API متسلسلة داخل العملية، وقبل كل طلب نفحص إصدار Turso: إن
     // سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا فلا نعرض/نبني على قديم.
-    const releaseDbLock = await acquireDbLock();
-    let lockReleased = false;
-    const releaseOnce = () => { if (!lockReleased) { lockReleased = true; releaseDbLock(); } };
+    let releaseDbLock = await acquireDbLock();
+    let lockHeld = true;
+    const releaseOnce = () => { if (lockHeld) { lockHeld = false; releaseDbLock(); } };
+    // سحب Ads Manager لا يمسك قفل القاعدة أثناء طلبات Meta (حتى لا تتجمد
+    // الواجهة ولا يحدث جمود مع مؤقّت السحب الأوتوماتيكي): يُحرَّر القفل
+    // قبل السحب ويُستعاد بعده قبل الرد
+    const releaseDbLockTemporarily = () => releaseOnce();
+    const reacquireDbLock = async () => {
+      if (!lockHeld) {
+        releaseDbLock = await acquireDbLock();
+        lockHeld = true;
+        await syncDbFromTurso();
+      }
+    };
     res.once('finish', releaseOnce);
     let ended = false;
     res.once('close', () => { if (ended) releaseOnce(); });
@@ -1362,84 +1640,39 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
     }
 
-    // --- إنفاق Meta Ads: تطبيقات «التطبيقات» (توكن + حسابات متعددة) +
-    // التوكن القديم في متغير البيئة MetaToken وحسابات الإعدادات كما كان ---
+    // --- إنفاق Meta Ads: لقطات محفوظة تُسحب أوتوماتيكيًا كل 15 دقيقة ---
+    // بلا force: تُقرأ اللقطة المحفوظة، وإن استحقت (أقدم من 15 دقيقة أو
+    // تغيّرت الحسابات) تُسحب هذه الفترة الآن صامتًا — فتتحدث الواجهة
+    // المفتوحة في مكانها حتى لو تجمّد مؤقّت الخادم على Vercel.
+    // force=1 من زر السحب اليدوي: سحب فوري يتجاوز التهدئة ويحفظ اللقطة.
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('read')) return;
-      const sources = [];
-      for (const conn of listMetaConnections(db)) {
-        if (!conn.active) continue;
-        const pub = publicMetaConnection(conn);
-        const token = decryptSecret(APP_SECRET, conn.token_enc);
-        if (token && pub.adAccounts.length) {
-          sources.push({ token, accounts: pub.adAccounts, connectionId: conn.id, connectionName: pub.name });
-        }
-      }
-      const envToken = process.env.MetaToken || process.env.META_ACCESS_TOKEN;
-      if (envToken) {
-        let legacyAccounts = [];
-        try { legacyAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
-        if (legacyAccounts.length) sources.push({ token: envToken, accounts: legacyAccounts, connectionId: null, connectionName: 'MetaToken' });
-      }
+      const preset = META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
+        ? url.searchParams.get('preset') : 'last_30d';
+      const force = url.searchParams.get('force') === '1';
+      const sources = collectMetaSources();
       if (!sources.length) {
         return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
       }
-      const PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
-      const preset = PRESETS.includes(url.searchParams.get('preset')) ? url.searchParams.get('preset') : 'last_30d';
-      const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
-      const campaigns = [];
-      const errors = [];
-      const fetchedAccounts = new Set(); // حساب واحد يُسحب مرة واحدة ولو تكرر
-      // خطأ توكن/صلاحيات برسالة عربية واضحة تقول ما يجب إصلاحه
-      const metaErrorText = (id, err) => {
-        const code = Number(err?.code || 0);
-        const sub = Number(err?.error_subcode || 0);
-        if (code === 190 || sub === 463 || sub === 467) {
-          return `الحساب ${id}: التوكن منتهي أو غير صالح — جدّد التوكن في قسم التطبيقات (Meta Ads) ثم اسحب من جديد`;
-        }
-        if (code === 10 || code === 200 || code === 294 || /permission|ads_read/i.test(err?.message || '')) {
-          return `الحساب ${id}: التوكن بلا صلاحية قراءة الإعلانات (ads_read) أو الحساب غير مسند له — أصلح الصلاحية ثم اسحب من جديد`;
-        }
-        if (code === 17 || code === 32 || code === 613) {
-          return `الحساب ${id}: ميتا حدّت الطلبات مؤقتًا — انتظر قليلًا ثم اسحب من جديد`;
-        }
-        return `الحساب ${id}: ${err?.message || 'خطأ من ميتا'}`;
-      };
-      for (const source of sources) {
-        for (const acc of source.accounts) {
-          const id = String(acc).replace(/^act_/, '');
-          if (fetchedAccounts.has(id)) continue;
-          fetchedAccounts.add(id);
-          let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
-          // كل صفحات الحملات، لا أول 200 فقط
-          for (let page = 0; nextUrl && page < 20; page++) {
-            let r;
-            try { r = await fetch(nextUrl, { headers: { Authorization: `Bearer ${source.token}` }, signal: AbortSignal.timeout(20000) }); }
-            catch { errors.push(`الحساب ${id}: تعذر الاتصال بميتا أو انتهت المهلة، حاول مجددًا`); break; }
-            const j = await r.json().catch(() => ({}));
-            if (j.error) { errors.push(metaErrorText(id, j.error)); break; }
-            for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
-              connectionId: source.connectionId,
-              name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
-              clicks: Number(row.clicks || 0),
-              purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
-                .reduce((a, x) => a + Number(x.value || 0), 0) });
-            nextUrl = j.paging?.next || null;
-          }
+      if (!force) {
+        const snapshot = readMetaSnapshot(preset);
+        if (!metaSnapshotDue(snapshot, metaSourceAccounts(sources))) {
+          return sendJson(res, 200, metaSnapshotResponse(snapshot, preset,
+            { cached: true, stale: !snapshot?.fetchedAt }));
         }
       }
-      // فشل كل الحسابات خطأ صريح؛ نجاح بعضها يرجع بياناته مع تنبيه بالباقي
-      if (errors.length && !campaigns.length && errors.length >= fetchedAccounts.size) {
-        return fail(res, 502, errors.join(' · '));
+      let result = null, syncError = null;
+      releaseDbLockTemporarily();
+      try {
+        result = await syncMetaSpendPreset(preset, { force, automatic: !force });
+      } catch (e) { syncError = e; }
+      await reacquireDbLock();
+      if (syncError) return fail(res, syncError.status || 502, syncError.message);
+      if (!result.configured) {
+        return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
       }
-      // النسبة للمنتجات بأسماء حملاتها في قسم «المنتجات»: كل منتج بياناته
-      // فقط، وحملاته المتعددة عبر حساباته تُجمع كلها له
-      const attribution = attributeCampaignSpend(listCatalog(db), campaigns);
-      return sendJson(res, 200, { campaigns, preset, errors,
-        fetchedAt: new Date().toISOString(), accounts: [...fetchedAccounts],
-        grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
-        byProduct: attribution.byProduct, unassigned: attribution.unassigned,
-        totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend });
+      return sendJson(res, 200, result.response
+        || metaSnapshotResponse(result.snapshot, preset, { cached: false, stale: !result.success }));
     }
 
     // --- الإعدادات ---

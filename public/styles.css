@@ -339,6 +339,8 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .best-rate b{color:var(--ink)}
 .best-bar{height:7px;border-radius:99px;background:var(--head-bg);overflow:hidden}
 .best-bar i{display:block;height:100%;border-radius:99px}
+.best-final-cost{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:5px}
+.best-final-cost b{color:#DC2626;font-size:13px}
 .best-products-empty{flex:1;display:grid;place-content:center}
 @media(max-width:1100px){
   .dashboard-top{grid-template-columns:1fr}

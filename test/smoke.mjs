@@ -12,8 +12,10 @@ const tmp = mkdtempSync(join(tmpdir(), 'cod-platform-test-'));
 // محاكاة Meta Graph محليًا فقط: لا توكن حقيقي ولا اتصال خارجي في الاختبار
 const { createServer: createMockServer } = await import('node:http');
 const metaAuthSeen = [];
+const metaRequests = [];
 const metaMock = createMockServer((req, res) => {
   metaAuthSeen.push(req.headers.authorization || '');
+  metaRequests.push(req.url);
   const byAccount = {
     111: [
       { campaign_id: 'c1', campaign_name: 'Camp A1', spend: '10', impressions: '100', clicks: '5', actions: [] },
@@ -41,7 +43,9 @@ await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
 const server = spawn('node', ['server.js'], {
   cwd: ROOT,
   env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
-    MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218' },
+    MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218',
+    // فاصل قصير في الاختبار فقط لإثبات أن مؤقّت الخادم يسحب ويحفظ وحده
+    META_ADS_AUTO_SYNC_INTERVAL_MS: '1000' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let failures = 0;
@@ -963,6 +967,24 @@ try {
   tokenDb.close();
   check('التوكن محفوظ مشفرًا في قاعدة البيانات لا نصًا صريحًا',
     storedToken.startsWith('enc:') && !storedToken.includes('fake-token-for-test-only'));
+  // مؤقّت الخادم (15 دقيقة في الإنتاج، ثانية في الاختبار) يسحب كل
+  // الفترات ويحفظ لقطاتها في قاعدة البيانات دون أي طلب سحب يدوي
+  const autoDb = openDb(join(tmp, 'test.db'));
+  let autoSnapshots = [];
+  for (let i = 0; i < 60; i++) {
+    autoSnapshots = autoDb.prepare(
+      'SELECT preset, fetched_at, gross_spend FROM meta_spend_snapshots WHERE fetched_at IS NOT NULL').all();
+    if (autoSnapshots.length >= 6) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  }
+  autoDb.close();
+  check('مؤقّت Ads Manager الأوتوماتيكي سحب وحفظ لقطات الفترات الست في قاعدة البيانات',
+    autoSnapshots.length === 6
+      && autoSnapshots.every((x) => x.fetched_at && x.gross_spend === 123)
+      && serverJs.includes('15 * 60 * 1000')
+      && serverJs.includes('runAutomaticMetaSync')
+      && serverJs.includes('enqueueMetaSync'),
+    JSON.stringify(autoSnapshots));
   r = await call('/api/bootstrap', { cookie: admin });
   check('التطبيقات في البيانات بلا توكن، وخانة التطبيقات والحملات في الواجهة',
     (r.data.settings.metaApps || []).length === 1
@@ -973,7 +995,7 @@ try {
       && appJs.includes('الحسابات الإعلانية لهذا التوكن')
       && appJs.includes('كلمة مفتاحية في اسم الحملة في Ads Manager')
       && appJs.includes('cc-name') && appJs.includes('campaignNames'));
-  r = await call('/api/meta/spend?preset=last_30d', { cookie: admin });
+  r = await call('/api/meta/spend?preset=last_30d&force=1', { cookie: admin });
   const spendA = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات A');
   const spendB = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات B');
   check('كلمة واحدة تجمع حملتي المنتج عبر حسابيه وتستبعد غيرها: 10+5+1=16، وحملة B وحدها 100',
@@ -992,16 +1014,43 @@ try {
   // سحب Ads Manager: صفحات الحملات كاملة، وخطأ توكن حساب لا يُسقط الباقي
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'PATCH', cookie: admin, body: {
     name: 'Meta Ads الرئيسي', token: '', adAccounts: ['111', '222', '333', '444'], active: true } });
-  r = await call('/api/meta/spend?preset=last_30d', { cookie: admin });
+  r = await call('/api/meta/spend?preset=last_30d&force=1', { cookie: admin });
   const spendA2 = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات A');
   check('سحب Ads Manager: الصفحة الثانية وصلت (16+4=20) وخطأ التوكن واضح دون إسقاط الباقي',
     r.status === 200 && spendA2?.spend === 20 && r.data.grossSpend === 127
       && (r.data.errors || []).some((e) => e.includes('333') && e.includes('التوكن منتهي'))
       && !!r.data.fetchedAt,
     JSON.stringify({ a: spendA2?.spend, gross: r.data.grossSpend, errors: r.data.errors }));
+  const metaSnapDb = openDb(join(tmp, 'test.db'));
+  const savedSnapshot = metaSnapDb.prepare(
+    "SELECT fetched_at, gross_spend FROM meta_spend_snapshots WHERE preset = 'last_30d'").get();
+  metaSnapDb.close();
+  r = await call('/api/meta/spend?preset=last_30d', { cookie: admin });
+  check('السحب اليدوي الفوري حفظ اللقطة، والقراءة الصامتة ترجعها من قاعدة البيانات',
+    !!savedSnapshot?.fetched_at && savedSnapshot.gross_spend === 127
+      && r.status === 200 && r.data.grossSpend === 127 && !!r.data.fetchedAt,
+    JSON.stringify({ savedSnapshot, gross: r.data.grossSpend, cached: r.data.cached }));
+  // خطأ التوكن يهدّئ الحساب: دورات المؤقّت التالية لا تطلب ميتا له بعنف
+  const tokenErrorRequests = metaRequests.filter((u) => u.includes('act_333/')).length;
+  await new Promise((resolveWait) => setTimeout(resolveWait, 2200));
+  check('خطأ التوكن لا يتكرر بعنف في السحب الأوتوماتيكي (تهدئة الحساب)',
+    tokenErrorRequests >= 1
+      && metaRequests.filter((u) => u.includes('act_333/')).length === tokenErrorRequests,
+    `قبل=${tokenErrorRequests} بعد=${metaRequests.filter((u) => u.includes('act_333/')).length}`);
   check('زر سحب Ads Manager في الرئيسية والتطبيقات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
     appJs.includes('سحب البيانات من Ads Manager') && appJs.includes('meta-sync-btn')
       && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
+      && appJs.includes('pollMetaSpendAutomatic')
+      && appJs.includes('setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000)')
+      && appJs.includes("force ? '&force=1' : ''")
+      && !appJs.includes('آخر سحب من Ads Manager')
+      // الكوست النهائي تحت شريطي كل منتج: إنفاقه المنسوب ÷ مسلّماته،
+      // و«—» بلا سحب/كلمة حملات/مسلّمة (مثال: 20 ÷ 4 = $5.00)
+      && appJs.includes('attributedSpendByProduct')
+      && appJs.includes('attributedSpendByProduct.get(row.name) / row.delivered')
+      && appJs.includes('best-final-cost')
+      && appJs.includes("row.finalCostUsd === null ? '—'")
+      && (20 / 4).toFixed(2) === '5.00'
       && appJs.includes('data-del-variant') && appJs.includes('data-edit-channel')
       && appJs.includes('data-edit-acc')
       && !appJs.includes("confirm('حذف")

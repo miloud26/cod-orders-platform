@@ -175,6 +175,20 @@ export function openDb(dbPath) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    -- لقطات إنفاق Ads Manager المسحوبة أوتوماتيكيًا كل 15 دقيقة (وزر
+    -- السحب اليدوي): لقطة لكل فترة عرض، تُحفظ في قاعدة البيانات فتقرأها
+    -- الواجهة صامتًا دون ضرب Meta عند كل فتح/تحديث. fetched_at لآخر سحب
+    -- ناجح/جزئي، وlast_attempt_at لآخر محاولة حتى لا يتكرر خطأ التوكن بعنف.
+    CREATE TABLE IF NOT EXISTS meta_spend_snapshots (
+      preset TEXT PRIMARY KEY,
+      fetched_at TEXT,
+      last_attempt_at TEXT,
+      campaigns_json TEXT NOT NULL DEFAULT '[]',
+      errors_json TEXT NOT NULL DEFAULT '[]',
+      accounts_json TEXT NOT NULL DEFAULT '[]',
+      gross_spend REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
     -- لقطات الإحصائيات المجمّعة على مستوى المنتج وكل متغير: تُحفظ في قاعدة
     -- البيانات فتبقى بعد التحديثات وإعادة النشر، إضافة/تحديث فقط بلا تصفير.
     CREATE TABLE IF NOT EXISTS catalog_stats_snapshots (

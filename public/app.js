@@ -136,41 +136,82 @@ function confirmPopup(msg) {
   });
 }
 // ---------- سحب البيانات من Ads Manager ----------
-// زر واحد في الرئيسية والتطبيقات: يسحب إنفاق الحملات من كل اتصالات
-// Meta Ads وحساباتها فورًا لفترة العرض الحالية، ويحدّث الخانات في مكانها.
+// الخادم يسحب أوتوماتيكيًا كل 15 دقيقة ويحفظ لقطة لكل فترة؛ الواجهة
+// المفتوحة تستطلع اللقطة صامتًا كل دقيقة فتتحدث الخانات في مكانها عند
+// وصول سحب جديد، دون توست ودون تحديث الصفحة ودون إزعاج كتابة/بوب أب.
+// زر السحب اليدوي وحده يسحب فورًا (force) ويُظهر توست بالنتيجة.
 const META_PRESETS = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' };
-async function syncMetaSpend({ silent = false } = {}) {
-  if (state.metaLoading) return;
+let metaRequestSeq = 0;
+let metaBackgroundRunning = false;
+function applyMetaSpendResponse(r, period) {
+  const changed = state.metaPeriod !== period
+    || state.metaFetchedAt !== (r.fetchedAt || null)
+    || JSON.stringify(state.metaCampaigns || []) !== JSON.stringify(r.campaigns || [])
+    || JSON.stringify(state.metaErrors || []) !== JSON.stringify(r.errors || []);
+  state.metaCampaigns = r.campaigns || [];
+  state.metaByProduct = r.byProduct || null;
+  state.metaPeriod = period;
+  state.metaFetchedAt = r.fetchedAt || null;
+  state.metaErrors = r.errors || [];
+  state.metaError = '';
+  return changed;
+}
+function renderMetaUpdateInPlace() {
+  const busy = $('#modal-root')?.children.length
+    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '');
+  if (busy) { pendingSilentRefresh = true; return; }
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+}
+async function syncMetaSpend({ silent = false, background = false } = {}) {
   if (!state.settings.metaConfigured) {
-    if (!silent) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
+    if (!silent && !background) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
     return;
   }
-  state.metaLoading = true; state.metaError = '';
-  document.querySelectorAll('.meta-sync-btn').forEach((b) => {
-    b.disabled = true; b.classList.add('loading');
-    b.dataset.label = b.textContent; b.textContent = '⏳ جارٍ سحب البيانات من Ads Manager…';
-  });
+  if (background) {
+    if (metaBackgroundRunning || state.metaLoading) return;
+    metaBackgroundRunning = true;
+  } else {
+    if (state.metaLoading) return;
+    state.metaLoading = true; state.metaError = '';
+    document.querySelectorAll('.meta-sync-btn').forEach((b) => {
+      b.disabled = true; b.classList.add('loading');
+      b.dataset.label = b.textContent; b.textContent = '⏳ جارٍ سحب البيانات من Ads Manager…';
+    });
+  }
+  const period = state.period;
+  const seq = ++metaRequestSeq;
   try {
-    const preset = META_PRESETS[state.period] || 'last_30d';
-    const r = await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`, { timeoutMs: 120000 });
-    state.metaCampaigns = r.campaigns || [];
-    state.metaByProduct = r.byProduct || null;
-    state.metaPeriod = state.period;
-    state.metaFetchedAt = r.fetchedAt || new Date().toISOString();
-    state.metaErrors = r.errors || [];
-    if (!silent) {
+    const preset = META_PRESETS[period] || 'last_30d';
+    const force = !silent && !background;
+    const r = await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}${force ? '&force=1' : ''}`,
+      { timeoutMs: 120000 });
+    if (seq !== metaRequestSeq || period !== state.period) return;
+    const changed = applyMetaSpendResponse(r, period);
+    if (!silent && !background) {
       const total = (r.campaigns || []).reduce((a, c) => a + (Number(c.spend) || 0), 0);
       toast(`سُحبت بيانات Ads Manager: ${(r.campaigns || []).length} حملة، الإنفاق $${total.toFixed(2)}`
         + (state.metaErrors.length ? ` — تنبيه: ${state.metaErrors[0]}` : ''),
         false, state.metaErrors.length ? 'warn' : '');
+    } else if (changed) {
+      renderMetaUpdateInPlace();
     }
   } catch (e) {
+    if (seq !== metaRequestSeq) return;
     state.metaError = e.message;
-    if (!silent) toast('Ads Manager: ' + e.message, true);
+    if (!silent && !background) toast('Ads Manager: ' + e.message, true);
   } finally {
-    state.metaLoading = false;
-    render();
+    if (background) metaBackgroundRunning = false;
+    else { state.metaLoading = false; render(); }
   }
+}
+// استطلاع صامت للقطة المحفوظة: يلتقط سحب الخادم الأوتوماتيكي كل
+// 15 دقيقة ويحدّث الخانات في مكانها، بلا توست وبلا زر تحميل
+async function pollMetaSpendAutomatic() {
+  if (!state.user || !state.settings.metaConfigured) return;
+  if (document.visibilityState === 'hidden') return;
+  await syncMetaSpend({ silent: true, background: true });
 }
 const metaSyncBtn = (cls = '') => `<button type="button" class="btn primary meta-sync-btn ${cls}" ${state.metaLoading ? 'disabled' : ''}>${state.metaLoading ? '⏳ جارٍ سحب البيانات من Ads Manager…' : '📣 سحب البيانات من Ads Manager'}</button>`;
 const bindMetaSyncBtns = () => document.querySelectorAll('.meta-sync-btn')
@@ -249,6 +290,7 @@ async function loadApp() {
   $('#sync-btn').style.display = canSync() ? '' : 'none';
   // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
   void syncChannelsAutomatic(true);
+  void pollMetaSpendAutomatic();
 }
 let pendingSilentRefresh = false;
 async function refresh(silent = false) {
@@ -805,11 +847,25 @@ function renderDashboard() {
   cDelivered.forEach((x) => { bestProductOf(shipmentProductName(x)).delivered++; });
   cReturned.forEach((x) => { bestProductOf(shipmentProductName(x)).returned++; });
   const rate1 = (a, b) => b ? Math.round(a / b * 1000) / 10 : null;
+  // الكوست النهائي لكل منتج تحت شريطيه: إنفاق حملاته المنسوبة بالكلمة
+  // المميزة في اسم الحملة ÷ مسلّمة المنتج في الفترة. بلا سحب إنفاق لهذه
+  // الفترة، أو منتج بلا كلمة حملات، أو لا مسلّمة: «—» ولا يُخترع رقم
+  const attributedSpendByProduct = new Map();
+  if (metaFetched) {
+    const keywordProducts = new Set(catalogCampaignProducts.map((pr) => pr.sheet_name));
+    for (const entry of state.metaByProduct || []) {
+      if (keywordProducts.has(entry.sheet_name)) {
+        attributedSpendByProduct.set(entry.sheet_name, Number(entry.spend) || 0);
+      }
+    }
+  }
   const bestProducts = [...bestProductMap.values()]
     .filter((row) => row.incoming > 0)
     .map((row) => ({ ...row,
       confirmationRate: rate1(row.confirmed, row.incoming),
-      deliveryRate: rate1(row.delivered, row.uploaded) }))
+      deliveryRate: rate1(row.delivered, row.uploaded),
+      finalCostUsd: attributedSpendByProduct.has(row.name) && row.delivered > 0
+        ? attributedSpendByProduct.get(row.name) / row.delivered : null }))
     .sort((a, b) => b.incoming - a.incoming
       || (b.confirmationRate ?? -1) - (a.confirmationRate ?? -1)
       || (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)
@@ -829,6 +885,7 @@ function renderDashboard() {
             <div class="best-product-counts">واردة <b>${row.incoming}</b> · مؤكدة <b>${row.confirmed}</b> · مرفوعة <b>${row.uploaded}</b> · مسلّمة <b>${row.delivered}</b> · مرتجعة <b>${row.returned}</b></div>
             ${bestRateBar('نسبة التأكيد', row.confirmationRate, '#65B800')}
             ${bestRateBar('نسبة التوصيل', row.deliveryRate, '#7C3AED')}
+            <div class="best-final-cost"><span>الكوست النهائي</span><b>${row.finalCostUsd === null ? '—' : '$' + row.finalCostUsd.toFixed(2)}</b></div>
           </div>
         </div>`).join('')}</div>`
       : '<div class="empty best-products-empty"><div class="big">📭</div><b>لا منتجات واردة في الفترة المختارة</b></div>'}
@@ -1000,15 +1057,7 @@ function renderDashboard() {
 
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
-    <div class="card" style="margin-bottom:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      ${metaSyncBtn()}
-      <span class="muted">${state.metaError ? '⚠️ ' + esc(state.metaError)
-        : state.metaFetchedAt && state.metaPeriod === state.period
-          ? 'آخر سحب من Ads Manager: ' + esc(new Date(state.metaFetchedAt).toLocaleString('ar-LY-u-nu-latn'))
-            + (state.metaErrors.length ? ' · ⚠️ ' + esc(state.metaErrors[0]) : '')
-          : state.settings.metaConfigured ? 'اسحب إنفاق الحملات لفترة العرض الحالية، ويُنسب لكل منتج بكلمته المميزة في اسم الحملة.'
-          : 'Meta Ads غير مربوط بعد — أضف التوكن وحساباته من قسم التطبيقات في الجانب.'}</span>
-    </div>
+    <div style="margin-bottom:16px">${metaSyncBtn()}</div>
     ${payoutBanner}
     <div class="dashboard-top">
     <div class="grid kpi kpi-half">
@@ -1047,7 +1096,7 @@ function renderDashboard() {
 
   bindMetaSyncBtns();
   if (state.settings.metaConfigured && state.metaPeriod !== state.period && !state.metaLoading) {
-    void syncMetaSpend({ silent: true });
+    void syncMetaSpend({ silent: true, background: true });
   }
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
@@ -2315,7 +2364,7 @@ function renderApps() {
         ${metaSyncBtn('full')}
         <button class="btn outline full" id="meta-app-create" style="margin-top:8px">+ إنشاء اتصال Meta Ads</button>
         ${state.metaError ? `<p class="muted">⚠️ ${esc(state.metaError)}</p>` : ''}
-        ${state.metaFetchedAt ? `<p class="muted">آخر سحب من Ads Manager: ${esc(new Date(state.metaFetchedAt).toLocaleString('ar-LY-u-nu-latn'))}${state.metaErrors.length ? ' · ⚠️ ' + esc(state.metaErrors[0]) : ''}</p>` : ''}
+        ${state.metaErrors.length ? `<p class="muted">⚠️ ${esc(state.metaErrors[0])}</p>` : ''}
       </div>
       ${apps.map((a) => `<div class="order-card study-card">
         <div class="study-head"><b>📣 ${esc(a.name)}</b>
@@ -2546,3 +2595,20 @@ async function syncChannelsAutomatic(dueOnly = false) {
   finally { channelAutoSyncRunning = false; }
 }
 setInterval(() => { void syncChannelsAutomatic(false); }, 3 * 60 * 1000);
+
+// الخادم يسحب Ads Manager أوتوماتيكيًا كل 15 دقيقة ويحفظ اللقطات؛
+// الواجهة المفتوحة تستطلعها صامتًا كل دقيقة فتتحدث الخانات في مكانها
+// عند وصول سحب جديد، دون توست ودون تحديث الصفحة
+setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void pollMetaSpendAutomatic();
+});
+window.addEventListener('focus', () => { void pollMetaSpendAutomatic(); });
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!pendingSilentRefresh || $('#modal-root')?.children.length) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')) return;
+    pendingSilentRefresh = false;
+    const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y);
+  }, 0);
+});
