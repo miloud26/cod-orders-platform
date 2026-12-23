@@ -544,6 +544,45 @@ try {
       && serverJs.includes('DELETE FROM catalog_stats_snapshots')
       && !serverJs.includes('DELETE FROM payouts')
       && !serverJs.includes('DELETE FROM products'));
+  // تصفير شواهد الحذف مرة واحدة: صف الشيت المحذوف يعود بالسحب كاملًا
+  // بحالة العمود L، ثم حذف لاحق يمنع عودته من جديد كالمعتاد
+  const tombDb = openDb(join(tmp, 'tombstone-reset.db'));
+  const tombChannel = { id: 31, name: 'قناة شواهد', start_row: 2 };
+  const tombHeader = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity',
+    'Variant', 'price', 'delevery', 'total', 'حالة الطلب'];
+  const tombRow = ['23/12 - 12H: 00M', 'منتج A', 'زبون وهمي', '0955555555', 'طرابلس', 'طرابلس',
+    1, 'أسود/xl', 100, 15, 115, 'مؤكدة'];
+  upsertOrders(tombDb, channelRowsToOrders([tombHeader, tombRow], tombChannel),
+    { source: 'channel', insertOnly: true });
+  deleteOrders(tombDb, [tombDb.prepare('SELECT id FROM orders').get().id], 'admin');
+  const skippedBefore = upsertOrders(tombDb, channelRowsToOrders([tombHeader, tombRow], tombChannel),
+    { source: 'channel', insertOnly: true });
+  tombDb.exec('DELETE FROM deleted_orders;'); // محاكاة تصفير الإقلاع لمرة واحدة
+  const tombstonesAfter = tombDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
+  const backPull = upsertOrders(tombDb, channelRowsToOrders([tombHeader, tombRow], tombChannel),
+    { source: 'channel', insertOnly: true });
+  const backOrder = tombDb.prepare('SELECT * FROM orders').get();
+  deleteOrders(tombDb, [backOrder.id], 'admin');
+  const skippedAfter = upsertOrders(tombDb, channelRowsToOrders([tombHeader, tombRow], tombChannel),
+    { source: 'channel', insertOnly: true });
+  const resetSeg = serverJs.slice(serverJs.indexOf("clearDeletedOrdersTombstones20261223')) {"),
+    serverJs.indexOf("clearDeletedOrdersTombstones20261223', '1')"));
+  check('تصفير الشواهد يعيد صف الشيت وحذف لاحق يمنع عودته',
+    serverJs.includes("clearDeletedOrdersTombstones20261223")
+      && resetSeg.includes('DELETE FROM deleted_orders')
+      && resetSeg.includes('DELETE FROM company_shipments')
+      && resetSeg.includes('DELETE FROM company_paid_shipments')
+      && resetSeg.includes('DELETE FROM catalog_stats_snapshots')
+      && !resetSeg.includes('DELETE FROM payouts')
+      && !resetSeg.includes('DELETE FROM orders')
+      && !resetSeg.includes('DELETE FROM products')
+      && !resetSeg.includes('DELETE FROM users')
+      && !resetSeg.includes('DELETE FROM sales_channels')
+      && skippedBefore.inserted === 0 && skippedBefore.deletedSkipped === 1
+      && tombstonesAfter === 0 && backPull.inserted === 1
+      && backOrder.status === 'مؤكدة' && backOrder.sheet_status === 'مؤكدة'
+      && skippedAfter.inserted === 0 && skippedAfter.deletedSkipped === 1,
+    `back=${backPull.inserted} status=${backOrder.status} skippedAfter=${skippedAfter.deletedSkipped}`);
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف منتجًا', r.status === 403);
   // ---------- سحب الشيت كاملًا وعمود L «حالة الطلب» حرفيًا ----------

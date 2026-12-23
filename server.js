@@ -156,6 +156,28 @@ if (!getSetting(db, 'wipeOrdersAndCompany20261223')) {
   setSetting(db, 'wipeOrdersAndCompany20261223', '1');
   bootMigrated = true;
 }
+// تصفير مرة واحدة (2026-12-23 مساءً): ميلود يريد العمل من الصفر —
+// سحب صفوف الشيت من جديد كاملة بحالة العمود L والعمل عليها في المنصة،
+// وبيانات شركة التوصيل تُجلب من جديد من الصفر. الشواهد الباقية من الحذف
+// السابق تجعل السحب يتخطى صفوف الشيت كمحذوفة، فتُمسح الشواهد وبيانات
+// الشركة ولقطات إحصائياتها فقط، ولا يُمس أي شيء آخر حرفيًا (مستخدمون،
+// قنوات، منتجات/SKU، payouts المحفوظة، إعدادات). يُصفَّر توقيت جلب
+// الشركة حتى تُجلب عند أول فحص بعد الإقلاع، ويُعلَّم كشف سحب اليوم
+// منجزًا حتى لا يُسجَّل سحب محفوظ أصلًا مرة ثانية عند إعادة الجلب.
+// بعد هذا التصفير الواحد تعود الشواهد تعمل طبيعيًا لأي حذف لاحق.
+if (!getSetting(db, 'clearDeletedOrdersTombstones20261223')) {
+  db.exec(`DELETE FROM deleted_orders;
+    DELETE FROM company_shipments;
+    DELETE FROM company_paid_shipments;
+    DELETE FROM catalog_stats_snapshots;
+    DELETE FROM sqlite_sequence WHERE name IN ('catalog_stats_snapshots');`);
+  setSetting(db, 'companyShipmentsLastSyncAt', '');
+  if (!getSetting(db, 'companyPayoutBackfill20261220')) {
+    setSetting(db, 'companyPayoutBackfill20261220', nowIso());
+  }
+  setSetting(db, 'clearDeletedOrdersTombstones20261223', '1');
+  bootMigrated = true;
+}
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
