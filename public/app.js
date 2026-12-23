@@ -927,7 +927,7 @@ function renderDashboard() {
       rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
       note: adSpendKnown
         ? 'الإنفاق المنسوب بكلمات الحملات في الفترة موزعًا على الطلبيات المسلّمة: قيمة كل طلبية هي حصتها من الإنفاق (الكوست النهائي).'
-        : 'لم تُسحب بيانات Ads Manager لهذه الفترة بعد — اضغط زر «سحب البيانات من Ads Manager» في الصفحة الرئيسية.' },
+        : 'لم تُسحب بيانات Ads Manager لهذه الفترة بعد — تُسحب أوتوماتيكيًا كل 15 دقيقة، أو اضغط زر السحب في قسم «التطبيقات».' },
     finalCost: { title: '🎯 الكوست النهائي بعد التسليم', totalLabel: 'الإجمالي العام',
       total: finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—',
       rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
@@ -1057,7 +1057,6 @@ function renderDashboard() {
 
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
-    <div style="margin-bottom:16px">${metaSyncBtn()}</div>
     ${payoutBanner}
     <div class="dashboard-top">
     <div class="grid kpi kpi-half">

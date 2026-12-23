@@ -1075,8 +1075,10 @@ try {
     tokenErrorRequests >= 1
       && metaRequests.filter((u) => u.includes('act_333/')).length === tokenErrorRequests,
     `قبل=${tokenErrorRequests} بعد=${metaRequests.filter((u) => u.includes('act_333/')).length}`);
-  check('زر سحب Ads Manager في الرئيسية والتطبيقات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
+  check('زر سحب Ads Manager محذوف من الرئيسية وباقٍ في التطبيقات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
     appJs.includes('سحب البيانات من Ads Manager') && appJs.includes('meta-sync-btn')
+      && (appJs.match(/metaSyncBtn\(/g) || []).length === 1
+      && appJs.includes("metaSyncBtn('full')")
       && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
       && appJs.includes('pollMetaSpendAutomatic')
       && appJs.includes('setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000)')
