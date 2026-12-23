@@ -46,7 +46,7 @@ const statusColor = (status) => STATUS_COLORS[status]
     : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
 
 const state = {
-  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null,
+  user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
   selected: new Set(), showHidden: false, setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [],
@@ -135,6 +135,47 @@ function confirmPopup(msg) {
     $('#cf-yes').addEventListener('click', () => { closeModal(); resolve(true); });
   });
 }
+// ---------- سحب البيانات من Ads Manager ----------
+// زر واحد في الرئيسية والتطبيقات: يسحب إنفاق الحملات من كل اتصالات
+// Meta Ads وحساباتها فورًا لفترة العرض الحالية، ويحدّث الخانات في مكانها.
+const META_PRESETS = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' };
+async function syncMetaSpend({ silent = false } = {}) {
+  if (state.metaLoading) return;
+  if (!state.settings.metaConfigured) {
+    if (!silent) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
+    return;
+  }
+  state.metaLoading = true; state.metaError = '';
+  document.querySelectorAll('.meta-sync-btn').forEach((b) => {
+    b.disabled = true; b.classList.add('loading');
+    b.dataset.label = b.textContent; b.textContent = '⏳ جارٍ سحب البيانات من Ads Manager…';
+  });
+  try {
+    const preset = META_PRESETS[state.period] || 'last_30d';
+    const r = await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`, { timeoutMs: 120000 });
+    state.metaCampaigns = r.campaigns || [];
+    state.metaByProduct = r.byProduct || null;
+    state.metaPeriod = state.period;
+    state.metaFetchedAt = r.fetchedAt || new Date().toISOString();
+    state.metaErrors = r.errors || [];
+    if (!silent) {
+      const total = (r.campaigns || []).reduce((a, c) => a + (Number(c.spend) || 0), 0);
+      toast(`سُحبت بيانات Ads Manager: ${(r.campaigns || []).length} حملة، الإنفاق $${total.toFixed(2)}`
+        + (state.metaErrors.length ? ` — تنبيه: ${state.metaErrors[0]}` : ''),
+        false, state.metaErrors.length ? 'warn' : '');
+    }
+  } catch (e) {
+    state.metaError = e.message;
+    if (!silent) toast('Ads Manager: ' + e.message, true);
+  } finally {
+    state.metaLoading = false;
+    render();
+  }
+}
+const metaSyncBtn = (cls = '') => `<button type="button" class="btn primary meta-sync-btn ${cls}" ${state.metaLoading ? 'disabled' : ''}>${state.metaLoading ? '⏳ جارٍ سحب البيانات من Ads Manager…' : '📣 سحب البيانات من Ads Manager'}</button>`;
+const bindMetaSyncBtns = () => document.querySelectorAll('.meta-sync-btn')
+  .forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); syncMetaSpend(); }));
+
 // ---------- المصادقة ----------
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
@@ -621,9 +662,15 @@ function renderDashboard() {
     } else studies.forEach((st2) => addSpend(canonicalStudyName(st2), matchStudy(st2)));
     adSpend = [...spendMap.values()].reduce((a, b) => a + b, 0);
   }
+  // بلا كلمات حملات/دراسات منسوبة: إنفاق كل الحملات المسحوبة هو إنفاق
+  // الفترة، حتى لا تظهر الخانة $0.00 مضلّلة والبيانات مسحوبة فعلًا.
+  const metaFetched = Array.isArray(state.metaCampaigns) && state.metaPeriod === state.period;
+  if (metaFetched && !catalogCampaignProducts.length && !spendMap.size && state.view !== 'product') {
+    adSpend = state.metaCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0);
+  }
   const spendByProduct = [...spendMap.entries()].map(([name, amount]) => ({ name, amount }));
-  const adSpendIsPeriod = !!(state.metaCampaigns && (catalogCampaignProducts.length || studies.length)) || ['month','all'].includes(state.period);
-  const finalCostUsd = cDelivered.length && adSpendIsPeriod ? adSpend / cDelivered.length : 0;
+  const adSpendKnown = metaFetched;
+  const finalCostUsd = cDelivered.length && adSpendKnown ? adSpend / cDelivered.length : null;
   // عدد القطع في الشحنة: piecesCount من الشركة، أو «×N» في الوصف، وإلا قطعة واحدة
   const piecesOf = (x) => {
     try {
@@ -695,8 +742,8 @@ function renderDashboard() {
     </button>` : '';
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
-  const profitKnown = cDelivered.length > 0 && finalCostUsd > 0 && purchaseKnown;
-  const profit = collectedCompany - wholesaleCost - (finalCostUsd * 12 + 15) * cDelivered.length;
+  const profitKnown = cDelivered.length > 0 && finalCostUsd !== null && purchaseKnown;
+  const profit = collectedCompany - wholesaleCost - ((finalCostUsd || 0) * 12 + 15) * cDelivered.length;
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -802,7 +849,7 @@ function renderDashboard() {
     inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
       periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
       rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
-      note: 'كل شحنات شركة التوصيل التي لم تُسلّم ولم تُرجع داخل المخزن ولم تُرفض نهائيًا بعد، أيًا كانت حالتها الآن: في المستودع، خرجت للتوصيل، محاولة، مرتجع في الطريق… الحالة كما هي عند الشركة، والقيمة سعر الطلبية.' },
+      note: 'فقط الطلبات في طريقها إلى الزبون الآن أيًا كانت حالتها الوسيطة: في المستودع، خرجت للتوصيل، محاولة، بانتظار إعادة التوصيل… المرتجع لا يُحسب إطلاقًا ولا المسلّمة ولا المرفوضة. الحالة كما هي عند الشركة، والقيمة سعر الطلبية.' },
     due: { title: '🏦 المستحق لك', total: fmt(dueAfterPayout),
       totalLabel: withdrawnInPeriod && state.view !== 'product' ? 'المتبقي بعد السحب' : 'الإجمالي',
       rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(x.customer_due || 0))),
@@ -819,22 +866,22 @@ function renderDashboard() {
         return top.length ? `<div class="info-banner">📝 أسباب الرجوع كما كتبها رجل التوصيل: ${top.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(' · ')}</div>`
           : '<div class="info-banner">📝 الشركة لم ترسل ملاحظة رجل توصيل لهذه المرتجعات بعد — تُطلب تفاصيل كل مرتجع عند كل جلب، وتظهر هنا فور وصولها.</div>'; })(),
       note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
-    spend: { title: '📣 إنفاق إعلانات ميتا', total: '$' + adSpend.toFixed(2),
-      rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),
-      note: state.metaCampaigns
-        ? 'الإنفاق الإجمالي في الفترة موزعًا على الطلبيات المسلّمة: قيمة كل طلبية هي حصتها من الإنفاق (الكوست النهائي).'
-        : 'بيانات إنفاق ميتا غير متاحة حاليًا لهذه الفترة؛ تظهر الطلبيات المسلّمة في الفترة.' },
+    spend: { title: '📣 إنفاق إعلانات ميتا', total: adSpendKnown ? '$' + adSpend.toFixed(2) : '—',
+      rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
+      note: adSpendKnown
+        ? 'الإنفاق المنسوب بكلمات الحملات في الفترة موزعًا على الطلبيات المسلّمة: قيمة كل طلبية هي حصتها من الإنفاق (الكوست النهائي).'
+        : 'لم تُسحب بيانات Ads Manager لهذه الفترة بعد — اضغط زر «سحب البيانات من Ads Manager» في الصفحة الرئيسية.' },
     finalCost: { title: '🎯 الكوست النهائي بعد التسليم', totalLabel: 'الإجمالي العام',
-      total: finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—',
-      rows: cDelivered.map((x) => shipRow(x, finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—')),
-      note: finalCostUsd
+      total: finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—',
+      rows: cDelivered.map((x) => shipRow(x, finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—')),
+      note: finalCostUsd !== null
         ? 'الكوست النهائي = إنفاق إعلانات ميتا في الفترة ÷ عدد الطلبيات المسلّمة أدناه.'
-        : 'لا يمكن حساب الكوست النهائي حاليًا لعدم توفر إنفاق إعلانات حقيقي أو مسلّمات في الفترة.' },
+        : 'لا يمكن حساب الكوست النهائي حاليًا: اسحب بيانات Ads Manager أولًا وتأكد من وجود مسلّمات في الفترة.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
       rows: cDelivered.map((x) => { const collected = x.collected_amount || x.delivered_amount || 0;
         const wholesale = purchaseCostOf(x).cost;
-        return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - (finalCostUsd * 12 + 15))) : '—'); }),
+        return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - ((finalCostUsd || 0) * 12 + 15))) : '—'); }),
       note: profitKnown
         ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: المحصّل − سعر شراء معرفها − الكوست×12 − 15.'
         : (!purchaseKnown
@@ -953,6 +1000,15 @@ function renderDashboard() {
 
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
+    <div class="card" style="margin-bottom:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${metaSyncBtn()}
+      <span class="muted">${state.metaError ? '⚠️ ' + esc(state.metaError)
+        : state.metaFetchedAt && state.metaPeriod === state.period
+          ? 'آخر سحب من Ads Manager: ' + esc(new Date(state.metaFetchedAt).toLocaleString('ar-LY-u-nu-latn'))
+            + (state.metaErrors.length ? ' · ⚠️ ' + esc(state.metaErrors[0]) : '')
+          : state.settings.metaConfigured ? 'اسحب إنفاق الحملات لفترة العرض الحالية، ويُنسب لكل منتج بكلمته المميزة في اسم الحملة.'
+          : 'Meta Ads غير مربوط بعد — أضف التوكن وحساباته من قسم التطبيقات في الجانب.'}</span>
+    </div>
     ${payoutBanner}
     <div class="dashboard-top">
     <div class="grid kpi kpi-half">
@@ -964,8 +1020,8 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(dueAfterPayout), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)',
         withdrawnInPeriod && state.view !== 'product' ? `<div class="kpi-sub">قبل السحب ${fmt(fromCompany)} · سُحب ${fmt(withdrawnInPeriod)}</div>` : '', 'due')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
-      ${kpi('📣', 'rgba(24,119,242,.12)', '$' + adSpend.toFixed(2), 'إنفاق إعلانات ميتا', '', 'spend')}
-      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', 'finalCost')}
+      ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا', '', 'spend')}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', 'finalCost')}
       ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit')}
     </div>
     ${bestProductsPanel}
@@ -981,7 +1037,7 @@ function renderDashboard() {
         <div class="legend">
           <div><span class="dot" style="background:#65B800"></span>مسلّمة <b>${cDelivered.length}</b></div>
           <div><span class="dot" style="background:#F59E0B"></span>مرتجعة <b>${cReturned.length}</b></div>
-          <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل <b>${cUploaded.filter((x) => x.status_code === 'OTD').length}</b></div>
+          <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل الآن نحو الزبون (لكل الوقت) <b>${cInTransitNow.length}</b></div>
           <div><span class="dot" style="background:#9AA3AB"></span>المرفوعة في الفترة <b>${cUploaded.length}</b></div>
           <div class="muted">نسبة التوصيل = المسلّمة (${cDelivered.length}) ÷ المرفوعة (${cUploaded.length}) في الفترة</div>
           ${companyScoped.length ? '' : '<div class="muted">تُجلب بيانات الشركة تلقائيًا كل ساعة</div>'}
@@ -989,10 +1045,9 @@ function renderDashboard() {
     </div>
     ${ordersTable(orders, fst)}`;
 
-  if ((state.settings.adAccounts || []).length && state.metaPeriod !== state.period) {
-    state.metaPeriod = state.period;
-    const preset = { today: 'today', yesterday: 'yesterday', '3d': 'last_3d', week: 'last_7d', month: 'last_30d', all: 'maximum' }[state.period] || 'last_30d';
-    api(`/api/meta/spend?preset=${encodeURIComponent(preset)}`).then((r) => { state.metaCampaigns = r.campaigns; state.metaByProduct = r.byProduct || null; render(); }).catch((e) => toast('ميتا: ' + e.message, true));
+  bindMetaSyncBtns();
+  if (state.settings.metaConfigured && state.metaPeriod !== state.period && !state.metaLoading) {
+    void syncMetaSpend({ silent: true });
   }
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
@@ -1466,7 +1521,8 @@ function renderProducts() {
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
             <td>${fmt(v.stats?.due || 0)}</td>
-            ${isAdmin() ? `<td><button class="btn small" data-edit-variant="${pr.id}:${v.id}">✏️ تعديل</button></td>` : ''}</tr>`).join('')}
+            ${isAdmin() ? `<td><div class="row-actions"><button class="btn small" data-edit-variant="${pr.id}:${v.id}">✏️ تعديل</button>
+              <button class="btn danger small" data-del-variant="${pr.id}:${v.id}">حذف</button></div></td>` : ''}</tr>`).join('')}
           ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف</td><td>—</td><td>—</td>
             <td>${pr.unassigned.uploaded}</td><td>${pr.unassigned.delivered}</td><td>${pr.unassigned.returned}</td>
             <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td>${isAdmin() ? '<td></td>' : ''}</tr>` : ''}
@@ -1477,10 +1533,20 @@ function renderProducts() {
       </div>`).join('') || '<p class="muted">لا منتجات مسجلة بعد — أضف أول منتج باسمه في الشيت</p>'}
     </div></div>`;
   const bindVariantDeletes = () => document.querySelectorAll('.cv-del').forEach((el) =>
-    el.addEventListener('click', () => { el.closest('.catalog-variant-row')?.remove(); }));
+    el.addEventListener('click', async () => {
+      const row = el.closest('.catalog-variant-row');
+      const label = row?.querySelector('.cv-name')?.value.trim() || row?.querySelector('.cv-sku')?.value.trim();
+      if (label && !await confirmPopup(`حذف المتغير «${label}» من النموذج؟ يُحذف نهائيًا عند حفظ المنتج.`)) return;
+      row?.remove(); toast('حُذف المتغير من النموذج');
+    }));
   bindVariantDeletes();
   const bindCampaignDeletes = () => document.querySelectorAll('.cc-del').forEach((el) =>
-    el.addEventListener('click', () => { el.closest('.catalog-campaign-row')?.remove(); }));
+    el.addEventListener('click', async () => {
+      const row = el.closest('.catalog-campaign-row');
+      const label = row?.querySelector('.cc-name')?.value.trim();
+      if (label && !await confirmPopup(`حذف الكلمة المفتاحية «${label}»؟ حملاتها لن تُنسب لهذا المنتج بعد الحفظ.`)) return;
+      row?.remove(); toast('حُذفت الكلمة المفتاحية من النموذج');
+    }));
   bindCampaignDeletes();
   $('#cat-add-campaign')?.addEventListener('click', () => {
     $('#cat-campaigns').insertAdjacentHTML('beforeend', catalogCampaignRow());
@@ -1528,6 +1594,21 @@ function renderProducts() {
     renderProducts();
     window.scrollTo(0, 0);
     document.querySelector(`.catalog-variant-row[data-variant-id="${focusCatalogVariantId}"] .cv-name`)?.focus();
+  }));
+  document.querySelectorAll('[data-del-variant]').forEach((el) => el.addEventListener('click', async () => {
+    const [productId, variantId] = el.dataset.delVariant.split(':').map(Number);
+    const pr = catalog.find((x) => x.id === productId);
+    const v = (pr?.variants || []).find((x) => x.id === variantId);
+    if (!await confirmPopup(`حذف المتغير «${v?.variant_name || v?.sku || ''}» من منتج «${pr?.sheet_name || ''}»؟ مخزونه وسعر شرائه يُحذفان معه.`)) return;
+    try {
+      const r = await api(`/api/products/${productId}`, { method: 'PATCH', body: {
+        sheetName: pr.sheet_name,
+        variants: (pr.variants || []).filter((x) => x.id !== variantId)
+          .map((x) => ({ variant_name: x.variant_name, sku: x.sku, purchase_price: x.purchase_price })),
+        campaignNames: pr.campaign_names || [] } });
+      state.catalog = r.productCatalog || state.catalog;
+      toast('حُذف المتغير بنجاح'); renderNav(); renderProducts();
+    } catch (err) { toast(err.message, true); }
   }));
   document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
     const pr = catalog.find((x) => x.id === Number(el.dataset.delCatalog));
@@ -2130,23 +2211,26 @@ async function renderMembers() {
     $('#np-go').addEventListener('click', async () => { closeModal(); patchUser(el.dataset.id, { password: $('#np').value }); });
   }));
   document.querySelectorAll('.del-user').forEach((el) => el.addEventListener('click', async () => {
-    if (!confirm('حذف هذا العضو نهائيًا؟')) return;
+    if (!await confirmPopup('حذف هذا العضو نهائيًا؟')) return;
     try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); state.usersCache=null; renderMembers(); }
     catch (e) { toast(e.message, true); }
   }));
 }
 
 // ---------- الإعدادات ----------
+let editingChannelId = null;
 function renderChannels() {
   const list = state.channels || [];
+  const editingCh = list.find((c) => c.id === editingChannelId);
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
-    <form class="card" id="channel-form"><h3>🛒 ربط قناة بيع جديدة</h3>
+    <form class="card" id="channel-form"><h3>🛒 ${editingCh ? 'تعديل قناة بيع' : 'ربط قناة بيع جديدة'}</h3>
       <p class="muted">كل قناة Google Sheet مستقل. السطر الأول دائمًا أسماء الأعمدة ويُعتمد عليه،
       والسحب يبدأ من رقم السطر الذي تحدده، ويتكرر كل 3 دقائق للطلبات الجديدة فقط دون تكرار.</p>
-      <label>اسم القناة<input id="ch-name" placeholder="مثال: متجر ليبيا الرئيسي" required></label>
-      <label>رابط سحب الداتا (Apps Script)<input id="ch-url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" required></label>
-      <label>رقم سطر بدء السحب<input id="ch-row" type="number" min="2" step="1" value="2" required></label>
-      <button class="btn primary full" type="submit">+ ربط القناة وسحب الطلبات الآن</button></form>
+      <label>اسم القناة<input id="ch-name" placeholder="مثال: متجر ليبيا الرئيسي" value="${esc(editingCh?.name || '')}" required></label>
+      <label>رابط سحب الداتا (Apps Script)<input id="ch-url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(editingCh?.fetch_url || '')}" required></label>
+      <label>رقم سطر بدء السحب<input id="ch-row" type="number" min="2" step="1" value="${editingCh?.start_row || 2}" required></label>
+      <button class="btn primary full" type="submit">${editingCh ? '💾 حفظ تعديل القناة' : '+ ربط القناة وسحب الطلبات الآن'}</button>
+      ${editingCh ? '<button class="btn full" type="button" id="ch-cancel-edit">إلغاء التعديل</button>' : ''}</form>
     <div class="card"><h3>قنوات البيع المربوطة (${list.length})</h3>
       ${list.map((c) => `<div class="order-card study-card">
         <div class="study-head"><b>🛒 ${esc(c.name)}</b>
@@ -2155,19 +2239,30 @@ function renderChannels() {
         <div class="muted" dir="ltr" style="word-break:break-all">${esc(c.fetch_url)}</div>
         <div class="muted">آخر سحب: ${c.last_sync_at ? esc(new Date(c.last_sync_at).toLocaleString('ar-LY-u-nu-latn')) : '—'} · ${esc(c.last_result || '')}</div>
         <div class="study-actions">
+          <button class="btn small" data-edit-channel="${c.id}">✏️ تعديل</button>
           <button class="btn small" data-sync-channel="${c.id}">↻ سحب الآن</button>
           <button class="btn small" data-toggle-channel="${c.id}">${c.active ? 'إيقاف' : 'تفعيل'}</button>
           <button class="btn danger small" data-del-channel="${c.id}">حذف</button></div></div>`).join('')
         || '<p class="muted">لا قنوات بعد — اربط أول Google Sheet من النموذج</p>'}
       ${list.length ? '<button class="btn primary full" id="channels-sync-all">↻ سحب كل القنوات الآن</button>' : ''}
     </div></div>`;
+  $('#ch-cancel-edit')?.addEventListener('click', () => { editingChannelId = null; renderChannels(); });
+  document.querySelectorAll('[data-edit-channel]').forEach((el) => el.addEventListener('click', () => {
+    editingChannelId = Number(el.dataset.editChannel); renderChannels(); window.scrollTo(0, 0);
+    $('#ch-name')?.focus();
+  }));
   $('#channel-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const body = { name: $('#ch-name').value.trim(), fetchUrl: $('#ch-url').value.trim(),
+      startRow: Number($('#ch-row').value) || 2 };
     try {
-      const r = await api('/api/channels', { method: 'POST', body: {
-        name: $('#ch-name').value.trim(), fetchUrl: $('#ch-url').value.trim(),
-        startRow: Number($('#ch-row').value) || 2 } });
-      toast(r.sync?.message || (r.sync?.error ? 'رُبطت القناة، خطأ سحب: ' + r.sync.error : 'رُبطت القناة'), !!r.sync?.error);
+      if (editingChannelId) {
+        await api(`/api/channels/${editingChannelId}`, { method: 'PATCH', body });
+        editingChannelId = null; toast('حُفظ تعديل القناة بنجاح');
+      } else {
+        const r = await api('/api/channels', { method: 'POST', body });
+        toast(r.sync?.message || (r.sync?.error ? 'رُبطت القناة، خطأ سحب: ' + r.sync.error : 'رُبطت القناة'), !!r.sync?.error);
+      }
       await refresh();
     } catch (err) { toast(err.message, true); }
   });
@@ -2177,12 +2272,16 @@ function renderChannels() {
   }));
   document.querySelectorAll('[data-toggle-channel]').forEach((el) => el.addEventListener('click', async () => {
     const c = list.find((x) => x.id === Number(el.dataset.toggleChannel));
-    try { await api(`/api/channels/${c.id}`, { method: 'PATCH', body: { active: !c.active } }); await refresh(); }
+    try { await api(`/api/channels/${c.id}`, { method: 'PATCH', body: { active: !c.active } });
+      toast(c.active ? 'أُوقفت القناة' : 'فُعّلت القناة'); await refresh(); }
     catch (err) { toast(err.message, true); }
   }));
   document.querySelectorAll('[data-del-channel]').forEach((el) => el.addEventListener('click', async () => {
-    if (!confirm('حذف هذه القناة؟ طلباتها المسحوبة تبقى في المنصة.')) return;
-    try { await api(`/api/channels/${el.dataset.delChannel}`, { method: 'DELETE' }); await refresh(); }
+    const c = list.find((x) => x.id === Number(el.dataset.delChannel));
+    if (!await confirmPopup(`حذف قناة «${c?.name || ''}»؟ طلباتها المسحوبة تبقى في المنصة.`)) return;
+    try { await api(`/api/channels/${el.dataset.delChannel}`, { method: 'DELETE' });
+      if (editingChannelId === Number(el.dataset.delChannel)) editingChannelId = null;
+      toast('حُذفت القناة بنجاح'); await refresh(); }
     catch (err) { toast(err.message, true); }
   }));
   $('#channels-sync-all')?.addEventListener('click', async () => {
@@ -2213,7 +2312,10 @@ function renderApps() {
         <p class="muted">توكن واحد وحسابات إعلانية متعددة لنفس التوكن، ويمكنك إنشاء
         أكثر من اتصال. عند سحب البيانات تُنسب كل حملة لمنتجها بأسماء حملاته
         في قسم «المنتجات»، وتُجمع حملات المنتج المتعددة عبر حساباته.</p>
-        <button class="btn primary full" id="meta-app-create">+ إنشاء اتصال Meta Ads</button>
+        ${metaSyncBtn('full')}
+        <button class="btn outline full" id="meta-app-create" style="margin-top:8px">+ إنشاء اتصال Meta Ads</button>
+        ${state.metaError ? `<p class="muted">⚠️ ${esc(state.metaError)}</p>` : ''}
+        ${state.metaFetchedAt ? `<p class="muted">آخر سحب من Ads Manager: ${esc(new Date(state.metaFetchedAt).toLocaleString('ar-LY-u-nu-latn'))}${state.metaErrors.length ? ' · ⚠️ ' + esc(state.metaErrors[0]) : ''}</p>` : ''}
       </div>
       ${apps.map((a) => `<div class="order-card study-card">
         <div class="study-head"><b>📣 ${esc(a.name)}</b>
@@ -2241,6 +2343,7 @@ function renderApps() {
       <p class="muted">اضغط «إنشاء اتصال Meta Ads» فيفتح لك وضع التوكن وحساباته
       الإعلانية المتعددة، ثم احفظ وكل شيء يبقى في الإعدادات وقاعدة البيانات.</p></div>`}
   </div>`;
+  bindMetaSyncBtns();
   $('#meta-app-create').addEventListener('click', () => {
     editingMetaAppId = null; metaAppFormOpen = true; renderApps();
     $('#meta-app-token')?.focus();
@@ -2286,6 +2389,7 @@ function renderApps() {
   });
 }
 
+let editingAccIndex = -1;
 function renderSettings() {
   const s = state.settings;
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
@@ -2318,8 +2422,9 @@ function renderSettings() {
     <div class="card"><h3>📣 الحسابات الإعلانية (ميتا)</h3>
       <p>Meta Ads: ${s.metaConfigured ? '<span class="chip">مربوط</span>' : '<span class="chip red">غير مربوط</span>'}
       <span class="muted">التوكن وحساباته من قسم «التطبيقات» في الجانب، وهذه الحسابات القديمة تبقى تعمل كما كانت.</span></p>
-      <div>${(s.adAccounts || []).map((a, i) => `<div class="order-card" style="margin-bottom:8px"><b dir="ltr">${esc(a)}</b>
-        <button class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات بعد</p>'}</div>
+      <div>${(s.legacyAdAccounts ?? s.adAccounts ?? []).map((a, i) => `<div class="order-card" style="margin-bottom:8px"><b dir="ltr">${esc(a)}</b>
+        <button class="btn small" data-edit-acc="${i}">✏️ تعديل</button>
+        <button class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات قديمة بعد</p>'}</div>
       <label>معرف الحساب الإعلاني<input id="acc-id" dir="ltr" placeholder="2295736347934484"></label>
       <button class="btn primary full" id="add-acc">+ إضافة حساب</button></div>
   </div>
@@ -2382,18 +2487,32 @@ function renderSettings() {
     catch (err) { toast(err.message, true); }
   });
   document.querySelectorAll('[data-del-study]').forEach((el) => el.addEventListener('click', async () => {
+    const st2 = (s.studies || [])[Number(el.dataset.delStudy)];
+    if (!await confirmPopup(`حذف دراسة «${st2?.name || ''}» نهائيًا؟`)) return;
     const studies = [...(s.studies || [])]; studies.splice(Number(el.dataset.delStudy), 1);
-    try { await saveSettings({ studies }); } catch (err) { toast(err.message, true); }
+    try { await saveSettings({ studies }); toast('حُذفت الدراسة بنجاح'); } catch (err) { toast(err.message, true); }
   }));
   $('#add-acc').addEventListener('click', async () => {
     const id = $('#acc-id').value.trim().replace(/^act_/, '');
     if (!/^\d+$/.test(id)) return toast('معرف حساب غير صحيح', true);
-    try { await saveSettings({ adAccounts: [...new Set([...(s.adAccounts || []), id])] }); toast('أُضيف الحساب'); }
+    const legacy = s.legacyAdAccounts ?? s.adAccounts ?? [];
+    const next = editingAccIndex >= 0
+      ? legacy.map((a, i) => (i === editingAccIndex ? id : a)) : [...legacy, id];
+    try { await saveSettings({ adAccounts: [...new Set(next)] });
+      toast(editingAccIndex >= 0 ? 'حُفظ تعديل الحساب' : 'أُضيف الحساب'); editingAccIndex = -1; }
     catch (err) { toast(err.message, true); }
   });
+  document.querySelectorAll('[data-edit-acc]').forEach((el) => el.addEventListener('click', () => {
+    editingAccIndex = Number(el.dataset.editAcc);
+    $('#acc-id').value = (s.legacyAdAccounts ?? s.adAccounts ?? [])[editingAccIndex] || '';
+    $('#add-acc').textContent = '💾 حفظ تعديل الحساب';
+    $('#acc-id').focus();
+  }));
   document.querySelectorAll('[data-del-acc]').forEach((el) => el.addEventListener('click', async () => {
-    const adAccounts = [...(s.adAccounts || [])]; adAccounts.splice(Number(el.dataset.delAcc), 1);
-    try { await saveSettings({ adAccounts }); } catch (err) { toast(err.message, true); }
+    const legacy = s.legacyAdAccounts ?? s.adAccounts ?? [];
+    if (!await confirmPopup(`حذف الحساب الإعلاني ${legacy[Number(el.dataset.delAcc)] || ''} من الإعدادات؟`)) return;
+    const adAccounts = [...legacy]; adAccounts.splice(Number(el.dataset.delAcc), 1);
+    try { await saveSettings({ adAccounts }); toast('حُذف الحساب بنجاح'); } catch (err) { toast(err.message, true); }
   }));
 }
 

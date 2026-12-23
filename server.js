@@ -257,6 +257,9 @@ function publicSettings() {
     productWeights, studies,
     // الحسابات القديمة في الإعدادات + حسابات تطبيقات Meta Ads، بلا تكرار
     adAccounts: [...new Set([...adAccounts, ...appAccounts].map((a) => String(a).replace(/^act_/, '')))],
+    // حسابات الإعدادات القديمة وحدها: قائمة الإعدادات تعدّل/تحذف هذه فقط،
+    // وحسابات التطبيقات تُدار من قسم التطبيقات حتى لا تختلط القائمتان
+    legacyAdAccounts: [...new Set(adAccounts.map((a) => String(a).replace(/^act_/, '')))],
     metaApps,
     metaConfigured: !!(process.env.MetaToken || process.env.META_ACCESS_TOKEN
       || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
@@ -1385,30 +1388,56 @@ const server = createServer(async (req, res) => {
       const preset = PRESETS.includes(url.searchParams.get('preset')) ? url.searchParams.get('preset') : 'last_30d';
       const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
       const campaigns = [];
+      const errors = [];
       const fetchedAccounts = new Set(); // حساب واحد يُسحب مرة واحدة ولو تكرر
+      // خطأ توكن/صلاحيات برسالة عربية واضحة تقول ما يجب إصلاحه
+      const metaErrorText = (id, err) => {
+        const code = Number(err?.code || 0);
+        const sub = Number(err?.error_subcode || 0);
+        if (code === 190 || sub === 463 || sub === 467) {
+          return `الحساب ${id}: التوكن منتهي أو غير صالح — جدّد التوكن في قسم التطبيقات (Meta Ads) ثم اسحب من جديد`;
+        }
+        if (code === 10 || code === 200 || code === 294 || /permission|ads_read/i.test(err?.message || '')) {
+          return `الحساب ${id}: التوكن بلا صلاحية قراءة الإعلانات (ads_read) أو الحساب غير مسند له — أصلح الصلاحية ثم اسحب من جديد`;
+        }
+        if (code === 17 || code === 32 || code === 613) {
+          return `الحساب ${id}: ميتا حدّت الطلبات مؤقتًا — انتظر قليلًا ثم اسحب من جديد`;
+        }
+        return `الحساب ${id}: ${err?.message || 'خطأ من ميتا'}`;
+      };
       for (const source of sources) {
         for (const acc of source.accounts) {
           const id = String(acc).replace(/^act_/, '');
           if (fetchedAccounts.has(id)) continue;
           fetchedAccounts.add(id);
-          const u = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
-          let r;
-          try { r = await fetch(u, { headers: { Authorization: `Bearer ${source.token}` }, signal: AbortSignal.timeout(20000) }); }
-          catch { return fail(res, 502, 'ميتا: تعذر الاتصال أو انتهت المهلة، حاول مجددًا'); }
-          const j = await r.json().catch(() => ({}));
-          if (j.error) return fail(res, 502, `ميتا (${id}): ${j.error.message || 'خطأ'}`);
-          for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
-            connectionId: source.connectionId,
-            name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
-            clicks: Number(row.clicks || 0),
-            purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
-              .reduce((a, x) => a + Number(x.value || 0), 0) });
+          let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
+          // كل صفحات الحملات، لا أول 200 فقط
+          for (let page = 0; nextUrl && page < 20; page++) {
+            let r;
+            try { r = await fetch(nextUrl, { headers: { Authorization: `Bearer ${source.token}` }, signal: AbortSignal.timeout(20000) }); }
+            catch { errors.push(`الحساب ${id}: تعذر الاتصال بميتا أو انتهت المهلة، حاول مجددًا`); break; }
+            const j = await r.json().catch(() => ({}));
+            if (j.error) { errors.push(metaErrorText(id, j.error)); break; }
+            for (const row of j.data || []) campaigns.push({ accountId: id, campaignId: row.campaign_id,
+              connectionId: source.connectionId,
+              name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
+              clicks: Number(row.clicks || 0),
+              purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
+                .reduce((a, x) => a + Number(x.value || 0), 0) });
+            nextUrl = j.paging?.next || null;
+          }
         }
+      }
+      // فشل كل الحسابات خطأ صريح؛ نجاح بعضها يرجع بياناته مع تنبيه بالباقي
+      if (errors.length && !campaigns.length && errors.length >= fetchedAccounts.size) {
+        return fail(res, 502, errors.join(' · '));
       }
       // النسبة للمنتجات بأسماء حملاتها في قسم «المنتجات»: كل منتج بياناته
       // فقط، وحملاته المتعددة عبر حساباته تُجمع كلها له
       const attribution = attributeCampaignSpend(listCatalog(db), campaigns);
-      return sendJson(res, 200, { campaigns, preset,
+      return sendJson(res, 200, { campaigns, preset, errors,
+        fetchedAt: new Date().toISOString(), accounts: [...fetchedAccounts],
+        grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
         byProduct: attribution.byProduct, unassigned: attribution.unassigned,
         totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend });
     }

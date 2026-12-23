@@ -27,6 +27,14 @@ const metaMock = createMockServer((req, res) => {
   };
   const account = req.url.match(/act_(\d+)\//)?.[1];
   res.writeHead(200, { 'Content-Type': 'application/json' });
+  if (account === '333') { // توكن منتهي
+    return res.end(JSON.stringify({ error: { message: 'Session has expired', code: 190, error_subcode: 463 } }));
+  }
+  if (account === '444' && !req.url.includes('cursor=2')) { // صفحتان
+    return res.end(JSON.stringify({
+      data: [{ campaign_id: 'c6', campaign_name: 'Camp A3', spend: '4', impressions: '10', clicks: '1', actions: [] }],
+      paging: { next: 'http://localhost:3218/act_444/insights?cursor=2' } }));
+  }
   res.end(JSON.stringify({ data: byAccount[account] || [] }));
 });
 await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
@@ -981,6 +989,24 @@ try {
   check('تعديل الاتصال بتوكن فارغ يبقي المحفوظ دون عرضه',
     r.status === 200 && r.data.app.tokenSaved === true
       && !JSON.stringify(r.data).includes('fake-token-for-test-only'));
+  // سحب Ads Manager: صفحات الحملات كاملة، وخطأ توكن حساب لا يُسقط الباقي
+  r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'PATCH', cookie: admin, body: {
+    name: 'Meta Ads الرئيسي', token: '', adAccounts: ['111', '222', '333', '444'], active: true } });
+  r = await call('/api/meta/spend?preset=last_30d', { cookie: admin });
+  const spendA2 = (r.data.byProduct || []).find((x) => x.sheet_name === 'منتج حملات A');
+  check('سحب Ads Manager: الصفحة الثانية وصلت (16+4=20) وخطأ التوكن واضح دون إسقاط الباقي',
+    r.status === 200 && spendA2?.spend === 20 && r.data.grossSpend === 127
+      && (r.data.errors || []).some((e) => e.includes('333') && e.includes('التوكن منتهي'))
+      && !!r.data.fetchedAt,
+    JSON.stringify({ a: spendA2?.spend, gross: r.data.grossSpend, errors: r.data.errors }));
+  check('زر سحب Ads Manager في الرئيسية والتطبيقات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
+    appJs.includes('سحب البيانات من Ads Manager') && appJs.includes('meta-sync-btn')
+      && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
+      && appJs.includes('data-del-variant') && appJs.includes('data-edit-channel')
+      && appJs.includes('data-edit-acc')
+      && !appJs.includes("confirm('حذف")
+      && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
+      && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== state.period'));
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });
