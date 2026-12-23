@@ -298,6 +298,13 @@ const RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
 const emptyStats = () => ({
   uploaded: 0, delivered: 0, returned: 0, inTransit: 0,
   due: 0, collected: 0, returnFees: 0, deliveryRate: null,
+  // تفصيل اقتطاعات الشركة للمسلّمة فقط، بأرقام الشركة نفسها: سعر المنتج
+  // المرسل EXCLD (299 مثلًا)، المحصّل من الزبون، حق الشركة ببنوده،
+  // المستحق، والفرق عن سعر المنتج وسببه (تحصيل/عمولة/وزن/ضريبة…).
+  deliveredPrice: 0, deliveredCollected: 0, deliveredDue: 0,
+  deliveryFees: 0, extraWeightFees: 0, collectionFees: 0, collectedFees: 0,
+  postFees: 0, tax: 0, deliveryCommission: 0, allDueFees: 0,
+  companyDeductions: 0, shortfallFromPrice: 0,
 });
 function addShipment(stats, x) {
   stats.uploaded++;
@@ -307,6 +314,27 @@ function addShipment(stats, x) {
   stats.due += Number(x.customer_due) || 0;
   stats.collected += Number(x.collected_amount ?? x.delivered_amount) || 0;
   stats.returnFees += Number(x.return_fees) || 0;
+  if (x.status_code === 'DTR') {
+    const price = Number(x.price) || 0;
+    const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
+    const due = Number(x.customer_due) || 0;
+    stats.deliveredPrice += price;
+    stats.deliveredCollected += collected;
+    stats.deliveredDue += due;
+    stats.deliveryFees += Number(x.delivery_fees) || 0;
+    stats.extraWeightFees += Number(x.extra_weight_fees) || 0;
+    stats.collectionFees += Number(x.collection_fees) || 0;
+    stats.collectedFees += Number(x.collected_fees) || 0;
+    stats.postFees += Number(x.post_fees) || 0;
+    stats.tax += Number(x.tax) || 0;
+    stats.deliveryCommission += Number(x.delivery_commission) || 0;
+    stats.allDueFees += Number(x.all_due_fees) || 0;
+    // حق الشركة الفعلي = المحصّل − المستحق، والفرق عن سعر المنتج =
+    // السعر − المستحق: إن كان موجبًا فالشركة اقتطعت من الـ299 نفسها
+    // (رسوم تحصيل/عمولة/وزن…) فوق الشحن الذي دفعه الزبون.
+    stats.companyDeductions += collected - due;
+    stats.shortfallFromPrice += price - due;
+  }
 }
 function finishStats(stats) {
   stats.deliveryRate = stats.uploaded

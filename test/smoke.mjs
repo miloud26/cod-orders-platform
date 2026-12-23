@@ -708,6 +708,26 @@ try {
       && accuratessJs.includes('hasProducts')
       && !/listShipments[\s\S]*?shipmentProducts\s*\{/.test(accuratessJs),
     JSON.stringify(docAgg[0].stats));
+  // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
+  // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
+  // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.
+  const rackAgg = aggregateCatalogStats(
+    [{ id: 9, sheet_name: 'حامل تجفيف الملابس', variants: [{ id: 91, product_id: 9, sku: '777' }] }],
+    [{ code: 'RACK1', status_code: 'DTR', sku: '777', description: 'حامل تجفيف الملابس × 1',
+      price: 299, total_amount: 314, collected_amount: 314, customer_due: 293,
+      delivery_fees: 15, collection_fees: 6, extra_weight_fees: 0,
+      delivery_commission: 0, tax: 0, post_fees: 0, all_due_fees: 21 }], []);
+  check('299 EXCLD: اقتطاعات الشركة 21 والمستحق 293 والفرق عن السعر 6 تحصيل',
+    rackAgg[0].stats.deliveredPrice === 299 && rackAgg[0].stats.deliveredCollected === 314
+      && rackAgg[0].stats.companyDeductions === 21 && rackAgg[0].stats.deliveredDue === 293
+      && rackAgg[0].stats.shortfallFromPrice === 6 && rackAgg[0].stats.collectionFees === 6
+      && rackAgg[0].variants[0].stats.shortfallFromPrice === 6
+      && serverJs.includes("price: productPrice") && serverJs.includes("priceTypeCode: 'EXCLD'")
+      && serverJs.includes('extra_weight_fees=excluded.extra_weight_fees')
+      && serverJs.includes('delivery_commission=excluded.delivery_commission')
+      && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
+      && appJs.includes('اقتطاعات الشركة عن المسلّمة'),
+    JSON.stringify(rackAgg[0].stats));
   check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
     serverJs.includes("wipeOrdersAndCompany20261223")
       && serverJs.includes('DELETE FROM company_shipments')

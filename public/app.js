@@ -407,6 +407,24 @@ function periodBar(current, id) {
     ${PERIODS.map(([v,l]) => `<button class="status-pill period-pill ${current===v?'active':'dim'}" data-period="${v}" aria-selected="${current===v}">${l}</button>`).join('')}
   </div></div>`;
 }
+
+// تفصيل اقتطاعات شركة التوصيل بأرقامها نفسها: السعر يُرسل EXCLD (299
+// مثلًا) والشركة تحصّل السعر+الشحن وتأخذ حقها، فيبقى المستحق. إن كان
+// المستحق أقل من سعر المنتج فالفرق اقتُطع من السعر نفسه (تحصيل/عمولة/وزن…).
+function companyDeductionsLine(x) {
+  const price = Number(x.price) || 0;
+  const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
+  const due = Number(x.customer_due) || 0;
+  if (!price && !collected && !due) return '';
+  const parts = [
+    ['توصيل', x.delivery_fees], ['وزن زائد', x.extra_weight_fees],
+    ['تحصيل', x.collection_fees], ['رسوم محصّلة', x.collected_fees],
+    ['عمولة توصيل', x.delivery_commission], ['بريد', x.post_fees], ['ضريبة', x.tax],
+  ].filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${fmt(v)}`);
+  const shortfall = price - due;
+  return `اقتطاعات الشركة: ${fmt(collected - due)}${parts.length ? ` (${parts.join(' · ')})` : ''}`
+    + (shortfall > 0 ? ` · الفرق عن سعر المنتج ${fmt(price)}: −${fmt(shortfall)}` : '');
+}
 // ---------- سحبات شركة التوصيل (payout) ----------
 // السحب يُوزَّع على أقدم مستحقات شركة التوصيل أولًا (مسلّمة/مرتجعة بتاريخها):
 // في أي فلتر يُخصم فقط الجزء الذي غطّى مستحقات وُلدت داخل ذلك الفلتر، فلا
@@ -1531,7 +1549,10 @@ function renderProducts() {
   const catalog = state.catalog || [];
   const statsLine = (st) => `مرفوعة <b>${st?.uploaded || 0}</b> · مسلّمة <b>${st?.delivered || 0}</b> · مرتجعة <b>${st?.returned || 0}</b> · قيد التوصيل <b>${st?.inTransit || 0}</b>`
     + ` · نسبة التوصيل <b>${st?.deliveryRate === null || st?.deliveryRate === undefined ? '—' : st.deliveryRate + '%'}</b>`
-    + ` · المستحق <b>${fmt(st?.due || 0)}</b> · المحصّل <b>${fmt(st?.collected || 0)}</b> · رسوم مرتجعات <b>${fmt(st?.returnFees || 0)}</b>`;
+    + ` · المستحق <b>${fmt(st?.due || 0)}</b> · المحصّل <b>${fmt(st?.collected || 0)}</b> · رسوم مرتجعات <b>${fmt(st?.returnFees || 0)}</b>`
+    + ((st?.delivered || 0) > 0 ? `<br>🧾 اقتطاعات الشركة عن المسلّمة: سعر المنتج <b>${fmt(st.deliveredPrice || 0)}</b> · محصّل من الزبائن <b>${fmt(st.deliveredCollected || 0)}</b> · حق الشركة <b>${fmt(st.companyDeductions || 0)}</b>`
+      + ` (توصيل ${fmt(st.deliveryFees || 0)} · تحصيل ${fmt(st.collectionFees || 0)} · وزن زائد ${fmt(st.extraWeightFees || 0)} · عمولة ${fmt(st.deliveryCommission || 0)} · ضريبة/بريد ${fmt((st.tax || 0) + (st.postFees || 0))})`
+      + ` · المستحق <b>${fmt(st.deliveredDue || 0)}</b> · الفرق عن سعر المنتج <b>${(st.shortfallFromPrice || 0) > 0 ? '−' + fmt(st.shortfallFromPrice) : fmt(0)}</b>` : '');
   const editing = catalog.find((pr) => pr.id === editingCatalogId);
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
@@ -1835,7 +1856,7 @@ function renderShipments() {
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${x.company_notes ? `<div class="cell-sub">📝 ${esc(x.company_notes)}</div>` : ''}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
       <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
-      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(x.customer_due || 0)}</div></td>
+      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(x.customer_due || 0)}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
@@ -1892,7 +1913,13 @@ function renderShipments() {
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
         ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
         ${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
-        ${row('المحصّل', fmt(d.collectedAmount))}${row('المستحق لك', fmt(d.customerDue))}
+        ${row('المحصّل من الزبون', fmt(d.collectedAmount))}${row('المستحق لك', fmt(d.customerDue))}
+        ${row('اقتطاعات الشركة (المحصّل − المستحق)', fmt((Number(d.collectedAmount) || 0) - (Number(d.customerDue) || 0)))}
+        ${row('الفرق عن سعر المنتج', (Number(d.price) || 0) - (Number(d.customerDue) || 0) > 0 ? `−${fmt((Number(d.price) || 0) - (Number(d.customerDue) || 0))}` : '0')}
+        ${row('رسوم التوصيل', fmt(d.deliveryFees))}${row('رسوم الوزن الزائد', fmt(d.extraWeightFees))}
+        ${row('رسوم التحصيل', fmt(d.collectionFees))}${row('الرسوم المحصّلة', fmt(d.collectedFees))}
+        ${row('عمولة التوصيل', fmt(d.deliveryCommission))}${row('البريد', fmt(d.postFees))}${row('الضريبة', fmt(d.tax))}
+        ${row('كل الرسوم المستحقة', fmt(d.allDueFees))}${row('نوع السعر', d.priceType?.code || d.priceType?.name)}
         ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
         ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}
         ${row('ملاحظة رجل التوصيل', d.notes || (state.companyShipments || []).find((x) => x.code === d.code)?.company_notes)}${row('ملاحظات الإدارة', d.adminNotes)}

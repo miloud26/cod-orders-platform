@@ -278,6 +278,15 @@ for (const [col, type] of [['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_na
 }
 // ملاحظة رجل التوصيل (notes في API الشركة، وتأتي في webhook عند تغيّر
 // الحالة) + معرف سبب الإلغاء من webhook: إضافة فقط، لمعرفة سبب الرجوع.
+// تفصيل اقتطاعات الشركة كما ترجع في API: توصيل/وزن زائد/تحصيل/عمولة/ضريبة…
+// إضافة فقط، حتى يُعرف لماذا المستحق أقل من سعر المنتج (299 مثلًا) دون اختراع.
+for (const table of ['company_shipments', 'company_paid_shipments']) {
+  for (const col of ['amount','extra_weight_fees','collection_fees','collected_fees','all_due_fees','returning_due_fees',
+    'returned_value','post_fees','tax','delivery_commission']) {
+    try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} REAL`); } catch { /* موجود */ }
+  }
+  try { db.exec(`ALTER TABLE ${table} ADD COLUMN price_type_code TEXT NOT NULL DEFAULT ''`); } catch { /* موجود */ }
+}
 for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']) {
   for (const [col, type] of [['company_notes', "TEXT NOT NULL DEFAULT ''"], ['cancellation_reason_id', 'INTEGER']]) {
     try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }

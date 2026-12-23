@@ -163,7 +163,7 @@ export class Accuratess {
          data { id code refNumber status { code name } type { code name } paymentType { code name } priceType { code name }
          deliveryType { code name } returnType { code name } service { id name } branch { name }
          price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount
-         collectedFees customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax
+         collectedFees customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax deliveryCommission
          collected paidToCustomer attempts description notes weight piecesCount hasProducts
          recipientName recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
          senderName senderMobile deliveredOrReturnedDate deliveryDate trackingUrl createdAt updatedAt } } }`,
