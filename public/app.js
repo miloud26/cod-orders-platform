@@ -994,7 +994,7 @@ function renderDashboard() {
         <tfoot><tr><td colspan="5">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
-      <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`);
+      <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`, 'kpi-detail-modal');
     $('#kpi-detail-close').addEventListener('click', closeModal);
   };
   // المخزون المتزامن: المخزون الحالي لحظة إدخاله - قطع الشحنات المرفوعة بعده
