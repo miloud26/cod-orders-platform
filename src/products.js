@@ -306,15 +306,11 @@ const emptyStats = () => ({
   postFees: 0, tax: 0, deliveryCommission: 0, allDueFees: 0,
   companyDeductions: 0, shortfallFromPrice: 0,
 });
-// كل بنود رسوم الشركة تُجمع كلها (توصيل + عمولة + تحصيل + وزن + …)،
-// ولا يُعتبر أي بند داخلًا في آخر: 25 + 10 = 35، والمستحق = المحصّل − 35.
-// all_due_fees مجموع جاهز فلا يُضاف فوق البنود.
-const FEE_ITEM_FIELDS = ['delivery_fees', 'extra_weight_fees', 'collection_fees',
-  'collected_fees', 'delivery_commission', 'post_fees', 'tax', 'return_fees'];
+// لا حساب من عندنا: المستحق هو customerDue كما أرسلته الشركة في API
+// حرفيًا، وبنود الرسوم وكل الرسوم المستحقة تُعرض كما هي دون جمع أو طرح
+// باجتهاد، وإن اختلف مجموع البنود عن فرق المحصّل والمستحق بقيت أرقام
+// الشركة كما هي دون تعديل.
 export function effectiveDue(x) {
-  const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
-  const fees = FEE_ITEM_FIELDS.reduce((a, f) => a + (Number(x[f]) || 0), 0);
-  if (collected > 0 && fees > 0) return collected - fees;
   return Number(x.customer_due) || 0;
 }
 function addShipment(stats, x) {
@@ -340,9 +336,9 @@ function addShipment(stats, x) {
     stats.tax += Number(x.tax) || 0;
     stats.deliveryCommission += Number(x.delivery_commission) || 0;
     stats.allDueFees += Number(x.all_due_fees) || 0;
-    // اقتطاعات الشركة = مجموع كل بنود الرسوم، والمستحق = المحصّل − المجموع،
-    // والفرق عن سعر المنتج = السعر − المستحق.
-    stats.companyDeductions += collected - due;
+    // حق الشركة كما في API: allDueFees حرفيًا، لا مجموع بنود من عندنا.
+    // الفرق عن سعر المنتج للعرض فقط.
+    stats.companyDeductions += Number(x.all_due_fees) || 0;
     stats.shortfallFromPrice += price - due;
   }
 }

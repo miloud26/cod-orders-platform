@@ -408,46 +408,31 @@ function periodBar(current, id) {
   </div></div>`;
 }
 
-// تفصيل اقتطاعات شركة التوصيل بأرقامها نفسها: السعر يُرسل EXCLD (299
-// مثلًا) والشركة تحصّل السعر+الشحن وتأخذ حقها، فيبقى المستحق. إن كان
-// المستحق أقل من سعر المنتج فالفرق اقتُطع من السعر نفسه (تحصيل/عمولة/وزن…).
-// كل بنود رسوم الشركة تُجمع كلها، ولا يُعتبر أي بند داخلًا في آخر:
-// توصيل 25 + عمولة توصيل 10 = اقتطاعات 35، والمستحق = المحصّل − 35.
-// all_due_fees مجموع جاهز فلا يُضاف فوق البنود حتى لا يُحسب مرتين.
-const FEE_ITEM_FIELDS = ['delivery_fees', 'extra_weight_fees', 'collection_fees',
-  'collected_fees', 'delivery_commission', 'post_fees', 'tax', 'return_fees'];
-function companyFeeItemsTotal(x) {
-  return FEE_ITEM_FIELDS.reduce((a, f) => a + (Number(x[f]) || 0), 0);
-}
+// اقتطاعات شركة التوصيل منظمة من API كما هي: المحصّل، كل بند رسم
+// باسمه وقيمته كما أرسلته الشركة، كل الرسوم المستحقة كما في API،
+// والمستحق customerDue حرفيًا. لا جمع ولا طرح باجتهاد من عندنا، وإن
+// اختلف مجموع البنود عن فرق المحصّل والمستحق عُرضت أرقام الشركة كما
+// هي دون تعديل. الفرق عن سعر المنتج للعرض فقط.
 function effectiveDue(x) {
-  const collected = Number(x.collected_amount ?? x.delivered_amount) || 0;
-  const fees = companyFeeItemsTotal(x);
-  if (collected > 0 && fees > 0) return collected - fees;
   return Number(x.customer_due) || 0;
 }
 function companyDeductionsLine(x) {
   const price = x.price === null || x.price === undefined ? null : Number(x.price);
   const collectedRaw = x.collected_amount ?? x.delivered_amount;
   const collected = collectedRaw === null || collectedRaw === undefined ? null : Number(collectedRaw);
-  const due = collected !== null && collected > 0 && companyFeeItemsTotal(x) > 0
-    ? collected - companyFeeItemsTotal(x)
-    : (x.customer_due === null || x.customer_due === undefined ? null : Number(x.customer_due));
+  const due = x.customer_due === null || x.customer_due === undefined ? null : Number(x.customer_due);
   const parts = [
     ['توصيل', x.delivery_fees], ['وزن زائد', x.extra_weight_fees],
     ['تحصيل', x.collection_fees], ['رسوم محصّلة', x.collected_fees],
     ['عمولة توصيل', x.delivery_commission], ['بريد', x.post_fees], ['ضريبة', x.tax],
-    ['رجوع', x.return_fees],
-  ].filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${fmt(v)}`);
+    ['رجوع', x.return_fees], ['كل الرسوم المستحقة', x.all_due_fees],
+  ].filter(([, v]) => v !== null && v !== undefined && Number(v) !== 0)
+    .map(([k, v]) => `${k} ${fmt(v)}`);
   if (collected === null && due === null && !parts.length) return '';
   const bits = [];
   if (collected !== null) bits.push(`المحصّل ${fmt(collected)}`);
-  if (parts.length) {
-    bits.push(`اقتطاعات الشركة ${fmt(companyFeeItemsTotal(x))} (${parts.join(' · ')})`);
-  } else if (collected !== null && due !== null) {
-    bits.push(`اقتطاعات الشركة ${fmt(collected - due)}`);
-  }
+  if (parts.length) bits.push(`اقتطاعات الشركة كما في API: ${parts.join(' · ')}`);
   if (due !== null) bits.push(`المستحق لك ${fmt(due)}`);
-  // الفرق عن سعر المنتج وحده من المحصّل/المستحق حتى إن لم ترسل الشركة بندًا
   if (price !== null && due !== null) {
     const shortfall = price - due;
     bits.push(shortfall > 0
@@ -833,7 +818,7 @@ function renderDashboard() {
       aria-label="ما تم سحبه — اضغط لعرض تفاصيل السحب">
       <span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>
     </button>` : '';
-  // الفائدة على المستحق بعد مجموع اقتطاعات الشركة كلها، لا المحصّل الخام
+  // الفائدة على مستحق الشركة كما هو في API (customerDue)، لا حساب من عندنا
   const collectedCompany = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
   const profitKnown = cDelivered.length > 0 && finalCostUsd !== null && purchaseKnown;
@@ -954,7 +939,7 @@ function renderDashboard() {
       note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
-      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل، وتحت كل طلبية اقتطاعات الشركة ببنودها من API والمستحق لك والفرق عن سعر المنتج.' },
+      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل، وتحت كل طلبية اقتطاعات الشركة ببنودها كما في API والمستحق كما في API والفرق عن سعر المنتج عرضًا فقط.' },
     inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
       periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
       rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
@@ -992,7 +977,7 @@ function renderDashboard() {
         const wholesale = purchaseCostOf(x).cost;
         return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - ((finalCostUsd || 0) * 12 + 15))) : '—'); }),
       note: profitKnown
-        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: المستحق بعد مجموع اقتطاعات الشركة − سعر شراء معرفها − الكوست×12 − 15.'
+        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: مستحق الشركة كما في API − سعر شراء معرفها − الكوست×12 − 15.'
         : (!purchaseKnown
           ? 'لا يمكن حساب الفايدة: متغير مسلّم بلا سعر شراء في قسم المنتجات، فتظهر «—» ولا يُخترع رقم.'
           : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي؛ تظهر الطلبيات المسلّمة في الفترة.') },
@@ -1582,7 +1567,7 @@ function renderProducts() {
   const statsLine = (st) => `مرفوعة <b>${st?.uploaded || 0}</b> · مسلّمة <b>${st?.delivered || 0}</b> · مرتجعة <b>${st?.returned || 0}</b> · قيد التوصيل <b>${st?.inTransit || 0}</b>`
     + ` · نسبة التوصيل <b>${st?.deliveryRate === null || st?.deliveryRate === undefined ? '—' : st.deliveryRate + '%'}</b>`
     + ` · المستحق <b>${fmt(st?.due || 0)}</b> · المحصّل <b>${fmt(st?.collected || 0)}</b> · رسوم مرتجعات <b>${fmt(st?.returnFees || 0)}</b>`
-    + ((st?.delivered || 0) > 0 ? `<br>🧾 اقتطاعات الشركة عن المسلّمة: سعر المنتج <b>${fmt(st.deliveredPrice || 0)}</b> · محصّل من الزبائن <b>${fmt(st.deliveredCollected || 0)}</b> · حق الشركة <b>${fmt(st.companyDeductions || 0)}</b>`
+    + ((st?.delivered || 0) > 0 ? `<br>🧾 اقتطاعات الشركة عن المسلّمة: سعر المنتج <b>${fmt(st.deliveredPrice || 0)}</b> · محصّل من الزبائن <b>${fmt(st.deliveredCollected || 0)}</b> · كل الرسوم المستحقة كما في API <b>${fmt(st.companyDeductions || 0)}</b>`
       + ` (توصيل ${fmt(st.deliveryFees || 0)} · تحصيل ${fmt(st.collectionFees || 0)} · وزن زائد ${fmt(st.extraWeightFees || 0)} · عمولة ${fmt(st.deliveryCommission || 0)} · ضريبة/بريد ${fmt((st.tax || 0) + (st.postFees || 0))})`
       + ` · المستحق <b>${fmt(st.deliveredDue || 0)}</b> · الفرق عن سعر المنتج <b>${(st.shortfallFromPrice || 0) > 0 ? '−' + fmt(st.shortfallFromPrice) : fmt(0)}</b>` : '');
   const editing = catalog.find((pr) => pr.id === editingCatalogId);
@@ -1940,17 +1925,15 @@ function renderShipments() {
     try {
       const { shipment: d } = await api(`/api/delivery/shipment?code=${encodeURIComponent(a.dataset.code)}`);
       const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
-      const feeItems = ['deliveryFees','extraWeightFees','collectionFees','collectedFees','deliveryCommission','postFees','tax','returnFees']
-        .reduce((a, f) => a + (Number(d[f]) || 0), 0);
-      const effDue = (Number(d.collectedAmount) || 0) > 0 && feeItems > 0
-        ? (Number(d.collectedAmount) || 0) - feeItems : (Number(d.customerDue) || 0);
+      // أرقام الشركة كما هي في API: المستحق customerDue حرفيًا،
+      // والبنود تُعرض بأسمائها وقيمها دون جمع أو طرح من عندنا.
+      const effDue = Number(d.customerDue) || 0;
       openModal(`<h3>شحنة ${esc(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
         ${row('الزبون', d.recipientName)}${row('الهاتف', d.recipientMobile)}${row('العنوان', d.recipientAddress)}
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
         ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
         ${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
         ${row('المحصّل من الزبون', fmt(d.collectedAmount))}${row('المستحق لك', fmt(effDue))}
-        ${row('اقتطاعات الشركة (مجموع كل البنود)', fmt(feeItems > 0 ? feeItems : (Number(d.collectedAmount) || 0) - effDue))}
         ${row('الفرق عن سعر المنتج', (Number(d.price) || 0) - effDue > 0 ? `−${fmt((Number(d.price) || 0) - effDue)}` : '0')}
         ${row('رسوم التوصيل', fmt(d.deliveryFees))}${row('رسوم الوزن الزائد', fmt(d.extraWeightFees))}
         ${row('رسوم التحصيل', fmt(d.collectionFees))}${row('الرسوم المحصّلة', fmt(d.collectedFees))}

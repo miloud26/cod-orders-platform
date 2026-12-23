@@ -759,18 +759,22 @@ try {
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
       && appJs.includes('اقتطاعات الشركة عن المسلّمة'),
     JSON.stringify(rackAgg[0].stats));
-  // مثال ميلود: محصّل 324، توصيل 25 + عمولة توصيل 10 = اقتطاعات 35،
-  // المستحق 289 لا 299، والفرق عن سعر المنتج 299 هو −10.
+  // تصحيح ميلود: لا حساب من عندنا. أرقام API كما هي ولو اختلف مجموع
+  // البنود (توصيل 25 + عمولة 10) عن فرق المحصّل 324 والمستحق 299،
+  // وكل الرسوم المستحقة 25 كما أرسلتها الشركة: المستحق يبقى 299 حرفيًا.
   const rackAgg2 = aggregateCatalogStats(
     [{ id: 9, sheet_name: 'حامل تجفيف الملابس', variants: [{ id: 91, product_id: 9, sku: '777' }] }],
     [{ code: 'RACK2', status_code: 'DTR', sku: '777', description: 'حامل تجفيف الملابس × 1',
       price: 299, total_amount: 324, collected_amount: 324, customer_due: 299,
       delivery_fees: 25, delivery_commission: 10, collection_fees: 0,
       extra_weight_fees: 0, tax: 0, post_fees: 0, all_due_fees: 25 }], []);
-  check('اقتطاعات 25+10=35 والمستحق 289 والفرق عن 299 هو −10',
-    rackAgg2[0].stats.companyDeductions === 35 && rackAgg2[0].stats.deliveredDue === 289
-      && rackAgg2[0].stats.due === 289 && rackAgg2[0].stats.shortfallFromPrice === 10
-      && appJs.includes('companyFeeItemsTotal') && appJs.includes('effectiveDue(x)'),
+  check('أرقام API كما هي: المستحق 299 وكل الرسوم 25 رغم بنود 25+10',
+    rackAgg2[0].stats.companyDeductions === 25 && rackAgg2[0].stats.deliveredDue === 299
+      && rackAgg2[0].stats.due === 299 && rackAgg2[0].stats.shortfallFromPrice === 0
+      && rackAgg2[0].stats.deliveryFees === 25 && rackAgg2[0].stats.deliveryCommission === 10
+      && !appJs.includes('companyFeeItemsTotal')
+      && appJs.includes('اقتطاعات الشركة كما في API')
+      && appJs.includes('return Number(x.customer_due) || 0;'),
     JSON.stringify(rackAgg2[0].stats));
   check('حذف الطلبات وبيانات الشركة مرة واحدة مع بقاء السحبات والمنتجات',
     serverJs.includes("wipeOrdersAndCompany20261223")
@@ -1365,7 +1369,7 @@ try {
       && appJs.includes('deductions: companyDeductionsLine(x)')
       && appJs.includes('r.deductions ?')
       && appJs.includes('المحصّل ${fmt(collected)}')
-      && appJs.includes('اقتطاعات الشركة ${fmt(companyFeeItemsTotal(x))}')
+      && appJs.includes('اقتطاعات الشركة كما في API: ${parts.join')
       && appJs.includes('المستحق لك ${fmt(due)}')
       && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
