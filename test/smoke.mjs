@@ -582,7 +582,7 @@ try {
     && r.data.shipments[0].recipient_name === 'زبون مسحوب'
     && r.data.shipments[0].recipient_zone === 'بنغازى'
     && r.data.shipments[0].description === 'منتج مسحوب', JSON.stringify(r.data));
-  const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const collectedCompany', appJs.indexOf('const todayPayouts')));
+  const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const profitKnown', appJs.indexOf('const todayPayouts')));
   check('اللافتة خانة ما تم سحبه فقط والضغط يفتح التفاصيل',
     bannerSeg.includes('x.payout_date === localDateStr()')
     && bannerSeg.includes('<span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>')
@@ -1202,6 +1202,15 @@ try {
       && !appJs.includes("confirm('حذف")
       && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
       && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== state.period'));
+  // معادلة الفايدة الصافية حرفيًا: المحصّل الصافي − (قطع المسلّمة × ثمن
+  // القطعة) − 15 ثابتة − (المنفق بالدولار كله في الفترة × 11.5).
+  // مثال يدوي: 1000 − (10 قطع × 30 = 300) − 15 − ($20 × 11.5 = 230) = 455
+  check('الفايدة الصافية بمعادلة ميلود: صافي − قطع×ثمن − 15 − منفق×11.5',
+    appJs.includes('const profit = netCollectedTotal - wholesaleCost - 15 - adSpend * 11.5;')
+      && appJs.includes('const profitKnown = adSpendKnown && purchaseKnown;')
+      && appJs.includes('deliveredPieces += piecesOf(x);')
+      && appJs.includes('تفصيل المعادلة في فترة')
+      && 1000 - 10 * 30 - 15 - 20 * 11.5 === 455);
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });

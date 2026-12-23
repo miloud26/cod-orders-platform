@@ -764,7 +764,8 @@ function renderDashboard() {
     .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
   const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
     normAr(x.description).includes(normAr(k))));
-  // الفايدة الصافية = المحصّل - سعر شراء قطع المسلّمة - الكوست×12×المسلّمة - مصاريف 15×المسلّمة
+  // الفايدة الصافية = المبلغ المحصّل الصافي − (قطع المسلّمة × ثمن القطعة)
+  // − مصاريف ثابتة 15 − (المنفق بالدولار كله في الفترة × 11.5)
   // سعر الشراء الفعّال للمعرف المرتبط بالشحنة المسلّمة: سعر المتغير إن
   // أُدخل يفوز، وإن تُرك فارغًا يأخذ سعر المنتج العام أمام اسم الشيت.
   // بلا الاثنين الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة بأي منتج
@@ -795,9 +796,11 @@ function renderDashboard() {
   };
   let wholesaleCost = 0;
   let purchaseKnown = true;
+  let deliveredPieces = 0;
   cDelivered.forEach((x) => {
     const pc = purchaseCostOf(x);
     wholesaleCost += pc.cost;
+    deliveredPieces += piecesOf(x);
     if (!pc.known) purchaseKnown = false;
   });
   // المستحق لك في الفترة: مستحق المسلّمة فيها بعد حق الشركة، ناقص مستحق مرتجعاتها (سالب عند الشركة)
@@ -826,11 +829,12 @@ function renderDashboard() {
       aria-label="ما تم سحبه — اضغط لعرض تفاصيل السحب">
       <span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>
     </button>` : '';
-  // الفائدة على مستحق الشركة كما هو في API (customerDue)، لا حساب من عندنا
-  const collectedCompany = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);
-  // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
-  const profitKnown = cDelivered.length > 0 && finalCostUsd !== null && purchaseKnown;
-  const profit = collectedCompany - wholesaleCost - ((finalCostUsd || 0) * 12 + 15) * cDelivered.length;
+  // معادلة ميلود حرفيًا، وكل فترة بحسابها (وعند «الكل» بأرقام الكل):
+  // الفايدة الصافية = المبلغ المحصّل الصافي − (قطع المسلّمة × ثمن القطعة
+  // الفعّال) − مصاريف ثابتة 15 دينارًا ليبيًا − (المنفق بالدولار كله في
+  // الفترة المحددة × 11.5). إن غاب سعر الشراء أو الإنفاق تظهر «—».
+  const profitKnown = adSpendKnown && purchaseKnown;
+  const profit = netCollectedTotal - wholesaleCost - 15 - adSpend * 11.5;
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -999,14 +1003,16 @@ function renderDashboard() {
       note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
-      rows: cDelivered.map((x) => { const collected = effectiveDue(x);
-        const wholesale = purchaseCostOf(x).cost;
-        return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - ((finalCostUsd || 0) * 12 + 15))) : '—'); }),
+      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, profitKnown
+        ? fmt(Math.round(effectiveDue(x) - (cDelivered.includes(x) ? purchaseCostOf(x).cost : 0))) : '—')),
       note: profitKnown
-        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: مستحق الشركة كما في API − سعر شراء معرفها − الكوست×12 − 15.'
+        ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
+          + ` − (${deliveredPieces} قطعة مسلّمة × ثمن القطعة الفعّال = ${fmt(wholesaleCost)})`
+          + ` − مصاريف ثابتة 15 − (المنفق $${adSpend.toFixed(2)} × 11.5 = ${fmt(adSpend * 11.5)})`
+          + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
         : (!purchaseKnown
           ? 'لا يمكن حساب الفايدة: متغير مسلّم بلا سعر شراء في قسم المنتجات، فتظهر «—» ولا يُخترع رقم.'
-          : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي؛ تظهر الطلبيات المسلّمة في الفترة.') },
+          : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.') },
   };
   const openKpiDetails = (key) => {
     const d = kpiDetails[key];
