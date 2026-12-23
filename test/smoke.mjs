@@ -561,10 +561,11 @@ try {
       && appJs.includes("navItem({ view: 'products', icon: '🏷️', label: 'المنتجات'")
       && appJs.includes("'products'") && appJs.includes('function renderProducts()')
       && appJs.includes('اسم المنتج في الشيت') && appJs.includes('معرف SKU (productId)')
-      && appJs.includes('+ إضافة معرف SKU')
+      && appJs.includes('+ إضافة متغير')
       && appJs.includes('إجمالي ${esc(pr.sheet_name)}')
-      && !appJs.includes('اسم/وصف المتغير') && !appJs.includes('cv-name')
-      && !appJs.includes('variant_name'));
+      && appJs.includes('اسم المتغير') && appJs.includes('cv-name')
+      && appJs.includes('سعر الشراء') && appJs.includes('cv-purchase')
+      && appJs.includes('data-edit-variant'));
 
   // الربط بالمعرف في الكواليس والعرض باسم الشيت فقط: المسجل يعطي الاسم،
   // وغير المسجل بلا اسم مخترع، والمعرف لا يظهر خارج نموذج الإدخال.
@@ -586,7 +587,7 @@ try {
       && appJs.includes('function sheetProductNameOf(x)')
       && appJs.includes('esc(sheetProductNameOf(x) ||')
       && appJs.includes('esc(sheetProductNameOf(r))')
-      && !productsDisplaySeg.includes('v.sku') && !productsDisplaySeg.includes('<th>SKU</th>')
+      && productsDisplaySeg.includes('المعرف SKU') && productsDisplaySeg.includes('v.variant_name')
       && !appJs.includes('skuOf(o)') && !appJs.includes('`SKU ${v.sku}`')
       && appJs.includes('معرف SKU (productId)'),
     JSON.stringify(linkedShipments.map((x) => [x.code, x.sheet_product_name])));
@@ -729,7 +730,7 @@ try {
       && deletedBack === 0, JSON.stringify({ uploadedAfter, deletedBack }));
   sheetDb.close();
   // ---------- المخزون عبر SKU: ابتدائي لكل منتج، حركة مجمّعة عبر معرفاته ----------
-  const { computeCatalogInventory, setProductStock } = await import('../src/products.js');
+  const { computeCatalogInventory, setProductStock, deliveredPurchaseCost } = await import('../src/products.js');
   const invCatalog = [{ id: 7, sheet_name: 'منتج مخزون', stock_initial: 100,
     stock_baseline_at: '2026-01-01T00:00:00.000Z',
     variants: [{ id: 1, sku: '201' }, { id: 2, sku: '202' }] }];
@@ -802,11 +803,84 @@ try {
   const stocked = (r.data.productCatalog || []).find((pr) => pr.id === catalogId);
   check('ضبط الابتدائي للمدير والمتبقي باسم الشيت في البيانات',
     r.status === 200 && stocked?.inventory?.initial === 50 && stocked?.inventory?.remaining === 50
-      && appJs.includes('catalog-stock-inp') && appJs.includes('المرتجع في الطريق لا يدخل حتى يصل المخزن'),
+      && appJs.includes('variant-stock-inp') && appJs.includes('المرتجع في الطريق لا يدخل حتى يصل المخزن'),
     JSON.stringify(stocked?.inventory));
   r = await call(`/api/products/${catalogId}/stock`, { method: 'PATCH', cookie: admin, body: { initial: null } });
   check('مسح الابتدائي يعيد المتبقي إلى —',
     (r.data.productCatalog || []).find((pr) => pr.id === catalogId)?.inventory?.remaining === null);
+
+  // ---------- كل SKU بمخزونه وسعر شرائه واسمه الخاص ----------
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج متغيرات',
+    variants: [
+      { variant_name: 'أسود / XL', sku: '401', purchase_price: 30 },
+      { variant_name: 'أبيض / L', sku: '402', purchase_price: 45 },
+    ] } });
+  check('متغيران لكل منهما اسم ومعرف وسعر شراء خاص',
+    r.status === 201 && r.data.product.variants.length === 2
+      && r.data.product.variants[0].variant_name === 'أسود / XL'
+      && r.data.product.variants[0].purchase_price === 30
+      && r.data.product.variants[1].variant_name === 'أبيض / L'
+      && r.data.product.variants[1].purchase_price === 45,
+    JSON.stringify(r.data.product?.variants));
+  const variantProduct = r.data.product;
+  const [varBlack, varWhite] = variantProduct.variants;
+  r = await call('/api/products', { method: 'POST', cookie: admin, body: {
+    sheetName: 'منتج سعر خاطئ', variants: [{ variant_name: 'x', sku: '403', purchase_price: -1 }] } });
+  check('سعر شراء سالب مرفوض', r.status === 400);
+  r = await call(`/api/products/variants/${varBlack.id}/stock`, { method: 'PATCH', cookie: viewer, body: { initial: 20 } });
+  check('المشاهد لا يدخل كمية متغير', r.status === 403);
+  r = await call(`/api/products/variants/${varBlack.id}/stock`, { method: 'PATCH', cookie: admin, body: { initial: 20 } });
+  r = await call(`/api/products/variants/${varWhite.id}/stock`, { method: 'PATCH', cookie: admin, body: { initial: 10 } });
+  const stockedVariants = (r.data.productCatalog || []).find((pr) => pr.id === variantProduct.id);
+  check('كمية كل متغير محفوظة وحده ومجموع المنتج باسمه',
+    stockedVariants?.variants[0].inventory.initial === 20
+      && stockedVariants?.variants[1].inventory.initial === 10
+      && stockedVariants?.inventory.initial === 30
+      && stockedVariants?.inventory.remaining === 30,
+    JSON.stringify(stockedVariants?.inventory));
+  const variantShipments = [
+    { code: 'V1', status_code: 'DTR', sku: '401', description: 'منتج متغيرات × 2', company_created_at: '2999-01-01T00:00:00.000Z' },
+    { code: 'V2', status_code: 'RCV', sku: '401', description: 'منتج متغيرات × 1', company_created_at: '2999-01-01T00:00:00.000Z' },
+    { code: 'V3', status_code: 'DTR', sku: '402', description: 'منتج متغيرات × 1', company_created_at: '2999-01-01T00:00:00.000Z' },
+    { code: 'V4', status_code: 'RTS', sku: '402', description: 'منتج متغيرات × 3', company_created_at: '2999-01-01T00:00:00.000Z' },
+  ];
+  const variantInv = computeCatalogInventory([stockedVariants], variantShipments, [])[0];
+  check('مخزون كل معرف وحده: أسود 20−3+1=18، أبيض 10−4=6 وفي الطريق 3، المجموع 24',
+    variantInv.variants[0].inventory.remaining === 18
+      && variantInv.variants[0].inventory.deliveredPieces === 2
+      && variantInv.variants[0].inventory.warehouseReturnedPieces === 1
+      && variantInv.variants[1].inventory.remaining === 6
+      && variantInv.variants[1].inventory.returningPieces === 3
+      && variantInv.variants[1].inventory.remainingAfterReturns === 9
+      && variantInv.inventory.remaining === 24,
+    JSON.stringify(variantInv.variants.map((v) => v.inventory)));
+  const piecesFromDesc = (x) => Number(String(x.description).match(/×\s*(\d+)/)[1]);
+  const purchase = deliveredPurchaseCost([stockedVariants],
+    variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
+  const purchaseUnknown = deliveredPurchaseCost(
+    [{ ...stockedVariants, variants: stockedVariants.variants.map((v) => ({ ...v, purchase_price: null })) }],
+    variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
+  check('الربح بسعر شراء المعرف المسلّم: 2×30 + 1×45 = 105، وبلا سعر غير معروف',
+    purchase.cost === 105 && purchase.known === true && purchaseUnknown.known === false
+      && appJs.includes('purchaseCostOf') && appJs.includes('variant.purchase_price'),
+    JSON.stringify({ purchase, purchaseUnknown }));
+  r = await call(`/api/products/${variantProduct.id}`, { method: 'PATCH', cookie: admin, body: {
+    sheetName: 'منتج متغيرات',
+    variants: [
+      { variant_name: 'أسود / XXL', sku: '401', purchase_price: 32 },
+      { variant_name: 'أبيض / L', sku: '402', purchase_price: 45 },
+    ] } });
+  const editedVariants = r.data.product?.variants || [];
+  check('تعديل اسم المتغير وسعر شرائه يحفظ معرفه الداخلي وكميته',
+    r.status === 200 && editedVariants[0].id === varBlack.id
+      && editedVariants[0].variant_name === 'أسود / XXL'
+      && editedVariants[0].purchase_price === 32
+      && editedVariants[0].stock_initial === 20
+      && editedVariants[1].stock_initial === 10,
+    JSON.stringify(editedVariants));
+  r = await call(`/api/products/${variantProduct.id}`, { method: 'DELETE', cookie: admin });
+  check('حذف منتج المتغيرات للمدير', r.status === 200 && r.data.count === 1);
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: admin });
   check('حذف المنتج للمدير مع تأكيد الواجهة', r.status === 200 && r.data.count === 1
     && appJs.includes('data-del-catalog') && appJs.includes('confirmPopup'));

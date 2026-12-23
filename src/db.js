@@ -145,6 +145,9 @@ export function openDb(dbPath) {
       product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
       variant_name TEXT NOT NULL DEFAULT '',
       sku TEXT NOT NULL DEFAULT '',
+      purchase_price REAL,
+      stock_initial INTEGER,
+      stock_baseline_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -240,6 +243,10 @@ for (const [col, type] of [['sku',"TEXT NOT NULL DEFAULT ''"],['sheet_product_na
 // إضافة فقط لقواعد موجودة فلا يُمسح مخزون عند التحديث أبدًا.
 for (const [col, type] of [['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
   try { db.exec(`ALTER TABLE products ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
+// كل SKU له مخزونه الخاص وسعر شرائه الخاص واسمه: إضافة فقط لقواعد موجودة.
+for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
+  try { db.exec(`ALTER TABLE product_variants ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
   return db;
 }

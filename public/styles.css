@@ -450,10 +450,11 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 }
 
 /* قسم «المنتجات»: معرفات SKU فقط وتجميع الإحصائيات على مستوى المنتج */
-.catalog-variant-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;margin-bottom:4px}
+.catalog-variant-row{display:grid;grid-template-columns:1.2fr 1fr .8fr auto;gap:10px;align-items:end;margin-bottom:4px}
+.variant-stock-row td{background:rgba(100,116,139,.06)}
 .catalog-variant-row label{margin-bottom:8px}
 .catalog-variant-row .cv-del{margin-bottom:8px}
 .catalog-card{margin-bottom:12px}
 .catalog-total{margin:8px 0;font-size:13px;line-height:1.9}
 .catalog-table{min-width:480px}
-@media(max-width:820px){.catalog-variant-row{grid-template-columns:1fr auto}}
+@media(max-width:820px){.catalog-variant-row{grid-template-columns:1fr 1fr}}

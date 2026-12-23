@@ -621,19 +621,40 @@ function renderDashboard() {
     .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
   const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
     normAr(x.description).includes(normAr(k))));
-  // الفايدة الصافية = المحصّل - جملة القطع المسلّمة - الكوست×12×المسلّمة - مصاريف 15×المسلّمة
-  // في الرئيسية تُحسب جملة كل منتج على مسلّماته هو، لا متوسط أسعار الجملة
-  let wholesaleCost = 0;
+  // الفايدة الصافية = المحصّل - سعر شراء قطع المسلّمة - الكوست×12×المسلّمة - مصاريف 15×المسلّمة
+  // سعر الشراء من المعرف المرتبط بالشحنة المسلّمة نفسه، لا رقم عام:
+  // متغير بلا سعر شراء يجعل الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة
+  // بأي منتج مسجل تبقى على جملة دراستها كما كانت.
+  const variantBySku = new Map();
+  (state.catalog || []).forEach((pr) => (pr.variants || []).forEach((v) => {
+    if (v.sku) variantBySku.set(String(v.sku), v);
+  }));
+  const catalogSheetNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
   let productWholesaleRate = 0;
   if (state.view === 'product') {
     const stw = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
     productWholesaleRate = Number(stw?.wholesale || 0);
-    wholesaleCost = productWholesaleRate * cDelivered.reduce((a, x) => a + piecesOf(x), 0);
-  } else {
-    wholesaleCost = cDelivered.reduce((a, x) =>
-      a + Number(studyOfShipment(x)?.wholesale || 0) * piecesOf(x), 0);
   }
+  const purchaseCostOf = (x) => {
+    const variant = x.sku ? variantBySku.get(String(x.sku)) : null;
+    if (variant) {
+      return variant.purchase_price === null || variant.purchase_price === undefined
+        ? { cost: 0, known: false }
+        : { cost: Number(variant.purchase_price) * piecesOf(x), known: true };
+    }
+    if (catalogSheetNames.has(sheetProductNameOf(x))) return { cost: 0, known: false };
+    const rate = state.view === 'product' ? productWholesaleRate
+      : Number(studyOfShipment(x)?.wholesale || 0);
+    return { cost: rate * piecesOf(x), known: true };
+  };
+  let wholesaleCost = 0;
+  let purchaseKnown = true;
+  cDelivered.forEach((x) => {
+    const pc = purchaseCostOf(x);
+    wholesaleCost += pc.cost;
+    if (!pc.known) purchaseKnown = false;
+  });
   // المستحق لك في الفترة: مستحق المسلّمة فيها بعد حق الشركة، ناقص مستحق مرتجعاتها (سالب عند الشركة)
   const fromCompany = [...cDelivered, ...cReturned].reduce((a, x) => a + (x.customer_due || 0), 0);
   // سحبات payout المرتبطة بفترة الفلتر تُخصم من المستحق فيُعاد ضبطه من جديد:
@@ -654,7 +675,7 @@ function renderDashboard() {
     </button>` : '';
   const collectedCompany = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   // بلا كوست إعلانات حقيقي تكون الفايدة مضلّلة، فتظهر «—» بدل رقم ناقص
-  const profitKnown = cDelivered.length > 0 && finalCostUsd > 0;
+  const profitKnown = cDelivered.length > 0 && finalCostUsd > 0 && purchaseKnown;
   const profit = collectedCompany - wholesaleCost - (finalCostUsd * 12 + 15) * cDelivered.length;
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
@@ -780,12 +801,13 @@ function renderDashboard() {
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
       rows: cDelivered.map((x) => { const collected = x.collected_amount || x.delivered_amount || 0;
-        const wholesale = (state.view === 'product' ? productWholesaleRate
-          : Number(studyOfShipment(x)?.wholesale || 0)) * piecesOf(x);
+        const wholesale = purchaseCostOf(x).cost;
         return shipRow(x, profitKnown ? fmt(Math.round(collected - wholesale - (finalCostUsd * 12 + 15))) : '—'); }),
       note: profitKnown
-        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: المحصّل − الجملة − الكوست×12 − 15.'
-        : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي؛ تظهر الطلبيات المسلّمة في الفترة.' },
+        ? 'فايدة كل طلبية مسلّمة بنفس معادلة الخانة: المحصّل − سعر شراء معرفها − الكوست×12 − 15.'
+        : (!purchaseKnown
+          ? 'لا يمكن حساب الفايدة: متغير مسلّم بلا سعر شراء في قسم المنتجات، فتظهر «—» ولا يُخترع رقم.'
+          : 'لا يمكن حساب الفايدة حاليًا لعدم توفر كوست إعلانات حقيقي؛ تظهر الطلبيات المسلّمة في الفترة.') },
   };
   const openKpiDetails = (key) => {
     const d = kpiDetails[key];
@@ -1345,15 +1367,19 @@ async function openShipModal(orderIds) {
   });
 }
 
-// ---------- قسم «المنتجات»: اسم الشيت + معرفات SKU فقط ----------
+// ---------- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ----------
 // التجميع على مستوى المنتج عبر كل معرفات متغيراته: مثال 4 متغيرات، كل متغير
 // 4 مسلّمة و3 مرتجعة، فيظهر المنتج 16 مسلّمة و12 مرتجعًا، وتفصيل كل متغير تحتها.
-// كل شيء محفوظ في قاعدة البيانات (المنتجات والمتغيرات ولقطات الإحصائيات).
+// كل متغير له اسمه ومعرفه وسعر شرائه ومخزونه الخاص، وكل شيء محفوظ في
+// قاعدة البيانات. الاسم والمعرف يظهران هنا وفي المخزون بطلب ميلود.
 let editingCatalogId = null;
+let focusCatalogVariantId = null;
 function catalogVariantRow(v = {}) {
-  return `<div class="catalog-variant-row">
+  return `<div class="catalog-variant-row" data-variant-id="${v.id || ''}">
+    <label>اسم المتغير<input class="cv-name" value="${esc(v.variant_name || '')}" placeholder="مثال: أسود / XL"></label>
     <label>معرف SKU (productId)<input class="cv-sku" dir="ltr" inputmode="numeric" value="${esc(v.sku || '')}" placeholder="12345"></label>
-    <button type="button" class="btn danger small cv-del" title="حذف هذا المعرف من النموذج">حذف</button>
+    <label>سعر الشراء<input class="cv-purchase" type="number" min="0" step="0.01" value="${v.purchase_price ?? ''}" placeholder="—"></label>
+    <button type="button" class="btn danger small cv-del" title="حذف هذا المتغير من النموذج">حذف</button>
   </div>`;
 }
 function renderProducts() {
@@ -1365,12 +1391,13 @@ function renderProducts() {
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
-      ثم جميع معرفات SKU لمتغيراته عند شركة التوصيل، فالتعامل مع الشركة بالمعرفات فقط.
-      الإحصائيات تُجمَّع على مستوى المنتج عبر كل معرفاته، وكل شيء يُحفظ في قاعدة البيانات.</p>
+      ثم كل متغير باسمه ومعرفه SKU عند شركة التوصيل وسعر شرائه الخاص،
+      فيُحسب الربح بسعر شراء المعرف المسلّم تلقائيًا. لكل متغير مخزونه
+      الخاص في قسم المخزون، وكل شيء يُحفظ في قاعدة البيانات.</p>
       <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
       <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
       <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
-      <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة معرف SKU</button>
+      <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير</button>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومعرفاته'}</button>
         ${editing ? '<button type="button" class="btn" id="cat-cancel-edit">إلغاء التعديل</button>' : ''}
@@ -1385,15 +1412,18 @@ function renderProducts() {
           <span class="chip red">مرتجعة ${pr.stats?.returned || 0}</span></div>
         <div class="catalog-total">إجمالي ${esc(pr.sheet_name)}: ${statsLine(pr.stats)}</div>
         ${(pr.variants || []).length ? `<div class="table-scroll"><table class="catalog-table"><thead><tr>
-          <th>المنتج</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th></tr></thead>
-          <tbody>${pr.variants.map((v) => `<tr><td>${esc(pr.sheet_name)}</td>
+          <th>المتغير</th><th>المعرف SKU</th><th>سعر الشراء</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
+          <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name || '—')}</td>
+            <td dir="ltr">${esc(v.sku)}</td>
+            <td>${v.purchase_price === null || v.purchase_price === undefined ? '—' : fmt(v.purchase_price)}</td>
             <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
-            <td>${fmt(v.stats?.due || 0)}</td></tr>`).join('')}
-          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>${esc(pr.sheet_name)}</td>
+            <td>${fmt(v.stats?.due || 0)}</td>
+            ${isAdmin() ? `<td><button class="btn small" data-edit-variant="${pr.id}:${v.id}">✏️ تعديل</button></td>` : ''}</tr>`).join('')}
+          ${(pr.unassigned?.uploaded || 0) > 0 ? `<tr><td>غير مصنّف</td><td>—</td><td>—</td>
             <td>${pr.unassigned.uploaded}</td><td>${pr.unassigned.delivered}</td><td>${pr.unassigned.returned}</td>
-            <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td></tr>` : ''}
+            <td>${pr.unassigned.inTransit}</td><td>—</td><td>${fmt(pr.unassigned.due || 0)}</td>${isAdmin() ? '<td></td>' : ''}</tr>` : ''}
           </tbody></table></div>` : '<p class="muted">لا متغيرات بعد — عدّل المنتج وأضف متغيراته</p>'}
         ${isAdmin() ? `<div class="study-actions">
           <button class="btn small" data-edit-catalog="${pr.id}">✏️ تعديل</button>
@@ -1406,13 +1436,16 @@ function renderProducts() {
   $('#cat-add-variant')?.addEventListener('click', () => {
     $('#cat-variants').insertAdjacentHTML('beforeend', catalogVariantRow());
     bindVariantDeletes();
-    $('#cat-variants .catalog-variant-row:last-child .cv-sku')?.focus();
+    $('#cat-variants .catalog-variant-row:last-child .cv-name')?.focus();
   });
   $('#cat-cancel-edit')?.addEventListener('click', () => { editingCatalogId = null; renderProducts(); });
   $('#catalog-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const variants = [...document.querySelectorAll('.catalog-variant-row')].map((row) => ({
+      variant_name: row.querySelector('.cv-name').value.trim(),
       sku: row.querySelector('.cv-sku').value.trim(),
+      purchase_price: row.querySelector('.cv-purchase').value === ''
+        ? null : Number(row.querySelector('.cv-purchase').value),
     })).filter((v) => v.sku);
     const body = { sheetName: $('#cat-sheet-name').value.trim(), variants };
     try {
@@ -1427,8 +1460,17 @@ function renderProducts() {
   });
   document.querySelectorAll('[data-edit-catalog]').forEach((el) => el.addEventListener('click', () => {
     editingCatalogId = Number(el.dataset.editCatalog);
+    focusCatalogVariantId = null;
     renderProducts();
     window.scrollTo(0, 0);
+  }));
+  document.querySelectorAll('[data-edit-variant]').forEach((el) => el.addEventListener('click', () => {
+    const [productId, variantId] = el.dataset.editVariant.split(':');
+    editingCatalogId = Number(productId);
+    focusCatalogVariantId = Number(variantId);
+    renderProducts();
+    window.scrollTo(0, 0);
+    document.querySelector(`.catalog-variant-row[data-variant-id="${focusCatalogVariantId}"] .cv-name`)?.focus();
   }));
   document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
     const pr = catalog.find((x) => x.id === Number(el.dataset.delCatalog));
@@ -1461,26 +1503,36 @@ function renderInventory() {
   const allCs = state.companyShipments || [];
   const remColorOf = (remaining) => remaining === null || remaining === undefined ? '#9AA3AB'
     : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
-  // المنتجات المسجلة: المخزون عبر كل معرفاتها مجمّعًا، ويظهر اسم الشيت فقط
-  // والمعرف في الكواليس. المتبقي الآن من الخادم: الابتدائي − المرفوعة
-  // + المرتجعة التي دخلت المخزن فعليًا (RTRN/RCV) بعد لحظة الضبط. المرتجع
-  // في الطريق (RTS/OTR) يظهر وحده ولا يدخل المتبقي حتى يدخل المخزن.
-  // بلا ابتدائي يظهر «—» ولا يُخترع رقم.
-  const catalogRows = (state.catalog || []).map((pr) => {
-    const inv = pr.inventory || {};
+  // المنتجات المسجلة: كل SKU له مخزونه الخاص الذي نتفقده منه — صف لمجموع
+  // المنتج باسمه من الشيت، وتحت كل متغير باسمه ومعرفه وكميته التي يدخلها
+  // ميلود. المتبقي الآن لكل متغير: كميته − المرفوعة بمعرفه + المرتجع الذي
+  // دخل المخزن فعليًا (RTRN/RCV). المرتجع في الطريق (RTS/OTR) يظهر وحده
+  // ولا يدخل المتبقي حتى يدخل المخزن. بلا كمية يظهر «—».
+  const invCells = (inv, inputHtml) => {
     const remaining = inv.remaining ?? null;
     const returning = inv.returningPieces || 0;
-    return `<tr><td><div class="cell-main">📦 ${esc(pr.sheet_name)}</div></td>
-      <td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
-        <input type="number" class="catalog-stock-inp" data-id="${pr.id}" min="0" step="1"
-          value="${inv.initial ?? ''}" placeholder="الابتدائي" style="width:84px"
-          title="المخزون الابتدائي عندك الآن لهذا المنتج" ${isAdmin() ? '' : 'disabled'}>
+    return `<td><span class="pill" style="background:${remColorOf(remaining)}">${remaining === null ? '—' : remaining}</span>
+        ${inputHtml || ''}
         ${remaining !== null && returning ? `<div class="cell-sub">بعد دخول المرتجع: ${inv.remainingAfterReturns ?? remaining + returning}</div>` : ''}</td>
       <td><span class="chip">${inv.uploadedPieces || 0}</span></td>
       <td><span class="pill" style="background:#16A34A">${inv.deliveredPieces || 0}</span></td>
       <td><span class="pill" style="background:#E11D48">${inv.warehouseReturnedPieces ?? inv.returnedPieces ?? 0}</span></td>
       <td><span class="pill" style="background:#F59E0B">${returning}</span></td>
-      <td><span class="pill" style="background:#2563EB">${inv.inTransitPieces || 0}</span></td></tr>`;
+      <td><span class="pill" style="background:#2563EB">${inv.inTransitPieces || 0}</span></td>`;
+  };
+  const catalogRows = (state.catalog || []).map((pr) => {
+    const inv = pr.inventory || {};
+    const variantRows = (pr.variants || []).map((v) => {
+      const vi = v.inventory || {};
+      return `<tr class="variant-stock-row"><td><div class="cell-main">↳ ${esc(v.variant_name || '—')}</div>
+        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${v.purchase_price === null || v.purchase_price === undefined ? '' : ` · سعر الشراء: ${fmt(v.purchase_price)}`}</div></td>
+        ${invCells(vi, `<input type="number" class="variant-stock-inp" data-variant-id="${v.id}" min="0" step="1"
+          value="${vi.initial ?? ''}" placeholder="الكمية" style="width:84px"
+          title="كمية هذا المتغير عندك الآن" ${isAdmin() ? '' : 'disabled'}>`)}
+        </tr>`;
+    }).join('');
+    return `<tr><td><div class="cell-main">📦 ${esc(pr.sheet_name)}</div>
+      <div class="cell-sub">مجموع المنتج عبر متغيراته</div></td>${invCells(inv)}</tr>${variantRows}`;
   }).join('');
   const catalogNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
   const rowsData = [...new Set([...(state.companyProducts || []),
@@ -1520,17 +1572,17 @@ function renderInventory() {
   }).join('');
   const rows = catalogRows + legacyRows;
   $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>📦 المخزون</h3>
-    <span class="chip grey">الأرقام بالقطع: المتبقي الآن = الابتدائي − المرفوعة عبر معرفاته + المرتجع الذي دخل المخزن؛ المرتجع في الطريق لا يدخل حتى يصل المخزن</span>
+    <span class="chip grey">الأرقام بالقطع: كل متغير باسمه ومعرفه وكميته الخاصة؛ المتبقي = الكمية − المرفوعة بمعرفه + المرتجع الذي دخل المخزن؛ المرتجع في الطريق لا يدخل حتى يصل المخزن</span>
     <div class="spacer"></div><button class="btn primary" id="inv-refresh">🔄 تحديث من الشركة</button></div>
     <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي الآن</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجع دخل المخزن</th><th>مرتجع في الطريق</th><th>قيد التوصيل</th></tr></thead>
     <tbody>${rows || '<tr><td colspan="7">لا منتجات بعد — سجّل منتجًا بمعرفاته في قسم المنتجات، أو اجلب بيانات شركة التوصيل من صفحة الشحنات</td></tr>'}</tbody></table></div></div>`;
-  document.querySelectorAll('.catalog-stock-inp').forEach((el) => el.addEventListener('change', async () => {
+  document.querySelectorAll('.variant-stock-inp').forEach((el) => el.addEventListener('change', async () => {
     el.disabled = true;
     try {
-      const r = await api(`/api/products/${el.dataset.id}/stock`, { method: 'PATCH',
+      const r = await api(`/api/products/variants/${el.dataset.variantId}/stock`, { method: 'PATCH',
         body: { initial: el.value === '' ? null : Number(el.value) } });
-      state.catalog = r.productCatalog || state.catalog; toast('حُفظ المخزون الابتدائي'); render();
+      state.catalog = r.productCatalog || state.catalog; toast('حُفظت كمية المتغير'); render();
     } catch (e) { toast(e.message, true); el.disabled = false; }
   }));
   document.querySelectorAll('.stock-inp').forEach((el) => el.addEventListener('change', async () => {

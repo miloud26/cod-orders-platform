@@ -1,8 +1,9 @@
 // قسم «المنتجات»: كل منتج مرتبط باسمه في الشيت (هو الاسم الظاهر في
-// إحصائيات المنصة)، والتعامل مع شركة التوصيل بالمعرفات فقط: كل متغير
-// منفرد بمعرفه SKU/productId، بلا حقل اسم/وصف للمتغير يُطلب أو يظهر.
-// الإحصائيات تُجمَّع على مستوى المنتج عبر كل معرفات متغيراته، مع تفصيل
-// كل معرف تحتها. variant_name عمود داخلي اختياري لبيانات قديمة فقط.
+// إحصائيات المنصة)، وكل متغير له اسم يعرفه به ميلود ومعرفه SKU/productId
+// عند شركة التوصيل وسعر شرائه الخاص ومخزونه الخاص. الإحصائيات تُجمَّع على
+// مستوى المنتج عبر كل معرفات متغيراته، مع تفصيل كل متغير تحتها. الاسم
+// والمعرف يظهران في قسمي المنتجات والمخزون بطلب ميلود، وباقي الواجهات
+// باسم المنتج من الشيت.
 import { nowIso } from './db.js';
 
 export const normName = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -24,18 +25,30 @@ function cleanVariants(variants) {
   const out = [];
   const seenSku = new Set();
   for (const v of variants) {
-    // كل متغير = معرف SKU فقط. الاسم الداخلي القديم إن وصل من بيانات
-    // سابقة يُحفظ كما هو في قاعدة البيانات، لكنه لا يُطلب ولا يظهر.
-    const variantName = (v && typeof v === 'object'
-      ? String(v.variant_name ?? v.name ?? '') : '').trim().slice(0, 200);
-    const sku = String((v && typeof v === 'object' ? (v.sku ?? v.productId ?? '') : v) ?? '').trim();
+    const obj = v && typeof v === 'object' ? v : null;
+    // اسم المتغير: يعرف ميلود كل معرف باسمه. غياب الحقل في الطلب يعني
+    // إبقاء الاسم المحفوظ، وإرساله فارغًا يعني مسحه صراحة.
+    const hasName = !!obj && (obj.variant_name !== undefined || obj.name !== undefined);
+    const variantName = String(obj ? (obj.variant_name ?? obj.name ?? '') : '').trim().slice(0, 200);
+    const sku = String((obj ? (obj.sku ?? obj.productId ?? '') : v) ?? '').trim();
     if (!sku) continue; // صف فارغ في النموذج
     if (!/^\d+$/.test(sku)) {
       throw Object.assign(new Error('المعرف المدخل يجب أن يكون رقمًا كما هو عند شركة التوصيل'), { status: 400 });
     }
     if (seenSku.has(sku)) throw Object.assign(new Error('هذا المعرف مكرر داخل نفس المنتج'), { status: 400 });
     seenSku.add(sku);
-    out.push({ variant_name: variantName, sku });
+    // سعر شراء المعرف الخاص: غياب الحقل يبقي المحفوظ، والفارغ يمسحه
+    // فيظهر الربح «—» ولا يُخترع رقم.
+    const rawPrice = obj ? (obj.purchase_price ?? obj.purchasePrice) : undefined;
+    const hasPurchasePrice = rawPrice !== undefined;
+    let purchasePrice = null;
+    if (hasPurchasePrice && rawPrice !== null && rawPrice !== '') {
+      purchasePrice = Number(rawPrice);
+      if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || purchasePrice > 100000000) {
+        throw Object.assign(new Error('سعر شراء المتغير يجب أن يكون رقمًا صفرًا أو أكثر'), { status: 400 });
+      }
+    }
+    out.push({ variant_name: variantName, hasName, sku, purchase_price: purchasePrice, hasPurchasePrice });
   }
   return out;
 }
@@ -64,21 +77,33 @@ export function saveCatalogProduct(db, { id = null, sheetName, variants } = {}) 
     if (productId) {
       const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(productId);
       if (!existing) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
-      // التعديل بالمعرفات فقط لا يمحو بيانات موجودة: الاسم الداخلي القديم
-      // لكل SKU باقٍ يُحفظ كما هو إن لم يصل اسم في الطلب.
-      const oldNames = new Map(db.prepare('SELECT sku, variant_name FROM product_variants WHERE product_id = ?')
-        .all(productId).map((v) => [String(v.sku), v.variant_name || '']));
-      for (const v of clean) if (!v.variant_name) v.variant_name = oldNames.get(v.sku) || '';
       db.prepare('UPDATE products SET sheet_name=?, updated_at=? WHERE id=?').run(sheet_name, nowIso(), productId);
-      db.prepare('DELETE FROM product_variants WHERE product_id = ?').run(productId);
     } else {
       const info = db.prepare('INSERT INTO products(sheet_name, created_at, updated_at) VALUES(?,?,?)')
         .run(sheet_name, nowIso(), nowIso());
       productId = Number(info.lastInsertRowid);
     }
-    const ins = db.prepare(`INSERT INTO product_variants(product_id, variant_name, sku, created_at, updated_at)
-      VALUES(?,?,?,?,?)`);
-    for (const v of clean) ins.run(productId, v.variant_name, v.sku, nowIso(), nowIso());
+    // تعديل المعرفات في مكانها: المتغير الباقي يحتفظ بمعرفه الداخلي
+    // ومخزونه الخاص ولحظة ضبطه، ولا يمحوه تعديل الاسم أو سعر الشراء.
+    const oldVariants = db.prepare('SELECT * FROM product_variants WHERE product_id = ?').all(productId);
+    const oldBySku = new Map(oldVariants.map((v) => [String(v.sku), v]));
+    const keepSkus = new Set(clean.map((v) => v.sku));
+    for (const old of oldVariants) {
+      if (!keepSkus.has(String(old.sku))) {
+        db.prepare('DELETE FROM product_variants WHERE id = ?').run(old.id);
+      }
+    }
+    const ins = db.prepare(`INSERT INTO product_variants
+      (product_id, variant_name, sku, purchase_price, created_at, updated_at) VALUES(?,?,?,?,?,?)`);
+    const upd = db.prepare(`UPDATE product_variants
+      SET variant_name=?, purchase_price=?, updated_at=? WHERE id=?`);
+    for (const v of clean) {
+      const old = oldBySku.get(v.sku);
+      const name = v.hasName ? v.variant_name : (old?.variant_name || '');
+      const price = v.hasPurchasePrice ? v.purchase_price : (old?.purchase_price ?? null);
+      if (old) upd.run(name, price, nowIso(), old.id);
+      else ins.run(productId, name, v.sku, price, nowIso(), nowIso());
+    }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return listCatalog(db).find((p) => p.id === productId);
@@ -347,28 +372,45 @@ export function saveCatalogStatsSnapshots(db, aggregated) {
 }
 
 // ---------- المخزون عبر SKU ----------
-// الـAPI لا يعطي مخزون شركة التوصيل ولا معرفات الشحنات عند الجلب، فالحساب:
-// مخزون ابتدائي يدخله ميلود لكل منتج مسجل، ثم المتبقي الآن = الابتدائي
-// − القطع المرفوعة لشركة التوصيل عبر كل معرفات المنتج بعد لحظة الضبط
-// + القطع التي دخلت المخزن فعليًا مرتجعة (RTRN/RCV فقط). المرتجع في طريق
-// الرجوع (RTS/OTR) يظهر وحده ولا يدخل المتبقي حتى تتغير حالته لدخول
-// المخزن، وعندها يزيد المتبقي أوتوماتيكيًا. بلا ابتدائي: المتبقي null
-// ويظهر «—».
+// كل SKU له مخزونه الخاص الذي نتفقده منه: متغيرات المنتج كلٌّ بمعرفه
+// وكميته الخاصة، مع مجموع المنتج باسمه من الشيت. الـAPI لا يعطي مخزون
+// شركة التوصيل ولا معرفات الشحنات عند الجلب، فالحساب لكل معرف: مخزون
+// ابتدائي يدخله ميلود للمتغير، ثم المتبقي الآن = الابتدائي − القطع
+// المرفوعة بذلك المعرف بعد لحظة ضبطه + القطع التي دخلت المخزن فعليًا
+// مرتجعة (RTRN/RCV فقط). المرتجع في طريق الرجوع (RTS/OTR) يظهر وحده ولا
+// يدخل المتبقي حتى تتغير حالته لدخول المخزن. بلا ابتدائي: المتبقي null
+// ويظهر «—». مخزون المنتج القديم (قبل المخزون لكل معرف) يبقى يعمل إن لم
+// يُدخل أي متغير كميته، حتى لا يضيع ضبط سابق.
+function cleanStockInitial(initial) {
+  if (initial === null || initial === undefined || initial === '') return null;
+  const value = Number(initial);
+  if (!Number.isInteger(value) || value < 0 || value > 100000000) {
+    throw Object.assign(new Error('المخزون الابتدائي يجب أن يكون عددًا صحيحًا صفرًا أو أكثر'), { status: 400 });
+  }
+  return value;
+}
+
 export function setProductStock(db, id, initial) {
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
   if (!product) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
-  let value = null;
-  if (initial !== null && initial !== undefined && initial !== '') {
-    value = Number(initial);
-    if (!Number.isInteger(value) || value < 0 || value > 100000000) {
-      throw Object.assign(new Error('المخزون الابتدائي يجب أن يكون عددًا صحيحًا صفرًا أو أكثر'), { status: 400 });
-    }
-  }
+  const value = cleanStockInitial(initial);
   if ((product.stock_initial ?? null) !== value) {
     db.prepare('UPDATE products SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
       .run(value, value === null ? null : nowIso(), nowIso(), Number(id));
   }
   return listCatalog(db).find((p) => p.id === Number(id));
+}
+
+// كمية المتغير الخاصة: يدخلها ميلود في قسم المخزون بجانب اسم المتغير ومعرفه.
+export function setVariantStock(db, variantId, initial) {
+  const variant = db.prepare('SELECT * FROM product_variants WHERE id = ?').get(Number(variantId));
+  if (!variant) throw Object.assign(new Error('المتغير غير موجود'), { status: 404 });
+  const value = cleanStockInitial(initial);
+  if ((variant.stock_initial ?? null) !== value) {
+    db.prepare('UPDATE product_variants SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
+      .run(value, value === null ? null : nowIso(), nowIso(), Number(variantId));
+  }
+  return listCatalog(db).find((p) => p.id === variant.product_id);
 }
 
 function shipmentPieces(x, orderByRef) {
@@ -384,44 +426,110 @@ function shipmentPieces(x, orderByRef) {
   return m ? Math.max(1, Number(m[1])) : 1;
 }
 
-// حركة كل منتج مجمّعة عبر معرفات متغيراته كلها، والعرض باسم الشيت فقط.
-// الشحنة تُحسب مرة واحدة: بمعرفها إن كان مسجلًا لهذا المنتج، وإلا باسم
-// منتج الشيت المرتبط بها عبر مرجع الطلبية/الوصف كما هو منفّذ في الربط.
+const emptyInventory = () => ({
+  initial: null, baselineAt: null,
+  uploadedPieces: 0, deliveredPieces: 0,
+  // returnedPieces/warehouseReturnedPieces: دخل المخزن فعليًا فقط
+  returnedPieces: 0, warehouseReturnedPieces: 0,
+  // returningPieces: في طريق الرجوع ولم يدخل المخزون بعد
+  returningPieces: 0, inTransitPieces: 0,
+  remaining: null, remainingAfterReturns: null,
+});
+function addInventoryMovement(inv, x, pieces) {
+  inv.uploadedPieces += pieces;
+  if (x.status_code === 'DTR') inv.deliveredPieces += pieces;
+  else if (['RTRN', 'RCV'].includes(x.status_code)) {
+    inv.returnedPieces += pieces;
+    inv.warehouseReturnedPieces += pieces;
+  } else if (['RTS', 'OTR'].includes(x.status_code)) inv.returningPieces += pieces;
+  else inv.inTransitPieces += pieces;
+}
+function finishInventory(inv) {
+  if (inv.initial !== null && inv.initial !== undefined) {
+    inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
+    inv.remainingAfterReturns = inv.remaining + inv.returningPieces;
+  }
+  return inv;
+}
+
+// حركة كل معرف وحده، ومجموع المنتج باسمه من الشيت فوقها. الشحنة تُحسب
+// مرة واحدة: بمعرفها المسجل لمتغيرها، وإن عُرف منتجها بلا معرف بعينه
+// دخلت مجموع المنتج «غير مصنّف» ولم تُنسب لمتغير اختراعًا.
 export function computeCatalogInventory(catalog, companyShipments = [], orders = []) {
   const enriched = enrichCompanyShipments(catalog, companyShipments, orders);
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
   return (catalog || []).map((product) => {
-    const skus = new Set((product.variants || []).map((v) => String(v.sku)).filter(Boolean));
-    const baseline = product.stock_baseline_at ? Date.parse(product.stock_baseline_at) : null;
-    const inv = {
-      initial: product.stock_initial ?? null,
-      baselineAt: product.stock_baseline_at || null,
-      uploadedPieces: 0, deliveredPieces: 0,
-      // returnedPieces/warehouseReturnedPieces: دخل المخزن فعليًا فقط
-      returnedPieces: 0, warehouseReturnedPieces: 0,
-      // returningPieces: في طريق الرجوع ولم يدخل المخزون بعد
-      returningPieces: 0, inTransitPieces: 0,
-      remaining: null, remainingAfterReturns: null,
-    };
+    const variants = (product.variants || []).map((v) => ({
+      ...v,
+      inventory: finishInventory(Object.assign(emptyInventory(), {
+        initial: v.stock_initial ?? null,
+        baselineAt: v.stock_baseline_at || null,
+      })),
+    }));
+    const variantBySku = new Map(variants.map((v) => [String(v.sku), v]));
+    const anyVariantStock = variants.some((v) => v.inventory.initial !== null);
+    const unassigned = emptyInventory();
+    const legacy = !anyVariantStock && (product.stock_initial ?? null) !== null;
+    const total = emptyInventory();
+    if (legacy) {
+      total.initial = product.stock_initial;
+      total.baselineAt = product.stock_baseline_at || null;
+    }
     for (const x of enriched) {
       if (x.status_code === 'RJCT') continue;
-      const mine = (x.sku && skus.has(String(x.sku)))
+      const variant = x.sku ? variantBySku.get(String(x.sku)) : null;
+      const mine = !!variant
         || normName(x.sheet_product_name) === normName(product.sheet_name);
       if (!mine) continue;
-      if (baseline && !(Date.parse(x.company_created_at || '') > baseline)) continue;
       const pieces = shipmentPieces(x, orderByRef);
-      inv.uploadedPieces += pieces;
-      if (x.status_code === 'DTR') inv.deliveredPieces += pieces;
-      else if (['RTRN', 'RCV'].includes(x.status_code)) {
-        inv.returnedPieces += pieces;
-        inv.warehouseReturnedPieces += pieces;
-      } else if (['RTS', 'OTR'].includes(x.status_code)) inv.returningPieces += pieces;
-      else inv.inTransitPieces += pieces;
+      const created = Date.parse(x.company_created_at || '');
+      // مجموع المنتج: بلحظة ضبطه القديمة إن كان الضبط على مستوى المنتج،
+      // وإلا كل الحركة المعروفة (وكل متغير بلحظة ضبطه هو لمتبقيه)
+      const totalBaseline = legacy && total.baselineAt ? Date.parse(total.baselineAt) : null;
+      if (!totalBaseline || created > totalBaseline) addInventoryMovement(total, x, pieces);
+      if (variant) {
+        const baseline = variant.inventory.baselineAt
+          ? Date.parse(variant.inventory.baselineAt) : null;
+        if (!baseline || created > baseline) addInventoryMovement(variant.inventory, x, pieces);
+      } else if (!totalBaseline || created > totalBaseline) {
+        addInventoryMovement(unassigned, x, pieces);
+      }
     }
-    if (inv.initial !== null) {
-      inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
-      inv.remainingAfterReturns = inv.remaining + inv.returningPieces;
+    variants.forEach((v) => finishInventory(v.inventory));
+    if (!legacy && variants.length) {
+      // مجموع المنتج من متغيراته: الابتدائي والمتبقي فقط إن أدخل كل متغير
+      // كميته، وإلا «—» حتى لا يظهر مجموع ناقص كأنه كامل
+      if (variants.every((v) => v.inventory.initial !== null)) {
+        total.initial = variants.reduce((a, v) => a + v.inventory.initial, 0);
+        total.remaining = variants.reduce((a, v) => a + (v.inventory.remaining || 0), 0);
+        total.remainingAfterReturns = total.remaining + total.returningPieces;
+      }
+    } else {
+      finishInventory(total);
     }
-    return { ...product, inventory: inv };
+    return { ...product, variants, inventory: total, unassignedInventory: unassigned };
   });
+}
+
+// تكلفة شراء القطع المسلّمة بسعر شراء المعرف المرتبط بكل شحنة: شحنة
+// مربوطة بمتغير بلا سعر شراء تجعل التكلفة غير معروفة (known=false)
+// فيظهر الربح «—» ولا يُخترع رقم. piecesOf تحسب قطع الشحنة.
+export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf = () => 1) {
+  const bySku = new Map();
+  for (const product of catalog || []) {
+    for (const variant of product.variants || []) {
+      if (variant.sku) bySku.set(String(variant.sku), variant);
+    }
+  }
+  let cost = 0;
+  let known = true;
+  let catalogLinked = 0;
+  for (const x of deliveredShipments || []) {
+    const variant = x.sku ? bySku.get(String(x.sku)) : null;
+    if (!variant) continue;
+    catalogLinked++;
+    if (variant.purchase_price === null || variant.purchase_price === undefined) known = false;
+    else cost += Number(variant.purchase_price) * piecesOf(x);
+  }
+  return { cost, known, catalogLinked };
 }
