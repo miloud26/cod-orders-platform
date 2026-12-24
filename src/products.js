@@ -296,8 +296,10 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
 // إلزامية داخل ShipmentProductInput، وtypeCode اختياريًا. إن كان المعرف
 // غير مسجل في منتجات حساب العميل عند الشركة أو مخزونها غير كافٍ، يرفض
 // الخادم المحاولة كلها؛ عندها فقط نرجع لشكل الرفع الناجح الحالي حتى لا
-// ينكسر الرفع، مع بقاء SKU مكتوبًا في ملاحظة الشحنة ومحفوظًا عندنا.
-export function buildShipmentInputs(base, { sku, productPrice, quantity, weight }) {
+// ينكسر الرفع. ملاحظات الشحنة عند الشركة تحمل اسم المتغير التفصيلي
+// (عباية أسود - 3…) مكان «SKU …» في المحاولتين، والمعرف نفسه يُرسل في
+// shipmentProducts بالشكل الصحيح ويبقى محفوظًا عندنا مع كود التتبع.
+export function buildShipmentInputs(base, { sku, variantName, productPrice, quantity, weight }) {
   const {
     weight: _ignoredWeight,
     piecesCount: _ignoredPiecesCount,
@@ -306,9 +308,12 @@ export function buildShipmentInputs(base, { sku, productPrice, quantity, weight 
     ...common
   } = base || {};
   const cleanSku = String(sku || '').trim();
+  const shipmentNote = [common.notes, String(variantName || '').trim()]
+    .filter(Boolean).join(' — ') || undefined;
   return {
     withSku: {
       ...common,
+      notes: shipmentNote,
       shipmentProducts: [{
         productId: Number(cleanSku),
         price: Number(productPrice),
@@ -320,8 +325,7 @@ export function buildShipmentInputs(base, { sku, productPrice, quantity, weight 
       price: Number(productPrice),
       weight: Number(weight),
       piecesCount: Number(quantity),
-      notes: [common.notes, cleanSku ? `SKU ${cleanSku}` : '']
-        .filter(Boolean).join(' — ') || undefined,
+      notes: shipmentNote,
     },
   };
 }

@@ -238,12 +238,16 @@ try {
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
-  check('خانة ملاحظات حرة مكان المقاسات والألوان: فارغة ابتداءً ومحفوظة ومنفصلة',
-    appJs.includes('function orderNotesInput(o')
-      && appJs.includes('class="order-notes-inp"')
-      && appJs.includes('order_notes: el.value')
+  check('عمود الملاحظات يعرض المتغير التفصيلي حسب المنتج المختار',
+    appJs.includes('function chosenCatalogVariant(o)')
+      && appJs.includes('function orderNotesInput(o')
+      && appJs.includes('class="order-variant-note"')
+      && appJs.includes('chosen.variant.variant_name || chosen.product.sheet_name')
+      && appJs.includes('placeholder="اختر المنتج أولًا"')
+      && appJs.includes('يُكتب في ملاحظات الشحنة عند الرفع مكان SKU')
+      && !appJs.includes('class="order-notes-inp"')
       && !appJs.includes('class="variant-inp"')
-      && serverJs.includes('order_notes')
+      && serverJs.includes('variantName: resolvedVariant.variant.variant_name')
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المتغير بمعرف SKU في خانة «المنتج» أولًا')
@@ -730,7 +734,7 @@ try {
     serviceId: 1, recipientZoneId: 1, recipientSubzoneId: 1,
     recipientMobile: '0900000000', recipientAddress: 'طرابلس',
     price: 999, weight: 9, piecesCount: 9, notes: 'شحن مجاني',
-  }, { sku: '103', productPrice: 200, quantity: 2, weight: 1 });
+  }, { sku: '103', variantName: 'عباية أسود - 3', productPrice: 200, quantity: 2, weight: 1 });
   check('SKU يُرسل أولًا بالشكل الصحيح وحده والرجوع الناجح محفوظ',
     resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
       && !('price' in shipmentShapes.withSku)
@@ -745,7 +749,10 @@ try {
       && shipmentShapes.fallback.price === 200
       && shipmentShapes.fallback.weight === 1
       && shipmentShapes.fallback.piecesCount === 2
-      && shipmentShapes.fallback.notes === 'شحن مجاني — SKU 103'
+      && shipmentShapes.withSku.notes === 'شحن مجاني — عباية أسود - 3'
+      && shipmentShapes.fallback.notes === 'شحن مجاني — عباية أسود - 3'
+      && !shipmentShapes.withSku.notes.includes('SKU')
+      && !shipmentShapes.fallback.notes.includes('SKU')
       && isShipmentProductRejection({ graphqlErrors: [{ extensions: { validation: {
         'input.shipmentProducts.0.productId': ['errors.PRODUCT_NOT_IN_CUSTOMER_PRODUCTS'],
       } } }] })
@@ -1655,6 +1662,7 @@ try {
       && deliveryCreateInputs[0].shipmentProducts?.[0]?.price === 200
       && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2
       && !('typeCode' in deliveryCreateInputs[0].shipmentProducts[0])
+      && deliveryCreateInputs[0].notes === 'كافٍ'
       && deliveryCreateInputs[0].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
@@ -1672,7 +1680,8 @@ try {
       && deliveryCreateInputs[1].price === 500
       && deliveryCreateInputs[1].piecesCount === 5
       && deliveryCreateInputs[1].weight >= 1
-      && deliveryCreateInputs[1].notes === 'SKU 604'
+      && deliveryCreateAttempts[1].notes === 'غير معروف'
+      && deliveryCreateInputs[1].notes === 'غير معروف'
       && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   // الباقي للكافي الآن 3: جماعي أ (2) ينجح فيصير الباقي 1، وجماعي ب (2)
@@ -1693,6 +1702,7 @@ try {
       && deliveryCreateInputs.length === 3
       && deliveryCreateAttempts.length === 4
       && deliveryCreateInputs[2].shipmentProducts?.[0]?.productId === 603
+      && deliveryCreateInputs[2].notes === 'كافٍ'
       && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
       && appJs.includes('catch (e) { toast(e.message, true);'),
     JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));

@@ -441,8 +441,9 @@ async function shipOrder(order, params, actor) {
   // خادم الشركة الحي: shipmentProducts وحده بلا weight/piecesCount/price
   // في الأعلى وبلا typeCode داخل المنتج. إن رفضته الشركة صراحة لأن
   // المعرف غير مسجل في منتجات الحساب عندها أو مخزونها غير كافٍ، نرجع
-  // لشكل الرفع الناجح الحالي حتى لا ينكسر الرفع، ويبقى SKU في ملاحظة
-  // الشحنة ومحفوظًا عندنا على الشحنة مع كود التتبع.
+  // لشكل الرفع الناجح الحالي حتى لا ينكسر الرفع. ملاحظات الشحنة عند
+  // الشركة تحمل اسم المتغير التفصيلي مكان «SKU …»، والمعرف محفوظ عندنا
+  // على الشحنة مع كود التتبع.
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
   // لا رفع بلا اختيار صريح للمتغير التفصيلي في خانة «المنتج» (أو
@@ -500,6 +501,8 @@ async function shipOrder(order, params, actor) {
     size: { length: 30, width: 20, height: 10 },
   }, {
     sku: resolvedVariant.variant.sku,
+    variantName: resolvedVariant.variant.variant_name
+      || resolvedVariant.product.sheet_name || order.product,
     productPrice,
     quantity: order.quantity,
     weight,

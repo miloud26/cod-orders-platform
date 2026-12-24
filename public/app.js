@@ -742,12 +742,33 @@ function variantOptions(o) {
   if (colors.length && sizes.length) addCombos(colors, sizes);
   return options;
 }
-// خانة «ملاحظات»: كتابة حرة لكل طلبية، فارغة ابتداءً، تُحفظ في قاعدة
-// البيانات (order_notes) وتبقى بعد تحديث الصفحة، منفصلة عن ملاحظات
-// الشيت والشركة وعن خانة «المنتج» بمتغيرات SKU.
+// المتغير التفصيلي المختار صراحة في خانة «المنتج» (variant:… أو
+// «SKU …» أو اسم متغير مسجل حرفيًا)، مقروءًا من قاعدة بياناتنا.
+function chosenCatalogVariant(o) {
+  const chosen = String(o.notes || '').trim();
+  if (!chosen) return null;
+  const idMatch = chosen.match(/^variant:(\d+)$/i);
+  const legacySku = chosen.match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
+  const products = [...(state.catalog || [])].sort((a, b) =>
+    Number(String(b.sheet_name || '').trim() === String(o.product || '').trim())
+    - Number(String(a.sheet_name || '').trim() === String(o.product || '').trim()));
+  for (const product of products) {
+    const variant = (product.variants || []).find((v) =>
+      (idMatch && String(v.id) === idMatch[1])
+      || (legacySku && String(v.sku) === legacySku)
+      || (v.variant_name && String(v.variant_name).trim() === chosen));
+    if (variant) return { product, variant };
+  }
+  return null;
+}
+// عمود «ملاحظات»: يعرض المتغير التفصيلي حسب المنتج المختار في خانة
+// «المنتج» (عباية أسود - 3…)، وهو نفسه ما يُكتب عند الرفع في ملاحظات
+// الشحنة عند شركة التوصيل مكان «SKU …». المعرف يبقى محفوظًا عندنا
+// ويُرسل بالشكل الصحيح كما قبل، ولا يظهر هنا.
 function orderNotesInput(o, style = 'max-width:150px') {
-  if (!canConfirm()) return esc(o.order_notes || '') || '—';
-  return `<input type="text" class="order-notes-inp" style="${style}" data-id="${o.id}" value="${esc(o.order_notes || '')}" placeholder="ملاحظات…" title="ملاحظات حرة لهذه الطلبية">`;
+  const chosen = chosenCatalogVariant(o);
+  const label = chosen ? (chosen.variant.variant_name || chosen.product.sheet_name || '') : '';
+  return `<input type="text" class="order-variant-note" style="${style}" value="${esc(label)}" placeholder="اختر المنتج أولًا" title="المتغير التفصيلي المختار — يُكتب في ملاحظات الشحنة عند الرفع مكان SKU" readonly>`;
 }
 // اسم منتج الشيت المرتبط بشحنة شركة: الربط بالمعرف في الكواليس،
 // والمعروض للمستخدم اسم المنتج فقط ولا يظهر رقم المعرف أبدًا.
@@ -783,13 +804,7 @@ function companyProductSelect(o, style = 'max-width:150px') {
       options.push({ value, label: v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name });
     });
   });
-  const chosen = String(o.notes || '').trim();
-  const idMatch = chosen.match(/^variant:(\d+)$/i);
-  const legacySku = chosen.match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
-  const chosenVariant = (state.catalog || []).flatMap((pr) => pr.variants || [])
-    .find((v) => (idMatch && String(v.id) === idMatch[1])
-      || (legacySku && String(v.sku) === legacySku)
-      || (chosen && String(v.variant_name || '').trim() === chosen));
+  const chosenVariant = chosenCatalogVariant(o)?.variant;
   const currentValue = chosenVariant ? `variant:${chosenVariant.id}` : '';
   if (!canConfirm()) {
     const current = options.find((x) => x.value === currentValue);
@@ -1586,9 +1601,6 @@ function bindTable() {
     const order = state.orders.find((o) => o.id === Number(el.dataset.id));
     // variant القديم قد يكون مشتقًا من الملاحظات: يُحفظ في عموده قبل استبدالها بمنتج الشركة
     patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
-  }));
-  document.querySelectorAll('.order-notes-inp').forEach((el) => el.addEventListener('change', () => {
-    patch(Number(el.dataset.id), { order_notes: el.value });
   }));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
