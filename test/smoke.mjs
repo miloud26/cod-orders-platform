@@ -1458,18 +1458,45 @@ try {
   // مسلّمة 52، إنفاق $281.04، سعر شراء القطعة 7، فالفايدة
   // 4591 − 52×15 − 281.04×11.5 − 52×7 = 215 لا 171. وصفحة المنتج
   // لا تضم شحنات منتج آخر بمطابقة هاتف الزبون وحده.
+  // محاكاة كإنسان: 52 طلبًا مسلّمًا كلٌّ بقطعة واحدة (كمية الطلبية 1،
+  // وصف الشركة «أداة التكوير × 1») يجب أن يعطي 52 قطعة لا 68، وسعر
+  // شراء 52×7=364 وفايدة 215. وطلب بقطعتين يعطي قطعتين، وأبعاد
+  // 30x20x10 في الوصف لا تصير كمية، وكمية منتجات الشركة تسبق
+  // piecesCount، وخلية كمية الشيت «1+1» لا تلتصق فتصير 11.
   let productWholesale = 0;
+  let productPieces = 0;
   for (let i = 0; i < 52; i++) {
+    const pieces = profitHelpers.deliveredPiecesOf(
+      { description: 'أداة التكوير × 1', raw_json: '{"piecesCount":1}' },
+      { quantity: 1 });
+    productPieces += pieces;
     productWholesale += profitHelpers.purchaseCostForDeliveredShipment(
       { description: 'أداة التكوير', sku: '' },
-      { catalog: profitCatalog, order: null, pieces: 1, fallbackWholesaleRate: 0 }).cost;
+      { catalog: profitCatalog, order: null, pieces, fallbackWholesaleRate: 0 }).cost;
   }
+  const qtySheet = channelRowsToOrders(
+    [['Date','Product','full name','Phone','Wilaya','Commune','Quantity','Variant','price','delevery','total'],
+     ['2026-12-20','أداة كويرات اللحم','زبون','0911111111','طرابلس','طرابلس','1+1','',79,15,94],
+     ['2026-12-20','أداة كويرات اللحم','زبون','0922222222','طرابلس','طرابلس','2 قطعة','',158,0,158]],
+    { id: 7, start_row: 2 });
   const productProfit = profitHelpers.calculateNetProfit({ netCollectedTotal: 4591,
     deliveredCount: 52, wholesaleCost: productWholesale, adSpendUsd: 281.04 });
   check('فايدة صفحة المنتج تطابق أرقامها المعروضة: 4591 و52 و$281.04 و7 تعطي 215',
-    productWholesale === 364 && Math.round(productProfit) === 215
+    productPieces === 52 && productWholesale === 364 && Math.round(productProfit) === 215
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'أداة التكوير × 2', raw_json: '{"piecesCount":2}' },
+        { quantity: 2 }) === 2
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'أداة التكوير 30x20x10', raw_json: '{}' }, null) === 1
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'فيست غولف رصاصي - 2XL', raw_json: '{}' }, null) === 1
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'أداة التكوير', raw_json: '{"piecesCount":5,"shipmentProducts":[{"quantity":1}]}' },
+        null) === 1
+      && qtySheet[0].quantity === 1 && qtySheet[1].quantity === 2
+      && appJs.includes('طلب مسلّم، ${deliveredPieces} قطعة')
       && !appJs.includes('productPhones.has'),
-    JSON.stringify({ productWholesale, productProfit }));
+    JSON.stringify({ productPieces, productWholesale, productProfit }));
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });

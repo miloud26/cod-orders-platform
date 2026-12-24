@@ -190,18 +190,19 @@ function purchaseCostForDeliveredShipment(x, { catalog = [], order = null, piece
   return { cost: unitPrice * qty, known: true, unitPrice, productName: product.sheet_name,
     variantName: variant?.variant_name || '', missingLabel: '' };
 }
-// قطع الشحنة المسلّمة: كمية الطلبية المرتبطة أولًا، ثم piecesCount أو
-// مجموع shipmentProducts من الشركة، ثم «×N» في الوصف. لا تُحسب قطعة
-// واحدة افتراضيًا إن كانت الطلبية نفسها تحمل كمية أكبر.
+// قطع الشحنة المسلّمة من مصدر حقيقي فقط، بهذا الترتيب: كمية الطلبية
+// المرتبطة، ثم كمية منتجات الشركة shipmentProducts، ثم piecesCount،
+// ثم «×N» في آخر الوصف كما نكتبه عند الرفع. لا يُقرأ أي x داخل الوصف:
+// أبعاد مثل 30x20x10 أو مقاس 2XL ليست كمية ولا تضخّم القطع.
 function deliveredPiecesOf(x, order = null) {
   if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
   let raw = x?.raw_json;
   if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
-  const fromRaw = Number(raw?.piecesCount)
-    || (Array.isArray(raw?.shipmentProducts)
-      ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0);
-  if (fromRaw > 0) return Math.round(fromRaw);
-  const m = String(x?.description || '').match(/[×x]\s*(\d+)/i);
+  const fromProducts = Array.isArray(raw?.shipmentProducts)
+    ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0;
+  if (fromProducts > 0) return Math.round(fromProducts);
+  if (Number(raw?.piecesCount) > 0) return Math.round(Number(raw.piecesCount));
+  const m = String(x?.description || '').trim().match(/(?:×|\s[xX])\s*(\d+)\s*$/);
   return m ? Math.max(1, Number(m[1])) : 1;
 }
 const calculateNetProfit = ({ netCollectedTotal, deliveredCount, wholesaleCost, adSpendUsd }) =>
@@ -914,7 +915,15 @@ function renderDashboard() {
   // عدد القطع في الشحنة: كمية الطلبية المرتبطة أولًا، ثم بيانات الشركة،
   // ثم «×N» في الوصف؛ حتى لا تُخصم قطعة واحدة من طلبية متعددة القطع.
   const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
-  const piecesOf = (x) => deliveredPiecesOf(x, orderByRefForCost.get(x.ref_number) || null);
+  // الربط بكود التتبع N أيضًا، حتى إن انكسر مرجع ORD في جلب الشركة
+  // تبقى كمية الطلبية الحقيقية هي مصدر القطع لا وصف الشركة.
+  const orderByCodeForCost = new Map((state.shipments || [])
+    .filter((sh) => String(sh.code || '').trim())
+    .map((sh) => [String(sh.code).trim(),
+      state.orders.find((o) => o.id === sh.order_id) || null]));
+  const orderForCost = (x) => orderByCodeForCost.get(String(x.code || '').trim())
+    || orderByRefForCost.get(x.ref_number) || null;
+  const piecesOf = (x) => deliveredPiecesOf(x, orderForCost(x));
   const kw2 = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   // تطبيع عربي للمطابقة: «منشر ملابس» تطابق «منشر الملابس»، وة/ه وي/ى لا تفرّق
   const normAr = (v) => String(v || '').toLowerCase()
@@ -945,7 +954,7 @@ function renderDashboard() {
   };
   const purchaseCostOf = (x) => purchaseCostForDeliveredShipment(x, {
     catalog: state.catalog || [],
-    order: orderByRefForCost.get(x.ref_number) || null,
+    order: orderForCost(x),
     pieces: piecesOf(x),
     // جملة الدراسة احتياط لمنتج غير مسجل في «المنتجات» فقط، وبشرط أن
     // تكون أكبر من صفر؛ الصفر ليس سعر شراء معروفًا ولا يُخصم كأنه سعر.
@@ -1209,11 +1218,12 @@ function renderDashboard() {
       note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
-      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, profitKnown
-        ? fmt(Math.round(effectiveDue(x) - (cDelivered.includes(x) ? purchaseCostOf(x).cost : 0))) : '—')),
+      rows: [...cDelivered, ...cReturned].map((x) => ({ ...shipRow(x, profitKnown
+        ? fmt(Math.round(effectiveDue(x) - (cDelivered.includes(x) ? purchaseCostOf(x).cost : 0))) : '—'),
+        pieces: cDelivered.includes(x) ? piecesOf(x) : null })),
       note: profitKnown
         ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
-          + ` − (سعر شراء ${deliveredPieces} قطعة مسلّمة = ${fmt(wholesaleCost)})`
+          + ` − (سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة = ${fmt(wholesaleCost)})`
           + ` − مصاريف (${cDelivered.length} طلب مسلّم × 15 = ${fmt(deliveredOrderExpenses)})`
           + ` − (المنفق كله $${profitAdSpend.toFixed(2)} × 11.5 = ${fmt(profitAdSpend * 11.5)})`
           + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
@@ -1235,7 +1245,7 @@ function renderDashboard() {
         <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th>${d.showVariant ? '<th>اسم المتغير</th>' : ''}<th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td>${d.showVariant ? `<td>${esc(r.variant || '—')}</td>` : ''}<td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
-          <td><b>${esc(r.value)}</b>${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td></tr>`).join('')}</tbody>
+          <td><b>${esc(r.value)}</b>${r.pieces != null ? `<div class="cell-sub">القطع: ${esc(r.pieces)}</div>` : ''}${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="${d.showVariant ? 6 : 5}">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
@@ -1355,7 +1365,7 @@ function renderDashboard() {
     </div>
     ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
     ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية',
-      profitKnown ? `<div class="kpi-sub">سعر شراء ${deliveredPieces} قطعة مسلّمة: ${fmt(wholesaleCost)}</div>`
+      profitKnown ? `<div class="kpi-sub">سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة: ${fmt(wholesaleCost)}</div>`
         : (!purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
         : (!companyDueKnown ? `<div class="kpi-sub">ينقص مستحق الشركة في ${missingCompanyDue.length} شحنة</div>`
           : (metaFetched && (state.metaErrors || []).length

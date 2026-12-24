@@ -68,6 +68,10 @@ const clean = (v) => String(v ?? '')
   .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
   .trim();
 const num = (v) => { const n = parseFloat(clean(v).replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
+// الكمية أول رقم في الخلية فقط: «1+1» أو «2 قطعة» لا تلتصق أرقامها
+// فتصير 11 قطعة وهمية تضخّم سعر الشراء في الفايدة.
+const qtyNum = (v) => { const m = clean(v).match(/\d+(?:\.\d+)?/);
+  return m ? Math.max(1, Math.round(parseFloat(m[0])) || 1) : 1; };
 
 // صف الشيت بالترتيب الحالي: A Date, B Product, C full name, D Phone, E Wilaya,
 // F Commune, G Quantity, H Variant, I price, J delevery, K total
@@ -83,7 +87,7 @@ export function rowToOrder(row, sheetRow) {
     date_raw: clean(row[0]), day, hour,
     product: clean(row[1]), customer_name: clean(row[2]), phone: clean(row[3]),
     wilaya: clean(row[4]), commune: clean(row[5]),
-    quantity: Math.max(1, Math.round(num(row[6])) || 1),
+    quantity: qtyNum(row[6]),
     variant: clean(row[7]), offer: '',
     price, delevery, total,
     // عمود L «حالة الطلب» حرفيًا: هي حالة الطلب قبل الشحن وتُعرض كما هي
@@ -185,7 +189,7 @@ export function channelRowsToOrders(rows, channel) {
       o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
         product: clean(get('product','')), customer_name: clean(get('customer_name','')),
         phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
-        quantity: Math.max(1, Math.round(num(get('quantity',1))) || 1),
+        quantity: qtyNum(get('quantity',1)),
         variant, offer: clean(get('offer','')), price, delevery, total,
         status: clean(statusRaw), sheet_status: clean(statusRaw),
         sheet_status_present: map.status !== undefined || row.length > 11,

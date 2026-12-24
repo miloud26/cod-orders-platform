@@ -638,11 +638,13 @@ function shipmentPieces(x, orderByRef) {
   if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
   let raw = x.raw_json;
   if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
-  const fromRaw = Number(raw?.piecesCount)
-    || (Array.isArray(raw?.shipmentProducts)
-      ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0);
-  if (fromRaw > 0) return Math.round(fromRaw);
-  const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
+  // كمية منتجات الشركة قبل piecesCount، و«×N» في آخر الوصف فقط:
+  // أبعاد 30x20x10 أو مقاس 2XL ليست كمية ولا تضخّم القطع.
+  const fromProducts = Array.isArray(raw?.shipmentProducts)
+    ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0;
+  if (fromProducts > 0) return Math.round(fromProducts);
+  if (Number(raw?.piecesCount) > 0) return Math.round(Number(raw.piecesCount));
+  const m = String(x.description || '').trim().match(/(?:×|\s[xX])\s*(\d+)\s*$/);
   return m ? Math.max(1, Number(m[1])) : 1;
 }
 
