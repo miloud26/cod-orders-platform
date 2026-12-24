@@ -675,10 +675,17 @@ try {
   const otherPhone = Number(insConfirm.run('confirm-other', 5, '24/12 - 14H: 00M', '2026-12-24', 14,
     ...confirmBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
     'لا يرد', 'لا يرد', 'channel', '2026-12-24T14:00:00.000Z', '2026-12-24T14:00:00.000Z').lastInsertRowid);
+  const existingConfirmed = Number(insConfirm.run('confirm-existing', 6, '24/12 - 15H: 00M', '2026-12-24', 15,
+    ...confirmBase, '0933333333', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'مؤكدة', 'مؤكدة', 'channel', '2026-12-24T15:00:00.000Z', '2026-12-24T15:00:00.000Z').lastInsertRowid);
   confirmDb.prepare('UPDATE orders SET hidden_from_table=1').run();
-  // علامة الإعادة السابقة v3 منجزة أصلًا؛ علامة v4 الجديدة وحدها هي
+  confirmDb.prepare('UPDATE orders SET hidden_from_table=0 WHERE id=?').run(existingConfirmed);
+  const confirmedVisibleBefore = confirmDb.prepare(
+    "SELECT COUNT(*) AS n FROM orders WHERE product=? AND status='مؤكدة' AND hidden_from_table=0")
+    .get('منتج تأكيد').n;
+  // علامة الإعادة السابقة v4 منجزة أصلًا؛ علامة v5 الجديدة وحدها هي
   // التي ستجعل الإقلاع التالي يعيد تنفيذ التأكيد والإظهار.
-  setSetting(confirmDb, 'restorePhone913260203ToTable_20261224_v3',
+  setSetting(confirmDb, 'restorePhone913260203ToTable_20261224_v4',
     JSON.stringify({ orderId: confirmTarget, fromStatus: 'لم يتم الرد', fromSheetStatus: 'لم يتم الرد' }));
   const confirmPlan = planConfirmOrderByPhone(confirmDb, '913260203');
   const confirmResult = confirmOrderByPhone(confirmDb, '913260203', 'test');
@@ -688,9 +695,16 @@ try {
   const confirmEvents = confirmDb.prepare(
     "SELECT COUNT(*) AS n FROM order_events WHERE order_id=? AND type='status' AND to_value='مؤكدة'")
     .get(confirmTarget).n;
-  check('إعادة الرقم مرة واحدة: أحدث غير مرفوعة وحدها ظاهرة في الجدول ومؤكدة والباقي لا يُمسّ',
+  const confirmedVisibleRows = confirmDb.prepare(
+    "SELECT id FROM orders WHERE product=? AND status='مؤكدة' AND hidden_from_table=0 ORDER BY id")
+    .all('منتج تأكيد').map((o) => o.id);
+  check('إعادة الرقم مرة واحدة: المؤكدة تصير 2 وسطراها ظاهران في الجدول والباقي لا يُمسّ',
     CONFIRM_PHONE_ONCE_PHONE === '913260203'
-      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v4'
+      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v5'
+      && confirmedVisibleBefore === 1
+      && confirmedVisibleRows.length === 2
+      && confirmedVisibleRows.includes(existingConfirmed)
+      && confirmedVisibleRows.includes(confirmTarget)
       && confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
       && confirmPlan.hiddenFromTable
       && confirmResult.changed && confirmRows[confirmTarget].status === 'مؤكدة'
