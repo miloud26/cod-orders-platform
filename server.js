@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
-import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, buildShipmentProducts, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable } from './src/products.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
@@ -437,21 +437,24 @@ async function shipOrder(order, params, actor) {
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
-  // ربط SKU: إن طابق اسم منتج الشيت منتجًا مسجلًا في قسم «المنتجات»
-  // واختير معرفه («SKU …» في خانة «المنتج» أو صراحة) يُرسل
-  // shipmentProducts بمعرف productId الصحيح. بلا SKU يبقى السلوك الحالي.
+  // ربط SKU: المتغير المختار بمعرفه من قسم «المنتجات» يُحفظ عندنا على
+  // الشحنة مع كود التتبع، ولا يُرسل shipmentProducts لشركة التوصيل:
+  // خادمها الحي بوجوده يحظر weight/piecesCount/price وtypeCode داخل
+  // المنتج (تُشتق من منتج الشركة)، ومعرفات متغيراتنا غير موجودة في
+  // منتجات حسابه عندها (PRODUCT_NOT_IN_CUSTOMER_PRODUCTS) وكمية مخزونها
+  // غير كافية، فيُرفض الرفع كله. بلا shipmentProducts يقبل الخادم
+  // price/weight/piecesCount كما في الشحنات الناجحة قبل إضافته.
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
-  const shipmentProducts = buildShipmentProducts(order, resolvedVariant, productPrice);
   // لا رفع بلا اختيار صريح للمتغير التفصيلي في خانة «المنتج» (أو
   // variantId/sku في الطلب): مقاس الشيت وحده لا يحدد معرف SKU، ومن
-  // الاختيار يُرسل المعرف ويُحفظ على الشحنة فيُقرأ اسمه وسعر شرائه
+  // الاختيار يُحفظ المعرف على الشحنة فيُقرأ اسمه وسعر شرائه
   // من قاعدة بياناتنا عند المرتجعات والمسلّمة والفائدة.
   // اعتماد SKU وحده كما أمر ميلود: لا رفع جديد بلا متغير مسجل بمعرفه
   // مختار صراحة في خانة «المنتج» (variant:… / SKU … / اسم متغير مسجل
   // حرفيًا) أو variantId/sku في الطلب. مقاس الشيت وحده («1») أو وصف
   // شركة قديم أو اسم الشيت لا يحدد معرفًا، فلا يُرفع ولا يُخمَّن؛
-  // وبذلك كل رفع جديد يُرسل shipmentProducts بمعرفه ويُحفظ المعرف
+  // وبذلك كل رفع جديد يُحفظ معرفه عندنا
   // وكود التتبع على الشحنة فيُقرأ متغيره من قاعدتنا حتمًا عند الرجوع.
   const chosenNotes = String(order.notes || '').trim();
   const explicitChoice = !!(params.variantId || params.sku
@@ -496,7 +499,6 @@ async function shipOrder(order, params, actor) {
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
-    ...(shipmentProducts ? { shipmentProducts } : {}),
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
       });

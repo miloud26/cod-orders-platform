@@ -290,18 +290,10 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
   return null;
 }
 
-// shipmentProducts لشركة التوصيل: productId الرقمي من SKU المتغير.
-// بلا SKU رقمي لا نرسل شيئًا ويبقى الرفع بالوصف كما كان.
-export function buildShipmentProducts(order, resolved, productPrice) {
-  const sku = resolved?.variant?.sku;
-  if (!sku || !/^\d+$/.test(String(sku))) return undefined;
-  return [{
-    productId: Number(sku),
-    price: Number(productPrice) || 0,
-    quantity: Math.max(1, Math.round(Number(order?.quantity) || 1)),
-    typeCode: 'OUT',
-  }];
-}
+// لا يُبنى shipmentProducts للإرسال لشركة التوصيل: خادمها الحي يحظر
+// معه weight/piecesCount/price/typeCode، ومعرفات متغيراتنا غير موجودة
+// في منتجات الحساب عندها (PRODUCT_NOT_IN_CUSTOMER_PRODUCTS). المعرف
+// يُحفظ عندنا على الشحنة مع كود التتبع ويُربط به عند الرجوع.
 
 // استخراج معرفات المنتجات من رد شركة التوصيل إن وُجدت مستقبلًا في أي شكل
 // معروف. وثائق الشركة الحالية لا تعيد منتجات الشحنة في مخرجاتها (hasProducts

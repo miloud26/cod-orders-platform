@@ -53,6 +53,20 @@ const deliveryMock = createMockServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     if (query.includes('login')) return res.end(JSON.stringify({ data: { login: { token: 'fake-delivery-token' } } }));
     if (query.includes('saveShipment')) {
+      // محاكاة رفض الشركة الحي حرفيًا: بوجود shipmentProducts تُحظر
+      // weight/piecesCount/price/typeCode، والمعرف غير موجود في منتجات
+      // الحساب وكمية مخزون الشركة غير كافية — فلا تُنشأ شحنة.
+      if (variables.input?.shipmentProducts) {
+        return res.end(JSON.stringify({ errors: [{ message: 'Validation failed',
+          extensions: { validation: {
+            'input.weight': ['حقل input.weight محظور.'],
+            'input.piecesCount': ['حقل input.pieces count محظور.'],
+            'input.price': ['حقل input.price محظور.'],
+            'input.shipmentProducts.0.quantity': ['لا يوجد كمية كافية'],
+            'input.shipmentProducts.0.typeCode': ['حقل input.shipment products.0.type code محظور.'],
+            'input.shipmentProducts.0.productId': ['القيمة المحددة input.shipment products.0.product id غير موجودة.', 'errors.PRODUCT_NOT_IN_CUSTOMER_PRODUCTS'],
+          } } }], data: { saveShipment: null } }));
+      }
       deliveryCreateInputs.push(variables.input);
       deliveryCodeSeq++;
       return res.end(JSON.stringify({ data: { saveShipment: {
@@ -639,7 +653,7 @@ try {
     body: { sheetName: 'منتج B', variants: [{ sku: 'ABC' }] } });
   check('SKU غير رقمي مرفوض', r.status === 400);
   // مثال ميلود بالضبط: 4 متغيرات × (4 مسلّمة + 3 مرتجعة) = 16 مسلّمة و12 مرتجعًا
-  const { aggregateCatalogStats, resolveShipmentVariant, buildShipmentProducts,
+  const { aggregateCatalogStats, resolveShipmentVariant,
     saveCatalogStatsSnapshots, extractShipmentSkus, enrichCompanyShipments } = await import('../src/products.js');
   const catalogExample = [{ id: 1, sheet_name: 'منتج A', variants: [1, 2, 3, 4].map((n) => ({
     id: n, product_id: 1, sku: String(100 + n) })) }];
@@ -683,14 +697,13 @@ try {
   // ربط الرفع بـSKU وبلا SKU لا ينكسر
   const resolved = resolveShipmentVariant(catalogExample,
     { product: 'منتج A', variant: '', notes: 'SKU 103', quantity: 2 });
-  check('اختيار المعرف في خانة المنتج يرسل shipmentProducts بمعرفه',
-    resolved?.variant?.sku === '103'
-      && JSON.stringify(buildShipmentProducts({ quantity: 2 }, resolved, 250))
-        === JSON.stringify([{ productId: 103, price: 250, quantity: 2, typeCode: 'OUT' }]));
-  check('بلا منتج مسجل أو SKU لا shipmentProducts والسلوك الحالي يبقى',
+  check('اختيار المعرف في خانة المنتج يحدد المتغير بمعرفه وحده',
+    resolved?.variant?.sku === '103');
+  check('لا shipmentProducts يُرسل للشركة أبدًا والمعرف يُحفظ عندنا',
     resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
-      && buildShipmentProducts({ quantity: 1 }, null, 100) === undefined
-      && serverJs.includes('...(shipmentProducts ? { shipmentProducts } : {})'));
+      && !serverJs.includes('shipmentProducts ?')
+      && serverJs.includes('PRODUCT_NOT_IN_CUSTOMER_PRODUCTS')
+      && serverJs.includes('resolvedVariant?.variant?.sku'));
   r = await call(`/api/products/${catalogId}`, { method: 'PATCH', cookie: viewer,
     body: { sheetName: 'منتج A', variants: [] } });
   check('المشاهد لا يعدّل منتجًا', r.status === 403);
@@ -826,7 +839,6 @@ try {
   check('المتغير التفصيلي بمعرفه: الصريح يفوز والغامض لا يُخمَّن والمرتجع باسمه من قاعدتنا',
     explicitWins?.variant?.sku === '50641464'
       && explicitWins?.variant?.variant_name === 'عباية أسود - 3'
-      && buildShipmentProducts({ quantity: 1 }, explicitWins, 320)[0].productId === 50641464
       && ambiguousSheet === null && ambiguousSize === null
       && detailedReturn[0].variant_name === 'عباية أسود - 3'
       && detailedReturn[1].sku === '50641454'
@@ -1583,17 +1595,22 @@ try {
     `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون كافٍ'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
-  check('مخزون كافٍ يرفع للشركة بمعرف المتغير ويُحفظ المعرف على الشحنة',
+  check('طلب مؤكد ينتظر الرفع: يُرفع بلا shipmentProducts وبسعره ووزنه وقطعه، والمعرف محفوظ عندنا',
     r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 1
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2
+      && !('shipmentProducts' in deliveryCreateInputs[0])
+      && deliveryCreateInputs[0].price === 200
+      && deliveryCreateInputs[0].priceTypeCode === 'EXCLD'
+      && deliveryCreateInputs[0].piecesCount === 2
+      && deliveryCreateInputs[0].weight >= 1
+      && deliveryCreateInputs[0].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون مجهول'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
   check('بلا كمية مخزون مدخلة («—») لا يُمنع الرفع',
     r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 2
-      && deliveryCreateInputs[1].shipmentProducts?.[0]?.productId === 604,
+      && !('shipmentProducts' in deliveryCreateInputs[1])
+      && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   // الباقي للكافي الآن 3: جماعي أ (2) ينجح فيصير الباقي 1، وجماعي ب (2)
   // والنافد يُتخطيان ويُخبر عنهما، ولا شحنة لهما عند الشركة
