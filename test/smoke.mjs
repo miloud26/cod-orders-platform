@@ -318,6 +318,11 @@ try {
       && serverJs.includes('description: `${shipmentDescription}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
+  check('جدول الطلبات أعرض وأيقوناته أوضح والجوال ببطاقاته',
+    stylesCss.includes('.orders-scroll table{min-width:1760px')
+      && stylesCss.includes('.orders-scroll .icon-btn,.order-card .icon-btn{width:42px;height:42px')
+      && stylesCss.includes('.orders-scroll .ship-btn,.order-card .ship-btn{height:42px!important')
+      && stylesCss.includes('@media(max-width:820px){\n  .orders-scroll{display:none}'));
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
     appJs.includes('<div class="dashboard-top${confirmationView ? \' confirmation-top\' : \'\'}">')
       && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')

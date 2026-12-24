@@ -1706,11 +1706,11 @@ function kpi(icon, bg, num, label, extra = '', key = '', className = '') {
 
 // حذف افتراضي فردي: يختفي من الجدول فقط، بلا حذف من القاعدة وبلا تغيير حالة
 const hideBtn = (o) => canConfirm()
-  ? `<button class="icon-btn hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? 'إظهار في الجدول' : 'حذف افتراضي من الجدول فقط (دون حذف فعلي)'}" style="opacity:.75">${o.hidden_from_table ? '👁' : '🙈'}</button>` : '';
+  ? `<button class="icon-btn hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? 'إظهار في الجدول' : 'حذف افتراضي من الجدول فقط (دون حذف فعلي)'}">${o.hidden_from_table ? '👁' : '🙈'}</button>` : '';
 // حذف نهائي فردي من قاعدة البيانات (للمدير فقط، كما في الخادم): يزيل
 // الطلبية نهائيًا مع شاهد حذف فلا تعود عند سحب الشيت/قنوات البيع
 const deleteBtn = (o) => isAdmin()
-  ? `<button class="icon-btn delete-btn" data-id="${o.id}" title="حذف نهائي من قاعدة البيانات" style="opacity:.75">🗑</button>` : '';
+  ? `<button class="icon-btn delete-btn" data-id="${o.id}" title="حذف نهائي من قاعدة البيانات">🗑</button>` : '';
 function ordersTable(orders, fst) {
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
