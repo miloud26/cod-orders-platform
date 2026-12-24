@@ -1598,8 +1598,6 @@ function ordersTable(orders, fst) {
       ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
       ${isConfirmation() ? '' : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>`}
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
-      ${(() => { const hn = scopedOrders().filter((o) => o.hidden_from_table && !isUploadedOrder(o)).length;
-        return hn ? `<button class="btn outline" id="toggle-hidden">${state.showHidden ? 'إخفاء المخفية' : `إظهار المخفية (${hn})`} 🙈</button>` : ''; })()}
       ${state.selected.size ? `<span class="chip">محددة: ${state.selected.size}</span>
       <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
       ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
@@ -1654,7 +1652,6 @@ function bindTable() {
   $('#bulk-ship')?.addEventListener('click', async () => {
     if (await confirmPopup(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`)) openShipModal([...state.selected]);
   });
-  $('#toggle-hidden')?.addEventListener('click', () => { state.showHidden = !state.showHidden; render(); });
   $('#bulk-hide')?.addEventListener('click', async () => {
     const ids = [...state.selected];
     const unhide = ids.every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table);

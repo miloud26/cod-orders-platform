@@ -390,9 +390,9 @@ try {
     db2.close();
   }
   const appJsHide = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
-  check('الواجهة: حذف افتراضي فردي لكل طلبية وزر إخفاء جماعي وإظهار المخفية والجدول يستثني المخفية',
+  check('الواجهة: حذف افتراضي فردي لكل طلبية وزر إخفاء جماعي بلا زر إظهار المخفية والجدول يستثني المخفية',
     appJsHide.includes('hide-btn') && appJsHide.includes('حذف افتراضي من الجدول فقط')
-      && appJsHide.includes('إخفاء المحددة من الجدول') && appJsHide.includes('إظهار المخفية')
+      && appJsHide.includes('إخفاء المحددة من الجدول') && !appJsHide.includes('toggle-hidden')
       && appJsHide.includes('o.hidden_from_table && !state.showHidden')
       && appJsHide.includes("'/api/orders/bulk-hide'"));
   // شريط حالات ما قبل الشحن يستثني المحذوفة افتراضيًا من أعداده وفلترته
