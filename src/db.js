@@ -296,7 +296,10 @@ for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']
 // كل ساعة إلى الأبد: تُعاد المحاولة عند تغيّر الحالة أو بعد يوم.
 for (const [col, type] of [['company_notes_checked_at','TEXT'],['company_notes_checked_status',"TEXT NOT NULL DEFAULT ''"],
   // تتبع جلب بنود اقتطاعات الشركة من تفاصيل الشحنة للموجودة قبل الإصلاح
-  ['company_fees_checked_at','TEXT'],['company_fees_checked_status',"TEXT NOT NULL DEFAULT ''"]]) {
+  ['company_fees_checked_at','TEXT'],['company_fees_checked_status',"TEXT NOT NULL DEFAULT ''"],
+  // تتبع محاولة جلب معرف منتج المرتجع من تفاصيل الشركة إن لم يكن كود
+  // تتبعه مسجلًا عندنا، حتى لا تُطلب تفاصيله كل ساعة إلى الأبد.
+  ['company_sku_checked_at','TEXT'],['company_sku_checked_status',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 // مخزون المنتجات المسجلة: ابتدائي يدخله ميلود لكل منتج + لحظة ضبطه،

@@ -320,8 +320,10 @@ export function extractShipmentSkus(raw) {
     if (!node || typeof node !== 'object' || depth > 5) return;
     if (Array.isArray(node)) { node.forEach((x) => visit(x, depth + 1)); return; }
     for (const [key, value] of Object.entries(node)) {
-      if (['sku', 'productId', 'product_id'].includes(key)) add(value);
-      else if (['shipmentProducts', 'products', 'items', 'lines', 'product'].includes(key)) visit(value, depth + 1);
+      if (['sku', 'productId', 'product_id', 'productCode', 'productSku', 'skuId',
+        'variantId', 'variant_id', 'itemId', 'item_id'].includes(key)) add(value);
+      else if (['shipmentProducts', 'shipmentProduct', 'products', 'items', 'lines',
+        'product', 'productVariant', 'variant'].includes(key)) visit(value, depth + 1);
     }
   };
   visit(data);
@@ -389,9 +391,17 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
   };
   return (shipments || []).map((x) => {
     const rawSkus = extractShipmentSkus(x.raw_json || x);
-    const order = (x.code ? orderByCode.get(String(x.code).trim()) : null)
+    // ترتيب ميلود حرفيًا: كود التتبع N يُطابَق أولًا مع طلبات قاعدة
+    // بياناتنا لاستخراج المتغير التفصيلي ومعرفه؛ وإن لم يكن الكود
+    // مسجلًا عندنا، يُقارَن معرف المرتجع القادم من شركة التوصيل
+    // (في الجلب أو التفاصيل) مع SKU عندنا، ولا يُقبل إلا إن طابق
+    // متغيرًا مسجلًا فعلًا حتى لا يُنسب معرف غريب لمتغير خطأ.
+    const codeOrder = x.code ? orderByCode.get(String(x.code).trim()) : null;
+    const order = codeOrder
       || (x.ref_number ? orderByRef.get(x.ref_number) : null) || null;
-    const resolvedSku = String(x.sku || x.product_id || x.productId || rawSkus[0]
+    const companySku = [x.product_id, x.productId, ...rawSkus]
+      .map((v) => String(v ?? '').trim()).find((v) => v && bySku.has(v)) || '';
+    const resolvedSku = String(explicitSkuOfOrder(codeOrder) || x.sku || companySku
       || explicitSkuOfOrder(order) || '').trim();
     const hit = resolvedSku ? bySku.get(resolvedSku) : null;
     const product = hit?.product
@@ -412,6 +422,7 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
       sku: resolvedSku,
       sheet_product_name: product?.sheet_name || x.sheet_product_name || '',
       variant_name: variantName,
+      variant_sku: hit ? resolvedSku : '',
       variant_partial: variantPartial,
     };
   });

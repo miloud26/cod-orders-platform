@@ -811,9 +811,39 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
       }
       changed++;
     }
+    // معرف منتج المرتجع: إن لم يكن كود تتبعه N مسجلًا عندنا بمعرف
+    // محفوظ، نطلب تفاصيله من شركة التوصيل ونقارن أي معرف منتج فيها
+    // مع SKU قاعدة بياناتنا؛ لا يُحفظ إلا إن طابق متغيرًا مسجلًا.
+    // حد 25 في الجلب، وتُعاد المحاولة عند تغيّر الحالة أو بعد يوم.
+    let skuFetched = 0;
+    const catalogSkus = new Set(catalog.flatMap((pr) => (pr.variants || [])
+      .map((v) => String(v.sku || '')).filter(Boolean)));
+    const needSku = db.prepare(`SELECT code, status_code FROM company_shipments
+      WHERE status_code IN ('RTS','OTR','RCV','RTRN','DEX')
+        AND TRIM(COALESCE(sku,'')) = ''
+        AND (company_sku_checked_at IS NULL
+          OR company_sku_checked_status <> status_code
+          OR company_sku_checked_at < datetime('now','-1 day'))
+      ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
+    for (const row of needSku) {
+      try {
+        const detail = await client.shipmentDetail(row.code);
+        const companySku = extractShipmentSkus(detail).find((v) => catalogSkus.has(v)) || '';
+        if (companySku) {
+          skuFetched++;
+          for (const table of ['company_shipments', 'shipments']) {
+            db.prepare(`UPDATE ${table} SET sku=? WHERE code=?
+              AND TRIM(COALESCE(sku,'')) = ''`).run(companySku, row.code);
+          }
+        }
+      } catch (e) { console.warn('تعذر جلب معرف منتج المرتجع', row.code, e.message); }
+      db.prepare(`UPDATE company_shipments SET company_sku_checked_at=?, company_sku_checked_status=? WHERE code=?`)
+        .run(nowIso(), row.status_code, row.code);
+      changed++;
+    }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
     const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
-    return { checked, changed, imported, notesFetched, feesFetched, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
+    return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
       companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
   } finally { companySyncRunning = false; }
 }
@@ -1654,7 +1684,13 @@ const server = createServer(async (req, res) => {
           code, ref_number: detail?.refNumber || '', description: detail?.description || '',
           sku: extractShipmentSkus(detail)[0] || '', raw_json: JSON.stringify(detail || {}),
         }], ordersForLink())[0];
-        return sendJson(res, 200, { shipment: { ...detail, sku: linked.sku || '', variant_name: linked.variant_name || '', variant_partial: linked.variant_partial || '', sheet_product_name: linked.sheet_product_name || '' } });
+        if (linked.sku) {
+          for (const table of ['company_shipments', 'shipments']) {
+            db.prepare(`UPDATE ${table} SET sku=? WHERE code=?
+              AND TRIM(COALESCE(sku,'')) = ''`).run(linked.sku, code);
+          }
+        }
+        return sendJson(res, 200, { shipment: { ...detail, sku: linked.sku || '', variant_name: linked.variant_name || '', variant_sku: linked.variant_sku || '', variant_partial: linked.variant_partial || '', sheet_product_name: linked.sheet_product_name || '' } });
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة

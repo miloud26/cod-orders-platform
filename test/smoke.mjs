@@ -890,6 +890,28 @@ try {
       && serverJs.includes('s.code AS shipment_code')
       && serverJs.includes("db.prepare('SELECT * FROM shipments WHERE code = ?')"),
     JSON.stringify(codeLinked.map((x) => [x.code, x.sku, x.variant_name, x.variant_partial])));
+  // كود N غير مسجل عندنا: معرف المرتجع من شركة التوصيل (تفاصيلها)
+  // يُقارَن مع SKU قاعدتنا فيُعرف الاسم التفصيلي ومعرفه؛ ومعرف غريب
+  // لا يطابق متغيرًا مسجلًا لا يُنسب لمتغير خطأ ويبقى مجهولًا.
+  const companySkuLinked = enrichCompanyShipments(subCatalog, [
+    { code: 'N7046666', status_code: 'RTRN', description: 'عباية × 1', ref_number: '',
+      raw_json: JSON.stringify({ code: 'N7046666', hasProducts: true,
+        shipmentProducts: [{ productId: 50641468, quantity: 1 }] }) },
+    { code: 'N7045555', status_code: 'RTRN', description: 'فيست × 1', ref_number: '',
+      raw_json: JSON.stringify({ code: 'N7045555', hasProducts: true }) },
+    { code: 'N7044444', status_code: 'RTRN', description: 'فيست × 1', ref_number: '',
+      raw_json: JSON.stringify({ code: 'N7044444',
+        shipmentProducts: [{ productId: 99999999, quantity: 1 }] }) },
+  ], []);
+  check('كود غير مسجل: معرف الشركة يُقارَن بـSKU قاعدتنا، والغريب لا يُخترع له متغير',
+    companySkuLinked[0].sku === '50641468'
+      && companySkuLinked[0].variant_name === 'عباية أزرق كحلي - 3'
+      && companySkuLinked[0].variant_sku === '50641468'
+      && companySkuLinked[1].variant_name === '' && companySkuLinked[1].sku === ''
+      && companySkuLinked[2].variant_name === '' && companySkuLinked[2].sku === ''
+      && serverJs.includes('needSku') && serverJs.includes('company_sku_checked_at')
+      && appJs.includes('المعرف: ${sku}') && appJs.includes('orderByShipmentCode'),
+    JSON.stringify(companySkuLinked.map((x) => [x.code, x.sku, x.variant_name])));
   // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
   // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
   // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.

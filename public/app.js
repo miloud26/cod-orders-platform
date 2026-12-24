@@ -1058,27 +1058,37 @@ function renderDashboard() {
   // ملاحظات الاقتطاعات في خانتي «🏦 المستحق لك» و«المبلغ المحصّل الصافي» فقط، لا في باقي الخانات.
   // اسم المتغير الفرعي بمعرف SKU وحده من قاعدة بياناتنا، مربوطًا بكود
   // تتبع الشحنة المرتجعة وطلبية رفعها؛ غير المعروف يُقال صراحة.
+  // كود التتبع N يُطابَق مع طلبات قاعدة بياناتنا عبر شحنة الرفع
+  // المحفوظة بهذا الكود، حتى إن انكسر مرجع ORD في جلب الشركة.
+  const orderByShipmentCode = new Map((state.shipments || [])
+    .filter((sh) => String(sh.code || '').trim())
+    .map((sh) => [String(sh.code).trim(), state.orders.find((o) => o.id === sh.order_id) || null]));
   const shipmentVariantName = (x, ord) => {
     // المتغير بمعرف SKU وحده من قاعدة بياناتنا: معرف الشحنة المحفوظ
     // عند الرفع والمربوط بكود تتبعها، أو اختيار صريح في خانة «المنتج».
     // لا مقاس شيت ولا وصف ولا هاتف ولا تخمين؛ ما عُرف جزئيًا يُقال
     // كما هو («مقاس 1 — اللون غير معروف») والمجهول «غير معروف».
     const bySkuName = (sku) => (sku ? variantBySku.get(String(sku))?.variant?.variant_name : '') || '';
-    const fromSku = bySkuName(x.sku) || bySkuName(ord?.shipment_sku || ord?.sku);
-    if (fromSku) return fromSku;
+    // الاسم التفصيلي ومعرفه معًا كما طلب ميلود في عمود المرتجعات.
+    const withSku = (name, sku) => (name && sku ? `${name} · المعرف: ${sku}` : name);
+    const codeShipment = (state.shipments || []).find((sh) => String(sh.code || '').trim() === String(x.code || '').trim());
+    const knownSku = String(x.variant_sku || x.sku || codeShipment?.sku
+      || ord?.shipment_sku || ord?.sku || '').trim();
+    const fromSku = String(x.variant_name || '').trim() || bySkuName(knownSku);
+    if (fromSku) return withSku(fromSku, knownSku);
     const chosen = String(ord?.notes || '').trim();
     const idMatch = chosen.match(/^variant:(\d+)$/i);
     if (idMatch) {
       const hit = (state.catalog || []).flatMap((pr) => pr.variants || [])
         .find((v) => String(v.id) === idMatch[1]);
-      if (hit?.variant_name) return hit.variant_name;
+      if (hit?.variant_name) return withSku(hit.variant_name, hit.sku || '');
     }
     const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
-    if (skuMatch && bySkuName(skuMatch[1])) return bySkuName(skuMatch[1]);
+    if (skuMatch && bySkuName(skuMatch[1])) return withSku(bySkuName(skuMatch[1]), skuMatch[1]);
     if (chosen) {
       const exact = (state.catalog || []).flatMap((pr) => pr.variants || [])
         .find((v) => String(v.variant_name || '').trim() === chosen);
-      if (exact?.variant_name) return exact.variant_name;
+      if (exact?.variant_name) return withSku(exact.variant_name, exact.sku || '');
     }
     if (String(x.variant_partial || '').trim()) return x.variant_partial;
     const sheetText = String(ord?.variant || '').trim();
@@ -1086,7 +1096,7 @@ function renderDashboard() {
     if (sheetText) return `غير معروف — في الشيت: ${sheetText}`;
     return 'غير معروف';
   };
-  const shipRow = (x, value, includeDeductions = false) => { const ord = orderByRef.get(x.ref_number);
+  const shipRow = (x, value, includeDeductions = false) => { const ord = orderByShipmentCode.get(String(x.code || '').trim()) || orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
       product: shipmentProductName(x), variant: shipmentVariantName(x, ord),
       zone: [x.recipient_zone || ord?.wilaya || ord?.commune, x.recipient_subzone || ord?.subzone_name].filter(Boolean).join(' / ') || '—',
