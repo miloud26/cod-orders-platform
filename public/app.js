@@ -1105,10 +1105,8 @@ function renderDashboard() {
   }
   const spendByProduct = [...spendMap.entries()].map(([name, amount]) => ({ name, amount }));
   const adSpendKnown = metaFetched;
-  // كوست الإعلان = إنفاق الفترة ÷ الطلبات الواردة في الفترة نفسها؛
-  // والكوست النهائي بعده = الإنفاق نفسه ÷ الطلبات المسلّمة.
+  // كوست الإعلان = إنفاق الفترة ÷ الطلبات الواردة في الفترة نفسها.
   const adCostUsd = st.total && adSpendKnown ? adSpend / st.total : null;
-  const finalCostUsd = cDelivered.length && adSpendKnown ? adSpend / cDelivered.length : null;
   // عدد القطع في الشحنة: كمية الطلبية المرتبطة أولًا، ثم بيانات الشركة،
   // ثم «×N» في الوصف؛ حتى لا تُخصم قطعة واحدة من طلبية متعددة القطع.
   const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -1224,6 +1222,12 @@ function renderDashboard() {
   const profitAdSpendKnown = state.view === 'product'
     ? metaSpendComplete && spendMap.size > 0 : metaSpendComplete;
   const profitKnown = profitAdSpendKnown && purchaseKnown && companyDueKnown;
+  // الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة
+  // (في صفحة منتج: إنفاق ذلك المنتج ÷ مسلّمته). إن لم يُسحب الإنفاق
+  // كاملًا أو لا مسلّمة فـ«—» ولا يُخترع رقم، وعامل التأكيد محجوب
+  // عن المال فلا يرى الكوست.
+  const finalCostUsd = !confirmationView && cDelivered.length && profitAdSpendKnown
+    ? profitAdSpend / cDelivered.length : null;
   const profit = calculateNetProfit({ netCollectedTotal,
     deliveredCount: cDelivered.length, wholesaleCost, adSpendUsd: profitAdSpend });
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
@@ -1545,13 +1549,13 @@ function renderDashboard() {
   const statusStrip = Object.entries(stripByStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2 === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : s2)}<span class="n">${n}</span></button>`).join('');
-  // الأسطورة بتوزيع الفترة كاملًا: مؤكدة بانتظار الرفع + مرفوعة +
-  // بدون حالة وباقي الحالات = الواردة، فلا يبدو مجموعها ناقصًا.
-  const legendOrder = ['مؤكدة','مرفوعة لشركة التوصيل','بدون حالة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'];
-  const confirmLegend = [...legendOrder, ...Object.keys(st.byStatus).filter((k) => !legendOrder.includes(k))]
-    .filter((k) => legendOrder.includes(k) || st.byStatus[k])
-    .map((k) =>
-    `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
+  // خانة نسبة التأكيد: الطلبات المؤكدة وكوست التأكيد فقط، بلا باقي
+  // الحالات. كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة
+  // (في صفحة منتج: إنفاق ذلك المنتج ÷ مؤكدته). إن لم يُسحب الإنفاق
+  // كاملًا أو لا مؤكدة فـ«—» ولا يُخترع رقم، وعامل التأكيد محجوب
+  // عن المال فلا يرى الكوست.
+  const confirmationCostUsd = !confirmationView && st.confirmed && profitAdSpendKnown
+    ? profitAdSpend / st.confirmed : null;
 
   const confirmationKpis = `
       ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
@@ -1596,17 +1600,16 @@ function renderDashboard() {
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>
     <div class="grid two">
       <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
-        <div class="legend">${confirmLegend}
-          <div class="muted">نسبة التأكيد = المؤكدة (${st.confirmed}) ÷ الواردة (${st.total}) في الفترة</div>
+        <div class="legend">
+          <div><span class="dot" style="background:#65B800"></span>الطلبات المؤكدة <b>${st.confirmed}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:#1877F2"></span>كوست التأكيد <b>${confirmationCostUsd !== null ? '$' + confirmationCostUsd.toFixed(2) : '—'}</b></div>
+          <div class="muted">كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})</div>`}
         </div></div></div>
       <div class="card"><h3>نسبة التوصيل — من بيانات شركة التوصيل</h3><div class="donut-wrap">${donut(deliveryRate, '#7C3AED')}
         <div class="legend">
-          <div><span class="dot" style="background:#65B800"></span>مسلّمة <b>${cDelivered.length}</b></div>
-          <div><span class="dot" style="background:#F59E0B"></span>مرتجعة <b>${cReturned.length}</b></div>
-          <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل الآن نحو الزبون (لكل الوقت) <b>${cInTransitNow.length}</b></div>
-          <div><span class="dot" style="background:#9AA3AB"></span>المرفوعة في الفترة <b>${uploadedCount}</b></div>
-          <div class="muted">نسبة التوصيل = المسلّمة (${cDelivered.length}) ÷ المرفوعة (${uploadedCount}) في الفترة</div>
-          ${companyScoped.length ? '' : '<div class="muted">تُجلب بيانات الشركة تلقائيًا كل ساعة</div>'}
+          <div><span class="dot" style="background:#65B800"></span>الطلبات المسلّمة <b>${cDelivered.length}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:#DC2626"></span>الكوست النهائي <b>${finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—'}</b></div>
+          <div class="muted">الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})</div>`}
         </div></div></div>
     </div>
     ${ordersTable(orders, fst)}`;

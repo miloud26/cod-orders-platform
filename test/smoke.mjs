@@ -1646,10 +1646,30 @@ try {
       && appJs.includes('localStorage.getItem(`period:${state.user.id}`)')
       && appJs.includes('تشمل المرفوعة لشركة التوصيل')
       && appJs.includes('مؤكدة بانتظار الرفع')
-      && appJs.includes('كل الوقت، بلا المرفوعة والمخفية')
-      && appJs.includes("'مرفوعة لشركة التوصيل','بدون حالة'"),
+      && appJs.includes('كل الوقت، بلا المرفوعة والمخفية'),
     JSON.stringify({ roleBefore, roleAfterSync, roleAfterSheetChange }));
   roleDb.close();
+  // خانة نسبة التأكيد: المؤكدة وكوست التأكيد فقط بلا باقي الحالات،
+  // والكوست = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة.
+  check('نسبة التأكيد: المؤكدة وكوست التأكيد فقط والكوست إنفاق كلي ÷ مؤكدة',
+    appJs.includes('const confirmationCostUsd = !confirmationView && st.confirmed && profitAdSpendKnown')
+      && appJs.includes('? profitAdSpend / st.confirmed : null;')
+      && appJs.includes('الطلبات المؤكدة <b>${st.confirmed}</b>')
+      && appJs.includes('كوست التأكيد <b>${confirmationCostUsd !== null')
+      && appJs.includes('كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})')
+      && !appJs.includes('const confirmLegend')
+      && !appJs.includes('const legendOrder'));
+  // خانة نسبة التوصيل: المسلّمة والكوست النهائي فقط بلا باقي الحالات،
+  // والكوست = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة.
+  check('نسبة التوصيل: المسلّمة والكوست النهائي فقط والكوست إنفاق كلي ÷ مسلّمة',
+    appJs.includes('const finalCostUsd = !confirmationView && cDelivered.length && profitAdSpendKnown')
+      && appJs.includes('? profitAdSpend / cDelivered.length : null;')
+      && appJs.includes('الطلبات المسلّمة <b>${cDelivered.length}</b>')
+      && appJs.includes('الكوست النهائي <b>${finalCostUsd !== null')
+      && appJs.includes('الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})')
+      && !appJs.includes('>مرتجعة <b>${cReturned.length}</b>')
+      && !appJs.includes('قيد التوصيل الآن نحو الزبون (لكل الوقت) <b>${cInTransitNow.length}</b>')
+      && !appJs.includes('المرفوعة في الفترة <b>${uploadedCount}</b>'));
   // ---------- المخزون عبر SKU: ابتدائي لكل منتج، حركة مجمّعة عبر معرفاته ----------
   const { computeCatalogInventory, setProductStock, deliveredPurchaseCost } = await import('../src/products.js');
   const invCatalog = [{ id: 7, sheet_name: 'منتج مخزون', stock_initial: 100,
