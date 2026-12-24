@@ -1144,12 +1144,18 @@ try {
   const purchase = deliveredPurchaseCost([stockedVariants],
     variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
   const purchaseUnknown = deliveredPurchaseCost(
-    [{ ...stockedVariants, variants: stockedVariants.variants.map((v) => ({ ...v, purchase_price: null })) }],
+    [{ ...stockedVariants, purchase_price: null,
+      variants: stockedVariants.variants.map((v) => ({ ...v, purchase_price: null })) }],
     variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
-  check('الربح بسعر شراء المعرف المسلّم: 2×30 + 1×45 = 105، وبلا سعر غير معروف',
+  const purchaseZero = deliveredPurchaseCost(
+    [{ ...stockedVariants, purchase_price: 0,
+      variants: stockedVariants.variants.map((v) => ({ ...v, purchase_price: 0 })) }],
+    variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
+  check('الربح بسعر شراء المعرف المسلّم: 2×30 + 1×45 = 105، وبلا سعر أو بصفر غير معروف',
     purchase.cost === 105 && purchase.known === true && purchaseUnknown.known === false
+      && purchaseZero.known === false
       && appJs.includes('purchaseCostOf') && appJs.includes('purchaseCostForDeliveredShipment'),
-    JSON.stringify({ purchase, purchaseUnknown }));
+    JSON.stringify({ purchase, purchaseUnknown, purchaseZero }));
   r = await call(`/api/products/${variantProduct.id}`, { method: 'PATCH', cookie: admin, body: {
     sheetName: 'منتج متغيرات',
     variants: [
@@ -1338,19 +1344,24 @@ try {
   const profitHelpers = new Function(
     appJs.slice(appJs.indexOf('// أسماء المنتجات في نظام شركة التوصيل'),
       appJs.indexOf('\nconst state = {'))
-    + '\nreturn { purchaseCostForDeliveredShipment, calculateNetProfit };')();
+    + '\nreturn { purchaseCostForDeliveredShipment, calculateNetProfit, deliveredPiecesOf };')();
   const profitCatalog = [
     { id: 1, sheet_name: 'حامل تجفيف الملابس', purchase_price: null,
       variants: [{ id: 11, variant_name: 'منشر ملابس', sku: '50641447', purchase_price: 145 }] },
     { id: 2, sheet_name: 'طقم ليبي ملكي', purchase_price: null, variants: [
-      { id: 21, variant_name: 'عباية أسود - 1', sku: '50641462', purchase_price: 145 },
-      { id: 22, variant_name: 'عباية أسود - 2', sku: '50641463', purchase_price: 145 },
-      { id: 23, variant_name: 'عباية أزرق كحلي - 1', sku: '50641466', purchase_price: 145 }] },
+      ...[1, 2, 3, 4].map((n) => ({ id: 20 + n, variant_name: `عباية أسود - ${n}`,
+        sku: String(50641461 + n), purchase_price: 145 })),
+      ...[1, 2, 3, 4].map((n) => ({ id: 30 + n, variant_name: `عباية أزرق كحلي - ${n}`,
+        sku: String(50641465 + n), purchase_price: 145 })),
+    ] },
     { id: 3, sheet_name: 'أداة كويرات اللحم', purchase_price: null,
       variants: [{ id: 31, variant_name: 'أداة التكوير', sku: '9001', purchase_price: 7 }] },
     { id: 4, sheet_name: 'جيلي رجالي أنيق', purchase_price: null, variants: [
-      { id: 41, variant_name: 'فيست غولف رصاصي - M', sku: '50641450', purchase_price: 70 },
-      { id: 42, variant_name: 'فيست غولف بني - M', sku: '50641454', purchase_price: 70 }] },
+      ...['رصاصي', 'بني', 'رصاصي فاتح'].flatMap((color, ci) =>
+        ['M', 'L', 'XL', '2XL'].map((size, si) => ({
+          id: 40 + ci * 4 + si, variant_name: `فيست غولف ${color} - ${size}`,
+          sku: String(50641450 + ci * 4 + si), purchase_price: 70 }))),
+    ] },
   ];
   let exampleWholesale = 0;
   let exampleDelivered = 0;
@@ -1376,13 +1387,28 @@ try {
   const missingPrice = profitHelpers.purchaseCostForDeliveredShipment(
     { description: 'منتج مجهول', sku: '' },
     { catalog: profitCatalog, order: null, pieces: 2, fallbackWholesaleRate: 0 });
+  const zeroPrice = profitHelpers.purchaseCostForDeliveredShipment(
+    { description: 'منشر ملابس', sku: '50641447' },
+    { catalog: [{ id: 1, sheet_name: 'حامل تجفيف الملابس', purchase_price: 0,
+      variants: [{ variant_name: 'منشر ملابس', sku: '50641447', purchase_price: 0 }] }],
+      order: null, pieces: 1, fallbackWholesaleRate: 0 });
   check('الفايدة الصافية بمثال ميلود كاملًا: شحنات قديمة بلا SKU تصل لأسعار شرائها والنتيجة 4108',
     exampleDelivered === 106 && exampleWholesale === 7669 && exampleUnknown === 0
       && exampleProfit === 4108
       && ambiguousPrice.known === false && missingPrice.known === false
+      && zeroPrice.known === false
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'منشر ملابس × 1', raw_json: '{"piecesCount":1}' },
+        { quantity: 3 }) === 3
+      && profitHelpers.deliveredPiecesOf(
+        { description: 'فيست غولف', raw_json: '{"shipmentProducts":[{"quantity":2},{"quantity":1}]}' },
+        null) === 3
       && appJs.includes('const deliveredOrderExpenses = cDelivered.length * 15;')
       && appJs.includes('const grossAdSpend = metaFetched')
       && appJs.includes('const profitAdSpend = state.view === \'product\' ? adSpend : grossAdSpend;')
+      && appJs.includes('const metaSpendComplete = metaFetched && !(state.metaErrors || []).length;')
+      && appJs.includes('const companyDueKnown = missingCompanyDue.length === 0;')
+      && appJs.includes('const profitKnown = profitAdSpendKnown && purchaseKnown && companyDueKnown;')
       && appJs.includes('missingPurchaseText')
       && appJs.includes('ينقص سعر شراء:'),
     JSON.stringify({ exampleDelivered, exampleWholesale, exampleUnknown, exampleProfit }));

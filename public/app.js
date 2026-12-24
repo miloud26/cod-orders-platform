@@ -169,7 +169,9 @@ function purchaseCostForDeliveredShipment(x, { catalog = [], order = null, piece
 
   const effectivePrice = (v) => {
     const price = v ? (v.purchase_price ?? product.purchase_price) : product.purchase_price;
-    return price === null || price === undefined || price === '' ? null : Number(price);
+    const numeric = price === null || price === undefined || price === '' ? null : Number(price);
+    // الصفر ليس سعر شراء معروفًا: منتج بلا سعر مدخل لا يُحسب مجانًا.
+    return numeric !== null && Number.isFinite(numeric) && numeric > 0 ? numeric : null;
   };
   let unitPrice = null;
   if (variant) unitPrice = effectivePrice(variant);
@@ -187,6 +189,20 @@ function purchaseCostForDeliveredShipment(x, { catalog = [], order = null, piece
   }
   return { cost: unitPrice * qty, known: true, unitPrice, productName: product.sheet_name,
     variantName: variant?.variant_name || '', missingLabel: '' };
+}
+// قطع الشحنة المسلّمة: كمية الطلبية المرتبطة أولًا، ثم piecesCount أو
+// مجموع shipmentProducts من الشركة، ثم «×N» في الوصف. لا تُحسب قطعة
+// واحدة افتراضيًا إن كانت الطلبية نفسها تحمل كمية أكبر.
+function deliveredPiecesOf(x, order = null) {
+  if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
+  let raw = x?.raw_json;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+  const fromRaw = Number(raw?.piecesCount)
+    || (Array.isArray(raw?.shipmentProducts)
+      ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0);
+  if (fromRaw > 0) return Math.round(fromRaw);
+  const m = String(x?.description || '').match(/[×x]\s*(\d+)/i);
+  return m ? Math.max(1, Number(m[1])) : 1;
 }
 const calculateNetProfit = ({ netCollectedTotal, deliveredCount, wholesaleCost, adSpendUsd }) =>
   Number(netCollectedTotal || 0) - Number(wholesaleCost || 0)
@@ -892,16 +908,10 @@ function renderDashboard() {
   const spendByProduct = [...spendMap.entries()].map(([name, amount]) => ({ name, amount }));
   const adSpendKnown = metaFetched;
   const finalCostUsd = cDelivered.length && adSpendKnown ? adSpend / cDelivered.length : null;
-  // عدد القطع في الشحنة: piecesCount من الشركة، أو «×N» في الوصف، وإلا قطعة واحدة
-  const piecesOf = (x) => {
-    try {
-      const raw = x.raw_json ? JSON.parse(x.raw_json) : null;
-      const p = Number(raw?.piecesCount);
-      if (p > 0) return p;
-    } catch { /* وصف فقط */ }
-    const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
-    return m ? Math.max(1, Number(m[1])) : 1;
-  };
+  // عدد القطع في الشحنة: كمية الطلبية المرتبطة أولًا، ثم بيانات الشركة،
+  // ثم «×N» في الوصف؛ حتى لا تُخصم قطعة واحدة من طلبية متعددة القطع.
+  const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
+  const piecesOf = (x) => deliveredPiecesOf(x, orderByRefForCost.get(x.ref_number) || null);
   const kw2 = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   // تطبيع عربي للمطابقة: «منشر ملابس» تطابق «منشر الملابس»، وة/ه وي/ى لا تفرّق
   const normAr = (v) => String(v || '').toLowerCase()
@@ -920,11 +930,16 @@ function renderDashboard() {
   }));
   let productWholesaleRate = 0;
   if (state.view === 'product') {
-    const stw = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
+    const matches = studies.filter((x) => kw2(x.sheetKeywords).some((k) =>
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
-    productWholesaleRate = Number(stw?.wholesale || 0);
+    // دراستان تطابقان المنتج: لا تخمين لسعر الجملة، فتبقى الفايدة «—».
+    productWholesaleRate = matches.length === 1 ? Number(matches[0]?.wholesale || 0) : 0;
   }
-  const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
+  const studyWholesaleRateOfShipment = (x) => {
+    const matches = studies.filter((st2) => kw2(st2.deliveryKeywords).some((k) =>
+      normAr(x.description).includes(normAr(k))));
+    return matches.length === 1 ? Number(matches[0]?.wholesale || 0) : 0;
+  };
   const purchaseCostOf = (x) => purchaseCostForDeliveredShipment(x, {
     catalog: state.catalog || [],
     order: orderByRefForCost.get(x.ref_number) || null,
@@ -932,7 +947,7 @@ function renderDashboard() {
     // جملة الدراسة احتياط لمنتج غير مسجل في «المنتجات» فقط، وبشرط أن
     // تكون أكبر من صفر؛ الصفر ليس سعر شراء معروفًا ولا يُخصم كأنه سعر.
     fallbackWholesaleRate: state.view === 'product' ? productWholesaleRate
-      : Number(studyOfShipment(x)?.wholesale || 0),
+      : studyWholesaleRateOfShipment(x),
   });
   let wholesaleCost = 0;
   let deliveredPieces = 0;
@@ -961,6 +976,12 @@ function renderDashboard() {
   const deliveredNetDue = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);
   const returnedNetDue = cReturned.reduce((a, x) => a + effectiveDue(x), 0);
   const netCollectedTotal = deliveredNetDue + returnedNetDue;
+  // مستحق شركة ناقص لا يُعامل صفرًا في الفايدة: مرتجع بلا customerDue
+  // كان سيخفي كلفته ويضخّم النتيجة، فتظهر «—» حتى يصل الرقم من API.
+  const missingCompanyDue = [...cDelivered, ...cReturned].filter((x) =>
+    x.customer_due === null || x.customer_due === undefined || x.customer_due === ''
+    || !Number.isFinite(Number(x.customer_due)));
+  const companyDueKnown = missingCompanyDue.length === 0;
   const fromCompany = netCollectedTotal;
   // سحبات payout المرتبطة بفترة الفلتر تُخصم من المستحق فيُعاد ضبطه من جديد:
   // من جمع مال آخر شهر وسحبه لا يراه في فلتر شهر لأنه سُحب بالفعل.
@@ -988,9 +1009,12 @@ function renderDashboard() {
   const grossAdSpend = metaFetched
     ? state.metaCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0) : 0;
   const profitAdSpend = state.view === 'product' ? adSpend : grossAdSpend;
+  // خطأ حساب إعلاني واحد يعني إنفاقًا قد يكون ناقصًا؛ لا فايدة برقم
+  // مضخّم من سحب جزئي، بل «—» حتى يكتمل سحب الفترة بلا أخطاء.
+  const metaSpendComplete = metaFetched && !(state.metaErrors || []).length;
   const profitAdSpendKnown = state.view === 'product'
-    ? metaFetched && spendMap.size > 0 : metaFetched;
-  const profitKnown = profitAdSpendKnown && purchaseKnown;
+    ? metaSpendComplete && spendMap.size > 0 : metaSpendComplete;
+  const profitKnown = profitAdSpendKnown && purchaseKnown && companyDueKnown;
   const profit = calculateNetProfit({ netCollectedTotal,
     deliveredCount: cDelivered.length, wholesaleCost, adSpendUsd: profitAdSpend });
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
@@ -1256,7 +1280,11 @@ function renderDashboard() {
           + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
         : (!purchaseKnown
           ? `لا يمكن حساب الفايدة: ينقص سعر شراء ${missingPurchaseText} في قسم المنتجات، فتظهر «—» ولا تُحسب القطع الناقصة بصفر.`
-          : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.') },
+          : (!companyDueKnown
+            ? `لا يمكن حساب الفايدة: ينقص مستحق شركة التوصيل customerDue في ${missingCompanyDue.length} شحنة مسلّمة/مرتجعة، فتظهر «—» ولا يُعامل الناقص صفرًا.`
+            : (metaFetched && (state.metaErrors || []).length
+              ? 'لا يمكن حساب الفايدة: سحب إنفاق Ads Manager لهذه الفترة غير مكتمل بسبب خطأ حساب إعلاني، فتظهر «—» ولا تُضخّم بإنفاق ناقص.'
+              : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.'))) },
   };
   const openKpiDetails = (key) => {
     const d = kpiDetails[key];
@@ -1388,7 +1416,10 @@ function renderDashboard() {
     </div>
     ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
     ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية',
-      !purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>` : '', 'profit', 'kpi-wide kpi-profit')}
+      !purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
+        : (!companyDueKnown ? `<div class="kpi-sub">ينقص مستحق الشركة في ${missingCompanyDue.length} شحنة</div>`
+          : (metaFetched && (state.metaErrors || []).length
+            ? '<div class="kpi-sub">إنفاق Ads Manager غير مكتمل</div>' : '')), 'profit', 'kpi-wide kpi-profit')}
     </div>
     ${bestProductsPanel}
     </div>
@@ -1929,7 +1960,7 @@ function renderProducts() {
           <th>المتغير</th><th>المعرف SKU</th><th>سعر الشراء</th><th>مرفوعة</th><th>مسلّمة</th><th>مرتجعة</th><th>قيد التوصيل</th><th>نسبة التوصيل</th><th>المستحق</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
           <tbody>${pr.variants.map((v) => `<tr><td>${esc(v.variant_name || '—')}</td>
             <td dir="ltr">${esc(v.sku)}</td>
-            <td>${(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === null || (v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === undefined ? '—' : fmt(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price)}</td>
+            <td>${v.effective_purchase_price === null || v.effective_purchase_price === undefined ? '—' : fmt(v.effective_purchase_price)}</td>
             <td>${v.stats?.uploaded || 0}</td><td><b>${v.stats?.delivered || 0}</b></td><td><b>${v.stats?.returned || 0}</b></td>
             <td>${v.stats?.inTransit || 0}</td>
             <td>${v.stats?.deliveryRate === null || v.stats?.deliveryRate === undefined ? '—' : v.stats.deliveryRate + '%'}</td>
@@ -2045,13 +2076,7 @@ function renderInventory() {
     .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[إأآ]/g, 'ا')
     .split(/\s+/).map((w) => w.replace(/^ال/, '')).join(' ').trim();
   const orderByRef = new Map((state.orders || []).map((o) => [`ORD-${o.id}`, o]));
-  const piecesOf = (x) => {
-    const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
-    if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
-    try { const p = Number(JSON.parse(x.raw_json || 'null')?.piecesCount); if (p > 0) return p; } catch { /* وصف فقط */ }
-    const m = String(x.description || '').match(/[×x]\s*(\d+)/i);
-    return m ? Math.max(1, Number(m[1])) : 1;
-  };
+  const piecesOf = (x) => deliveredPiecesOf(x, x.ref_number ? orderByRef.get(x.ref_number) || null : null);
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
   const allCs = state.companyShipments || [];
   const remColorOf = (remaining) => remaining === null || remaining === undefined ? '#9AA3AB'
@@ -2078,7 +2103,7 @@ function renderInventory() {
     const variantRows = (pr.variants || []).map((v) => {
       const vi = v.inventory || {};
       return `<tr class="variant-stock-row"><td><div class="cell-main">↳ ${esc(v.variant_name || '—')}</div>
-        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === null || (v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price) === undefined ? '' : ` · سعر الشراء: ${fmt(v.effective_purchase_price ?? v.purchase_price ?? pr.purchase_price)}`}</div></td>
+        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${v.effective_purchase_price === null || v.effective_purchase_price === undefined ? '' : ` · سعر الشراء: ${fmt(v.effective_purchase_price)}`}</div></td>
         ${invCells(vi, `<input type="number" class="variant-stock-inp" data-variant-id="${v.id}" min="0" step="1"
           value="${vi.initial ?? ''}" placeholder="الكمية" style="width:84px"
           title="كمية هذا المتغير عندك الآن" ${isAdmin() ? '' : 'disabled'}>`)}

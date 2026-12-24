@@ -88,9 +88,10 @@ export function orderVariantText(order) {
 // متغير). بلا الاثنين null فيظهر الربح «—» ولا يُخترع رقم.
 export const effectivePurchasePrice = (product, variant) => {
   const own = variant?.purchase_price;
-  if (own !== null && own !== undefined) return Number(own);
-  const general = product?.purchase_price;
-  return general === null || general === undefined ? null : Number(general);
+  const raw = own !== null && own !== undefined ? own : product?.purchase_price;
+  const price = raw === null || raw === undefined || raw === '' ? null : Number(raw);
+  // الصفر ليس سعر شراء معروفًا، فلا تُحسب القطعة مجانًا في الفايدة.
+  return price !== null && Number.isFinite(price) && price > 0 ? price : null;
 };
 
 export function listCatalog(db) {
