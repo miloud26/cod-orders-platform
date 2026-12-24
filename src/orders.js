@@ -406,16 +406,18 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
   };
 }
 
-// تأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
-// 913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر.
-// علامة جديدة غير علامة الصيغة السابقة 0913260203 حتى يعمل التأكيد
-// من جديد ولو كانت العلامة القديمة منجزة، والحماية من سحب الشيت
-// تقرأ العلامتين. علامة الإنجاز في settings تحمل رقم الطلبية وحالتها
+// إعادة وتأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
+// 913260203 تعود لتظهر في جدول الطلبات وتصير «مؤكدة» من قاعدة
+// البيانات عند أول إقلاع بعد النشر، فيُلغى حذفها الافتراضي إن كانت
+// مخفية. علامة جديدة غير علامتي التأكيد السابقتين حتى تعمل الإعادة
+// من جديد ولو كانتا منجزتين، والحماية من سحب الشيت تقرأ العلامات
+// كلها. علامة الإنجاز في settings تحمل رقم الطلبية وحالتها
 // قبل التغيير، حتى لا يعيد سحب الشيت الحالة القديمة نفسها فوق
 // التأكيد؛ وإن تغيّرت حالة الشيت لاحقًا لقيمة جديدة مختلفة تسري
 // الجديدة كالمعتاد.
-export const CONFIRM_PHONE_ONCE_KEY = 'confirmPhone913260203_20261224_v2';
-export const CONFIRM_PHONE_ONCE_PREV_KEY = 'confirmPhone0913260203_20261224';
+export const CONFIRM_PHONE_ONCE_KEY = 'restorePhone913260203ToTable_20261224_v3';
+export const CONFIRM_PHONE_ONCE_PREV_KEY = 'confirmPhone913260203_20261224_v2';
+export const CONFIRM_PHONE_ONCE_PREV2_KEY = 'confirmPhone0913260203_20261224';
 export const CONFIRM_PHONE_ONCE_PHONE = '913260203';
 function phoneMatchKey(phone) {
   let digits = String(phone ?? '')
@@ -461,7 +463,9 @@ export function planConfirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE) {
     orderId: target.id,
     uploaded,
     alreadyConfirmed: isConfirmedStatus(target.status),
-    needsChange: !uploaded && (target.status !== 'مؤكدة' || (target.sheet_status || '') !== 'مؤكدة'),
+    hiddenFromTable: !!target.hidden_from_table,
+    needsChange: !uploaded && (!!target.hidden_from_table
+      || target.status !== 'مؤكدة' || (target.sheet_status || '') !== 'مؤكدة'),
     changed: false,
     fromStatus: target.status || '',
     fromSheetStatus: target.sheet_status || '',
@@ -472,11 +476,11 @@ export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor 
   if (!plan.found || !plan.needsChange) return plan;
   db.exec('BEGIN');
   try {
-    db.prepare("UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', updated_at=? WHERE id=?")
+    db.prepare("UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', hidden_from_table=0, updated_at=? WHERE id=?")
       .run(nowIso(), plan.orderId);
     addEvent(db, plan.orderId, {
       type: 'status', from: plan.fromStatus, to: 'مؤكدة', source: 'system', actor,
-      note: 'غُيّرت الحالة إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
+      note: 'أُعيدت الطلبية لتظهر في الجدول وغُيّرت حالتها إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
     });
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -708,7 +712,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
   // تأكيد ميلود مرة واحدة من قاعدة البيانات: حالة الشيت القديمة نفسها
   // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
-  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY]
+  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY, CONFIRM_PHONE_ONCE_PREV2_KEY]
     .map((key) => {
       try { return JSON.parse(getSetting(db, key, '') || 'null'); } catch { return null; }
     }).filter(Boolean);

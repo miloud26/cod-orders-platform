@@ -204,22 +204,23 @@ if (!getSetting(db, 'dedupeDuplicateOrders20261224')) {
     }
   }
 }
-// تأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
-// 913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر،
+// إعادة وتأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
+// 913260203 تعود لتظهر في جدول الطلبات (يُلغى حذفها الافتراضي إن
+// كانت مخفية) وتصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر،
 // وحدها دون مساس بباقي الطلبيات. لا تغيير قبل نسخة Turso الاحتياطية:
 // إن فشل النسخ يُؤجَّل للإقلاع التالي ولا يُعلَّم منجزًا. وإن لم توجد
 // الطلبية بعد لا يُعلَّم أيضًا، فيُعاد عند الإقلاع التالي حتى توجد.
 if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
   const plan = planConfirmOrderByPhone(db, CONFIRM_PHONE_ONCE_PHONE);
   if (!plan.found) {
-    console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: الرقم غير موجود في قاعدة البيانات بعد`);
+    console.warn(`أُجّلت إعادة طلبية ${CONFIRM_PHONE_ONCE_PHONE} إلى الجدول: الرقم غير موجود في قاعدة البيانات بعد`);
   } else if (!plan.needsChange) {
     setSetting(db, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(plan));
     bootMigrated = true;
   } else {
     const backup = tursoConfigured() ? await backupDb() : null;
     if (tursoConfigured() && !backup?.ok) {
-      console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: تعذرت نسخة Turso الاحتياطية قبل التغيير`);
+      console.warn(`أُجّلت إعادة طلبية ${CONFIRM_PHONE_ONCE_PHONE} إلى الجدول: تعذرت نسخة Turso الاحتياطية قبل التغيير`);
     } else if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
       // إن استعاد النسخ قاعدة أحدث أُعيد فتحها داخل backupDb، والتأكيد
       // يعيد البحث في القاعدة الحالية، ونسختها قبل التغيير في Turso.
@@ -227,9 +228,9 @@ if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
       if (result.found) {
         setSetting(db, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(result));
         bootMigrated = true;
-        console.log(`تأكيد مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${result.orderId}) صارت مؤكدة من قاعدة البيانات`);
+        console.log(`إعادة مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${result.orderId}) عادت لتظهر في الجدول وصارت مؤكدة من قاعدة البيانات`);
       } else {
-        console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: الرقم غير موجود في قاعدة البيانات بعد`);
+        console.warn(`أُجّلت إعادة طلبية ${CONFIRM_PHONE_ONCE_PHONE} إلى الجدول: الرقم غير موجود في قاعدة البيانات بعد`);
       }
     }
   }

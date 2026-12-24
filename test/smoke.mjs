@@ -608,9 +608,10 @@ try {
       && cleanTombstones === 0,
     `plan=${JSON.stringify(cleanPlan)} result=${JSON.stringify(cleanResult)} left=${cleanLeft} tombstones=${cleanTombstones}`);
   cleanDb.close();
-  // تأكيد مرة واحدة لرقم ميلود: أحدث طلبية غير مرفوعة وحدها تصير
-  // «مؤكدة» مهما كانت صيغة الرقم المخزنة، والمرفوعة وباقي الطلبيات
-  // لا تُمسّ، وحالة الشيت القديمة لا ترجع فوق التأكيد عند السحب.
+  // إعادة وتأكيد مرة واحدة لرقم ميلود: أحدث طلبية غير مرفوعة وحدها
+  // تعود لتظهر في الجدول (يُلغى حذفها الافتراضي) وتصير «مؤكدة» مهما
+  // كانت صيغة الرقم المخزنة، والمرفوعة وباقي الطلبيات لا تُمسّ، وحالة
+  // الشيت القديمة لا ترجع فوق التأكيد عند السحب.
   const confirmDb = openDb(join(tmp, 'confirm-phone.db'));
   const insConfirm = confirmDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, hour,
       product, customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total,
@@ -632,23 +633,29 @@ try {
   const otherPhone = Number(insConfirm.run('confirm-other', 5, '24/12 - 14H: 00M', '2026-12-24', 14,
     ...confirmBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
     'لا يرد', 'لا يرد', 'channel', '2026-12-24T14:00:00.000Z', '2026-12-24T14:00:00.000Z').lastInsertRowid);
+  confirmDb.prepare('UPDATE orders SET hidden_from_table=1').run();
   const confirmPlan = planConfirmOrderByPhone(confirmDb, '913260203');
   const confirmResult = confirmOrderByPhone(confirmDb, '913260203', 'test');
   setSetting(confirmDb, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(confirmResult));
-  const confirmRows = Object.fromEntries(confirmDb.prepare('SELECT id, status, sheet_status FROM orders').all()
+  const confirmRows = Object.fromEntries(confirmDb.prepare('SELECT id, status, sheet_status, hidden_from_table FROM orders').all()
     .map((o) => [o.id, o]));
   const confirmEvents = confirmDb.prepare(
     "SELECT COUNT(*) AS n FROM order_events WHERE order_id=? AND type='status' AND to_value='مؤكدة'")
     .get(confirmTarget).n;
-  check('تأكيد الرقم مرة واحدة: أحدث غير مرفوعة وحدها مؤكدة والباقي لا يُمسّ',
+  check('إعادة الرقم مرة واحدة: أحدث غير مرفوعة وحدها ظاهرة في الجدول ومؤكدة والباقي لا يُمسّ',
     CONFIRM_PHONE_ONCE_PHONE === '913260203'
-      && CONFIRM_PHONE_ONCE_KEY === 'confirmPhone913260203_20261224_v2'
+      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v3'
       && confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
+      && confirmPlan.hiddenFromTable
       && confirmResult.changed && confirmRows[confirmTarget].status === 'مؤكدة'
       && confirmRows[confirmTarget].sheet_status === 'مؤكدة'
+      && confirmRows[confirmTarget].hidden_from_table === 0
       && confirmRows[olderSamePhone].status === 'لا يرد'
+      && confirmRows[olderSamePhone].hidden_from_table === 1
       && confirmRows[uploadedSamePhone].status === 'مرفوعة لشركة التوصيل'
-      && confirmRows[otherPhone].status === 'لا يرد' && confirmEvents === 1
+      && confirmRows[uploadedSamePhone].hidden_from_table === 1
+      && confirmRows[otherPhone].status === 'لا يرد'
+      && confirmRows[otherPhone].hidden_from_table === 1 && confirmEvents === 1
       && !planConfirmOrderByPhone(confirmDb, '0999999999').found,
     `plan=${JSON.stringify(confirmPlan)} result=${JSON.stringify(confirmResult)} rows=${JSON.stringify(confirmRows)}`);
   const oldSheetRow = ['24/12 - 12H: 00M', 'منتج تأكيد', 'زبون وهمي', '0913260203',
