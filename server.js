@@ -310,7 +310,7 @@ const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour
 // طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
 // لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
 // لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
-const ordersForLink = () => db.prepare(`SELECT o.*, s.sku AS shipment_sku,
+const ordersForLink = () => db.prepare(`SELECT o.*, s.sku AS shipment_sku, s.code AS shipment_code,
   s.sheet_product_name AS shipment_sheet_product_name
   FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
   ORDER BY o.day DESC, o.hour DESC, o.id DESC`).all();
@@ -377,16 +377,20 @@ async function shipOrder(order, params, actor) {
   // variantId/sku في الطلب): مقاس الشيت وحده لا يحدد معرف SKU، ومن
   // الاختيار يُرسل المعرف ويُحفظ على الشحنة فيُقرأ اسمه وسعر شرائه
   // من قاعدة بياناتنا عند المرتجعات والمسلّمة والفائدة.
-  if (!String(order.notes || '').trim() && !params.variantId && !params.sku) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
-  const knownCompanyProducts = [...new Set([
-    ...db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
-      .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
-    // معرفات قسم «المنتجات» تُختار في خانة «المنتج» بالمعرف فقط،
-    // والاسم الداخلي القديم يبقى مقبولًا لاختيارات سابقة دون أن يظهر في النموذج
-    ...catalog.flatMap((pr) => [pr.sheet_name, ...pr.variants.flatMap((v) => [`variant:${v.id}`, `SKU ${v.sku}`, v.variant_name].filter(Boolean))]),
-  ])];
-  if (String(order.notes || '').trim() && knownCompanyProducts.length && !knownCompanyProducts.includes(String(order.notes).trim())) {
-    throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» من منتجات شركة التوصيل أولًا — هو المنتج الذي يُرسل للشركة`);
+  // اعتماد SKU وحده كما أمر ميلود: لا رفع جديد بلا متغير مسجل بمعرفه
+  // مختار صراحة في خانة «المنتج» (variant:… / SKU … / اسم متغير مسجل
+  // حرفيًا) أو variantId/sku في الطلب. مقاس الشيت وحده («1») أو وصف
+  // شركة قديم أو اسم الشيت لا يحدد معرفًا، فلا يُرفع ولا يُخمَّن؛
+  // وبذلك كل رفع جديد يُرسل shipmentProducts بمعرفه ويُحفظ المعرف
+  // وكود التتبع على الشحنة فيُقرأ متغيره من قاعدتنا حتمًا عند الرجوع.
+  const chosenNotes = String(order.notes || '').trim();
+  const explicitChoice = !!(params.variantId || params.sku
+    || /^(?:variant:\d+|sku\s*\d+|\d+)$/i.test(chosenNotes)
+    || catalog.some((pr) => (pr.variants || []).some((v) =>
+      v.variant_name && String(v.variant_name).trim() === chosenNotes)));
+  if (!explicitChoice || !resolvedVariant?.variant?.sku
+    || !/^\d+$/.test(String(resolvedVariant.variant.sku))) {
+    throw new Error(`الطلب ${order.id}: اختر المتغير بمعرف SKU في خانة «المنتج» أولًا — المتغير يُحدَّد بمعرفه وحده، وإن لم يكن مسجلًا سجّله بمعرفه في قسم «المنتجات» ثم اختره`);
   }
   if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
   // المخزون المعروف صفرًا أو أقل من كمية الطلبية: لا رفع ولا شحنة للشركة،
@@ -705,9 +709,28 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
         }
         // ربط شحنة المنصة بطلبيتها عبر refNumber وتحديث حالتها من نفس الجلب
         const m = /^ORD-(\d+)$/.exec(r.refNumber || '');
-        if (!m) continue;
-        const order = db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]));
-        if (!order) continue;
+        let order = m ? db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1])) : null;
+        if (!order) {
+          // الربط بكود التتبع N704xxxx: شحنة المنصة المحفوظة بهذا الكود
+          // عند الرفع ومعرف SKU عليها، حتى إن انكسر المرجع في الجلب.
+          const byCode = db.prepare('SELECT * FROM shipments WHERE code = ?').get(r.code);
+          if (byCode) {
+            if ((linked.sku && !byCode.sku)
+              || (linked.sheet_product_name && !byCode.sheet_product_name)) {
+              db.prepare(`UPDATE shipments SET
+                sku=CASE WHEN ? <> '' THEN ? ELSE sku END,
+                sheet_product_name=CASE WHEN ? <> '' THEN ? ELSE sheet_product_name END
+                WHERE id=?`).run(linked.sku || '', linked.sku || '',
+                linked.sheet_product_name || '', linked.sheet_product_name || '', byCode.id);
+            }
+            if (r.status?.code) updateShipmentStatus(byCode, {
+              statusCode: r.status.code, statusName: r.status.name,
+              deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
+              paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
+            }, 'delivery', actor);
+          }
+          continue;
+        }
         const existing = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
         if (!existing) {
           db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
@@ -1631,7 +1654,7 @@ const server = createServer(async (req, res) => {
           code, ref_number: detail?.refNumber || '', description: detail?.description || '',
           sku: extractShipmentSkus(detail)[0] || '', raw_json: JSON.stringify(detail || {}),
         }], ordersForLink())[0];
-        return sendJson(res, 200, { shipment: { ...detail, sheet_product_name: linked.sheet_product_name || '' } });
+        return sendJson(res, 200, { shipment: { ...detail, sku: linked.sku || '', variant_name: linked.variant_name || '', variant_partial: linked.variant_partial || '', sheet_product_name: linked.sheet_product_name || '' } });
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة

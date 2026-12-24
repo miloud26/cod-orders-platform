@@ -761,35 +761,35 @@ function sheetProductNameOf(x) {
 // الخيار الداخلية variant:… ومنها يُحفظ المعرف عند الرفع ويُقرأ الاسم
 // التفصيلي وسعر الشراء من قاعدتنا. بلا اسم متغير يظهر اسم الشيت وحده.
 function companyProductSelect(o, style = 'max-width:150px') {
+  // خانة «المنتج»: متغيرات قاعدة بياناتنا بمعرفات SKU وحدها، كل متغير
+  // باسمه التفصيلي (عباية أسود - 1، فيست غولف رصاصي - M…) حتى يُختار
+  // معرفه الصحيح فيُحفظ عند الرفع مع كود التتبع. لا أوصاف شركة قديمة
+  // ولا اسم شيت وحده، فالمتغير يُحدَّد بمعرفه لا بالتخمين.
   const options = [];
   const seen = new Set();
-  const addOption = (value, label) => {
-    if (!value || seen.has(value)) return;
-    seen.add(value); options.push({ value, label: label || value });
-  };
-  (state.companyProducts || []).forEach((name) => addOption(name, name));
   (state.catalog || []).forEach((pr) => {
-    if (pr.variants?.length) pr.variants.forEach((v) => addOption(`variant:${v.id}`,
-      v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name));
-    else addOption(pr.sheet_name, pr.sheet_name);
+    (pr.variants || []).forEach((v) => {
+      const value = `variant:${v.id}`;
+      if (seen.has(value)) return;
+      seen.add(value);
+      options.push({ value, label: v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name });
+    });
   });
-  const legacySku = String(o.notes || '').match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
-  const legacyVariant = legacySku ? (state.catalog || []).flatMap((pr) => pr.variants || [])
-    .find((v) => String(v.sku) === legacySku) : null;
-  const currentValue = legacyVariant ? `variant:${legacyVariant.id}` : (o.notes || '');
-  if (o.notes && !legacyVariant) {
-    const label = sheetProductNameOf({ description: o.notes })
-      || (/^(?:SKU\s*)?\d+$/i.test(String(o.notes).trim()) ? o.product : o.notes);
-    addOption(/^(?:SKU\s*)?\d+$/i.test(String(o.notes).trim()) ? 'chosen-product' : o.notes, label);
-  }
+  const chosen = String(o.notes || '').trim();
+  const idMatch = chosen.match(/^variant:(\d+)$/i);
+  const legacySku = chosen.match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
+  const chosenVariant = (state.catalog || []).flatMap((pr) => pr.variants || [])
+    .find((v) => (idMatch && String(v.id) === idMatch[1])
+      || (legacySku && String(v.sku) === legacySku)
+      || (chosen && String(v.variant_name || '').trim() === chosen));
+  const currentValue = chosenVariant ? `variant:${chosenVariant.id}` : '';
   if (!canConfirm()) {
-    const current = options.find((x) => x.value === currentValue
-      || (x.value === 'chosen-product' && legacySku));
+    const current = options.find((x) => x.value === currentValue);
     return current ? esc(current.label) : '—';
   }
-  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="المنتج">
-    <option value="">اختر المنتج</option>
-    ${options.map((pr) => `<option value="${esc(pr.value)}" ${pr.value === currentValue || (pr.value === 'chosen-product' && legacySku) ? 'selected' : ''}>${esc(pr.label)}</option>`).join('')}</select>`;
+  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="المنتج بمعرف SKU">
+    <option value="">اختر المتغير بمعرف SKU</option>
+    ${options.map((pr) => `<option value="${esc(pr.value)}" ${pr.value === currentValue ? 'selected' : ''}>${esc(pr.label)}</option>`).join('')}</select>`;
 }
 
 // ---------- العرض الرئيسي ----------
@@ -1053,14 +1053,16 @@ function renderDashboard() {
     zone: [o.wilaya || o.commune, o.subzone_name || (o.wilaya ? o.commune : '')].filter(Boolean).join(' / ') || '—',
     status: canonicalStatus(o.status) || '—', value });
   // ملاحظات الاقتطاعات في خانتي «🏦 المستحق لك» و«المبلغ المحصّل الصافي» فقط، لا في باقي الخانات.
-  // اسم المتغير الفرعي حرفيًا ليعرف ميلود هل يشتري منه أو ينتظر
-  // المرتجعات: ما ربطه الخادم أولًا، ثم معرف SKU، ثم اختيار الطلبية،
-  // ثم مقاس/لون الطلبية من الشيت مطابقًا لمتغير مسجل أو حرفيًا كما هو،
-  // ثم اسم متغير داخل وصف الشركة. غير المعروف «—» دون اختراع.
+  // اسم المتغير الفرعي بمعرف SKU وحده من قاعدة بياناتنا، مربوطًا بكود
+  // تتبع الشحنة المرتجعة وطلبية رفعها؛ غير المعروف يُقال صراحة.
   const shipmentVariantName = (x, ord) => {
-    if (String(x.variant_name || '').trim()) return x.variant_name;
-    const bySku = x.sku ? variantBySku.get(String(x.sku)) : null;
-    if (bySku?.variant?.variant_name) return bySku.variant.variant_name;
+    // المتغير بمعرف SKU وحده من قاعدة بياناتنا: معرف الشحنة المحفوظ
+    // عند الرفع والمربوط بكود تتبعها، أو اختيار صريح في خانة «المنتج».
+    // لا مقاس شيت ولا وصف ولا هاتف ولا تخمين؛ ما عُرف جزئيًا يُقال
+    // كما هو («مقاس 1 — اللون غير معروف») والمجهول «غير معروف».
+    const bySkuName = (sku) => (sku ? variantBySku.get(String(sku))?.variant?.variant_name : '') || '';
+    const fromSku = bySkuName(x.sku) || bySkuName(ord?.shipment_sku || ord?.sku);
+    if (fromSku) return fromSku;
     const chosen = String(ord?.notes || '').trim();
     const idMatch = chosen.match(/^variant:(\d+)$/i);
     if (idMatch) {
@@ -1069,93 +1071,17 @@ function renderDashboard() {
       if (hit?.variant_name) return hit.variant_name;
     }
     const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
-    if (skuMatch) {
-      const hit = variantBySku.get(skuMatch[1]);
-      if (hit?.variant?.variant_name) return hit.variant.variant_name;
+    if (skuMatch && bySkuName(skuMatch[1])) return bySkuName(skuMatch[1]);
+    if (chosen) {
+      const exact = (state.catalog || []).flatMap((pr) => pr.variants || [])
+        .find((v) => String(v.variant_name || '').trim() === chosen);
+      if (exact?.variant_name) return exact.variant_name;
     }
-    // مقاس/لون الشيت من كل مصدر محفوظ: العمود، اللون/المقاس في
-    // الملاحظات، وخلية H في صف الشيت الكامل (sheet_data)
-    const variantTextOf = (o) => {
-      if (!o) return '';
-      if (String(o.variant || '').trim()) return String(o.variant).trim();
-      for (const src of [o.notes, o.sheet_notes]) {
-        const text = String(src || '');
-        const color = (text.match(/اللون:\s*([^|،,]+)/) || [])[1]?.trim() || '';
-        const size = (text.match(/المقاس:\s*([^|،,]+)/) || [])[1]?.trim() || '';
-        if (color || size) return [color, size].filter(Boolean).join('/');
-      }
-      try {
-        const cells = JSON.parse(o.sheet_data || '[]');
-        const h = Array.isArray(cells) ? String(cells[7] ?? '').trim() : '';
-        if (h && !/^[\d\s.,/+-]+$/.test(h)) return h;
-      } catch { /* لا معلومة */ }
-      return '';
-    };
-    const tokensOf = (v) => new Set(normAr(v).split(/[^\p{L}\p{N}]+/u).filter(Boolean));
-    const matchByTokens = (variants, text) => {
-      const tokens = tokensOf(text);
-      if (!tokens.size) return null;
-      const rows = (variants || []).map((v) => ({ v, vt: tokensOf(v.variant_name) }))
-        .filter(({ vt }) => vt.size);
-      const subset = (a, b) => a.size && [...a].every((t) => b.has(t));
-      const exact = rows.filter(({ vt }) => vt.size === tokens.size && subset(vt, tokens));
-      if (exact.length === 1) return exact[0].v;
-      if (exact.length > 1) return null;
-      const inside = rows.filter(({ vt }) => subset(vt, tokens))
-        .sort((a, b) => b.vt.size - a.vt.size);
-      if (inside.length) {
-        return inside[1] && inside[1].vt.size === inside[0].vt.size ? null : inside[0].v;
-      }
-      const containing = rows.filter(({ vt }) => subset(tokens, vt));
-      return containing.length === 1 ? containing[0].v : null;
-    };
-    const productOfShipment = (state.catalog || []).find((pr) =>
-      normAr(pr.sheet_name) === normAr(ord?.product)
-      || normAr(pr.sheet_name) === normAr(shipmentProductName(x)));
-    const sheetVariant = variantTextOf(ord)
-      || (chosen && !/^(?:variant:\d+|sku\s*\d+|\d+)$/i.test(chosen)
-        && normAr(chosen) !== normAr(ord?.product) ? chosen : '');
-    if (sheetVariant) {
-      const variants = productOfShipment?.variants || [];
-      const byTokens = matchByTokens(variants, sheetVariant);
-      if (byTokens?.variant_name) return byTokens.variant_name;
-      // الغامض («أسود»/«M») يبقى حرفيًا كما في الشيت، لا «—»
-      return sheetVariant;
-    }
-    // وصف الشركة بالكلمات («عباية أسود 4» بلا شرطة)، ثم طلبية بنفس
-    // الهاتف ونفس المنتج إن اتفق متغيرها، ثم بقايا الوصف بعد اسم المنتج
-    const pool = productOfShipment ? [productOfShipment] : (state.catalog || []);
-    const descHits = pool.map((pr) => matchByTokens(pr.variants || [],
-      String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '')))
-      .filter(Boolean);
-    const descNames = [...new Set(descHits.map((v) => v.variant_name))];
-    if (descNames.length === 1) return descNames[0];
-    const ph = normPhone(x.recipient_mobile);
-    if (ph && productOfShipment) {
-      const names = [...new Set(state.orders
-        .filter((o) => normPhone(o.phone) === ph
-          && normAr(o.product) === normAr(productOfShipment.sheet_name)
-          && (!ord || Number(o.id) !== Number(ord.id)))
-        .map((o) => {
-          const text = variantTextOf(o);
-          return matchByTokens(productOfShipment.variants || [], text)?.variant_name || text;
-        }).filter(Boolean))];
-      if (names.length === 1) return names[0];
-    }
-    if (productOfShipment) {
-      const aliases = COMPANY_PRODUCT_ALIASES[productOfShipment.sheet_name] || [];
-      let rest = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
-      for (const name of [productOfShipment.sheet_name, ...aliases]
-        .sort((a, b) => b.length - a.length)) {
-        if (normAr(rest).startsWith(normAr(name))) {
-          rest = rest.slice(name.length).replace(/^[\s\-–—/]+/, '').trim();
-          break;
-        }
-      }
-      if (rest && normAr(rest) !== normAr(x.description)
-        && !/^[\d\s.,/+-]+$/.test(rest)) return rest;
-    }
-    return '—';
+    if (String(x.variant_partial || '').trim()) return x.variant_partial;
+    const sheetText = String(ord?.variant || '').trim();
+    if (/^\d+$/.test(sheetText)) return `مقاس ${sheetText} — اللون غير معروف`;
+    if (sheetText) return `غير معروف — في الشيت: ${sheetText}`;
+    return 'غير معروف';
   };
   const shipRow = (x, value, includeDeductions = false) => { const ord = orderByRef.get(x.ref_number);
     return { num: x.code || x.ref_number || '—', customer: x.recipient_name || ord?.customer_name || '—',
@@ -1851,6 +1777,8 @@ async function openShipModal(orderIds) {
   // بياناتنا (منتج الشيت — المتغير) ليتأكد قبل الرفع أن معرفه SKU هو
   // الصحيح. خانة فارغة تعني لا اختيار، ولو عُرف مقاس الشيت.
   const chosenProductOf = (o) => {
+    // اختيار صريح بمعرف SKU وحده: variant:… أو SKU … أو اسم متغير
+    // مسجل حرفيًا. مقاس الشيت أو وصف قديم لا يكفي للرفع.
     const chosen = String(o.notes || '').trim();
     if (!chosen) return '';
     const idMatch = chosen.match(/^variant:(\d+)$/i);
@@ -1861,8 +1789,7 @@ async function openShipModal(orderIds) {
         || String(y.variant_name || '').trim() === chosen);
       if (v) return v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name;
     }
-    if (idMatch || skuMatch) return o.product || '';
-    return chosen;
+    return '';
   };
   const noProduct = orders.filter((o) => !chosenProductOf(o));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>
@@ -1870,7 +1797,7 @@ async function openShipModal(orderIds) {
       return `#${o.id} ${esc(o.customer_name)} — المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}</b> — ${esc(o.wilaya || o.commune)} / ${esc(o.subzone_name || o.commune || '؟')} — سعر المنتج: <b>${pp.product === null ? '—' : fmt(pp.product)}</b> · شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)} · المجموع: ${fmt(pp.total)}`; }).join('<br>')}
     <br>يُرسل لشركة التوصيل سعر المنتج فقط، وسعر الشحن يُضاف افتراضيًا من الشركة.</div>
     ${missing.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${missing.length} طلب بلا منطقة/منطقة فرعية محددة أو بلا سعر شحن معروف — حدّدها أولًا بقلم التعديل ✏️ في جدول الطلبات.</div>` : ''}
-    ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا منتج مختار في خانة «المنتج» — اختر منتج شركة التوصيل أولًا في جدول الطلبات، فهو الذي يُرسل للشركة.</div>` : ''}
+    ${noProduct.length ? `<div class="info-banner" style="color:#b91c1c">⚠️ ${noProduct.length} طلب بلا متغير مختار بمعرف SKU في خانة «المنتج» — اختر المتغير بمعرفه أولًا في جدول الطلبات، فالمتغير يُحدَّد بمعرفه وحده ويُحفظ مع كود التتبع عند الرفع.</div>` : ''}
     <div class="modal-foot"><button class="btn" id="ship-cancel">إلغاء</button>
     <button class="btn green" id="ship-go" ${missing.length || noProduct.length ? 'disabled' : ''}>تأكيد الرفع 🚚</button></div>`);
   $('#ship-cancel').addEventListener('click', closeModal);

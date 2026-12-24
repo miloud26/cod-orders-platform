@@ -328,56 +328,55 @@ export function extractShipmentSkus(raw) {
   return out;
 }
 
-// ربط شحنة شركة بمعرفها واسم منتج الشيت المرتبط به، في الكواليس فقط:
-// المعرف المسجل يعطي اسم الشيت، وغير المسجل يبقى بلا اسم مخترع، وبلا
-// معرف تُربط بطلبية المنصة (مرجع ORD) واسم منتجها في الشيت إن وُجد.
+// ربط شحنة شركة بمتغيرها بمعرف SKU وحده من قاعدة بياناتنا، كما أمر
+// ميلود: لا مقاس شيت ولا وصف شركة ولا هاتف ولا تخمين. مصادر المعرف
+// الحقيقية فقط: معرف محفوظ على الشحنة، أو في رد الشركة إن وُجد يومًا،
+// أو محفوظ عند الرفع على شحنة المنصة المرتبطة بكود التتبع N704xxxx
+// (shipment_code) أو بالمرجع ORD، أو اختيار صريح في خانة «المنتج»
+// (variant:… / SKU … / اسم متغير مسجل حرفيًا). الشحنات القديمة المرفوعة
+// قبل تسجيل المعرفات أو خارج المنصة لا تحمل أيًّا منها، وAPI الشركة لا
+// يعيد معرفات المنتجات في مخرجاته (hasProducts Boolean فقط، و
+// shipmentProducts في الإدخال وحده)، فيبقى متغيرها مجهولًا ولا يُخترع.
+// ما عُرف جزئيًا من الشيت («1» مقاس بلا لون) يُعرض في variant_partial
+// كما هو دون ادعاء أنه المتغير الفرعي.
 export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
   const bySku = new Map();
   const bySheet = new Map();
   const byVariantName = new Map();
+  const variantById = new Map();
   for (const product of catalog || []) {
     bySheet.set(normName(product.sheet_name), product);
     for (const variant of product.variants || []) {
-      if (variant.sku) bySku.set(String(variant.sku), product);
+      if (variant.sku) bySku.set(String(variant.sku), { product, variant });
+      if (variant.id !== undefined) variantById.set(String(variant.id), { product, variant });
       const name = normName(variant.variant_name);
-      if (name && !byVariantName.has(name)) byVariantName.set(name, product);
+      if (name && !byVariantName.has(name)) byVariantName.set(name, { product, variant });
     }
   }
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
-  // طلبية بديلة لاسم المتغير فقط، لشحنات رُفعت قبل تسجيل المنتجات أو انكسر
-  // مرجعها بعد إعادة سحب الشيت: نفس الهاتف ونفس المنتج. لا تُستعمل لنسب
-  // الشحنة لمنتج/معرف في الإحصائيات، بل لعرض متغيرها الفرعي حرفيًا فقط،
-  // وعند تعارض متغيرات المرشحين لا يُخترع اسم.
-  const phoneKey = (v) => String(v ?? '').replace(/\D/g, '').slice(-9);
-  const ordersByPhone = new Map();
-  for (const o of orders || []) {
-    const ph = phoneKey(o.phone);
-    if (!ph) continue;
-    if (!ordersByPhone.has(ph)) ordersByPhone.set(ph, []);
-    ordersByPhone.get(ph).push(o);
-  }
-  const variantNameOfOrder = (order) => {
+  // الربط بكود التتبع: الطلبية التي رُفعت بهذا الكود ومعرفها المحفوظ
+  // عند الرفع، حتى إن انكسر المرجع أو لم ترسله الشركة في الجلب.
+  const orderByCode = new Map((orders || [])
+    .filter((o) => String(o.shipment_code || '').trim())
+    .map((o) => [String(o.shipment_code).trim(), o]));
+  const explicitSkuOfOrder = (order) => {
     if (!order) return '';
-    const product = bySheet.get(normName(order.product));
-    if (product) {
-      const resolved = resolveShipmentVariant([product], order);
-      if (resolved?.variant?.variant_name) return resolved.variant.variant_name;
-    }
-    // مقاس/لون الطلبية من الشيت حرفيًا هو متغيرها الفرعي كما هو، حتى إن
-    // لم يطابق متغيرًا مسجلًا أو كان غامضًا بين متغيرات («أسود»/«M»):
-    // معلومة موجودة لا تُخفى خلف «—». واختيار خانة «المنتج» النصي كذلك.
+    const saved = String(order.shipment_sku || order.sku || '').trim();
+    if (/^\d+$/.test(saved)) return saved;
     const chosen = String(order.notes || '').trim();
-    if (chosen && !/^(?:variant:\d+|sku\s*\d+|\d+)$/i.test(chosen)
-      && normName(chosen) !== normName(order.product)) return chosen;
-    return orderVariantText(order);
+    const idMatch = chosen.match(/^variant:(\d+)$/i);
+    if (idMatch) return String(variantById.get(idMatch[1])?.variant?.sku || '');
+    const skuMatch = chosen.match(/^(?:sku\s*)?(\d+)$/i);
+    if (skuMatch) return skuMatch[1];
+    if (chosen) return String(byVariantName.get(normName(chosen))?.variant?.sku || '');
+    return '';
   };
-  // منتج الشحنة من وصف الشركة: اسم الشيت أو اسم متغير مسجل أو مرادف
-  // الشركة («عباية» للطقم، «فيست» للجيلي) — بدونه لا تصل الشحنات
-  // القديمة بلا SKU لمنتجها فتظهر متغيراتها الفرعية «—».
+  // منتج الشحنة (لا متغيرها) من وصف الشركة: اسم الشيت أو مرادف الشركة
+  // («عباية» للطقم، «فيست» للجيلي) — للإحصائيات على مستوى المنتج فقط.
   const productOfDescription = (description) => {
     const desc = baseDescription(description);
     if (!desc) return null;
-    const direct = bySheet.get(desc) || byVariantName.get(desc);
+    const direct = bySheet.get(desc) || byVariantName.get(desc)?.product;
     if (direct) return direct;
     for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
       const names = [sheet, ...aliases].map(normName);
@@ -386,121 +385,34 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
         if (hit) return hit;
       }
     }
-    const owners = (catalog || []).filter((pr) =>
-      matchVariantByTokens(pr.variants || [], baseDescription(description)));
-    return owners.length === 1 ? owners[0] : null;
+    return null;
   };
   return (shipments || []).map((x) => {
     const rawSkus = extractShipmentSkus(x.raw_json || x);
-    const sku = String(x.sku || x.product_id || x.productId || rawSkus[0] || '').trim();
-    let product = sku ? bySku.get(sku) : null;
-    const order = x.ref_number ? orderByRef.get(x.ref_number) : null;
-    let resolvedSku = sku;
-    if (order) {
-      // المعرف المحفوظ على شحنة المنصة عند الرفع (shipment_sku) هو أقوى
-      // ربط متاح، لأن مخرجات شركة التوصيل لا تعيد معرفات المنتجات أصلًا
-      const orderSku = String(order.shipment_sku || order.sku || '').trim();
-      if (!resolvedSku && orderSku) resolvedSku = orderSku;
-      if (!product && resolvedSku) product = bySku.get(resolvedSku) || null;
-      const orderProduct = bySheet.get(normName(order.product));
-      if (orderProduct) {
-        product = product || orderProduct;
-        if (!resolvedSku) {
-          const resolved = resolveShipmentVariant([orderProduct], order);
-          if (resolved?.variant?.sku) resolvedSku = String(resolved.variant.sku);
-        }
-      }
-    }
-    if (!product) {
-      product = productOfDescription(x.description)
-        || bySheet.get(normName(x.sheet_product_name)) || null;
-      if (product && !resolvedSku && product.variants?.length === 1) {
-        resolvedSku = String(product.variants[0].sku || '');
-      }
-    }
-    // اسم المتغير الفرعي حرفيًا ليعرف ميلود هل يشتري منه أو ينتظر
-    // المرتجعات: بمعرف SKU أولًا، ثم اختيار الطلبية ومقاسها/لونها من
-    // الشيت مطابقًا لمتغير مسجل، ثم اسم متغير داخل وصف الشركة، ثم
-    // طلبية بنفس الهاتف والمنتج إن اتفق متغيرها، وأخيرًا مقاس/لون
-    // الشيت حرفيًا. غير المعروف فارغ فيظهر «—» دون اختراع.
-    let variantName = String(x.variant_name || '').trim();
-    if (!variantName && resolvedSku) {
-      const owner = bySku.get(resolvedSku);
-      const hit = (owner?.variants || []).find((v) => String(v.sku) === resolvedSku);
-      if (hit?.variant_name) variantName = hit.variant_name;
-    }
-    if (!variantName && order) variantName = variantNameOfOrder(order);
-    if (!variantName) {
-      // وصف الشركة إن حمل المتغير: بالكلمات لا بالنص الحرفي وحده
-      // («عباية أسود 4» بلا شرطة تصل لمتغيرها المسجل)
-      const pool = product ? [product] : (catalog || []);
-      const hits = pool.map((pr) => matchVariantByTokens(pr.variants || [],
-        String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '')))
-        .filter(Boolean);
-      const names = [...new Set(hits.map((v) => v.variant_name))];
-      if (names.length === 1) variantName = names[0];
-    }
-    if (!variantName) {
-      // طلبية بديلة بنفس الهاتف أو نفس اسم الزبون ونفس المنتج (باسم الشيت
-      // أو مرادف الشركة في الوصف)، حتى إن وُجدت طلبية مرتبطة بالمرجع لكن
-      // بلا أي معلومة متغير. الترجيح بالمنطقة والكمية والسعر وقرب التاريخ؛
-      // إن تعارضت متغيرات المرشحين بلا مرجّح لا يُخترع اسم.
-      const ph = phoneKey(x.recipient_mobile);
-      const recipient = normName(x.recipient_name);
-      const descQty = Number(String(x.description || '').match(/[×x]\s*(\d+)/i)?.[1]) || null;
-      const zoneHit = (a, b) => {
-        const na = normName(a), nb = normName(b);
-        return !!na && !!nb && (na === nb || na.includes(nb) || nb.includes(na));
-      };
-      const candidates = (orders || []).filter((o) => {
-        if (order && Number(o.id) === Number(order.id)) return false;
-        const samePhone = ph && phoneKey(o.phone) === ph;
-        const sameName = recipient && normName(o.customer_name) === recipient;
-        if (!samePhone && !sameName) return false;
-        if (!variantNameOfOrder(o)) return false;
-        if (product) return normName(o.product) === normName(product.sheet_name);
-        return normName(o.product) === normName(x.sheet_product_name)
-          || normName(o.product) === baseDescription(x.description);
-      }).map((o) => {
-        let score = 0;
-        if (ph && phoneKey(o.phone) === ph) score += 4;
-        if (recipient && normName(o.customer_name) === recipient) score += 3;
-        if (zoneHit(o.wilaya, x.recipient_zone)) score += 2;
-        if (zoneHit(o.commune, x.recipient_subzone)
-          || zoneHit(o.subzone_name, x.recipient_subzone)) score += 2;
-        if (descQty && Number(o.quantity) === descQty) score += 1;
-        if (Number(x.price) > 0 && Number(o.price) === Number(x.price)) score += 1;
-        const shipDay = String(x.company_created_at || '').slice(0, 10);
-        if (shipDay && o.day
-          && Math.abs(Date.parse(shipDay) - Date.parse(o.day)) <= 7 * 864e5) score += 1;
-        return { o, score, name: variantNameOfOrder(o) };
-      }).sort((a, b) => b.score - a.score);
-      if (candidates.length) {
-        const top = candidates.filter((c) => c.score === candidates[0].score);
-        const names = [...new Set(top.map((c) => c.name))];
-        if (names.length === 1) variantName = names[0];
-      }
-    }
-    if (!variantName && product) {
-      // بقايا وصف الشركة بعد اسم المنتج/مرادفه معلومة متغير كما هي
-      // («طقم ليبي ملكي أسود» ← «أسود»)، تُعرض ولا تُخفى خلف «—»
-      const strip = [product.sheet_name, ...(COMPANY_PRODUCT_ALIASES[product.sheet_name] || [])]
-        .sort((a, b) => b.length - a.length);
-      let rest = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
-      for (const name of strip) {
-        if (normName(rest).startsWith(normName(name))) {
-          rest = rest.slice(name.length).replace(/^[\s\-–—/]+/, '').trim();
-          break;
-        }
-      }
-      if (rest && normName(rest) !== normName(x.description)
-        && !/^[\d\s.,/+-]+$/.test(rest)) variantName = rest;
+    const order = (x.code ? orderByCode.get(String(x.code).trim()) : null)
+      || (x.ref_number ? orderByRef.get(x.ref_number) : null) || null;
+    const resolvedSku = String(x.sku || x.product_id || x.productId || rawSkus[0]
+      || explicitSkuOfOrder(order) || '').trim();
+    const hit = resolvedSku ? bySku.get(resolvedSku) : null;
+    const product = hit?.product
+      || (order ? bySheet.get(normName(order.product)) : null)
+      || productOfDescription(x.description)
+      || bySheet.get(normName(x.sheet_product_name)) || null;
+    const variantName = hit?.variant?.variant_name || '';
+    // معلومة جزئية صادقة من طلبية الشيت المرتبطة بالكود/المرجع فقط:
+    // «1» مقاس وحده لا يميز أسود من أزرق كحلي، فيُقال ذلك صراحة.
+    let variantPartial = '';
+    if (!variantName && order) {
+      const text = orderVariantText(order);
+      if (/^\d+$/.test(text)) variantPartial = `مقاس ${text} — اللون غير معروف`;
+      else if (text) variantPartial = `غير معروف — في الشيت: ${text}`;
     }
     return {
       ...x,
       sku: resolvedSku,
       sheet_product_name: product?.sheet_name || x.sheet_product_name || '',
       variant_name: variantName,
+      variant_partial: variantPartial,
     };
   });
 }
@@ -583,31 +495,36 @@ export function aggregateCatalogStats(catalog, companyShipments = [], orders = [
       if (n && !byVariantName.has(n)) byVariantName.set(n, { product: p, variant: v });
     }
   }
+  const orderByCode = new Map((orders || [])
+    .filter((o) => String(o.shipment_code || '').trim())
+    .map((o) => [String(o.shipment_code).trim(), o]));
   for (const x of companyShipments || []) {
+    // المتغير بمعرف SKU وحده؛ بلا معرف يدخل الشحنة مجموع منتجها
+    // «غير مصنّف» ولا تُنسب لمتغير بمقاس الشيت أو الوصف تخمينًا.
     let target = null;
     const sku = x.sku ?? x.product_id ?? x.productId;
-    if (sku !== undefined && sku !== null && bySku.has(String(sku))) target = bySku.get(String(sku));
-    if (!target && x.ref_number && orderByRef.has(x.ref_number)) {
-      const o = orderByRef.get(x.ref_number);
-      const product = bySheet.get(normName(o.product));
-      if (product) {
-        const resolved = resolveShipmentVariant([product], o);
-        target = resolved
-          ? { product, variant: product.variants.find((v) => v.id === resolved.variant.id) }
-          : { product, variant: null };
-      }
+    if (sku !== undefined && sku !== null && String(sku) && bySku.has(String(sku))) {
+      target = bySku.get(String(sku));
     }
     if (!target) {
-      const desc = baseDescription(x.description);
-      if (desc && byVariantName.has(desc)) target = byVariantName.get(desc);
-      else if (desc && bySheet.has(desc)) target = { product: bySheet.get(desc), variant: null };
-      else if (desc) {
-        // وصف يحتوي اسم متغير كاملًا (أطول اسم يفوز حتى لا يختلط متغيران)
-        const contained = [...byVariantName.entries()]
-          .filter(([n]) => n && desc.includes(n))
-          .sort((a, b) => b[0].length - a[0].length)[0];
-        if (contained) target = contained[1];
+      const order = (x.code ? orderByCode.get(String(x.code).trim()) : null)
+        || (x.ref_number ? orderByRef.get(x.ref_number) : null);
+      let product = order ? bySheet.get(normName(order.product)) : null;
+      if (!product) {
+        const desc = baseDescription(x.description);
+        product = (desc && bySheet.get(desc))
+          || (desc && byVariantName.get(desc)?.product)
+          || bySheet.get(normName(x.sheet_product_name)) || null;
+        if (!product && desc) {
+          for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
+            if ([sheet, ...aliases].map(normName).some((n) => desc === n || desc.includes(n))) {
+              product = bySheet.get(normName(sheet)) || null;
+              break;
+            }
+          }
+        }
       }
+      if (product) target = { product, variant: null };
     }
     if (!target) continue;
     addShipment(target.product.stats, x);

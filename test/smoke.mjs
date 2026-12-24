@@ -215,7 +215,7 @@ try {
       && !appJs.includes('__create__')
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
-    serverJs.includes('اختر المنتج في خانة «المنتج» أولًا')
+    serverJs.includes('اختر المتغير بمعرف SKU في خانة «المنتج» أولًا')
       && serverJs.includes('const shipmentDescription =')
       && serverJs.includes('description: `${shipmentDescription}')
       && appJs.includes('const noProduct = orders.filter'));
@@ -263,13 +263,13 @@ try {
     `inTransit=${inTransitCases.filter((x) => inTransitFn(x)).length}/${inTransitCases.length}`);
   check('خانة المنتج فيها كل متغير تفصيلي باسمه ليُختار معرفه الصحيح',
     appJs.includes('function companyProductSelect(o')
-      && appJs.includes('addOption(`variant:${v.id}`,')
+      && appJs.includes('const value = `variant:${v.id}`;')
       && appJs.includes('`${pr.sheet_name} — ${v.variant_name}`')
       && !appJs.includes('`SKU ${v.sku}`')
-      && appJs.includes('<option value="">اختر المنتج</option>'));
-  check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض غير منتج الشركة',
+      && appJs.includes('<option value="">اختر المتغير بمعرف SKU</option>'));
+  check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض بلا معرف SKU صريح',
     serverJs.includes('clearLegacyProductField20261219')
-      && serverJs.includes('knownCompanyProducts.includes(String(order.notes).trim())')
+      && serverJs.includes('const explicitChoice =')
       && appJs.includes("المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}</b>")
       && !appJs.includes('skuOf(o)'));
   check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
@@ -752,10 +752,9 @@ try {
       && accuratessJs.includes('hasProducts')
       && !/listShipments[\s\S]*?shipmentProducts\s*\{/.test(accuratessJs),
     JSON.stringify(docAgg[0].stats));
-  // اسم المتغير الفرعي في بوب اب المرتجعات: شحنات رُفعت قبل تسجيل
-  // المنتجات/المعرفات لا تحمل SKU ولا مرجعًا صالحًا، فيُربط الاسم من
-  // مقاس/لون الشيت أو وصف الشركة أو طلبية بنفس الهاتف والمنتج،
-  // والغامض/المجهول يبقى فارغًا فيظهر «—» دون اختراع.
+  // المتغير بمعرف SKU وحده كما أمر ميلود: لا مقاس شيت ولا وصف ولا
+  // هاتف. الشحنة القديمة بلا معرف محفوظ ولا كود مرتبط بطلبية رفعها
+  // متغيرها مجهول، وما عُرف جزئيًا من الشيت يُقال في variant_partial.
   const variantCatalog = [{ id: 5, sheet_name: 'جيلي رجالي أنيق', variants: [
     { id: 51, product_id: 5, sku: '501', variant_name: 'أسود / XL' },
     { id: 52, product_id: 5, sku: '502', variant_name: 'أبيض / L' },
@@ -775,16 +774,18 @@ try {
     { code: 'V6', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: '',
       recipient_mobile: '0999999999' },
   ], variantOrders);
-  check('اسم المتغير الفرعي يظهر للمرتجع من SKU والشيت والوصف والهاتف',
+  check('المتغير بمعرف SKU وحده: الشيت والوصف والهاتف لا يحددون متغيرًا',
     variantEnriched[0].variant_name === 'أبيض / L'
-      && variantEnriched[1].variant_name === 'أسود / XL'
-      && variantEnriched[2].variant_name === 'أبيض / L'
-      && variantEnriched[3].variant_name === 'أسود / XL'
-      && variantEnriched[4].variant_name === 'أحمر / M'
-      && variantEnriched[5].variant_name === ''
+      && variantEnriched[1].variant_name === ''
+      && variantEnriched[1].variant_partial === 'غير معروف — في الشيت: أسود/XL'
+      && variantEnriched[2].variant_name === '' && variantEnriched[2].variant_partial === ''
+      && variantEnriched[3].variant_name === '' && variantEnriched[3].variant_partial === ''
+      && variantEnriched[4].variant_name === ''
+      && variantEnriched[4].variant_partial === 'غير معروف — في الشيت: أحمر / M'
+      && variantEnriched[5].variant_name === '' && variantEnriched[5].variant_partial === ''
       && appJs.includes('showVariant: true') && appJs.includes("'<th>اسم المتغير</th>'")
-      && appJs.includes('x.variant_name') && appJs.includes('variantTextOf(ord)'),
-    JSON.stringify(variantEnriched.map((x) => [x.code, x.variant_name])));
+      && appJs.includes('variant_partial') && appJs.includes("'غير معروف'"),
+    JSON.stringify(variantEnriched.map((x) => [x.code, x.sku, x.variant_name, x.variant_partial])));
   // سلسلة المتغير التفصيلي بمعرفه: اختيار صريح يفوز على مقاس شيت غامض،
   // والغامض وحده لا يُخمَّن، والمرتجع يعرض الاسم التفصيلي من قاعدتنا
   // بمعرف SKU المحفوظ (عباية/فيست كما سجلها ميلود بأسعار شرائها).
@@ -817,7 +818,7 @@ try {
       && detailedReturn[1].sku === '50641454'
       && detailedReturn[1].variant_name === 'فيست غولف بني - M'
       && appJs.includes('orderByRefForCost')
-      && serverJs.includes('!params.variantId && !params.sku'),
+      && serverJs.includes('params.variantId || params.sku'),
     JSON.stringify({ explicit: explicitWins?.variant?.sku,
       returns: detailedReturn.map((x) => [x.sku, x.variant_name]) }));
   // شكوى ميلود: مرتجعات الطقم والجيلي «—» ولا يظهر إلا منشر/أداة
@@ -859,17 +860,36 @@ try {
     { code: 'S7', status_code: 'RTRN', description: 'عباية × 1', ref_number: '',
       recipient_mobile: '0988888888' },
   ], subOrders);
-  check('متغيرات الطقم والجيلي الفرعية تظهر من مرادف الشركة والهاتف والشيت',
-    subEnriched[0].variant_name === 'عباية أسود - 2'
-      && subEnriched[1].variant_name === 'فيست غولف بني - 2XL'
-      && subEnriched[2].variant_name === 'عباية أزرق كحلي - 3'
-      && subEnriched[3].variant_name === 'رصاصي/M'
-      && subEnriched[4].variant_name === 'أسود'
-      && subEnriched[5].variant_name === 'عباية أسود - 4'
-      && subEnriched[6].variant_name === ''
+  check('طقم وجيلي بلا SKU: المتغير مجهول والجزئي من الشيت يُقال كما هو',
+    subEnriched.every((x) => x.variant_name === '' && x.sku === '')
+      && subEnriched[0].variant_partial === '' && subEnriched[1].variant_partial === ''
+      && subEnriched[2].variant_partial === 'غير معروف — في الشيت: أزرق كحلي/3'
+      && subEnriched[3].variant_partial === 'غير معروف — في الشيت: رصاصي/M'
+      && subEnriched[4].variant_partial === 'غير معروف — في الشيت: أسود'
+      && subEnriched[5].variant_partial === '' && subEnriched[6].variant_partial === ''
       && subEnriched[0].sheet_product_name === 'طقم ليبي ملكي'
       && subEnriched[1].sheet_product_name === 'جيلي رجالي أنيق',
-    JSON.stringify(subEnriched.map((x) => [x.code, x.sheet_product_name, x.variant_name])));
+    JSON.stringify(subEnriched.map((x) => [x.code, x.sheet_product_name, x.variant_name, x.variant_partial])));
+  // الربط بكود التتبع N704xxxx: مرتجع الشركة بلا مرجع وبلا معرف في
+  // ردها، لكن كوده هو كود شحنة رفعناها ومعرفها محفوظ عند الرفع،
+  // فيظهر متغيره الفرعي من قاعدتنا. ومقاس «1» وحده جزئي صريح.
+  const codeLinked = enrichCompanyShipments(subCatalog, [
+    { code: 'N7049999', status_code: 'RTRN', description: 'عباية × 1', ref_number: '' },
+    { code: 'N7048888', status_code: 'RTRN', description: 'طقم ليبي ملكي × 1', ref_number: 'ORD-970' },
+    { code: 'N7047777', status_code: 'RTRN', description: 'فيست × 1', ref_number: '' },
+  ], [
+    { id: 969, product: 'طقم ليبي ملكي', variant: '2', notes: 'variant:302',
+      shipment_code: 'N7049999', shipment_sku: '50641463', phone: '0911111111' },
+    { id: 970, product: 'طقم ليبي ملكي', variant: '1', notes: '', phone: '0922222222' },
+  ]);
+  check('المرتجع يُربط بكود تتبعه لطلبية رفعه ومعرفها، ومقاس 1 جزئي صريح',
+    codeLinked[0].sku === '50641463' && codeLinked[0].variant_name === 'عباية أسود - 2'
+      && codeLinked[1].variant_name === ''
+      && codeLinked[1].variant_partial === 'مقاس 1 — اللون غير معروف'
+      && codeLinked[2].variant_name === '' && codeLinked[2].variant_partial === ''
+      && serverJs.includes('s.code AS shipment_code')
+      && serverJs.includes("db.prepare('SELECT * FROM shipments WHERE code = ?')"),
+    JSON.stringify(codeLinked.map((x) => [x.code, x.sku, x.variant_name, x.variant_partial])));
   // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
   // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
   // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.
@@ -1528,6 +1548,32 @@ try {
       && gateShipments.length === 3,
     JSON.stringify({ statuses: Object.fromEntries(Object.entries(gateAfter)
       .map(([k, o]) => [k, o.status])), shipments: gateShipments.length }));
+  // اعتماد SKU وحده: رفع بلا اختيار متغير بمعرفه، أو باسم الشيت وحده،
+  // يُرفض ولا تصل شحنة للشركة، فلا يولد مرتجع مجهول المتغير من جديد.
+  const noSkuCsv = [
+    'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب',
+    '23/12 - 09H: 30M,منتج منع الرفع,زبون بلا معرف,0960000007,طرابلس,طرابلس,1,كافٍ,100,15,115,مؤكدة',
+    '23/12 - 09H: 35M,منتج منع الرفع,زبون اسم شيت,0960000008,طرابلس,طرابلس,1,كافٍ,100,15,115,مؤكدة',
+  ].join('\n');
+  await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv: noSkuCsv } });
+  r = await call('/api/bootstrap', { cookie: admin });
+  const noSkuOrders = Object.fromEntries(r.data.orders
+    .filter((o) => ['زبون بلا معرف', 'زبون اسم شيت'].includes(o.customer_name))
+    .map((o) => [o.customer_name, o]));
+  await call(`/api/orders/${noSkuOrders['زبون اسم شيت'].id}`,
+    { method: 'PATCH', cookie: admin, body: { notes: 'منتج منع الرفع' } });
+  const createdBeforeNoSku = deliveryCreateInputs.length;
+  const shipNoSku1 = await call(`/api/orders/${noSkuOrders['زبون بلا معرف'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  const shipNoSku2 = await call(`/api/orders/${noSkuOrders['زبون اسم شيت'].id}/ship`,
+    { method: 'POST', cookie: admin, body: {} });
+  check('لا رفع جديد بلا متغير بمعرف SKU مختار صراحة',
+    shipNoSku1.status !== 201 && shipNoSku2.status !== 201
+      && String(shipNoSku1.data.error || '').includes('معرف SKU')
+      && String(shipNoSku2.data.error || '').includes('معرف SKU')
+      && deliveryCreateInputs.length === createdBeforeNoSku,
+    JSON.stringify({ s1: shipNoSku1.data.error, s2: shipNoSku2.data.error,
+      created: deliveryCreateInputs.length }));
   // سبب الرجوع: ملاحظة رجل التوصيل من الشركة تُحفظ وتظهر، وwebhook
   // قرار الرجوع النهائي يحفظ ملاحظته وسبب الإلغاء كما وصلا.
   const noteDb = openDb(join(tmp, 'test.db'));
