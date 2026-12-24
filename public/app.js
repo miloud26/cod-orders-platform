@@ -761,14 +761,44 @@ function chosenCatalogVariant(o) {
   }
   return null;
 }
-// عمود «ملاحظات»: يعرض المتغير التفصيلي حسب المنتج المختار في خانة
-// «المنتج» (عباية أسود - 3…)، وهو نفسه ما يُكتب عند الرفع في ملاحظات
-// الشحنة عند شركة التوصيل مكان «SKU …». المعرف يبقى محفوظًا عندنا
-// ويُرسل بالشكل الصحيح كما قبل، ولا يظهر هنا.
+// منتج الطلبية وحده في قاعدة بياناتنا: باسم الشيت حرفيًا، أو بمرادف
+// شركة التوصيل المعروف له. منه وحده تُستخرج متغيرات عمود «ملاحظات».
+function orderCatalogProduct(o) {
+  const orderProduct = normPurchaseName(o.product);
+  if (!orderProduct) return null;
+  const exact = (state.catalog || []).find((pr) => normPurchaseName(pr.sheet_name) === orderProduct);
+  if (exact) return exact;
+  for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
+    if ([sheet, ...aliases].some((name) => normPurchaseName(name) === orderProduct)) {
+      return (state.catalog || []).find((pr) => normPurchaseName(pr.sheet_name) === normPurchaseName(sheet)) || null;
+    }
+  }
+  return null;
+}
+// عمود «ملاحظات»: قائمة اختيار فيها المتغيرات التفصيلية لمنتج الطلبية
+// وحده (عباية أسود - 3… للطقم الليبي فقط)، لا كل منتجات النظام كما في
+// عمود «المنتج». الاختيار منها يحدد المتغير بنفس قيمة variant:… فيتزامن
+// مع عمود «المنتج»، ويُكتب اسمه التفصيلي عند الرفع في ملاحظات الشحنة
+// عند شركة التوصيل مكان «SKU …». المعرف يبقى محفوظًا عندنا ويُرسل
+// بالشكل الصحيح كما قبل، ولا يظهر هنا.
 function orderNotesInput(o, style = 'max-width:150px') {
+  const product = orderCatalogProduct(o);
+  const variants = product?.variants || [];
   const chosen = chosenCatalogVariant(o);
-  const label = chosen ? (chosen.variant.variant_name || chosen.product.sheet_name || '') : '';
-  return `<input type="text" class="order-variant-note" style="${style}" value="${esc(label)}" placeholder="اختر المنتج أولًا" title="المتغير التفصيلي المختار — يُكتب في ملاحظات الشحنة عند الرفع مكان SKU" readonly>`;
+  const chosenHere = chosen && product
+    && String(chosen.product.id ?? chosen.product.sheet_name) === String(product.id ?? product.sheet_name)
+    ? chosen.variant : null;
+  const currentValue = chosenHere ? `variant:${chosenHere.id}` : '';
+  if (!canConfirm()) {
+    return chosenHere ? esc(chosenHere.variant_name || product.sheet_name || '') : '—';
+  }
+  if (!variants.length) {
+    return `<select class="order-variant-note" style="${style}" title="لا متغيرات مسجلة لمنتج هذه الطلبية" disabled>
+      <option value="">لا متغيرات لهذا المنتج</option></select>`;
+  }
+  return `<select class="notes-inp order-variant-note" style="${style}" data-id="${o.id}" title="متغيرات منتج هذه الطلبية فقط — يُكتب في ملاحظات الشحنة عند الرفع مكان SKU">
+    <option value="">اختر المتغير</option>
+    ${variants.map((v) => `<option value="variant:${v.id}" ${`variant:${v.id}` === currentValue ? 'selected' : ''}>${esc(v.variant_name || product.sheet_name)}</option>`).join('')}</select>`;
 }
 // اسم منتج الشيت المرتبط بشحنة شركة: الربط بالمعرف في الكواليس،
 // والمعروض للمستخدم اسم المنتج فقط ولا يظهر رقم المعرف أبدًا.

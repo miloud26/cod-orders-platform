@@ -238,13 +238,16 @@ try {
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
-  check('عمود الملاحظات يعرض المتغير التفصيلي حسب المنتج المختار',
+  check('عمود الملاحظات قائمة بمتغيرات منتج الطلبية وحده التفصيلية',
     appJs.includes('function chosenCatalogVariant(o)')
+      && appJs.includes('function orderCatalogProduct(o)')
       && appJs.includes('function orderNotesInput(o')
-      && appJs.includes('class="order-variant-note"')
-      && appJs.includes('chosen.variant.variant_name || chosen.product.sheet_name')
-      && appJs.includes('placeholder="اختر المنتج أولًا"')
+      && appJs.includes('const variants = product?.variants || [];')
+      && appJs.includes('class="notes-inp order-variant-note"')
+      && appJs.includes('<option value="">اختر المتغير</option>')
+      && appJs.includes('لا متغيرات لهذا المنتج')
       && appJs.includes('يُكتب في ملاحظات الشحنة عند الرفع مكان SKU')
+      && !appJs.includes('placeholder="اختر المنتج أولًا"')
       && !appJs.includes('class="order-notes-inp"')
       && !appJs.includes('class="variant-inp"')
       && serverJs.includes('variantName: resolvedVariant.variant.variant_name')
