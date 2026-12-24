@@ -1760,7 +1760,7 @@ function ordersTable(orders, fst) {
       </div></div>`;
   }).join('');
 
-  return `<div class="card table-card">
+  return `<div class="card table-card orders-table-card">
     <div class="toolbar">
       <h3>الطلبات <span class="count">(${orders.length} من أصل ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden)).length} ظاهرة)</span></h3>
       <span class="chip grey">مؤكدة بالفلتر: ${fst.confirmed}</span>

@@ -318,8 +318,11 @@ try {
       && serverJs.includes('description: `${shipmentDescription}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
-  check('جدول الطلبات بالشكل القديم وعلى عرض العنصر والأعمدة والأكشن باقية',
-    stylesCss.includes('.orders-scroll{width:100%;max-width:100%;overflow-x:auto}')
+  check('جدول الطلبات بالشكل القديم وأعرض بنصف المسافة للحافة والأعمدة والأكشن باقية',
+    stylesCss.includes('.orders-table-card{margin-inline:calc(-1 * max(10px,(100vw - var(--sidebar-w) - 1440px)/4 + 10px))}')
+      && stylesCss.includes('@media(max-width:820px){.orders-scroll{display:none}.orders-table-card{margin-inline:0}}')
+      && appJs.includes('class="card table-card orders-table-card"')
+      && stylesCss.includes('.orders-scroll{width:100%;max-width:100%;overflow-x:auto}')
       && stylesCss.includes('.orders-scroll table{width:100%;min-width:0}')
       && stylesCss.includes('.icon-btn{width:36px;height:36px')
       && !stylesCss.includes('min-width:1760px')
