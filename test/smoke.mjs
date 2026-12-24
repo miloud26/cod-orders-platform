@@ -305,6 +305,17 @@ try {
       && appJs.includes("periodText: 'الآن لحظيًا، لا حسب فلتر الفترة'")
       && appJs.includes('rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0)))'),
     `inTransit=${inTransitCases.filter((x) => inTransitFn(x)).length}/${inTransitCases.length}`);
+  // جدولا التتبع والشحن يعرضان كل الشحنات قيد التوصيل دائمًا بلا فلتر
+  // فترة، بينما خانات الأعداد cUploaded/cDelivered/cReturned حسب الفترة.
+  check('الواجهة: جدولا الشحنات قيد التوصيل بلا فترة وخانات الأعداد حسب الفترة',
+    appJs.includes('const platformShipments = state.shipments.filter(isInTransitShipment);')
+      && appJs.includes('const rows = platformShipments.map((s) => {')
+      && appJs.includes('const cs = allCompany.filter(isInTransitShipment);')
+      && !appJs.includes('const cs = [...new Map([...cUploaded, ...cDelivered, ...cReturned]')
+      && appJs.includes('const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));')
+      && appJs.includes("const cDelivered = allCompany.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.shipPeriod));")
+      && appJs.includes('شحنات شركة التوصيل قيد التوصيل')
+      && appJs.includes('شحنات مرفوعة من المنصة قيد التوصيل'));
   check('خانة المنتج فيها كل متغير تفصيلي باسمه ليُختار معرفه الصحيح',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const value = `variant:${v.id}`;')

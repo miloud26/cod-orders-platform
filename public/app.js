@@ -2249,7 +2249,10 @@ function renderInventory() {
 // ---------- الشحنات ----------
 function renderShipments() {
   const confirmationView = isConfirmation();
-  const rows = state.shipments.map((s) => {
+  // جدولا التتبع والشحن يعرضان كل الشحنات قيد التوصيل دائمًا،
+  // بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الأعداد وحدها.
+  const platformShipments = state.shipments.filter(isInTransitShipment);
+  const rows = platformShipments.map((s) => {
     const o = state.orders.find((x) => x.id === s.order_id) || {};
     return `<tr>
       <td><div class="cell-main">${esc(s.code)}</div><div class="cell-sub">${esc(s.ref_number)}</div></td>
@@ -2262,8 +2265,8 @@ function renderShipments() {
     </tr>`;
   }).join('');
   const st = statsOf(state.orders);
-  // نفس تعريفات الفترة: المرفوعة بتاريخ الإنشاء عند الشركة، والمسلّمة/المرتجعة
-  // بتاريخ التسليم/الرجوع؛ والجدول يعرض اتحادها لتصفح شحنات الفترة كلها.
+  // نفس تعريفات الفترة لخانات الأعداد: المرفوعة بتاريخ الإنشاء عند الشركة،
+  // والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
   const RETURNED_CODES = ['RTRN','RTS','RCV','OTR'];
   const allCompany = state.companyShipments || [];
   const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));
@@ -2272,7 +2275,7 @@ function renderShipments() {
   const cReturned = allCompany.filter((x) => RETURNED_CODES.includes(x.status_code)
     && (inPeriod(x.delivered_or_returned_date, state.shipPeriod)
       || (!x.delivered_or_returned_date && periodIncludesToday)));
-  const cs = [...new Map([...cUploaded, ...cDelivered, ...cReturned].map((x) => [x.code, x])).values()];
+  const cs = allCompany.filter(isInTransitShipment);
   const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
   const cDue = [...cDelivered, ...cReturned].reduce((a, x) => a + effectiveDue(x), 0);
   const cWithdrawn = withdrawnForPeriod(state.shipPeriod);
@@ -2299,7 +2302,7 @@ function renderShipments() {
       ${kpi('🧾', 'rgba(227,6,19,.1)', fmt(cDueRemaining), 'المستحق لك عن مسلّمات ومرتجعات الفترة',
         cWithdrawn ? `<div class="kpi-sub">قبل السحب ${fmt(cDue)} · سُحب ${fmt(cWithdrawn)}</div>` : '')}`}
     </div>
-    <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل <span class="count">(${cs.length})</span></h3>
+    <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل قيد التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
       <select id="company-filter">
         <option value="all">كل الحالات</option>
@@ -2310,14 +2313,14 @@ function renderShipments() {
       <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
       ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
       ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
-      : `<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>${confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
+      : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
-    <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة <span class="count">(${state.shipments.length})</span></h3>
+    <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة قيد التوصيل <span class="count">(${platformShipments.length})</span></h3>
       <div class="spacer"></div>
       ${canShip() ? '<button class="btn primary" id="refresh-shipments">↻ تحديث الحالات من الشركة</button>' : ''}</div>
-      ${state.shipments.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>
+      ${platformShipments.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>
         ${confirmationView ? '' : '<th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : '<div class="empty"><div class="big">🚚</div><b>لا شحنات بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
+      : '<div class="empty"><div class="big">🚚</div><b>لا شحنات قيد التوصيل بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
     </div>`;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
