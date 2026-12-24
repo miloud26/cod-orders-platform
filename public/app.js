@@ -1487,6 +1487,9 @@ function kpi(icon, bg, num, label, extra = '', key = '', className = '') {
     <div><div class="kpi-num">${num}</div><div class="kpi-label">${label}</div>${extra}${key ? '<div class="kpi-hint">اضغط لعرض الطلبيات</div>' : ''}</div></div>`;
 }
 
+// حذف افتراضي فردي: يختفي من الجدول فقط، بلا حذف من القاعدة وبلا تغيير حالة
+const hideBtn = (o) => canConfirm()
+  ? `<button class="icon-btn hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? 'إظهار في الجدول' : 'حذف افتراضي من الجدول فقط (دون حذف فعلي)'}" style="opacity:.75">${o.hidden_from_table ? '👁' : '🙈'}</button>` : '';
 function ordersTable(orders, fst) {
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
@@ -1511,7 +1514,7 @@ function ordersTable(orders, fst) {
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف نهائي من قاعدة البيانات" style="opacity:.55">🗑</button>` : ''}
       </div></td>
     </tr>`;
   }).join('');
@@ -1530,7 +1533,7 @@ function ordersTable(orders, fst) {
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف" style="opacity:.55">🗑</button>` : ''}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${isAdmin() ? `<button class="icon-btn del-btn" data-id="${o.id}" title="حذف نهائي من قاعدة البيانات" style="opacity:.55">🗑</button>` : ''}
       </div></div>`;
   }).join('');
 
@@ -1613,6 +1616,18 @@ function bindTable() {
       await refresh();
     } catch (e) { toast(e.message, true); }
   });
+  document.querySelectorAll('.hide-btn').forEach((el) => el.addEventListener('click', async () => {
+    const id = Number(el.dataset.id);
+    const unhide = el.dataset.hidden === '1';
+    if (!await confirmPopup(unhide
+      ? 'إظهار هذه الطلبية في جدول الطلبات من جديد؟'
+      : 'حذف افتراضي: إخفاء هذه الطلبية من جدول الطلبات فقط؟ لن تُحذف من قاعدة البيانات، ولن تتغير حالتها، وستبقى محسوبة في الإحصائيات، ولن تعود عند تحديث الصفحة.')) return;
+    try { const r = await api('/api/orders/bulk-hide', { method: 'POST', body: { orderIds: [id], hidden: !unhide } });
+      state.selected.delete(id);
+      toast(unhide ? 'تم إظهار الطلبية في الجدول' : 'تم حذف الطلبية افتراضيًا من الجدول دون حذفها فعليًا');
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  }));
   $('#bulk-delete')?.addEventListener('click', async () => {
     if (!await confirmPopup(`حذف ${state.selected.size} طلبية نهائيًا من قاعدة البيانات؟`)) return;
     try { const r = await api('/api/orders/bulk-delete', { method: 'POST', body: { orderIds: [...state.selected] } });

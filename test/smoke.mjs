@@ -352,8 +352,9 @@ try {
     db2.close();
   }
   const appJsHide = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
-  check('الواجهة: زر إخفاء جماعي وإظهار المخفية والجدول يستثني المخفية',
-    appJsHide.includes('إخفاء المحددة من الجدول') && appJsHide.includes('إظهار المخفية')
+  check('الواجهة: حذف افتراضي فردي لكل طلبية وزر إخفاء جماعي وإظهار المخفية والجدول يستثني المخفية',
+    appJsHide.includes('hide-btn') && appJsHide.includes('حذف افتراضي من الجدول فقط')
+      && appJsHide.includes('إخفاء المحددة من الجدول') && appJsHide.includes('إظهار المخفية')
       && appJsHide.includes('o.hidden_from_table && !state.showHidden')
       && appJsHide.includes("'/api/orders/bulk-hide'"));
   r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: admin, body: { orderIds: [target.id], hidden: false } });
