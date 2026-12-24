@@ -402,6 +402,13 @@ try {
   r = await call('/api/bootstrap', { cookie: admin });
   check('المُظهَرة عادت ظاهرة وبقيت محسوبة',
     r.data.orders.find((o) => o.id === target.id)?.hidden_from_table === 0 && r.data.stats.total === 5);
+  // الواجهة: الحذف النهائي عاد (أيقونة 🗑 لكل طلبية وزر «حذف المحددة»
+  // للمدير فقط) والحذف الافتراضي 🙈 باقٍ كما هو
+  check('الواجهة: حذف نهائي فردي وجماعي للمدير والحذف الافتراضي باقٍ',
+    appJsHide.includes('delete-btn') && appJsHide.includes('🗑')
+      && appJsHide.includes('id="bulk-delete"') && appJsHide.includes('حذف المحددة')
+      && appJsHide.includes("'/api/orders/bulk-delete'")
+      && appJsHide.includes('hide-btn') && appJsHide.includes('🙈'));
   // الحذف نهائي من قاعدة البيانات ولا تعود الطلبية مع إعادة الاستيراد/سحب القنوات
   r = await call('/api/orders/bulk-delete', { method: 'POST', cookie: admin, body: { orderIds: [target.id] } });
   check('حذف جماعي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);

@@ -1494,6 +1494,10 @@ function kpi(icon, bg, num, label, extra = '', key = '', className = '') {
 // حذف افتراضي فردي: يختفي من الجدول فقط، بلا حذف من القاعدة وبلا تغيير حالة
 const hideBtn = (o) => canConfirm()
   ? `<button class="icon-btn hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? 'إظهار في الجدول' : 'حذف افتراضي من الجدول فقط (دون حذف فعلي)'}" style="opacity:.75">${o.hidden_from_table ? '👁' : '🙈'}</button>` : '';
+// حذف نهائي فردي من قاعدة البيانات (للمدير فقط، كما في الخادم): يزيل
+// الطلبية نهائيًا مع شاهد حذف فلا تعود عند سحب الشيت/قنوات البيع
+const deleteBtn = (o) => isAdmin()
+  ? `<button class="icon-btn delete-btn" data-id="${o.id}" title="حذف نهائي من قاعدة البيانات" style="opacity:.75">🗑</button>` : '';
 function ordersTable(orders, fst) {
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
@@ -1518,7 +1522,7 @@ function ordersTable(orders, fst) {
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
       </div></td>
     </tr>`;
   }).join('');
@@ -1537,7 +1541,7 @@ function ordersTable(orders, fst) {
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)}
+        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
       </div></div>`;
   }).join('');
 
@@ -1555,6 +1559,7 @@ function ordersTable(orders, fst) {
       <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
       ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
       ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? 'إظهار المحددة في الجدول 👁' : 'إخفاء المحددة من الجدول 🙈'}</button>` : ''}
+      ${isAdmin() ? '<button class="btn outline danger" id="bulk-delete">🗑 حذف المحددة</button>' : ''}
 }` : ''}
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
@@ -1632,6 +1637,27 @@ function bindTable() {
       await refresh();
     } catch (e) { toast(e.message, true); }
   }));
+  // حذف نهائي من قاعدة البيانات: فردي بأيقونة 🗑 وجماعي بزر «حذف المحددة»،
+  // بتأكيد «هل أنت متأكد؟» وتوست، ولا تعود الطلبية عند سحب الشيت
+  document.querySelectorAll('.delete-btn').forEach((el) => el.addEventListener('click', async () => {
+    const id = Number(el.dataset.id);
+    if (!await confirmPopup('حذف هذه الطلبية نهائيًا من قاعدة البيانات؟ لن تعود عند سحب الشيت، ولا يمكن التراجع.')) return;
+    try { const r = await api(`/api/orders/${id}`, { method: 'DELETE' });
+      state.selected.delete(id);
+      toast(r.count ? 'تم حذف الطلبية نهائيًا من قاعدة البيانات' : 'الطلبية غير موجودة أصلًا', !r.count, r.count ? '' : 'warn');
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  }));
+  $('#bulk-delete')?.addEventListener('click', async () => {
+    const ids = [...state.selected];
+    if (!ids.length) return;
+    if (!await confirmPopup(`حذف ${ids.length} طلبية نهائيًا من قاعدة البيانات؟ لن تعود عند سحب الشيت، ولا يمكن التراجع.`)) return;
+    try { const r = await api('/api/orders/bulk-delete', { method: 'POST', body: { orderIds: ids } });
+      state.selected.clear();
+      toast(`تم حذف ${r.count} طلبية نهائيًا من قاعدة البيانات`);
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  });
   $('#bulk-status')?.addEventListener('change', async (e) => {
     if (!e.target.value) return;
     if (!await confirmPopup(`تغيير حالة ${state.selected.size} طلبية إلى «${e.target.value}»؟`)) { render(); return; }
