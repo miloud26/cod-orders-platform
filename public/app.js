@@ -901,7 +901,7 @@ function chosenCatalogVariant(o) {
   return null;
 }
 // منتج الطلبية وحده في قاعدة بياناتنا: باسم الشيت حرفيًا، أو بمرادف
-// شركة التوصيل المعروف له. منه وحده تُستخرج متغيرات عمود «ملاحظات».
+// شركة التوصيل المعروف له. منه وحده تُستخرج متغيرات عمود «المنتج محليًا».
 function orderCatalogProduct(o) {
   const orderProduct = normPurchaseName(o.product);
   if (!orderProduct) return null;
@@ -914,13 +914,13 @@ function orderCatalogProduct(o) {
   }
   return null;
 }
-// عمود «ملاحظات»: قائمة اختيار فيها المتغيرات التفصيلية لمنتج الطلبية
+// عمود «المنتج محليًا» (كان اسمه ملاحظات): قائمة اختيار فيها المتغيرات التفصيلية لمنتج الطلبية
 // وحده (عباية أسود - 3… للطقم الليبي فقط)، لا كل منتجات النظام كما في
 // عمود «المنتج». الاختيار منها يحدد المتغير بنفس قيمة variant:… فيتزامن
 // مع عمود «المنتج»، ويُكتب اسمه التفصيلي عند الرفع في ملاحظات الشحنة
 // عند شركة التوصيل مكان «SKU …». المعرف يبقى محفوظًا عندنا ويُرسل
 // بالشكل الصحيح كما قبل، ولا يظهر هنا.
-function orderNotesInput(o, style = 'max-width:150px') {
+function localProductInput(o, style = 'max-width:150px') {
   const product = orderCatalogProduct(o);
   const variants = product?.variants || [];
   const chosen = chosenCatalogVariant(o);
@@ -938,6 +938,13 @@ function orderNotesInput(o, style = 'max-width:150px') {
   return `<select class="notes-inp order-variant-note" style="${style}" data-id="${o.id}" title="متغيرات منتج هذه الطلبية فقط — يُكتب في ملاحظات الشحنة عند الرفع مكان SKU">
     <option value="">اختر المتغير</option>
     ${variants.map((v) => `<option value="variant:${v.id}" ${`variant:${v.id}` === currentValue ? 'selected' : ''}>${esc(v.variant_name || product.sheet_name)}</option>`).join('')}</select>`;
+}
+// عمود «ملاحظات» الجديد: كتابة حرة خاصة بالمنتج والزبون وما شابه،
+// تُحفظ لكل طلبية في order_notes بقاعدة البيانات وتبقى بعد التحديث،
+// منفصلة عن ملاحظات الشيت وعن ملاحظات الشحنة عند شركة التوصيل.
+function freeNotesInput(o, style = 'max-width:170px') {
+  if (!canPrepareShipment()) return o.order_notes ? esc(o.order_notes) : '—';
+  return `<input class="order-free-notes" style="${style}" data-id="${o.id}" value="${esc(o.order_notes || '')}" placeholder="ملاحظة عن المنتج أو الزبون…" title="ملاحظات حرة خاصة بالمنتج والزبون — تُحفظ لهذه الطلبية">`;
 }
 // اسم منتج الشيت المرتبط بشحنة شركة: الربط بالمعرف في الكواليس،
 // والمعروض للمستخدم اسم المنتج فقط ولا يظهر رقم المعرف أبدًا.
@@ -1723,8 +1730,9 @@ function ordersTable(orders, fst) {
             ${[...new Set([canonicalStatus(o.status), ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === canonicalStatus(o.status) ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${orderNotesInput(o)}</td>
+      <td>${localProductInput(o)}</td>
       <td>${companyProductSelect(o)}</td>
+      <td>${freeNotesInput(o)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
@@ -1740,9 +1748,10 @@ function ordersTable(orders, fst) {
         <span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
-        <label class="cell-sub">ملاحظات${orderNotesInput(o, 'width:100%')}</label>
+        <label class="cell-sub">المنتج محليًا${localProductInput(o, 'width:100%')}</label>
         <label class="cell-sub">المنتج${companyProductSelect(o, 'width:100%')}</label>
       </div>
+      <label class="cell-sub" style="display:block;margin:8px 0">ملاحظات${freeNotesInput(o, 'width:100%')}</label>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
@@ -1768,7 +1777,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>ملاحظات</th><th>المنتج</th><th>الكمية</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>المنتج محليًا</th><th>المنتج</th><th>ملاحظات</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -1790,6 +1799,11 @@ function bindTable() {
     const order = state.orders.find((o) => o.id === Number(el.dataset.id));
     // variant القديم قد يكون مشتقًا من الملاحظات: يُحفظ في عموده قبل استبدالها بمنتج الشركة
     patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
+  }));
+  document.querySelectorAll('.order-free-notes').forEach((el) => el.addEventListener('change', () => {
+    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
+    if (order && (order.order_notes || '') === el.value) return;
+    patch(Number(el.dataset.id), { order_notes: el.value });
   }));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery

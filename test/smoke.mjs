@@ -291,14 +291,17 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>ملاحظات</th><th>المنتج</th><th>الكمية</th>')
+    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المنتج محليًا</th><th>المنتج</th><th>ملاحظات</th><th>الكمية</th>')
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
-  check('عمود الملاحظات قائمة بمتغيرات منتج الطلبية وحده التفصيلية',
+  check('عمود المنتج محليًا قائمة بمتغيرات منتج الطلبية وحده وعمود ملاحظات حر جديد',
     appJs.includes('function chosenCatalogVariant(o)')
       && appJs.includes('function orderCatalogProduct(o)')
-      && appJs.includes('function orderNotesInput(o')
+      && appJs.includes('function localProductInput(o')
+      && appJs.includes('function freeNotesInput(o')
+      && appJs.includes('class="order-free-notes"')
+      && appJs.includes('patch(Number(el.dataset.id), { order_notes: el.value })')
       && appJs.includes('const variants = product?.variants || [];')
       && appJs.includes('class="notes-inp order-variant-note"')
       && appJs.includes('<option value="">اختر المتغير</option>')
