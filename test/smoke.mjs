@@ -415,16 +415,16 @@ try {
   // أول فتح: هيكل تحميل فوري في index.html وهيكل اللوحة قبل البيانات،
   // فلا صفحة بيضاء أثناء انتظار bootstrap
   const indexHtmlBoot = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
-  check('الواجهة: ثلاثة أزرار تحديث فوري لكل الأدوار بجانب القمر',
-    indexHtmlBoot.includes('id="refresh-meta-btn"') && indexHtmlBoot.includes('Ads Manager')
-      && indexHtmlBoot.includes('id="sync-btn"') && indexHtmlBoot.includes('الشيت')
-      && indexHtmlBoot.includes('id="refresh-company-btn"') && indexHtmlBoot.includes('شركة التوصيل')
-      && appJsHide.includes('async function topRefresh(btn, busyHtml, fn)')
-      && appJsHide.includes("$('#refresh-meta-btn').addEventListener('click'")
-      && appJsHide.includes("$('#refresh-company-btn').addEventListener('click'")
-      && appJsHide.includes("api('/api/channels/sync-all', { method: 'POST', body: {} })")
-      && !appJsHide.includes("$('#sync-btn').style.display")
-      && serverJs.includes('refreshedOnly: true'));
+  check('الواجهة: لا أزرار تحديث فوري في الشريط العلوي والإعدادات أقسام منظمة',
+    !indexHtmlBoot.includes('refresh-meta-btn') && !indexHtmlBoot.includes('id="sync-btn"')
+      && !indexHtmlBoot.includes('refresh-company-btn') && !indexHtmlBoot.includes('top-refresh')
+      && !appJsHide.includes('topRefresh') && !appJsHide.includes('refresh-meta-btn')
+      && appJsHide.includes('settings-layout') && appJsHide.includes('data-settings-nav')
+      && appJsHide.includes('id="settings-general"') && appJsHide.includes('id="settings-channels"')
+      && appJsHide.includes('id="settings-apps"') && appJsHide.includes('id="settings-members"')
+      && appJsHide.includes('id="settings-studies"')
+      && appJsHide.includes('href="#/channels"') && appJsHide.includes('href="#/apps"')
+      && appJsHide.includes('href="#/members"'));
   check('الواجهة: هيكل تحميل فوري ولا صفحة بيضاء عند أول فتح',
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('جارٍ تحميل لوحة التحكم')
       && appJsHide.includes('function hideBoot()')
@@ -477,7 +477,8 @@ try {
     `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
   // محاكاة سحب قناة بيع: نفس الصفوف بعد الحذف لا تُدخل من جديد، وصف جديد يدخل
   const { openDb } = await import('../src/db.js');
-  const { channelRowsToOrders, upsertOrders, deleteOrders } = await import('../src/orders.js');
+  const { channelRowsToOrders, upsertOrders, deleteOrders, rowToOrder, csvToOrders,
+    planDuplicateOrderCleanup, cleanupDuplicateOrders } = await import('../src/orders.js');
   const chDb = openDb(join(tmp, 'channel.db'));
   const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
   const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب'];
@@ -535,6 +536,76 @@ try {
   check('الأرقام العربية وتاريخ ISO يُقرآن صحيحًا',
     arRow.phone === '0935987848' && arRow.quantity === 2 && arRow.price === 320 && arRow.total === 345
     && parseSheetDate('2026-12-20T09:11:00.000Z').day === '2026-12-20', JSON.stringify(arRow));
+  // مسار سحب واحد بمفتاح وبصمة موحّدين بلا رقم قناة: نفس صف الشيت من
+  // قناة ثم الشيت المباشر ثم قناة أخرى ثم CSV طلبية واحدة لا أربع،
+  // والمتماثلة الجديدة في صف آخر تدخل بعدّاد البصمة ولا تتكرر بعده.
+  const dupDb = openDb(join(tmp, 'duplicates.db'));
+  const dupRow = ['24/12 - 10H: 00M', 'منتج مكرر', 'زبون وهمي', '0944444444', 'طرابلس', 'طرابلس', 1, 'أسود', 100, 15, 115, 'مؤكدة'];
+  const dupCh1 = upsertOrders(dupDb, channelRowsToOrders([header, dupRow], { id: 7, name: 'قناة أولى', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  const dupSheet = upsertOrders(dupDb, [rowToOrder(dupRow, 2)], { source: 'sheet' });
+  const dupCh2 = upsertOrders(dupDb, channelRowsToOrders([header, dupRow], { id: 99, name: 'قناة ثانية', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  const dupCsv = upsertOrders(dupDb,
+    csvToOrders('Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n'
+      + dupRow.join(',')), { source: 'csv' });
+  const dupCount1 = dupDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  check('نفس الصف من كل مسارات السحب طلبية واحدة بلا تكرار',
+    dupCh1.inserted === 1 && dupSheet.inserted === 0 && dupCh2.inserted === 0
+      && dupCsv.inserted === 0 && dupCount1 === 1,
+    `ch1=${dupCh1.inserted} sheet=${dupSheet.inserted} ch2=${dupCh2.inserted} csv=${dupCsv.inserted} total=${dupCount1}`);
+  const dupRepeat = upsertOrders(dupDb,
+    channelRowsToOrders([header, dupRow, dupRow], { id: 7, name: 'قناة أولى', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  const dupRepeatAgain = upsertOrders(dupDb, [rowToOrder(dupRow, 2), rowToOrder(dupRow, 3)], { source: 'sheet' });
+  const dupCount2 = dupDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  check('المتماثلة الجديدة في صف آخر تدخل مرة واحدة بعدّاد البصمة',
+    dupRepeat.inserted === 1 && dupRepeatAgain.inserted === 0 && dupCount2 === 2,
+    `repeat=${dupRepeat.inserted} again=${dupRepeatAgain.inserted} total=${dupCount2}`);
+  dupDb.close();
+  // تنظيف المكررات الموجودة: إبقاء صاحبة الاختيار/الملاحظات ودمج
+  // الناقص، المرفوعة لا تُمسّ، المتعارضة البيانات تبقى، والمتماثلة في
+  // صف مختلف لا تُمسّ، وبلا شواهد حذف.
+  const cleanDb = openDb(join(tmp, 'cleanup-duplicates.db'));
+  const insDup = cleanDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, product,
+      customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total, status,
+      notes, order_notes, source, channel_id, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const dupBase = ['24/12 - 11H: 00M', '2026-12-24', 'منتج تنظيف', 'زبون وهمي', '0955555555'];
+  const oldEmpty = Number(insDup.run('old-empty', 2, ...dupBase, '', 'طرابلس', 1, '', 100, 15, 115,
+    'مؤكدة', '', '', 'sheet', null, '2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z').lastInsertRowid);
+  const withChoice = Number(insDup.run('with-choice', 2, ...dupBase, 'طرابلس', '', 1, 'أسود', 100, 15, 115,
+    'مؤكدة', 'variant:5', 'اتصل مساءً', 'channel', 7, '2026-12-24T10:01:00.000Z', '2026-12-24T10:01:00.000Z').lastInsertRowid);
+  const shippedBase = ['24/12 - 12H: 00M', '2026-12-24', 'منتج مرفوع', 'زبون وهمي', '0966666666'];
+  const shipped = Number(insDup.run('shipped', 3, ...shippedBase, 'بنغازى', 'الكيش', 1, '', 200, 25, 225,
+    'مرفوعة لشركة التوصيل', 'variant:9', '', 'channel', 7, '2026-12-24T10:02:00.000Z', '2026-12-24T10:02:00.000Z').lastInsertRowid);
+  cleanDb.prepare(`INSERT INTO shipments(order_id, code, ref_number, created_at, updated_at) VALUES(?,?,?,?,?)`)
+    .run(shipped, 'TEST-DUP-1', `ORD-${shipped}`, '2026-12-24T10:02:00.000Z', '2026-12-24T10:02:00.000Z');
+  insDup.run('shipped-empty-copy', 3, ...shippedBase, 'بنغازى', 'الكيش', 1, '', 200, 25, 225,
+    'مؤكدة', '', '', 'sheet', null, '2026-12-24T10:03:00.000Z', '2026-12-24T10:03:00.000Z');
+  const conflictBase = ['24/12 - 13H: 00M', '2026-12-24', 'منتج متعارض', 'زبون وهمي', '0977777777'];
+  insDup.run('conflict-a', 4, ...conflictBase, 'مصراتة', 'مصراتة', 1, '', 50, 20, 70,
+    'مؤكدة', '', 'ملاحظة أولى', 'sheet', null, '2026-12-24T10:04:00.000Z', '2026-12-24T10:04:00.000Z');
+  insDup.run('conflict-b', 4, ...conflictBase, 'مصراتة', 'مصراتة', 1, '', 50, 20, 70,
+    'مؤكدة', '', 'ملاحظة مختلفة', 'channel', 7, '2026-12-24T10:05:00.000Z', '2026-12-24T10:05:00.000Z');
+  insDup.run('same-fp-other-row', 5, ...conflictBase, 'مصراتة', 'مصراتة', 1, '', 50, 20, 70,
+    'مؤكدة', '', '', 'sheet', null, '2026-12-24T10:06:00.000Z', '2026-12-24T10:06:00.000Z');
+  const cleanPlan = planDuplicateOrderCleanup(cleanDb);
+  const cleanResult = cleanupDuplicateOrders(cleanDb, 'test');
+  const keeperRow = cleanDb.prepare('SELECT * FROM orders WHERE id=?').get(withChoice);
+  const shippedRow = cleanDb.prepare('SELECT * FROM orders WHERE id=?').get(shipped);
+  const cleanLeft = cleanDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  const cleanTombstones = cleanDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
+  check('تنظيف المكررات: حذف الفارغة فقط ودمج الناقص والمرفوعة لا تُمسّ',
+    cleanPlan.deletable === 2 && cleanResult.deleted === 2 && cleanLeft === 5
+      && !cleanDb.prepare('SELECT id FROM orders WHERE id=?').get(oldEmpty)
+      && keeperRow.commune === 'طرابلس' && keeperRow.notes === 'variant:5'
+      && keeperRow.order_notes === 'اتصل مساءً'
+      && shippedRow.updated_at === '2026-12-24T10:02:00.000Z'
+      && cleanDb.prepare('SELECT COUNT(*) AS n FROM shipments').get().n === 1
+      && cleanTombstones === 0,
+    `plan=${JSON.stringify(cleanPlan)} result=${JSON.stringify(cleanResult)} left=${cleanLeft} tombstones=${cleanTombstones}`);
+  cleanDb.close();
   chDb.close();
   // معاملات مالية payout: مستحق آخر شهر من شركة التوصيل، ثم سحب يُعاد ضبطه
   const payDb = openDb(join(tmp, 'test.db'));

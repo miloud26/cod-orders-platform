@@ -202,13 +202,17 @@ export function channelRowsToOrders(rows, channel) {
     } else o = rowToOrder(row, r + 1);
     if (!o.date_raw && !o.phone && !o.product) continue;
     o.channel_id = channel.id; o.channel_name = channel.name;
-    o.dedupe_key = createHash('sha256')
-      .update(`channel:${channel.id}|row:${o.sheet_row}|${o.phone}|${o.product}|${o.date_raw}`).digest('hex');
+    // مفتاح عدم تكرار واحد لكل مسارات السحب، بلا رقم قناة: نفس صف
+    // الشيت من قناة أو من مزامنة الشيت المباشرة أو CSV طلبية واحدة.
+    o.dedupe_key = dedupeKey(o);
     out.push(o);
   }
   return out;
 }
 
+// المفتاح الموحّد الوحيد لعدم التكرار في كل مسارات الإدخال (قنوات
+// البيع، مزامنة Google Sheet المباشرة، CSV): صف + هاتف + تاريخ + منتج،
+// بلا ربط برقم القناة أبدًا حتى لا تدخل نفس الطلبية مرة لكل مسار.
 export function dedupeKey(o) {
   return createHash('sha256')
     .update(`${o.sheet_row ?? ''}|${o.phone}|${o.date_raw}|${o.product}`).digest('hex');
@@ -269,6 +273,139 @@ export function deleteOrders(db, ids, actor = '') {
   return deleted;
 }
 
+// تنظيف الطلبات المكررة الموجودة أصلًا (دخلت قبل توحيد مسارات السحب):
+// تجميع النسخ بنفس البصمة ونفس رقم الصف فقط، فالمتماثلة في صفوف مختلفة
+// طلبيات مستقلة لا تُمسّ. الباقية: المرفوعة لشركة التوصيل أولًا، ثم التي
+// عليها اختيار متغير/ملاحظات، ثم الأقدم. يُدمج الناقص في الباقية، ولا
+// تُحذف إلا النسخة الفارغة (لا شحنة، ولا اختيار/ملاحظات أو بيانات
+// تختلف عما في الباقية بعد الدمج)، والمرفوعة لا تُمسّ ولا تُحذف أبدًا.
+// بلا شواهد حذف: النسخة الباقية يجب أن تبقى قابلة للتحديث من الشيت.
+const DEDUPE_MERGE_TEXT = ['date_raw', 'day', 'product', 'customer_name', 'phone', 'wilaya',
+  'commune', 'subzone_name', 'variant', 'offer', 'status', 'calls', 'notes', 'signals',
+  'sheet_status', 'sheet_notes', 'sheet_data', 'channel_name', 'order_notes'];
+const DEDUPE_MERGE_NUM = ['hour', 'quantity', 'price', 'delevery', 'total',
+  'zone_id', 'subzone_id', 'channel_id'];
+const DEDUPE_CONFLICT_TEXT = ['customer_name', 'wilaya', 'commune', 'subzone_name',
+  'variant', 'offer', 'notes', 'signals', 'order_notes'];
+const DEDUPE_CONFLICT_NUM = ['quantity', 'price', 'delevery', 'total', 'zone_id', 'subzone_id'];
+function duplicateCleanupGroups(db) {
+  const tableExists = (name) => !!db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const shipmentOrderIds = tableExists('shipments')
+    ? new Set(db.prepare('SELECT order_id FROM shipments').all().map((r) => r.order_id)) : new Set();
+  const companyRefs = tableExists('company_shipments')
+    ? new Set(db.prepare("SELECT ref_number FROM company_shipments WHERE ref_number <> ''").all()
+      .map((r) => r.ref_number)) : new Set();
+  const isUploaded = (o) => shipmentOrderIds.has(o.id)
+    || o.status === 'مرفوعة لشركة التوصيل' || companyRefs.has(`ORD-${o.id}`);
+  const manualScore = (o) => (String(o.notes || '').trim() ? 2 : 0)
+    + (String(o.order_notes || '').trim() ? 2 : 0)
+    + (String(o.signals || '').trim() ? 1 : 0);
+  const byKey = new Map();
+  for (const o of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
+    const fp = orderFingerprint(o);
+    if (!fp || o.sheet_row === null || o.sheet_row === undefined || o.sheet_row === '') continue;
+    const k = `${fp}|row:${o.sheet_row}`;
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(o);
+  }
+  const groups = [];
+  for (const copies of byKey.values()) {
+    if (copies.length < 2) continue;
+    const sorted = [...copies].sort((a, b) =>
+      Number(isUploaded(b)) - Number(isUploaded(a))
+      || manualScore(b) - manualScore(a) || a.id - b.id);
+    const keeper = sorted[0];
+    const keeperUploaded = isUploaded(keeper);
+    // محاكاة دمج الناقص في الباقية قبل الحكم على فراغ النسخ؛ المرفوعة
+    // لا تُمسّ فلا دمج فيها، ونسخة تحمل ما ينقصها ليست فارغة عندها.
+    const merged = { ...keeper };
+    if (!keeperUploaded) {
+      for (const dup of sorted.slice(1)) {
+        for (const f of DEDUPE_MERGE_TEXT) {
+          if (!String(merged[f] ?? '').trim() && String(dup[f] ?? '').trim()) merged[f] = dup[f];
+        }
+        for (const f of DEDUPE_MERGE_NUM) {
+          const empty = merged[f] === null || merged[f] === undefined || merged[f] === ''
+            || ((f === 'quantity' || f === 'total') && !Number(merged[f]));
+          if (empty && dup[f] !== null && dup[f] !== undefined && dup[f] !== '') merged[f] = dup[f];
+        }
+      }
+    }
+    const isEmptyCopy = (dup) => {
+      if (isUploaded(dup)) return false;
+      for (const f of DEDUPE_CONFLICT_TEXT) {
+        const dv = String(dup[f] ?? '').trim(), mv = String(merged[f] ?? '').trim();
+        if (dv && mv && dv !== mv) return false;
+        if (keeperUploaded && dv && !mv) return false;
+      }
+      for (const f of DEDUPE_CONFLICT_NUM) {
+        const dv = dup[f], mv = merged[f];
+        const dHas = dv !== null && dv !== undefined && dv !== '' && Number(dv) !== 0;
+        const mHas = mv !== null && mv !== undefined && mv !== '' && Number(mv) !== 0;
+        if (dHas && mHas && Number(dv) !== Number(mv)) return false;
+        if (keeperUploaded && dHas && !mHas) return false;
+      }
+      return true;
+    };
+    const deletable = sorted.slice(1).filter(isEmptyCopy);
+    const keptDuplicates = sorted.slice(1).filter((o) => !deletable.includes(o));
+    const mergedFields = {};
+    if (!keeperUploaded) {
+      for (const f of [...DEDUPE_MERGE_TEXT, ...DEDUPE_MERGE_NUM]) {
+        if (f in keeper && String(merged[f] ?? '') !== String(keeper[f] ?? '')) mergedFields[f] = merged[f];
+      }
+    }
+    groups.push({ keeper, keeperUploaded, deletable, keptDuplicates, mergedFields });
+  }
+  return groups;
+}
+export function planDuplicateOrderCleanup(db) {
+  const groups = duplicateCleanupGroups(db);
+  return {
+    groups: groups.length,
+    deletable: groups.reduce((a, g) => a + g.deletable.length, 0),
+    keptDuplicates: groups.reduce((a, g) => a + g.keptDuplicates.length, 0),
+  };
+}
+export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
+  let deleted = 0, mergedGroups = 0;
+  const groups = duplicateCleanupGroups(db);
+  db.exec('BEGIN');
+  try {
+    for (const g of groups) {
+      if (!g.deletable.length) continue;
+      const fields = Object.keys(g.mergedFields);
+      if (fields.length && !g.keeperUploaded) {
+        db.prepare(`UPDATE orders SET ${fields.map((f) => `${f}=?`).join(', ')}, updated_at=? WHERE id=?`)
+          .run(...fields.map((f) => g.mergedFields[f]), nowIso(), g.keeper.id);
+        mergedGroups++;
+      }
+      for (const dup of g.deletable) {
+        db.prepare('DELETE FROM order_events WHERE order_id = ?').run(dup.id);
+        deleted += Number(db.prepare('DELETE FROM orders WHERE id = ?').run(dup.id).changes || 0);
+      }
+      if (!g.keeperUploaded) {
+        // توحيد مفتاح الباقية إن صار حرًا بعد حذف النسخ الفارغة
+        const key = dedupeKey(g.keeper);
+        if (g.keeper.dedupe_key !== key
+          && !db.prepare('SELECT id FROM orders WHERE dedupe_key = ?').get(key)) {
+          db.prepare('UPDATE orders SET dedupe_key=? WHERE id=?').run(key, g.keeper.id);
+        }
+        addEvent(db, g.keeper.id, { type: 'dedupe', source: 'system', actor,
+          note: `حُذفت ${g.deletable.length} نسخة مكررة فارغة من نفس صف الشيت` });
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return {
+    groups: groups.length,
+    deleted,
+    keptDuplicates: groups.reduce((a, g) => a + g.keptDuplicates.length, 0),
+    mergedGroups,
+  };
+}
+
 // إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
@@ -280,9 +417,12 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
      quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at,
      sheet_status, sheet_notes, sheet_data)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  const update = db.prepare(`UPDATE orders SET sheet_row=?, date_raw=?, day=?, hour=?, product=?,
+  const update = db.prepare(`UPDATE orders SET dedupe_key=?, sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
-    calls=?, signals=?, sheet_status=?, sheet_notes=?, sheet_data=?, updated_at=? WHERE id=?`);
+    calls=?, signals=?, sheet_status=?, sheet_notes=?, sheet_data=?,
+    channel_id=COALESCE(channel_id, ?),
+    channel_name=CASE WHEN COALESCE(channel_name, '') = '' THEN ? ELSE channel_name END,
+    updated_at=? WHERE id=?`);
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
   // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
   // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
@@ -302,6 +442,12 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     if (!existing.total && o.total) { sets.push('total=?'); vals.push(o.total); existing.total = o.total; }
     if (sheetRow && o.sheet_row && existing.sheet_row !== o.sheet_row) {
       sets.push('sheet_row=?'); vals.push(o.sheet_row); existing.sheet_row = o.sheet_row;
+    }
+    if ((existing.channel_id === null || existing.channel_id === undefined) && o.channel_id) {
+      sets.push('channel_id=?'); vals.push(o.channel_id); existing.channel_id = o.channel_id;
+    }
+    if (!existing.channel_name && o.channel_name) {
+      sets.push('channel_name=?'); vals.push(o.channel_name); existing.channel_name = o.channel_name;
     }
     if (!sets.length) return false;
     db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
@@ -337,37 +483,74 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
     return changed;
   };
-  // مفتاح dedupe فيه رقم الصف: حذف/إدراج صف في الشيت يزيح كل الصفوف
-  // فتتكرر كل الطلبيات. بصمة (هاتف+منتج+تاريخ) بعدّاد: كل نسخة موجودة
-  // أصلًا تستهلك ظهورًا واحدًا في الشيت، فلا تتكرر المنزاحة، وتبقى
-  // طلبية جديدة متماثلة تمامًا تُدخل عاديًا لأن ظهورها زائد عن الموجود.
+  // مفتاح dedupe الموحّد فيه رقم الصف: حذف/إدراج صف في الشيت يزيح كل
+  // الصفوف فتتكرر كل الطلبيات. بصمة (هاتف+منتج+تاريخ) بعدّاد في كل
+  // مسارات الإدخال وبلا ربط برقم القناة: كل نسخة موجودة أصلًا تستهلك
+  // ظهورًا واحدًا في الدفعة المسحوبة، فلا تتكرر المنزاحة ولا تدخل نفس
+  // الطلبية مرة من قناة ومرة من الشيت المباشر، وتبقى طلبية جديدة
+  // متماثلة تمامًا تُدخل عاديًا لأن ظهورها زائد عن الموجود.
   const fpPool = new Map();
   const fpAllowance = new Map();
-  if (insertOnly) {
-    for (const e of db.prepare('SELECT * FROM orders').all()) {
-      const fp = orderFingerprint(e);
-      if (!fp) continue;
-      const k = `${e.channel_id ?? ''}|${fp}`;
-      if (!fpPool.has(k)) fpPool.set(k, []);
-      fpPool.get(k).push(e);
-    }
-    // المسموح إدخاله من كل بصمة = ظهورها في الشيت ناقص الموجود أصلًا
-    const sheetCounts = new Map();
-    for (const o of orders) {
-      const fp = orderFingerprint(o);
-      if (!fp) continue;
-      const k = `${o.channel_id ?? ''}|${fp}`;
-      sheetCounts.set(k, (sheetCounts.get(k) || 0) + 1);
-    }
-    for (const [k, n] of sheetCounts) {
-      fpAllowance.set(k, Math.max(0, n - (fpPool.get(k)?.length || 0)));
-    }
+  for (const e of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
+    const fp = orderFingerprint(e);
+    if (!fp) continue;
+    if (!fpPool.has(fp)) fpPool.set(fp, []);
+    fpPool.get(fp).push(e);
   }
+  // المسموح إدخاله من كل بصمة = ظهورها في الدفعة ناقص الموجود أصلًا
+  const sheetCounts = new Map();
+  for (const o of orders) {
+    const fp = orderFingerprint(o);
+    if (fp) sheetCounts.set(fp, (sheetCounts.get(fp) || 0) + 1);
+  }
+  for (const [fp, n] of sheetCounts) {
+    fpAllowance.set(fp, Math.max(0, n - (fpPool.get(fp)?.length || 0)));
+  }
+  const removeFromPool = (fp, id) => {
+    const pool = fp ? fpPool.get(fp) : null;
+    if (!pool) return;
+    const i = pool.findIndex((e) => e.id === id);
+    if (i >= 0) pool.splice(i, 1);
+  };
+  // نسخة قديمة بمفتاح ما قبل التوحيد تُنقل للمفتاح الموحّد عند أول
+  // مطابقة بالبصمة، إن كان حرًا؛ المرفوعة لا يُمسّ مفتاحها.
+  const migrateKey = (existing, key) => {
+    if (existing.dedupe_key === key) return;
+    if (existing.status === 'مرفوعة لشركة التوصيل' || hasShipment.get(existing.id)) return;
+    if (find.get(key)) return;
+    db.prepare('UPDATE orders SET dedupe_key=? WHERE id=?').run(key, existing.id);
+    existing.dedupe_key = key;
+  };
+  const handleExisting = (existing, o, key, { shifted = false } = {}) => {
+    if (insertOnly) {
+      const filled = fillEmpty(existing, o, { sheetRow: shifted });
+      const statusSynced = syncSheetStatus(existing, o);
+      migrateKey(existing, key);
+      if (filled || statusSynced) updated++; else skipped++;
+      return;
+    }
+    // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة
+    const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
+    update.run(uploadedExisting ? existing.dedupe_key : key,
+      o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
+      o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null,
+      o.delevery ?? null, o.total,
+      uploadedExisting ? existing.status : o.status, o.calls,
+      o.signals || existing.signals || '', o.sheet_status || o.status || '',
+      o.sheet_notes || '', o.sheet_data || '',
+      o.channel_id ?? null, o.channel_name || '', nowIso(), existing.id);
+    if (!uploadedExisting && existing.status !== o.status) {
+      addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
+      statusChanged++;
+    }
+    updated++;
+  };
   db.exec('BEGIN');
   try {
     for (const o of orders) {
       if (!o.date_raw && !o.phone && !o.product) continue;
-      const key = o.dedupe_key || dedupeKey(o);
+      // مفتاح واحد حرفيًا مهما كان مسار السحب أو القناة
+      const key = dedupeKey(o);
       // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب القنوات أو إعادة الاستيراد،
       // وإن وُجدت نسخة منها رغم الشاهد (استعادة قديمة مثلًا) تُمسح فورًا.
       const fp = orderFingerprint(o);
@@ -377,57 +560,47 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           db.prepare('DELETE FROM order_events WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM shipments WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM orders WHERE id = ?').run(ghost.id);
+          removeFromPool(fp, ghost.id);
         }
         deletedSkipped++;
         continue;
       }
       const existing = find.get(key);
-      const poolKey = insertOnly && fp ? `${o.channel_id ?? ''}|${fp}` : null;
-      const pool = poolKey ? fpPool.get(poolKey) : null;
       if (existing) {
-        if (insertOnly) {
-          const filled = fillEmpty(existing, o);
-          const statusSynced = syncSheetStatus(existing, o);
-          if (filled || statusSynced) updated++; else skipped++;
-          continue;
-        }
-      } else if (pool?.length && !(fpAllowance.get(poolKey) > 0)) {
-        // نفس الطلبية موجودة برقم صف آخر (انزياح صفوف الشيت): لا تكرار.
-        // إن زاد ظهور البصمة في الشيت عن الموجود فهي طلبية جديدة متماثلة
-        // وتُدخل عاديًا (ينقص المسموح واحدًا).
-        const matched = pool.shift();
-        const filledShifted = fillEmpty(matched, o, { sheetRow: true });
-        const statusSyncedShifted = syncSheetStatus(matched, o);
-        if (filledShifted || statusSyncedShifted) updated++; else skipped++;
+        removeFromPool(fp, existing.id);
+        handleExisting(existing, o, key);
         continue;
-      } else if (poolKey && fpAllowance.get(poolKey) > 0) {
-        fpAllowance.set(poolKey, fpAllowance.get(poolKey) - 1);
       }
-      if (!existing) {
-        const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
-          o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes,
-          o.signals, source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso(),
-          o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '');
-        addEvent(db, Number(info.lastInsertRowid), {
-          type: 'created', to: o.status || 'جديد', source, actor,
-          note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
-        });
-        inserted++;
-      } else if (insertOnly) {
-        skipped++;
-      } else {
-        // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة
-        const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
-        update.run(o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
-          o.wilaya, o.commune, o.quantity, o.variant || '', o.offer, o.price ?? null, o.delevery ?? null, o.total,
-          uploadedExisting ? existing.status : o.status, o.calls,
-          o.signals, o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '', nowIso(), existing.id);
-        if (!uploadedExisting && existing.status !== o.status) {
-          addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
-          statusChanged++;
-        }
-        updated++;
+      // لا مطابقة بالمفتاح: البصمة بعدّادها تقرر. نسخة بنفس الصف أولًا
+      // (مفتاحها قديم قبل التوحيد)، وإلا إن زاد ظهور البصمة في الدفعة
+      // عن الموجود فهي طلبية جديدة متماثلة وتُدخل، وإلا فهي نفس
+      // الطلبية منزاحة الصف أو قادمة من مسار سحب آخر فتُطابَق.
+      const pool = fp ? fpPool.get(fp) : null;
+      let matched = null;
+      if (pool?.length) {
+        const sameRow = pool.findIndex((e) => Number(e.sheet_row) === Number(o.sheet_row));
+        if (sameRow >= 0) matched = pool.splice(sameRow, 1)[0];
+        else if (!(fpAllowance.get(fp) > 0)) matched = pool.shift();
       }
+      if (matched) {
+        handleExisting(matched, o, key, { shifted: true });
+        continue;
+      }
+      if (fp && fpAllowance.get(fp) > 0) fpAllowance.set(fp, fpAllowance.get(fp) - 1);
+      const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
+        o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes || '',
+        o.signals || '', source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso(),
+        o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '');
+      const newId = Number(info.lastInsertRowid);
+      addEvent(db, newId, {
+        type: 'created', to: o.status || 'جديد', source, actor,
+        note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
+      });
+      if (fp) {
+        if (!fpPool.has(fp)) fpPool.set(fp, []);
+        fpPool.get(fp).push({ ...o, id: newId, dedupe_key: key });
+      }
+      inserted++;
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

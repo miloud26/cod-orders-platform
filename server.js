@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -178,6 +178,31 @@ if (!getSetting(db, 'clearDeletedOrdersTombstones20261223')) {
   }
   setSetting(db, 'clearDeletedOrdersTombstones20261223', '1');
   bootMigrated = true;
+}
+// تنظيف مرة واحدة (2026-12-24) بأمر ميلود: حذف كل الطلبات المكررة من
+// قاعدة البيانات عند أول إقلاع بعد النشر. النسخ دخلت لأن الشيت كان
+// يُسحب من مسارين بمفتاحين مختلفين؛ صار السحب مسارًا واحدًا بمفتاح
+// وبصمة موحّدين. لا حذف قبل نسخة Turso الاحتياطية: إن فشل النسخ يُؤجَّل
+// التنظيف للإقلاع التالي ولا يُعلَّم منجزًا. الباقية المرفوعة أو التي
+// عليها اختيار متغير/ملاحظات أو الأقدم، وتُحذف النسخ الفارغة فقط.
+if (!getSetting(db, 'dedupeDuplicateOrders20261224')) {
+  const plan = planDuplicateOrderCleanup(db);
+  if (!plan.deletable) {
+    setSetting(db, 'dedupeDuplicateOrders20261224', JSON.stringify({ ...plan, deleted: 0 }));
+    bootMigrated = true;
+  } else {
+    const backup = tursoConfigured() ? await backupDb() : null;
+    if (tursoConfigured() && !backup?.ok) {
+      console.warn('أُجّل تنظيف الطلبات المكررة: تعذرت نسخة Turso الاحتياطية قبل الحذف');
+    } else if (!getSetting(db, 'dedupeDuplicateOrders20261224')) {
+      // إن استعاد النسخ قاعدة أحدث أُعيد فتحها داخل backupDb، والتنظيف
+      // يعيد حساب خطته على القاعدة الحالية، ونسختها في Turso أصلًا.
+      const result = cleanupDuplicateOrders(db, 'system-dedupe');
+      setSetting(db, 'dedupeDuplicateOrders20261224', JSON.stringify(result));
+      bootMigrated = true;
+      console.log(`تنظيف الطلبات المكررة: حُذفت ${result.deleted} نسخة فارغة من ${result.groups} مجموعة، وبقيت ${result.keptDuplicates} نسخة تحمل بيانات مختلفة`);
+    }
+  }
 }
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
@@ -1734,6 +1759,24 @@ const server = createServer(async (req, res) => {
     // --- مزامنة واستيراد/تصدير ---
     if (path === '/api/sync/sheet' && req.method === 'POST') {
       if (!need('read')) return; // تحديث الشيت الفوري لكل الأدوار
+      // مسار سحب واحد حرفيًا: إن وُجدت قنوات بيع نشطة تُسحب هي وحدها،
+      // ولا يُسحب الشيت المباشر معها في نفس الضغطة أبدًا (ذلك ما كرّر
+      // كل الطلبيات). بلا قنوات نشطة يكون الشيت المباشر هو المسار.
+      const activeChannels = allChannels().filter((c) => c.active);
+      if (activeChannels.length) {
+        const results = await syncAllChannels(user.username, { dueOnly: !!body.dueOnly });
+        if (!results.length) {
+          return sendJson(res, 200, { path: 'channels', inserted: 0, updated: 0, statusChanged: 0,
+            message: 'جارٍ سحب الشيت الآن، حدّث بعد لحظات' });
+        }
+        const sum = (k) => results.reduce((a, x) => a + (x[k] || 0), 0);
+        const failed = results.filter((x) => !x.ok).length;
+        return sendJson(res, 200, { path: 'channels', results,
+          inserted: sum('inserted'), updated: sum('updated'),
+          statusChanged: sum('statusChanged'), deletedSkipped: sum('deletedSkipped'),
+          message: `مزامنة الشيت: ${sum('inserted')} جديد، ${sum('updated') + sum('statusChanged')} محدّث`
+            + (failed ? `، تعذّر سحب ${failed} قناة` : '') });
+      }
       const cfg = sheetConfig();
       let rows;
       if (cfg.appsScriptUrl) {
@@ -1745,7 +1788,7 @@ const server = createServer(async (req, res) => {
       }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username });
-      return sendJson(res, 200, { ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث، ${result.statusChanged || 0} تغيّرت حالتها من عمود L` });
+      return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث، ${result.statusChanged || 0} تغيّرت حالتها من عمود L` });
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;

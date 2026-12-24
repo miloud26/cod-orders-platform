@@ -317,6 +317,15 @@ function confirmPopup(msg) {
     $('#cf-yes').addEventListener('click', () => { closeModal(); resolve(true); });
   });
 }
+// زر بمؤشر تحميل أثناء تنفيذ عمله، ثم يعود كما كان
+async function busyButton(btn, busyHtml, fn) {
+  if (!btn || btn.disabled) return;
+  const oldHtml = btn.innerHTML;
+  btn.disabled = true; btn.classList.add('loading'); btn.innerHTML = busyHtml;
+  try { await fn(); }
+  catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.classList.remove('loading'); btn.innerHTML = oldHtml; }
+}
 // ---------- سحب البيانات من Ads Manager ----------
 // الخادم يسحب أوتوماتيكيًا كل 15 دقيقة ويحفظ لقطة لكل فترة؛ الواجهة
 // المفتوحة تستطلع اللقطة صامتًا كل دقيقة فتتحدث الخانات في مكانها عند
@@ -348,8 +357,8 @@ function renderMetaUpdateInPlace() {
 }
 async function syncMetaSpend({ silent = false, background = false } = {}) {
   const manualMeta = !silent && !background;
-  // زر التحديث الفوري لكل الأدوار: عامل التأكيد يسحب Ads Manager فورًا
-  // أيضًا، لكن الخادم يرجع له تأكيد التحديث فقط بلا إنفاق ولا حملات.
+  // السحب اليدوي من قسم التطبيقات: الخادم يرجع لعامل التأكيد تأكيد
+  // التحديث فقط بلا إنفاق ولا حملات إن وصل إليه.
   // metaConfigured محجوب عنه في إعداداته، فالخادم وحده يحسم الربط.
   if ((isConfirmation() && !manualMeta) || (!state.settings.metaConfigured && !isConfirmation())) {
     if (manualMeta && !isConfirmation()) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
@@ -361,12 +370,10 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
   } else {
     if (state.metaLoading) return;
     state.metaLoading = true; state.metaError = '';
-    document.querySelectorAll('.meta-sync-btn, #refresh-meta-btn').forEach((b) => {
+    document.querySelectorAll('.meta-sync-btn').forEach((b) => {
       b.disabled = true; b.classList.add('loading');
       b.dataset.label = b.innerHTML;
-      b.innerHTML = b.id === 'refresh-meta-btn'
-        ? '⏳<span class="top-refresh-label"> Ads Manager</span>'
-        : '⏳ جارٍ سحب البيانات من Ads Manager…';
+      b.innerHTML = '⏳ جارٍ سحب البيانات من Ads Manager…';
     });
   }
   const period = state.period;
@@ -395,9 +402,6 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
     if (background) metaBackgroundRunning = false;
     else {
       state.metaLoading = false;
-      const topBtn = $('#refresh-meta-btn');
-      if (topBtn) { topBtn.disabled = false; topBtn.classList.remove('loading');
-        if (topBtn.dataset.label) topBtn.innerHTML = topBtn.dataset.label; }
       render();
     }
   }
@@ -476,43 +480,6 @@ $('#global-search').addEventListener('input', (e) => {
   render();
   api('/api/delivery/products').then((r) => { state.companyProducts = r.products || []; render(); }).catch(() => {});
 });
-// ثلاثة أزرار تحديث داتا فوري لكل الأدوار بجانب القمر: Ads Manager،
-// الشيت، وشركة التوصيل. كل زر يسحب فورًا من مصدره بمؤشر تحميل وتوست.
-async function topRefresh(btn, busyHtml, fn) {
-  if (!btn || btn.disabled) return;
-  const oldHtml = btn.innerHTML;
-  btn.disabled = true; btn.classList.add('loading'); btn.innerHTML = busyHtml;
-  try { await fn(); }
-  catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; btn.classList.remove('loading'); btn.innerHTML = oldHtml; }
-}
-$('#refresh-meta-btn').addEventListener('click', () => { void syncMetaSpend(); });
-$('#sync-btn').addEventListener('click', (e) => topRefresh(e.currentTarget,
-  '⏳<span class="top-refresh-label"> الشيت</span>', async () => {
-    const parts = []; let firstError = null;
-    try {
-      const r = await api('/api/channels/sync-all', { method: 'POST', body: {} });
-      const added = (r.results || []).reduce((a, x) => a + (x.inserted || 0), 0);
-      const updated = (r.results || []).reduce((a, x) => a + (x.updated || 0) + (x.statusChanged || 0), 0);
-      if ((r.results || []).length) parts.push(`قنوات الشيت: ${added} جديد، ${updated} محدّث`);
-    } catch (err) { firstError = err; }
-    try {
-      const r = await api('/api/sync/sheet', { method: 'POST' });
-      if (r.message) parts.push(r.message);
-    } catch (err) { firstError = firstError || err; }
-    if (!parts.length) throw firstError || new Error('تعذر تحديث الشيت');
-    toast(parts.join(' · '), false, firstError ? 'warn' : '');
-    await refresh();
-  }));
-$('#refresh-company-btn').addEventListener('click', (e) => topRefresh(e.currentTarget,
-  '⏳<span class="top-refresh-label"> شركة التوصيل</span>', async () => {
-    const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
-    if (r.skipped && r.reason === 'not-configured') throw new Error('شركة التوصيل غير مربوطة بعد');
-    toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
-      : `تم تحديث شركة التوصيل فورًا: ${r.checked || 0} شحنة`);
-    await refresh();
-  }));
-
 async function loadApp() {
   fetch('/zones.json').then((r) => { if (!r.ok) throw new Error('zones ' + r.status); return r.json(); }).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   applyRoute();
@@ -520,7 +487,6 @@ async function loadApp() {
   // لا انتظار أبيض حتى ينتهي bootstrap كما كان.
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
-  // أزرار التحديث الفوري الثلاثة ظاهرة لكل الأدوار، عامل التأكيد أيضًا
   renderNav();
   $('#content').innerHTML = '<div class="empty" style="padding:64px 16px;text-align:center">⏳ جارٍ تحميل البيانات…</div>';
   hideBoot();
@@ -1864,7 +1830,7 @@ async function openOrderDetail(id) {
   $('#drawer-close').addEventListener('click', close);
   $('#drawer-scrim').addEventListener('click', close);
 }
-const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', order_notes: 'ملاحظات الطلبية', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول' }[e.type] || e.type);
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', order_notes: 'ملاحظات الطلبية', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول', dedupe: 'حذف نسخ مكررة' }[e.type] || e.type);
 const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', bulk: 'تحديد جماعي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
 
 // ---------- مودال عام ----------
@@ -2389,7 +2355,7 @@ function renderShipments() {
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
   }));
-  const doRefresh = async (e) => topRefresh(e.currentTarget, '⏳ جارٍ جلب بيانات الشركة…', async () => {
+  const doRefresh = async (e) => busyButton(e.currentTarget, '⏳ جارٍ جلب بيانات الشركة…', async () => {
     const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
     if (r.skipped && r.reason === 'not-configured') throw new Error('شركة التوصيل غير مربوطة بعد');
     toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
@@ -2971,8 +2937,24 @@ function renderApps() {
 let editingAccIndex = -1;
 function renderSettings() {
   const s = state.settings;
-  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
-    <div class="card"><h3>⚙️ إعدادات عامة</h3>
+  const channels = state.channels || [];
+  const metaApps = s.metaApps || [];
+  const navBtn = (id, icon, label, count) => `<button type="button" data-settings-nav="${id}" class="${id === 'settings-general' ? 'active' : ''}">${icon} ${label}${count == null ? '' : `<span class="n">${count}</span>`}</button>`;
+  $('#content').innerHTML = `<div class="settings-layout">
+    <nav class="settings-nav" aria-label="أقسام الإعدادات">
+      <div class="settings-nav-title">⚙️ الإعدادات</div>
+      ${navBtn('settings-general', '⚙️', 'عام')}
+      ${navBtn('settings-channels', '🛒', 'قنوات البيع', channels.length)}
+      ${navBtn('settings-apps', '🧩', 'التطبيقات', metaApps.length)}
+      ${navBtn('settings-members', '👥', 'الأعضاء والأدوار')}
+      ${navBtn('settings-studies', '📚', 'الدراسات والحسابات الإعلانية', (s.studies || []).length)}
+    </nav>
+    <div class="settings-sections">
+    <section class="settings-section" id="settings-general">
+      <div class="settings-section-head"><h2>⚙️ عام</h2>
+        <p>حالة ربط المنصة وأوزان المنتجات عند الرفع لشركة التوصيل.</p></div>
+      <div class="settings-cards">
+    <div class="card"><h3>حالة الربط</h3>
       <p>Google Sheet: ${s.sheetConfigured ? '<span class="chip">مربوط</span>' : '<span class="chip red">غير مربوط</span>'}</p>
       <p>شركة التوصيل: ${s.deliveryConfigured ? '<span class="chip">مربوطة</span>' : '<span class="chip red">غير مربوطة</span>'}</p>
       <p class="muted">روابط الربط مدمجة في الكود مباشرة، لا حاجة لإدخال أي شيء هنا.</p>
@@ -2981,6 +2963,42 @@ function renderSettings() {
     <form class="card" id="weights-form"><h3>⚖️ أوزان المنتجات (كغ)</h3>
       ${state.products.map((p) => `<label>${esc(p)}<input type="number" step="0.1" min="0.1" class="weight-inp" data-product="${esc(p)}" value="${s.productWeights?.[p] || 1}"></label>`).join('') || '<p class="muted">لا منتجات بعد — زامِن الشيت أولًا</p>'}
       <button class="btn primary full" type="submit">حفظ الأوزان</button></form>
+      </div></section>
+    <section class="settings-section" id="settings-channels">
+      <div class="settings-section-head"><h2>🛒 قنوات البيع</h2>
+        <p>كل قناة Google Sheet مستقل، تُسحب طلباتها كل 3 دقائق دون تكرار.</p></div>
+      <div class="card">
+        <div class="settings-summary">
+          <span class="chip">${channels.length} قناة مربوطة</span>
+          <span class="chip">${channels.filter((c) => c.active).length} نشطة</span>
+          ${channels.length ? '' : '<span class="chip red">لا قنوات بعد</span>'}</div>
+        <p class="muted">الربط والتعديل والسحب الفوري والإيقاف والحذف من صفحة قنوات البيع.</p>
+        <a class="btn primary full" href="#/channels">🛒 فتح قنوات البيع</a></div>
+    </section>
+    <section class="settings-section" id="settings-apps">
+      <div class="settings-section-head"><h2>🧩 التطبيقات</h2>
+        <p>اتصالات Meta Ads: توكن واحد وحسابات إعلانية متعددة لنفس التوكن.</p></div>
+      <div class="card">
+        <div class="settings-summary">
+          <span class="chip ${metaApps.some((x) => x.active && x.tokenSaved) ? '' : 'red'}">${metaApps.some((x) => x.active && x.tokenSaved) ? 'Meta Ads مربوط' : 'Meta Ads غير مربوط بعد'}</span>
+          <span class="chip">${metaApps.length} اتصال</span></div>
+        <p class="muted">إنشاء الاتصالات وتعديلها وحذفها وسحب البيانات من صفحة التطبيقات، والتوكن محفوظ مشفرًا ولا يظهر بعد الحفظ.</p>
+        <a class="btn primary full" href="#/apps">🧩 فتح التطبيقات</a></div>
+    </section>
+    <section class="settings-section" id="settings-members">
+      <div class="settings-section-head"><h2>👥 الأعضاء والأدوار</h2>
+        <p>المدير كل شيء، عامل التأكيد حالات ما قبل الشحن والرفع بعد التأكيد، عامل الشحن الرفع والأسعار والتتبع، والمشاهدة قراءة فقط.</p></div>
+      <div class="card">
+        <div class="settings-summary">
+          <span class="chip">👑 مدير</span><span class="chip">✅ عامل تأكيد</span>
+          <span class="chip">🚚 عامل شحن</span><span class="chip">👁️ مشاهدة</span></div>
+        <p class="muted">إضافة الأعضاء وتغيير أدوارهم وإيقافهم وكلمات مرورهم وحذفهم من صفحة الأعضاء والعمال.</p>
+        <a class="btn primary full" href="#/members">👥 فتح الأعضاء والأدوار</a></div>
+    </section>
+    <section class="settings-section" id="settings-studies">
+      <div class="settings-section-head"><h2>📚 الدراسات والحسابات الإعلانية</h2>
+        <p>قوالب الدراسة تربط منتج الشيت بكلمات شركة التوصيل وحملات الإعلانات، والحسابات القديمة تبقى تعمل كما كانت.</p></div>
+      <div class="settings-cards">
     <div class="card"><h3>📚 قوالب الدراسة</h3>
       <p class="muted">كل دراسة تربط منتج الشيت بكلمات شركة التوصيل وكلمات حملات الإعلانات.</p>
       <div id="studies-list">${[...(s.studies || [])].map((st2, i) => ({ st2, i }))
@@ -3006,7 +3024,8 @@ function renderSettings() {
         <button class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات قديمة بعد</p>'}</div>
       <label>معرف الحساب الإعلاني<input id="acc-id" dir="ltr" placeholder="2295736347934484"></label>
       <button class="btn primary full" id="add-acc">+ إضافة حساب</button></div>
-  </div>
+      </div></section>
+    </div></div>
   <div class="modal-scrim" id="study-modal" hidden><div class="modal"><h3>إضافة دراسة</h3>
     <label>اسم المنتج / الدراسة<input id="st-name" placeholder="أداة كويرات اللحم"></label>
     <label>كلمات منه في Google Sheet (بفواصل)<input id="st-sheet" placeholder="كويرات, أداة"></label>
@@ -3019,6 +3038,10 @@ function renderSettings() {
     <p class="muted">يُخصم منه فقط ما يُرفع لشركة التوصيل بعد حفظ هذا الرقم، ويُضاف ما يرجع إليك مرتجعًا. الشحنات القديمة لا تُخصم.</p>
     <button class="btn primary full" id="st-save">حفظ الدراسة</button>
     <button class="btn full" id="st-cancel">إلغاء</button></div></div>`;
+  document.querySelectorAll('[data-settings-nav]').forEach((el) => el.addEventListener('click', () => {
+    document.querySelectorAll('[data-settings-nav]').forEach((x) => x.classList.toggle('active', x === el));
+    document.getElementById(el.dataset.settingsNav)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   $('#settings-sync').addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'جارٍ المزامنة…';
     try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
