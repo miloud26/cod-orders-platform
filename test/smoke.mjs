@@ -2474,6 +2474,22 @@ try {
       && appJs.includes('rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),\n      note: \'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي:')
       && dueKpiAt > -1 && netKpiAt > dueKpiAt && returnedKpiAt > netKpiAt,
     JSON.stringify({ netSimTotal, dueKpiAt, netKpiAt, returnedKpiAt }));
+  // بوب أب «المستحق لك» و«الفايدة الصافية»: المسلّمة فقط في الصفوف،
+  // والمرتجعات لا تظهر أبدًا مع بقائها داخلة في الحساب كما هو.
+  const duePopupAt = appJs.indexOf("due: { title: '🏦 المستحق لك'");
+  const netPopupAt = appJs.indexOf("netCollected: { title: '💰 المبلغ المحصّل الصافي'", duePopupAt);
+  const profitPopupAt = appJs.indexOf("profit: { title: '💎 الفايدة الصافية'");
+  const openKpiAt = appJs.indexOf('const openKpiDetails', profitPopupAt);
+  const duePopup = appJs.slice(duePopupAt, netPopupAt);
+  const profitPopup = appJs.slice(profitPopupAt, openKpiAt);
+  check('بوب أب المستحق لك والفايدة الصافية يعرضان المسلّمة فقط والحساب كما هو',
+    duePopup.includes('rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true))')
+      && !duePopup.includes('...cReturned')
+      && profitPopup.includes('rows: cDelivered.map((x) => ({ ...shipRow(x, profitKnown')
+      && !profitPopup.includes('...cReturned')
+      && appJs.includes('const netCollectedTotal = deliveredNetDue + returnedNetDue;')
+      && appJs.includes('const profit = calculateNetProfit({ netCollectedTotal,'),
+    JSON.stringify({ duePopupAt, netPopupAt, profitPopupAt, openKpiAt }));
   // تشخيص الملاحظات الفارغة: notes في القائمة ملاحظة التاجر للسائق،
   // وملاحظة السائق في history/adminNotes أو webhook فقط.
   const { Accuratess, courierNoteOf } = await import('../src/accuratess.js');

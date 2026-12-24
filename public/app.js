@@ -1414,7 +1414,8 @@ function renderDashboard() {
       note: 'فقط الطلبات في طريقها إلى الزبون الآن أيًا كانت حالتها الوسيطة: في المستودع، خرجت للتوصيل، محاولة، بانتظار إعادة التوصيل… المرتجع لا يُحسب إطلاقًا ولا المسلّمة ولا المرفوضة. الحالة كما هي عند الشركة، والقيمة سعر الطلبية.' },
     due: { title: '🏦 المستحق لك', total: fmt(dueAfterPayout),
       totalLabel: withdrawnInPeriod && state.view !== 'product' ? 'المتبقي بعد السحب' : 'الإجمالي',
-      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
+      // المرتجعات لا تظهر في هذا البوب أب أبدًا؛ تبقى داخلة في الحساب فقط.
+      rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
       note: 'قيمة المسلّمة بعد حق الشركة والمرتجعات لكل شحنة. المستحق قبل السحب في الفترة: '
         + fmt(fromCompany) + '، سُحب منها (payout): ' + fmt(withdrawnInPeriod)
         + '، والمتبقي المستحق لك: ' + fmt(dueAfterPayout) + '.' },
@@ -1439,9 +1440,10 @@ function renderDashboard() {
         : 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
-      rows: [...cDelivered, ...cReturned].map((x) => ({ ...shipRow(x, profitKnown
-        ? fmt(Math.round(effectiveDue(x) - (cDelivered.includes(x) ? purchaseCostOf(x).cost : 0))) : '—'),
-        pieces: cDelivered.includes(x) ? piecesOf(x) : null })),
+      // المرتجعات لا تظهر في هذا البوب أب أبدًا؛ تبقى داخلة في الحساب فقط.
+      rows: cDelivered.map((x) => ({ ...shipRow(x, profitKnown
+        ? fmt(Math.round(effectiveDue(x) - purchaseCostOf(x).cost)) : '—'),
+        pieces: piecesOf(x) })),
       note: profitKnown
         ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
           + ` − (سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة = ${fmt(wholesaleCost)})`
