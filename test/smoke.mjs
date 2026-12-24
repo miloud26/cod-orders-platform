@@ -476,9 +476,10 @@ try {
   check('المحذوفة فرديًا لا تعود أيضًا', r.data.inserted === 0 && r.data.deletedSkipped === 2,
     `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
   // محاكاة سحب قناة بيع: نفس الصفوف بعد الحذف لا تُدخل من جديد، وصف جديد يدخل
-  const { openDb } = await import('../src/db.js');
+  const { openDb, setSetting } = await import('../src/db.js');
   const { channelRowsToOrders, upsertOrders, deleteOrders, rowToOrder, csvToOrders,
-    planDuplicateOrderCleanup, cleanupDuplicateOrders } = await import('../src/orders.js');
+    planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY,
+    planConfirmOrderByPhone, confirmOrderByPhone } = await import('../src/orders.js');
   const chDb = openDb(join(tmp, 'channel.db'));
   const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
   const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب'];
@@ -606,6 +607,62 @@ try {
       && cleanTombstones === 0,
     `plan=${JSON.stringify(cleanPlan)} result=${JSON.stringify(cleanResult)} left=${cleanLeft} tombstones=${cleanTombstones}`);
   cleanDb.close();
+  // تأكيد مرة واحدة لرقم ميلود: أحدث طلبية غير مرفوعة وحدها تصير
+  // «مؤكدة» مهما كانت صيغة الرقم المخزنة، والمرفوعة وباقي الطلبيات
+  // لا تُمسّ، وحالة الشيت القديمة لا ترجع فوق التأكيد عند السحب.
+  const confirmDb = openDb(join(tmp, 'confirm-phone.db'));
+  const insConfirm = confirmDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, hour,
+      product, customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total,
+      status, sheet_status, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const confirmBase = ['منتج تأكيد', 'زبون وهمي'];
+  const olderSamePhone = Number(insConfirm.run('confirm-older', 3, '23/12 - 10H: 00M', '2026-12-23', 10,
+    ...confirmBase, '+218913260203', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'لا يرد', 'لا يرد', 'channel', '2026-12-23T10:00:00.000Z', '2026-12-23T10:00:00.000Z').lastInsertRowid);
+  const confirmTarget = Number(insConfirm.run('confirm-target', 2, '24/12 - 12H: 00M', '2026-12-24', 12,
+    ...confirmBase, '913260203', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'لم يتم الرد', 'لم يتم الرد', 'channel', '2026-12-24T12:00:00.000Z', '2026-12-24T12:00:00.000Z').lastInsertRowid);
+  const uploadedSamePhone = Number(insConfirm.run('confirm-uploaded', 4, '24/12 - 13H: 00M', '2026-12-24', 13,
+    ...confirmBase, '0913260203', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'مرفوعة لشركة التوصيل', 'مؤكدة', 'channel', '2026-12-24T13:00:00.000Z', '2026-12-24T13:00:00.000Z').lastInsertRowid);
+  confirmDb.prepare(`INSERT INTO shipments(order_id, code, ref_number, created_at, updated_at) VALUES(?,?,?,?,?)`)
+    .run(uploadedSamePhone, 'TEST-CONFIRM-1', `ORD-${uploadedSamePhone}`,
+      '2026-12-24T13:00:00.000Z', '2026-12-24T13:00:00.000Z');
+  const otherPhone = Number(insConfirm.run('confirm-other', 5, '24/12 - 14H: 00M', '2026-12-24', 14,
+    ...confirmBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'لا يرد', 'لا يرد', 'channel', '2026-12-24T14:00:00.000Z', '2026-12-24T14:00:00.000Z').lastInsertRowid);
+  const confirmPlan = planConfirmOrderByPhone(confirmDb, '0913260203');
+  const confirmResult = confirmOrderByPhone(confirmDb, '0913260203', 'test');
+  setSetting(confirmDb, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(confirmResult));
+  const confirmRows = Object.fromEntries(confirmDb.prepare('SELECT id, status, sheet_status FROM orders').all()
+    .map((o) => [o.id, o]));
+  const confirmEvents = confirmDb.prepare(
+    "SELECT COUNT(*) AS n FROM order_events WHERE order_id=? AND type='status' AND to_value='مؤكدة'")
+    .get(confirmTarget).n;
+  check('تأكيد الرقم مرة واحدة: أحدث غير مرفوعة وحدها مؤكدة والباقي لا يُمسّ',
+    confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
+      && confirmResult.changed && confirmRows[confirmTarget].status === 'مؤكدة'
+      && confirmRows[confirmTarget].sheet_status === 'مؤكدة'
+      && confirmRows[olderSamePhone].status === 'لا يرد'
+      && confirmRows[uploadedSamePhone].status === 'مرفوعة لشركة التوصيل'
+      && confirmRows[otherPhone].status === 'لا يرد' && confirmEvents === 1
+      && !planConfirmOrderByPhone(confirmDb, '0999999999').found,
+    `plan=${JSON.stringify(confirmPlan)} result=${JSON.stringify(confirmResult)} rows=${JSON.stringify(confirmRows)}`);
+  const oldSheetRow = ['24/12 - 12H: 00M', 'منتج تأكيد', 'زبون وهمي', '0913260203',
+    'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'لم يتم الرد'];
+  upsertOrders(confirmDb, channelRowsToOrders([header, oldSheetRow], { id: 7, name: 'قناة تأكيد', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  upsertOrders(confirmDb, [rowToOrder(oldSheetRow, 2)], { source: 'sheet' });
+  const afterOldPull = confirmDb.prepare('SELECT status, sheet_status FROM orders WHERE id=?').get(confirmTarget);
+  const newSheetRow = [...oldSheetRow]; newSheetRow[11] = 'ملغاة';
+  upsertOrders(confirmDb, channelRowsToOrders([header, newSheetRow], { id: 7, name: 'قناة تأكيد', start_row: 2 }),
+    { source: 'channel', insertOnly: true });
+  const afterNewPull = confirmDb.prepare('SELECT status, sheet_status FROM orders WHERE id=?').get(confirmTarget);
+  check('حالة الشيت القديمة لا ترجع فوق التأكيد والجديدة المختلفة تسري',
+    afterOldPull.status === 'مؤكدة' && afterOldPull.sheet_status === 'مؤكدة'
+      && afterNewPull.status === 'ملغاة' && afterNewPull.sheet_status === 'ملغاة',
+    `old=${JSON.stringify(afterOldPull)} new=${JSON.stringify(afterNewPull)}`);
+  confirmDb.close();
   chDb.close();
   // معاملات مالية payout: مستحق آخر شهر من شركة التوصيل، ثم سحب يُعاد ضبطه
   const payDb = openDb(join(tmp, 'test.db'));

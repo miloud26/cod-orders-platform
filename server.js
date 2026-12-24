@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -201,6 +201,36 @@ if (!getSetting(db, 'dedupeDuplicateOrders20261224')) {
       setSetting(db, 'dedupeDuplicateOrders20261224', JSON.stringify(result));
       bootMigrated = true;
       console.log(`تنظيف الطلبات المكررة: حُذفت ${result.deleted} نسخة فارغة من ${result.groups} مجموعة، وبقيت ${result.keptDuplicates} نسخة تحمل بيانات مختلفة`);
+    }
+  }
+}
+// تأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
+// 0913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر،
+// وحدها دون مساس بباقي الطلبيات. لا تغيير قبل نسخة Turso الاحتياطية:
+// إن فشل النسخ يُؤجَّل للإقلاع التالي ولا يُعلَّم منجزًا. وإن لم توجد
+// الطلبية بعد لا يُعلَّم أيضًا، فيُعاد عند الإقلاع التالي حتى توجد.
+if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
+  const plan = planConfirmOrderByPhone(db, CONFIRM_PHONE_ONCE_PHONE);
+  if (!plan.found) {
+    console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: الرقم غير موجود في قاعدة البيانات بعد`);
+  } else if (!plan.needsChange) {
+    setSetting(db, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(plan));
+    bootMigrated = true;
+  } else {
+    const backup = tursoConfigured() ? await backupDb() : null;
+    if (tursoConfigured() && !backup?.ok) {
+      console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: تعذرت نسخة Turso الاحتياطية قبل التغيير`);
+    } else if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
+      // إن استعاد النسخ قاعدة أحدث أُعيد فتحها داخل backupDb، والتأكيد
+      // يعيد البحث في القاعدة الحالية، ونسختها قبل التغيير في Turso.
+      const result = confirmOrderByPhone(db, CONFIRM_PHONE_ONCE_PHONE, 'system-confirm');
+      if (result.found) {
+        setSetting(db, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(result));
+        bootMigrated = true;
+        console.log(`تأكيد مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${result.orderId}) صارت مؤكدة من قاعدة البيانات`);
+      } else {
+        console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: الرقم غير موجود في قاعدة البيانات بعد`);
+      }
     }
   }
 }

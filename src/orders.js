@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { nowIso, addEvent } from './db.js';
+import { nowIso, addEvent, getSetting } from './db.js';
 
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
@@ -406,6 +406,79 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
   };
 }
 
+// تأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
+// 0913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر.
+// علامة الإنجاز في settings تحمل رقم الطلبية وحالتها قبل التغيير، حتى
+// لا يعيد سحب الشيت الحالة القديمة نفسها فوق التأكيد؛ وإن تغيّرت حالة
+// الشيت لاحقًا لقيمة جديدة مختلفة تسري الجديدة كالمعتاد.
+export const CONFIRM_PHONE_ONCE_KEY = 'confirmPhone0913260203_20261224';
+export const CONFIRM_PHONE_ONCE_PHONE = '0913260203';
+function phoneMatchKey(phone) {
+  let digits = String(phone ?? '')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/\.0+$/, '').replace(/[^\d]/g, '');
+  if (digits.startsWith('00218')) digits = digits.slice(5);
+  else if (digits.startsWith('218')) digits = digits.slice(3);
+  return digits.replace(/^0+/, '').slice(-9);
+}
+function uploadedOrderIds(db) {
+  const tableExists = (name) => !!db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const ids = tableExists('shipments')
+    ? new Set(db.prepare('SELECT order_id FROM shipments').all().map((r) => r.order_id)) : new Set();
+  if (tableExists('company_shipments')) {
+    for (const r of db.prepare("SELECT ref_number FROM company_shipments WHERE ref_number LIKE 'ORD-%'").all()) {
+      const id = Number(String(r.ref_number).slice(4));
+      if (id) ids.add(id);
+    }
+  }
+  return ids;
+}
+// الطلبية المقصودة واحدة فقط: أحدث طلبية غير مرفوعة لهذا الرقم، مهما
+// كانت صيغة الرقم المخزنة (09… أو 9 أرقام أو +218…). المرفوعة لشركة
+// التوصيل لا تُرجع إلى «مؤكدة» ولا تُمسّ، وباقي الطلبيات لا تُمسّ.
+export function planConfirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE) {
+  const key = phoneMatchKey(phone);
+  const matches = key ? db.prepare('SELECT * FROM orders').all()
+    .filter((o) => phoneMatchKey(o.phone) === key) : [];
+  if (!matches.length) return { found: false, matched: 0, needsChange: false, changed: false };
+  const uploadedIds = uploadedOrderIds(db);
+  const byRecency = (a, b) => String(b.day || '').localeCompare(String(a.day || ''))
+    || (Number(b.hour ?? -1) - Number(a.hour ?? -1)) || (b.id - a.id);
+  const pending = matches
+    .filter((o) => o.status !== 'مرفوعة لشركة التوصيل' && !uploadedIds.has(o.id))
+    .sort(byRecency);
+  const target = pending[0] || [...matches].sort(byRecency)[0];
+  const uploaded = !pending.length;
+  return {
+    found: true,
+    matched: matches.length,
+    orderId: target.id,
+    uploaded,
+    alreadyConfirmed: isConfirmedStatus(target.status),
+    needsChange: !uploaded && (target.status !== 'مؤكدة' || (target.sheet_status || '') !== 'مؤكدة'),
+    changed: false,
+    fromStatus: target.status || '',
+    fromSheetStatus: target.sheet_status || '',
+  };
+}
+export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor = 'system-confirm') {
+  const plan = planConfirmOrderByPhone(db, phone);
+  if (!plan.found || !plan.needsChange) return plan;
+  db.exec('BEGIN');
+  try {
+    db.prepare("UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', updated_at=? WHERE id=?")
+      .run(nowIso(), plan.orderId);
+    addEvent(db, plan.orderId, {
+      type: 'status', from: plan.fromStatus, to: 'مؤكدة', source: 'system', actor,
+      note: 'غُيّرت الحالة إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
+    });
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { ...plan, changed: true };
+}
+
 // إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
@@ -424,6 +497,15 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     channel_name=CASE WHEN COALESCE(channel_name, '') = '' THEN ? ELSE channel_name END,
     updated_at=? WHERE id=?`);
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
+  // تأكيد ميلود مرة واحدة من قاعدة البيانات: حالة الشيت القديمة نفسها
+  // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
+  let confirmOnce = null;
+  try { confirmOnce = JSON.parse(getSetting(db, CONFIRM_PHONE_ONCE_KEY, '') || 'null'); } catch { /* علامة تالفة لا تحمي شيئًا */ }
+  const isProtectedConfirm = (existing, o) => !!confirmOnce
+    && Number(confirmOnce.orderId) === existing.id
+    && existing.status === 'مؤكدة'
+    && [confirmOnce.fromSheetStatus || '', confirmOnce.fromStatus || '']
+      .includes(String(o.sheet_status ?? o.status ?? ''));
   // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
   // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
   // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.
@@ -461,13 +543,14 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     const sets = [], vals = [];
     let changed = false;
     const uploaded = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
-    if (o.sheet_status_present && !uploaded && (existing.status || '') !== (o.status || '')) {
+    const protectedConfirm = isProtectedConfirm(existing, o);
+    if (o.sheet_status_present && !uploaded && !protectedConfirm && (existing.status || '') !== (o.status || '')) {
       sets.push('status=?'); vals.push(o.status || '');
       addEvent(db, existing.id, { type: 'status', from: existing.status || '', to: o.status || '', source, actor, note: 'حالة الطلب من عمود L في الشيت' });
       existing.status = o.status || '';
       changed = true; statusChanged++;
     }
-    if (o.sheet_status_present && (existing.sheet_status || '') !== (o.sheet_status || '')) {
+    if (o.sheet_status_present && !protectedConfirm && (existing.sheet_status || '') !== (o.sheet_status || '')) {
       sets.push('sheet_status=?'); vals.push(o.sheet_status || ''); existing.sheet_status = o.sheet_status || '';
     }
     if (o.sheet_calls_present && !uploaded && (existing.calls || '') !== (o.calls || '')) {
@@ -531,15 +614,17 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     }
     // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة
     const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
+    const protectedConfirm = isProtectedConfirm(existing, o);
     update.run(uploadedExisting ? existing.dedupe_key : key,
       o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
       o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null,
       o.delevery ?? null, o.total,
-      uploadedExisting ? existing.status : o.status, o.calls,
-      o.signals || existing.signals || '', o.sheet_status || o.status || '',
+      uploadedExisting || protectedConfirm ? existing.status : o.status, o.calls,
+      o.signals || existing.signals || '',
+      protectedConfirm ? (existing.sheet_status || '') : (o.sheet_status || o.status || ''),
       o.sheet_notes || '', o.sheet_data || '',
       o.channel_id ?? null, o.channel_name || '', nowIso(), existing.id);
-    if (!uploadedExisting && existing.status !== o.status) {
+    if (!uploadedExisting && !protectedConfirm && existing.status !== o.status) {
       addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
       statusChanged++;
     }
