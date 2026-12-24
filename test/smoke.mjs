@@ -357,6 +357,15 @@ try {
       && appJsHide.includes('إخفاء المحددة من الجدول') && appJsHide.includes('إظهار المخفية')
       && appJsHide.includes('o.hidden_from_table && !state.showHidden')
       && appJsHide.includes("'/api/orders/bulk-hide'"));
+  // شريط حالات ما قبل الشحن يستثني المحذوفة افتراضيًا من أعداده وفلترته
+  // (stripByStatus من الظاهرة فقط، وتعود عند إظهار المخفية)، بينما
+  // الإحصائيات العامة st تشملها كما هي دون تغيير
+  check('الواجهة: شريط الحالات يستثني المحذوفة افتراضيًا والإحصائيات العامة تشملها',
+    appJsHide.includes('const stripByStatus = {}')
+      && appJsHide.includes('scoped.filter((o) => state.showHidden || !o.hidden_from_table)')
+      && appJsHide.includes('Object.entries(stripByStatus)')
+      && !appJsHide.includes('Object.entries(st.byStatus)')
+      && appJsHide.includes('const st = statsOf(scoped);'));
   r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: admin, body: { orderIds: [target.id], hidden: false } });
   check('إظهار المخفية في الجدول من جديد', r.status === 200 && r.data.count === 1 && r.data.hidden === false);
   r = await call('/api/bootstrap', { cookie: admin });

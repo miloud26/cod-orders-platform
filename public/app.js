@@ -838,6 +838,15 @@ function renderDashboard() {
   // الواردة: ما دخل المنصة من كل قنوات البيع، بتاريخ الطلبية أو لحظة دخولها إن غاب التاريخ
   const incomingDate = (o) => o.day || o.created_at;
   const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));
+  // شريط حالات ما قبل الشحن وحده يستثني المحذوفة افتراضيًا من أعداده
+  // وفلترته كما يستثنيها الجدول؛ الإحصائيات العامة (st) كما هي تشملها.
+  // وعند إظهار المخفية تعود أعدادها إلى الشريط.
+  const stripByStatus = {};
+  scoped.filter((o) => state.showHidden || !o.hidden_from_table)
+    .forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; stripByStatus[k] = (stripByStatus[k] || 0) + 1; });
+  // فلتر حالة لم يبقَ لها طلب ظاهر في الشريط يُلغى حتى لا يبقى الجدول
+  // مفلترًا بحالة لا زر لها في الشريط لإلغائها
+  if (state.filters.status && !stripByStatus[canonicalStatus(state.filters.status) || 'بدون حالة']) state.filters.status = '';
   const orders = filteredOrders().filter((o) => inPeriod(incomingDate(o), state.period));
   // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
   state.selected.forEach((id) => {
@@ -1360,7 +1369,7 @@ function renderDashboard() {
         </button>`).join('')}</div>`
       : '<div class="muted">لا شيء يحتاج متابعة الآن في هذه الفترة: لا مؤكدة بانتظار الرفع، لا إعادة اتصال، لا طرود متأخرة، ولا مستحق غير مدفوع.</div>'}
     </div>`;
-  const statusStrip = Object.entries(st.byStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
+  const statusStrip = Object.entries(stripByStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
       style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
   const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
