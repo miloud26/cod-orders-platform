@@ -407,12 +407,16 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
 }
 
 // تأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
-// 0913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر.
-// علامة الإنجاز في settings تحمل رقم الطلبية وحالتها قبل التغيير، حتى
-// لا يعيد سحب الشيت الحالة القديمة نفسها فوق التأكيد؛ وإن تغيّرت حالة
-// الشيت لاحقًا لقيمة جديدة مختلفة تسري الجديدة كالمعتاد.
-export const CONFIRM_PHONE_ONCE_KEY = 'confirmPhone0913260203_20261224';
-export const CONFIRM_PHONE_ONCE_PHONE = '0913260203';
+// 913260203 تصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر.
+// علامة جديدة غير علامة الصيغة السابقة 0913260203 حتى يعمل التأكيد
+// من جديد ولو كانت العلامة القديمة منجزة، والحماية من سحب الشيت
+// تقرأ العلامتين. علامة الإنجاز في settings تحمل رقم الطلبية وحالتها
+// قبل التغيير، حتى لا يعيد سحب الشيت الحالة القديمة نفسها فوق
+// التأكيد؛ وإن تغيّرت حالة الشيت لاحقًا لقيمة جديدة مختلفة تسري
+// الجديدة كالمعتاد.
+export const CONFIRM_PHONE_ONCE_KEY = 'confirmPhone913260203_20261224_v2';
+export const CONFIRM_PHONE_ONCE_PREV_KEY = 'confirmPhone0913260203_20261224';
+export const CONFIRM_PHONE_ONCE_PHONE = '913260203';
 function phoneMatchKey(phone) {
   let digits = String(phone ?? '')
     .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
@@ -704,13 +708,15 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
   // تأكيد ميلود مرة واحدة من قاعدة البيانات: حالة الشيت القديمة نفسها
   // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
-  let confirmOnce = null;
-  try { confirmOnce = JSON.parse(getSetting(db, CONFIRM_PHONE_ONCE_KEY, '') || 'null'); } catch { /* علامة تالفة لا تحمي شيئًا */ }
-  const isProtectedConfirm = (existing, o) => !!confirmOnce
-    && Number(confirmOnce.orderId) === existing.id
+  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY]
+    .map((key) => {
+      try { return JSON.parse(getSetting(db, key, '') || 'null'); } catch { return null; }
+    }).filter(Boolean);
+  const isProtectedConfirm = (existing, o) => confirmOnces.some((confirmOnce) =>
+    Number(confirmOnce.orderId) === existing.id
     && existing.status === 'مؤكدة'
     && [confirmOnce.fromSheetStatus || '', confirmOnce.fromStatus || '']
-      .includes(String(o.sheet_status ?? o.status ?? ''));
+      .includes(String(o.sheet_status ?? o.status ?? '')));
   // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
   // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
   // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.

@@ -479,7 +479,7 @@ try {
   const { openDb, setSetting } = await import('../src/db.js');
   const { channelRowsToOrders, upsertOrders, deleteOrders, rowToOrder, csvToOrders,
     planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY,
-    planConfirmOrderByPhone, confirmOrderByPhone,
+    CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone,
     planTodayDuplicateCounts, fixTodayDuplicateCounts } = await import('../src/orders.js');
   const chDb = openDb(join(tmp, 'channel.db'));
   const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
@@ -632,8 +632,8 @@ try {
   const otherPhone = Number(insConfirm.run('confirm-other', 5, '24/12 - 14H: 00M', '2026-12-24', 14,
     ...confirmBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
     'لا يرد', 'لا يرد', 'channel', '2026-12-24T14:00:00.000Z', '2026-12-24T14:00:00.000Z').lastInsertRowid);
-  const confirmPlan = planConfirmOrderByPhone(confirmDb, '0913260203');
-  const confirmResult = confirmOrderByPhone(confirmDb, '0913260203', 'test');
+  const confirmPlan = planConfirmOrderByPhone(confirmDb, '913260203');
+  const confirmResult = confirmOrderByPhone(confirmDb, '913260203', 'test');
   setSetting(confirmDb, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(confirmResult));
   const confirmRows = Object.fromEntries(confirmDb.prepare('SELECT id, status, sheet_status FROM orders').all()
     .map((o) => [o.id, o]));
@@ -641,7 +641,9 @@ try {
     "SELECT COUNT(*) AS n FROM order_events WHERE order_id=? AND type='status' AND to_value='مؤكدة'")
     .get(confirmTarget).n;
   check('تأكيد الرقم مرة واحدة: أحدث غير مرفوعة وحدها مؤكدة والباقي لا يُمسّ',
-    confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
+    CONFIRM_PHONE_ONCE_PHONE === '913260203'
+      && CONFIRM_PHONE_ONCE_KEY === 'confirmPhone913260203_20261224_v2'
+      && confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
       && confirmResult.changed && confirmRows[confirmTarget].status === 'مؤكدة'
       && confirmRows[confirmTarget].sheet_status === 'مؤكدة'
       && confirmRows[olderSamePhone].status === 'لا يرد'
