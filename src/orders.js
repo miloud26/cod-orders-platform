@@ -479,6 +479,211 @@ export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor 
   return { ...plan, changed: true };
 }
 
+// ضبط مرة واحدة (2026-12-24) بأمر ميلود: حساب اليوم فقط — لا كل
+// الوقت — يجب أن يكون 26 واردة و1 مؤكدة، والنقص من المكررات وحدها
+// لا من طلبيات حقيقية. الواردة بتاريخ الطلبية (day، أو لحظة دخولها إن
+// غاب) كما في خانات الإحصائيات، والمؤكدة بصيغ التأكيد كلها ومنها
+// المرفوعة. لا تُحذف إلا نسخة زائدة داخل مجموعة مكررة (نفس البصمة
+// هاتف+منتج+تاريخ، أو نفس الهاتف والمنتج والدقيقة بصيغة تاريخ مختلفة،
+// أو نفس صف الشيت والهاتف والمنتج واليوم)، وتبقى من كل مجموعة نسخة
+// واحدة: المرفوعة أولًا ثم المؤكدة ثم صاحبة الاختيار/الملاحظات ثم
+// الأقدم. المرفوعة لا تُحذف ولا تُمسّ أبدًا، والفريدة لا تُمسّ، ولا
+// تُغيَّر حالة أي طلبية لضبط العدد. إن تعذّر بلوغ 26/1 بحذف نسخ مكررة
+// فقط (المرفوعة أو الحقيقية وحدها تتجاوز العدد، أو المكررات لا تكفي،
+// أو الواردة/المؤكدة أقل من الهدف أصلًا) لا يُحذف شيء ويُذكر السبب،
+// ولا تُعلَّم العملية منجزة فتُعاد المحاولة عند الإقلاع التالي.
+export const TODAY_COUNTS_ONCE_KEY = 'fixTodayCounts20261224_26incoming1confirmed';
+export const TODAY_COUNTS_TARGET = { day: '2026-12-24', incoming: 26, confirmed: 1 };
+const incomingDayOf = (o) => String(o.day || '').trim()
+  || String(o.created_at || '').slice(0, 10);
+function duplicateGroupKeys(o) {
+  const keys = [];
+  const fp = orderFingerprint(o);
+  if (fp) keys.push(fp);
+  const phone = phoneMatchKey(o.phone);
+  const product = String(o.product || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const day = incomingDayOf(o);
+  if (!phone || !day) return keys;
+  // نفس الدقيقة بصيغ تاريخ مختلفة (شيت «24/12 - 10H: 00M» أو ISO)
+  const raw = String(o.date_raw || '');
+  const time = raw.match(/T(\d{1,2}):(\d{2})/) || raw.match(/(\d{1,2})H\s*:\s*(\d{1,2})M/i)
+    || raw.match(/(?:^|\s)(\d{1,2}):(\d{2})(?:\s|$)/);
+  const hour = o.hour !== null && o.hour !== undefined && o.hour !== ''
+    ? Number(o.hour) : (time ? Number(time[1]) : null);
+  const minute = time ? Number(time[2]) : null;
+  if (product && hour !== null && minute !== null) keys.push(`ts|${phone}|${product}|${day}|${hour}|${minute}`);
+  if (o.sheet_row !== null && o.sheet_row !== undefined && o.sheet_row !== '') {
+    if (product) keys.push(`row|${o.sheet_row}|${phone}|${product}|${day}`);
+    // نفس صف الشيت والهاتف واليوم نسخة واحدة ولو اختلف اسم المنتج
+    // بين مسارَي السحب (اسم الشيت مقابل اسم الشركة مثلًا).
+    keys.push(`rowphone|${o.sheet_row}|${phone}|${day}`);
+  }
+  return keys;
+}
+function todayDuplicateAnalysis(db, { day, incoming: targetIncoming, confirmed: targetConfirmed }) {
+  const uploadedIds = uploadedOrderIds(db);
+  const isUploaded = (o) => o.status === 'مرفوعة لشركة التوصيل' || uploadedIds.has(o.id);
+  const today = db.prepare('SELECT * FROM orders ORDER BY id ASC').all()
+    .filter((o) => incomingDayOf(o) === day);
+  const confirmedToday = today.filter((o) => isConfirmedStatus(o.status));
+  // تجميع المكررات باتحاد مفاتيحها: نسختان تتشاركان أي مفتاح قوي
+  // (بصمة/دقيقة/صف) مجموعة واحدة، ولو اختلف رقم الصف بين المسارين.
+  const parent = new Map(today.map((o) => [o.id, o.id]));
+  const findRoot = (id) => {
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root);
+    while (parent.get(id) !== root) { const next = parent.get(id); parent.set(id, root); id = next; }
+    return root;
+  };
+  const byKey = new Map();
+  for (const o of today) {
+    for (const k of duplicateGroupKeys(o)) {
+      if (byKey.has(k)) {
+        const a = findRoot(o.id), b = findRoot(byKey.get(k));
+        if (a !== b) parent.set(a, b);
+      } else byKey.set(k, o.id);
+    }
+  }
+  const groupsMap = new Map();
+  for (const o of today) {
+    const root = findRoot(o.id);
+    if (!groupsMap.has(root)) groupsMap.set(root, []);
+    groupsMap.get(root).push(o);
+  }
+  const manualScore = (o) => (String(o.notes || '').trim() ? 2 : 0)
+    + (String(o.order_notes || '').trim() ? 2 : 0)
+    + (String(o.signals || '').trim() ? 1 : 0);
+  const completeness = (o) => ['customer_name', 'wilaya', 'commune', 'variant']
+    .filter((f) => String(o[f] ?? '').trim()).length
+    + (o.price !== null && o.price !== undefined ? 1 : 0)
+    + (Number(o.total) ? 1 : 0);
+  const groups = [...groupsMap.values()].filter((g) => g.length > 1).map((copies) => {
+    const sorted = [...copies].sort((a, b) =>
+      Number(isUploaded(b)) - Number(isUploaded(a))
+      || Number(isConfirmedStatus(b.status)) - Number(isConfirmedStatus(a.status))
+      || manualScore(b) - manualScore(a)
+      || completeness(b) - completeness(a)
+      || a.id - b.id);
+    return { keeper: sorted[0], copies: sorted.slice(1) };
+  });
+  // النسخة القابلة للحذف: زائدة في مجموعتها وغير مرفوعة. الأفرغ أولًا
+  // ثم الأحدث، فتبقى صاحبة البيانات والأقدم من النسخ.
+  const deletable = groups.flatMap((g) => g.copies
+    .filter((o) => !isUploaded(o))
+    .map((o) => ({ order: o, keeper: g.keeper })))
+    .sort((a, b) => manualScore(a.order) - manualScore(b.order)
+      || completeness(a.order) - completeness(b.order)
+      || b.order.id - a.order.id);
+  const deletableConfirmed = deletable.filter((d) => isConfirmedStatus(d.order.status));
+  const deletableUnconfirmed = deletable.filter((d) => !isConfirmedStatus(d.order.status));
+  const excessIncoming = today.length - targetIncoming;
+  const excessConfirmed = confirmedToday.length - targetConfirmed;
+  const needConfirmed = excessConfirmed;
+  const needUnconfirmed = excessIncoming - excessConfirmed;
+  const feasible = excessIncoming >= 0 && excessConfirmed >= 0 && needUnconfirmed >= 0
+    && deletableConfirmed.length >= needConfirmed
+    && deletableUnconfirmed.length >= needUnconfirmed;
+  const uploadedToday = today.filter(isUploaded);
+  let reason = '';
+  if (!feasible) {
+    if (excessIncoming < 0 || excessConfirmed < 0) {
+      reason = `واردة اليوم ${today.length} ومؤكدته ${confirmedToday.length} أقل من الهدف ${targetIncoming}/${targetConfirmed}، والحذف لا يزيد العدد`;
+    } else if (uploadedToday.filter((o) => isConfirmedStatus(o.status)).length > targetConfirmed
+      || uploadedToday.length > targetIncoming) {
+      reason = `المرفوعة لشركة التوصيل وحدها في واردة اليوم ${uploadedToday.length} ومؤكدتها ${uploadedToday.filter((o) => isConfirmedStatus(o.status)).length}، ولا تُحذف مرفوعة`;
+    } else {
+      reason = `المكررات القابلة للحذف لا تكفي: يلزم حذف ${needConfirmed} مؤكدة مكررة و${needUnconfirmed} غير مؤكدة مكررة، والمتاح ${deletableConfirmed.length} و${deletableUnconfirmed.length}، ولا تُحذف طلبية حقيقية`;
+    }
+  }
+  const selected = feasible
+    ? [...deletableConfirmed.slice(0, needConfirmed),
+      ...deletableUnconfirmed.slice(0, needUnconfirmed)] : [];
+  return {
+    day, targetIncoming, targetConfirmed,
+    incoming: today.length, confirmed: confirmedToday.length,
+    excessIncoming, excessConfirmed,
+    duplicateGroups: groups.length,
+    deletableDuplicates: deletable.length,
+    deletableConfirmed: deletableConfirmed.length,
+    deletableUnconfirmed: deletableUnconfirmed.length,
+    uploadedToday: uploadedToday.length,
+    feasible, reason,
+    needsChange: feasible && excessIncoming > 0,
+    selected, isUploaded,
+    leftoverDuplicates: deletable.length - selected.length,
+  };
+}
+export function planTodayDuplicateCounts(db, target = TODAY_COUNTS_TARGET) {
+  const { selected, isUploaded, ...plan } = todayDuplicateAnalysis(db, target);
+  return { ...plan, deleteIds: selected.map((d) => d.order.id) };
+}
+export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', target = TODAY_COUNTS_TARGET) {
+  const analysis = todayDuplicateAnalysis(db, target);
+  const { selected, isUploaded, ...plan } = analysis;
+  if (!analysis.feasible || !analysis.needsChange) {
+    return { ...plan, deleteIds: [], deleted: 0, changed: false,
+      afterIncoming: analysis.incoming, afterConfirmed: analysis.confirmed };
+  }
+  const deletedByKeeper = new Map();
+  db.exec('BEGIN');
+  try {
+    for (const { order: dup, keeper } of selected) {
+      // دمج الناقص في الباقية قبل حذف النسخة، دون حالة/حالة شيت حتى
+      // لا يتغيّر حساب المؤكدة، والمرفوعة لا تُمسّ ولا يُدمج فيها شيء.
+      if (!isUploaded(keeper)) {
+        const current = db.prepare('SELECT * FROM orders WHERE id=?').get(keeper.id);
+        const sets = [], vals = [];
+        for (const f of ['customer_name', 'wilaya', 'commune', 'subzone_name', 'variant',
+          'offer', 'notes', 'signals', 'calls']) {
+          if (f in current && !String(current[f] ?? '').trim() && String(dup[f] ?? '').trim()) {
+            sets.push(`${f}=?`); vals.push(dup[f]);
+          }
+        }
+        for (const f of ['quantity', 'price', 'delevery', 'total', 'zone_id', 'subzone_id']) {
+          const empty = current[f] === null || current[f] === undefined || current[f] === ''
+            || ((f === 'quantity' || f === 'total') && !Number(current[f]));
+          if (f in current && empty && dup[f] !== null && dup[f] !== undefined && dup[f] !== '') {
+            sets.push(`${f}=?`); vals.push(dup[f]);
+          }
+        }
+        const dupNotes = String(dup.order_notes || '').trim();
+        const keeperNotes = String(current.order_notes || '').trim();
+        if (dupNotes && dupNotes !== keeperNotes && !keeperNotes.includes(dupNotes)) {
+          sets.push('order_notes=?');
+          vals.push(keeperNotes ? `${keeperNotes} | ${dupNotes}` : dupNotes);
+        }
+        if (sets.length) {
+          db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`)
+            .run(...vals, nowIso(), keeper.id);
+        }
+      }
+      // بلا شواهد حذف: الباقية بنفس البصمة يجب أن تبقى قابلة لتحديث
+      // الشيت، وبصمة بعدّادها في السحب تمنع عودة النسخة المحذوفة.
+      db.prepare('DELETE FROM order_events WHERE order_id = ?').run(dup.id);
+      db.prepare('DELETE FROM orders WHERE id = ?').run(dup.id);
+      deletedByKeeper.set(keeper.id, (deletedByKeeper.get(keeper.id) || 0) + 1);
+    }
+    for (const [keeperId, n] of deletedByKeeper) {
+      const keeper = db.prepare('SELECT * FROM orders WHERE id=?').get(keeperId);
+      if (keeper && !isUploaded(keeper)) {
+        addEvent(db, keeperId, { type: 'dedupe', source: 'system', actor,
+          note: `حُذفت ${n} نسخة مكررة من واردة اليوم بأمر ميلود ليصح حساب اليوم ${target.incoming} واردة و${target.confirmed} مؤكدة` });
+      }
+    }
+    // تحقق قبل الالتزام: الحساب بعد الحذف هو الهدف حرفيًا، وإلا تراجع كلي.
+    const after = db.prepare('SELECT * FROM orders').all()
+      .filter((o) => incomingDayOf(o) === target.day);
+    const afterConfirmed = after.filter((o) => isConfirmedStatus(o.status)).length;
+    if (after.length !== target.incoming || afterConfirmed !== target.confirmed) {
+      throw new Error(`حساب اليوم بعد حذف المكررات ${after.length}/${afterConfirmed} لا يساوي الهدف ${target.incoming}/${target.confirmed}`);
+    }
+    db.exec('COMMIT');
+    return { ...plan, deleteIds: selected.map((d) => d.order.id),
+      deleted: selected.length, changed: true,
+      afterIncoming: after.length, afterConfirmed };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 // إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);

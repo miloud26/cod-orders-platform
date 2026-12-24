@@ -479,7 +479,8 @@ try {
   const { openDb, setSetting } = await import('../src/db.js');
   const { channelRowsToOrders, upsertOrders, deleteOrders, rowToOrder, csvToOrders,
     planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY,
-    planConfirmOrderByPhone, confirmOrderByPhone } = await import('../src/orders.js');
+    planConfirmOrderByPhone, confirmOrderByPhone,
+    planTodayDuplicateCounts, fixTodayDuplicateCounts } = await import('../src/orders.js');
   const chDb = openDb(join(tmp, 'channel.db'));
   const channel = { id: 7, name: 'قناة اختبار', start_row: 2 };
   const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب'];
@@ -663,6 +664,84 @@ try {
       && afterNewPull.status === 'ملغاة' && afterNewPull.sheet_status === 'ملغاة',
     `old=${JSON.stringify(afterOldPull)} new=${JSON.stringify(afterNewPull)}`);
   confirmDb.close();
+  // ضبط حساب اليوم من المكررات فقط: واردة اليوم 7 ومؤكدته 2، والهدف
+  // المصغّر للاختبار 4 واردة و1 مؤكدة، فيُحذف فائض النسخ المكررة
+  // وحده (مؤكدة مكررة وغير مؤكدتين مكررتين) وتبقى الحقيقية كلها،
+  // وطلبية أمس لا تدخل الحساب ولا تُمسّ، وبلا شواهد حذف.
+  const todayDb = openDb(join(tmp, 'today-counts.db'));
+  const insToday = todayDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, hour,
+      product, customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total,
+      status, sheet_status, notes, order_notes, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const todayBase = ['منتج اليوم', 'زبون وهمي'];
+  const keeperA = Number(insToday.run('today-a', 2, '24/12 - 10H: 00M', '2026-12-24', 10,
+    ...todayBase, '0911111111', 'طرابلس', 'طرابلس', 1, 'أسود', 100, 15, 115,
+    'مؤكدة', 'مؤكدة', 'variant:1', '', 'channel', '2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z').lastInsertRowid);
+  const dupAConfirmed = Number(insToday.run('today-a-dup-confirmed', 40, '24/12 - 10H: 00M', '2026-12-24', 10,
+    ...todayBase, '+218911111111', 'طرابلس', 'طرابلس', 1, 'أسود', 100, 15, 115,
+    'مؤكدة', 'مؤكدة', '', 'ملاحظة النسخة', 'sheet', '2026-12-24T10:01:00.000Z', '2026-12-24T10:01:00.000Z').lastInsertRowid);
+  const dupAUnconfirmed = Number(insToday.run('today-a-dup-unconfirmed', 41, '2026-12-24T10:00:00.000Z', '2026-12-24', 10,
+    ...todayBase, '911111111', 'طرابلس', 'طرابلس', 1, 'أسود', 100, 15, 115,
+    'لا يرد', 'لا يرد', '', '', 'sheet', '2026-12-24T10:02:00.000Z', '2026-12-24T10:02:00.000Z').lastInsertRowid);
+  const keeperB = Number(insToday.run('today-b', 3, '24/12 - 11H: 00M', '2026-12-24', 11,
+    ...todayBase, '0922222222', 'بنغازى', 'الكيش', 1, '', 200, 25, 225,
+    'لا يرد', 'لا يرد', '', '', 'channel', '2026-12-24T11:00:00.000Z', '2026-12-24T11:00:00.000Z').lastInsertRowid);
+  const dupB = Number(insToday.run('today-b-dup', 42, '24/12 - 11H: 00M', '2026-12-24', 11,
+    ...todayBase, '0922222222', 'بنغازى', 'الكيش', 1, '', 200, 25, 225,
+    'لا يرد', 'لا يرد', '', '', 'sheet', '2026-12-24T11:01:00.000Z', '2026-12-24T11:01:00.000Z').lastInsertRowid);
+  const uniqueC = Number(insToday.run('today-c', 4, '24/12 - 12H: 00M', '2026-12-24', 12,
+    ...todayBase, '0933333333', 'مصراتة', 'مصراتة', 1, '', 50, 20, 70,
+    'مغلق', 'مغلق', '', '', 'channel', '2026-12-24T12:00:00.000Z', '2026-12-24T12:00:00.000Z').lastInsertRowid);
+  const uniqueD = Number(insToday.run('today-d', 5, '24/12 - 13H: 00M', '2026-12-24', 13,
+    ...todayBase, '0944444444', 'مصراتة', 'مصراتة', 1, '', 50, 20, 70,
+    'مؤجلة', 'مؤجلة', '', '', 'channel', '2026-12-24T13:00:00.000Z', '2026-12-24T13:00:00.000Z').lastInsertRowid);
+  const yesterdayOrder = Number(insToday.run('yesterday-order', 6, '23/12 - 13H: 00M', '2026-12-23', 13,
+    ...todayBase, '0955555555', 'طرابلس', 'طرابلس', 1, '', 50, 15, 65,
+    'مؤكدة', 'مؤكدة', '', '', 'channel', '2026-12-23T13:00:00.000Z', '2026-12-23T13:00:00.000Z').lastInsertRowid);
+  const todayTarget = { day: '2026-12-24', incoming: 4, confirmed: 1 };
+  const todayPlan = planTodayDuplicateCounts(todayDb, todayTarget);
+  const todayResult = fixTodayDuplicateCounts(todayDb, 'test', todayTarget);
+  const todayLeft = todayDb.prepare('SELECT id, status, order_notes FROM orders ORDER BY id').all();
+  const todayLeftIds = todayLeft.map((o) => o.id);
+  check('ضبط حساب اليوم: النقص من المكررات فقط والحقيقية وأمس لا تُمسّ',
+    todayPlan.feasible && todayPlan.incoming === 7 && todayPlan.confirmed === 2
+      && todayResult.deleted === 3 && todayResult.afterIncoming === 4 && todayResult.afterConfirmed === 1
+      && [keeperA, keeperB, uniqueC, uniqueD, yesterdayOrder].every((id) => todayLeftIds.includes(id))
+      && ![dupAConfirmed, dupAUnconfirmed, dupB].some((id) => todayLeftIds.includes(id))
+      && todayLeft.find((o) => o.id === keeperA).order_notes === 'ملاحظة النسخة'
+      && todayDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n === 0,
+    `plan=${JSON.stringify(todayPlan)} result=${JSON.stringify(todayResult)} left=${JSON.stringify(todayLeft)}`);
+  todayDb.close();
+  // تعذّر الضبط دون حذف مرفوعة أو حقيقية: مرفوعة اليوم ومؤكدة حقيقية
+  // أخرى تجعلان المؤكدة 2، فلا يُحذف شيء ولو وُجدت نسخة مكررة.
+  const impossibleDb = openDb(join(tmp, 'today-counts-impossible.db'));
+  const insImpossible = impossibleDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, hour,
+      product, customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total,
+      status, sheet_status, notes, order_notes, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const uploadedToday = Number(insImpossible.run('impossible-uploaded', 2, '24/12 - 10H: 00M', '2026-12-24', 10,
+    ...todayBase, '0911111111', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'مرفوعة لشركة التوصيل', 'مؤكدة', 'variant:1', '', 'channel',
+    '2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z').lastInsertRowid);
+  impossibleDb.prepare(`INSERT INTO shipments(order_id, code, ref_number, created_at, updated_at) VALUES(?,?,?,?,?)`)
+    .run(uploadedToday, 'TEST-TODAY-1', `ORD-${uploadedToday}`,
+      '2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z');
+  insImpossible.run('impossible-uploaded-dup', 40, '24/12 - 10H: 00M', '2026-12-24', 10,
+    ...todayBase, '0911111111', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'لا يرد', 'لا يرد', '', '', 'sheet', '2026-12-24T10:01:00.000Z', '2026-12-24T10:01:00.000Z');
+  insImpossible.run('impossible-confirmed', 3, '24/12 - 11H: 00M', '2026-12-24', 11,
+    ...todayBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
+    'مؤكدة', 'مؤكدة', '', '', 'channel', '2026-12-24T11:00:00.000Z', '2026-12-24T11:00:00.000Z');
+  const impossibleTarget = { day: '2026-12-24', incoming: 2, confirmed: 1 };
+  const impossiblePlan = planTodayDuplicateCounts(impossibleDb, impossibleTarget);
+  const impossibleResult = fixTodayDuplicateCounts(impossibleDb, 'test', impossibleTarget);
+  check('تعذّر ضبط اليوم دون حذف مرفوعة أو حقيقية: لا حذف ويُذكر السبب',
+    !impossiblePlan.feasible && impossiblePlan.reason.includes('لا تكفي')
+      && impossibleResult.deleted === 0
+      && impossibleDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n === 3
+      && impossibleDb.prepare('SELECT COUNT(*) AS n FROM shipments').get().n === 1,
+    `plan=${JSON.stringify(impossiblePlan)} result=${JSON.stringify(impossibleResult)}`);
+  impossibleDb.close();
   chDb.close();
   // معاملات مالية payout: مستحق آخر شهر من شركة التوصيل، ثم سحب يُعاد ضبطه
   const payDb = openDb(join(tmp, 'test.db'));

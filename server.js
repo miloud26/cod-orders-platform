@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -230,6 +230,38 @@ if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
         console.log(`تأكيد مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${result.orderId}) صارت مؤكدة من قاعدة البيانات`);
       } else {
         console.warn(`أُجّل تأكيد طلبية ${CONFIRM_PHONE_ONCE_PHONE}: الرقم غير موجود في قاعدة البيانات بعد`);
+      }
+    }
+  }
+}
+// ضبط حساب اليوم مرة واحدة (2026-12-24) بأمر ميلود: فترة اليوم فقط
+// 26 واردة و1 مؤكدة، والنقص من المكررات وحدها لا من طلبيات حقيقية.
+// يعمل بعد تأكيد رقم الهاتف أعلاه حتى يدخل في حساب المؤكدة. لا حذف
+// قبل نسخة Turso الاحتياطية: إن فشل النسخ يُؤجَّل للإقلاع التالي ولا
+// يُعلَّم منجزًا. وإن تعذّر بلوغ العددين بحذف نسخ مكررة فقط دون حذف
+// مرفوعة أو حقيقية لا يُحذف شيء ولا يُعلَّم منجزًا، ويُذكر السبب.
+if (!getSetting(db, TODAY_COUNTS_ONCE_KEY)) {
+  const plan = planTodayDuplicateCounts(db);
+  if (!plan.feasible) {
+    console.warn(`أُجّل ضبط حساب اليوم ${plan.day} إلى ${plan.targetIncoming} واردة و${plan.targetConfirmed} مؤكدة: ${plan.reason}`);
+  } else if (!plan.needsChange) {
+    setSetting(db, TODAY_COUNTS_ONCE_KEY, JSON.stringify(plan));
+    bootMigrated = true;
+  } else {
+    const backup = tursoConfigured() ? await backupDb() : null;
+    if (tursoConfigured() && !backup?.ok) {
+      console.warn('أُجّل ضبط حساب اليوم: تعذرت نسخة Turso الاحتياطية قبل حذف المكررات');
+    } else if (!getSetting(db, TODAY_COUNTS_ONCE_KEY)) {
+      // إن استعاد النسخ قاعدة أحدث أُعيد فتحها داخل backupDb، والضبط
+      // يعيد حساب خطته على القاعدة الحالية، ونسختها في Turso أصلًا.
+      const result = fixTodayDuplicateCounts(db, 'system-today-counts');
+      if (result.feasible && result.afterIncoming === result.targetIncoming
+        && result.afterConfirmed === result.targetConfirmed) {
+        setSetting(db, TODAY_COUNTS_ONCE_KEY, JSON.stringify(result));
+        bootMigrated = true;
+        console.log(`ضبط حساب اليوم ${result.day}: حُذفت ${result.deleted} نسخة مكررة فقط، فصارت الواردة ${result.afterIncoming} والمؤكدة ${result.afterConfirmed}`);
+      } else {
+        console.warn(`أُجّل ضبط حساب اليوم ${result.day}: ${result.reason || 'لم يبلغ الحساب الهدف بحذف المكررات فقط'}`);
       }
     }
   }
