@@ -331,6 +331,17 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .dashboard-top .kpi-num{font-size:20px;overflow-wrap:anywhere}
 .dashboard-top .kpi-label{font-size:11.5px;line-height:1.5}
 .dashboard-top .kpi-hint{font-size:10px}
+.kpi-panel{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dashboard-top .kpi-wide{width:100%;box-sizing:border-box;align-items:center}
+.dashboard-top .kpi-final-cost{padding:14px 16px}
+.dashboard-top .kpi-final-cost .kpi-chip{width:40px;height:40px;border-radius:11px;font-size:20px}
+.dashboard-top .kpi-final-cost .kpi-num{font-size:28px}
+.dashboard-top .kpi-final-cost .kpi-label{font-size:13.5px;font-weight:700}
+.dashboard-top .kpi-profit{padding:18px 20px;border-color:rgba(22,163,74,.38);background:linear-gradient(135deg,rgba(22,163,74,.10),var(--card) 58%);box-shadow:0 5px 18px rgba(22,163,74,.12)}
+.dashboard-top .kpi-profit .kpi-chip{width:48px;height:48px;border-radius:13px;font-size:24px}
+.dashboard-top .kpi-profit .kpi-num{font-size:37px;line-height:1.05}
+.dashboard-top .kpi-profit .kpi-label{font-size:16px;font-weight:800;color:var(--ink)}
+.dashboard-top .kpi-profit .kpi-hint{font-size:12px}
 .best-products{display:flex;flex-direction:column;min-width:0;padding:16px}
 .best-products-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .best-products-head h3{margin-bottom:0;font-size:17px}
@@ -364,6 +375,12 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
   .dashboard-top .kpi-chip{width:38px;height:38px;font-size:19px}
   .dashboard-top .kpi-num{font-size:20px}
   .dashboard-top .kpi-label{font-size:11.5px}
+  .dashboard-top .kpi-final-cost{padding:14px 15px}
+  .dashboard-top .kpi-final-cost .kpi-num{font-size:25px}
+  .dashboard-top .kpi-profit{padding:16px}
+  .dashboard-top .kpi-profit .kpi-chip{width:44px;height:44px;font-size:22px}
+  .dashboard-top .kpi-profit .kpi-num{font-size:32px}
+  .dashboard-top .kpi-profit .kpi-label{font-size:15px}
   .best-products{padding:15px 14px;border-radius:16px}
   .best-products-list{max-height:none;overflow:visible}
 }
@@ -374,6 +391,11 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
   .dashboard-top .kpi-chip{width:30px;height:30px;font-size:15px;border-radius:9px}
   .dashboard-top .kpi-num{font-size:17px}
   .dashboard-top .kpi-label{font-size:10.5px;line-height:1.45}
+  .dashboard-top .kpi-final-cost .kpi-num{font-size:23px}
+  .dashboard-top .kpi-final-cost .kpi-label{font-size:12.5px}
+  .dashboard-top .kpi-profit{padding:15px 14px}
+  .dashboard-top .kpi-profit .kpi-num{font-size:30px}
+  .dashboard-top .kpi-profit .kpi-label{font-size:14.5px}
   .best-rate{grid-template-columns:74px 46px minmax(0,1fr);gap:6px;font-size:11.5px}
 }
 

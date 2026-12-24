@@ -765,7 +765,7 @@ function renderDashboard() {
   const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
     normAr(x.description).includes(normAr(k))));
   // الفايدة الصافية = المبلغ المحصّل الصافي − (قطع المسلّمة × ثمن القطعة)
-  // − مصاريف ثابتة 15 − (المنفق بالدولار كله في الفترة × 11.5)
+  // − مصاريف 15 لكل طلب مسلّم − (المنفق بالدولار كله في الفترة × 11.5)
   // سعر الشراء الفعّال للمعرف المرتبط بالشحنة المسلّمة: سعر المتغير إن
   // أُدخل يفوز، وإن تُرك فارغًا يأخذ سعر المنتج العام أمام اسم الشيت.
   // بلا الاثنين الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة بأي منتج
@@ -831,10 +831,11 @@ function renderDashboard() {
     </button>` : '';
   // معادلة ميلود حرفيًا، وكل فترة بحسابها (وعند «الكل» بأرقام الكل):
   // الفايدة الصافية = المبلغ المحصّل الصافي − (قطع المسلّمة × ثمن القطعة
-  // الفعّال) − مصاريف ثابتة 15 دينارًا ليبيًا − (المنفق بالدولار كله في
-  // الفترة المحددة × 11.5). إن غاب سعر الشراء أو الإنفاق تظهر «—».
+  // الفعّال) − مصاريف 15 دينارًا ليبيًا لكل طلب مسلّم − (المنفق بالدولار
+  // كله في الفترة المحددة × 11.5). إن غاب سعر الشراء أو الإنفاق تظهر «—».
+  const deliveredOrderExpenses = cDelivered.length * 15;
   const profitKnown = adSpendKnown && purchaseKnown;
-  const profit = netCollectedTotal - wholesaleCost - 15 - adSpend * 11.5;
+  const profit = netCollectedTotal - wholesaleCost - deliveredOrderExpenses - adSpend * 11.5;
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -1035,7 +1036,8 @@ function renderDashboard() {
       note: profitKnown
         ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
           + ` − (${deliveredPieces} قطعة مسلّمة × ثمن القطعة الفعّال = ${fmt(wholesaleCost)})`
-          + ` − مصاريف ثابتة 15 − (المنفق $${adSpend.toFixed(2)} × 11.5 = ${fmt(adSpend * 11.5)})`
+          + ` − مصاريف (${cDelivered.length} طلب مسلّم × 15 = ${fmt(deliveredOrderExpenses)})`
+          + ` − (المنفق $${adSpend.toFixed(2)} × 11.5 = ${fmt(adSpend * 11.5)})`
           + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
         : (!purchaseKnown
           ? 'لا يمكن حساب الفايدة: متغير مسلّم بلا سعر شراء في قسم المنتجات، فتظهر «—» ولا يُخترع رقم.'
@@ -1155,6 +1157,7 @@ function renderDashboard() {
     ${periodBar(state.period, 'period-bar')}
     ${payoutBanner}
     <div class="dashboard-top">
+    <div class="kpi-panel">
     <div class="grid kpi kpi-half kpi-masonry">
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
@@ -1167,8 +1170,9 @@ function renderDashboard() {
         `<div class="kpi-sub">بعد المرتجعات وحقوق التوصيل كلها</div>`, 'netCollected')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
-      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم')}
-      ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit')}
+    </div>
+    ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
+    ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit', 'kpi-wide kpi-profit')}
     </div>
     ${bestProductsPanel}
     </div>
@@ -1248,10 +1252,10 @@ window.addEventListener('resize', () => {
   clearTimeout(kpiMasonryResizeTimer);
   kpiMasonryResizeTimer = setTimeout(layoutKpiMasonry, 120);
 });
-function kpi(icon, bg, num, label, extra = '', key = '') {
+function kpi(icon, bg, num, label, extra = '', key = '', className = '') {
   const clickable = key
     ? ` data-kpi="${esc(key)}" role="button" tabindex="0" title="اضغط لعرض الطلبيات" aria-label="${esc(label)} — اضغط لعرض الطلبيات"` : '';
-  return `<div class="card kpi-card${key ? ' kpi-clickable' : ''}"${clickable}><div class="kpi-chip" style="background:${bg}">${icon}</div>
+  return `<div class="card kpi-card${key ? ' kpi-clickable' : ''}${className ? ' ' + className : ''}"${clickable}><div class="kpi-chip" style="background:${bg}">${icon}</div>
     <div><div class="kpi-num">${num}</div><div class="kpi-label">${label}</div>${extra}${key ? '<div class="kpi-hint">اضغط لعرض الطلبيات</div>' : ''}</div></div>`;
 }
 

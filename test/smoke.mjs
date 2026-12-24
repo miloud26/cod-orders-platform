@@ -230,6 +230,13 @@ try {
       && stylesCss.includes('.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)')
       && stylesCss.includes('.dashboard-top .grid.kpi.kpi-masonry{display:flex;gap:10px')
       && stylesCss.includes('.kpi-masonry-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}')
+      && appJs.includes('<div class="kpi-panel">')
+      && appJs.includes("'kpi-wide kpi-final-cost'")
+      && appJs.includes("'kpi-wide kpi-profit'")
+      && appJs.indexOf("'kpi-wide kpi-final-cost'") < appJs.indexOf("'kpi-wide kpi-profit'")
+      && stylesCss.includes('.dashboard-top .kpi-wide{width:100%')
+      && stylesCss.includes('.dashboard-top .kpi-profit .kpi-num{font-size:37px')
+      && stylesCss.includes('.dashboard-top .kpi-profit .kpi-label{font-size:16px')
       && stylesCss.includes('@media(max-width:820px)'));
   check('أفضل المنتجات: الواردة أولًا ثم التأكيد ثم التوصيل والأول بعلامة الأفضل',
     appJs.includes('const bestProducts = [...bestProductMap.values()]')
@@ -1235,15 +1242,19 @@ try {
       && !appJs.includes("confirm('حذف")
       && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
       && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== state.period'));
-  // معادلة الفايدة الصافية حرفيًا: المحصّل الصافي − (قطع المسلّمة × ثمن
-  // القطعة) − 15 ثابتة − (المنفق بالدولار كله في الفترة × 11.5).
-  // مثال يدوي: 1000 − (10 قطع × 30 = 300) − 15 − ($20 × 11.5 = 230) = 455
-  check('الفايدة الصافية بمعادلة ميلود: صافي − قطع×ثمن − 15 − منفق×11.5',
-    appJs.includes('const profit = netCollectedTotal - wholesaleCost - 15 - adSpend * 11.5;')
+  // معادلة الفايدة الصافية الأحدث حرفيًا: المحصّل الصافي − (قطع المسلّمة
+  // × ثمن القطعة) − مصاريف 15 لكل طلب مسلّم − (المنفق بالدولار × 11.5).
+  // مثال ميلود: 20129 − (106×15=1590) − (588×11.5=6762) − سعر القطع
+  // (40×145 + 7×145 + 52×7 + 7×70 = 7669) = 4108. وإن كان سعر أداة
+  // اللحم 70 لا 7: سعر القطع 10945 والفايدة 832.
+  check('الفايدة الصافية بمعادلة ميلود: صافي − قطع×ثمن − 15 لكل مسلّم − منفق×11.5',
+    appJs.includes('const deliveredOrderExpenses = cDelivered.length * 15;')
+      && appJs.includes('const profit = netCollectedTotal - wholesaleCost - deliveredOrderExpenses - adSpend * 11.5;')
       && appJs.includes('const profitKnown = adSpendKnown && purchaseKnown;')
       && appJs.includes('deliveredPieces += piecesOf(x);')
       && appJs.includes('تفصيل المعادلة في فترة')
-      && 1000 - 10 * 30 - 15 - 20 * 11.5 === 455);
+      && 20129 - 106 * 15 - 588 * 11.5 - (40 * 145 + 7 * 145 + 52 * 7 + 7 * 70) === 4108
+      && 20129 - 106 * 15 - 588 * 11.5 - (40 * 145 + 7 * 145 + 52 * 70 + 7 * 70) === 832);
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });
