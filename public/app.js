@@ -1420,7 +1420,8 @@ function renderDashboard() {
         + fmt(fromCompany) + '، سُحب منها (payout): ' + fmt(withdrawnInPeriod)
         + '، والمتبقي المستحق لك: ' + fmt(dueAfterPayout) + '.' },
     netCollected: { title: '💰 المبلغ المحصّل الصافي', total: fmt(netCollectedTotal),
-      rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
+      // المرتجعات لا تظهر في هذا البوب أب أبدًا؛ تبقى داخلة في الحساب فقط.
+      rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true)),
       note: 'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي: مستحق المسلّمة '
         + fmt(deliveredNetDue) + ' (وهو أصلًا بعد اقتطاع حق خدمة التوصيل وحقوق التوصيل كلها، '
         + 'فلا تُخصم مرة ثانية) مع مستحق المرتجعات ' + fmt(returnedNetDue)

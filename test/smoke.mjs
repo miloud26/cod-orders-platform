@@ -2471,20 +2471,25 @@ try {
       && appJs.includes('const returnedNetDue = cReturned.reduce((a, x) => a + effectiveDue(x), 0);')
       && appJs.includes('const netCollectedTotal = deliveredNetDue + returnedNetDue;')
       && appJs.includes("netCollected: { title: '💰 المبلغ المحصّل الصافي', total: fmt(netCollectedTotal),")
-      && appJs.includes('rows: [...cDelivered, ...cReturned].map((x) => shipRow(x, fmt(effectiveDue(x)), true)),\n      note: \'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي:')
+      && appJs.includes('rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true)),\n      note: \'صافي ما يصلك فعليًا في الفترة من أرقام API كما هي:')
       && dueKpiAt > -1 && netKpiAt > dueKpiAt && returnedKpiAt > netKpiAt,
     JSON.stringify({ netSimTotal, dueKpiAt, netKpiAt, returnedKpiAt }));
-  // بوب أب «المستحق لك» و«الفايدة الصافية»: المسلّمة فقط في الصفوف،
-  // والمرتجعات لا تظهر أبدًا مع بقائها داخلة في الحساب كما هو.
+  // بوب أب «المستحق لك» و«المبلغ المحصّل الصافي» و«الفايدة الصافية»:
+  // المسلّمة فقط في الصفوف، والمرتجعات لا تظهر أبدًا مع بقائها داخلة
+  // في الحساب كما هو.
   const duePopupAt = appJs.indexOf("due: { title: '🏦 المستحق لك'");
   const netPopupAt = appJs.indexOf("netCollected: { title: '💰 المبلغ المحصّل الصافي'", duePopupAt);
+  const returnedPopupAt = appJs.indexOf("returned: { title: '↩️ الطلبات المرتجعة'", netPopupAt);
   const profitPopupAt = appJs.indexOf("profit: { title: '💎 الفايدة الصافية'");
   const openKpiAt = appJs.indexOf('const openKpiDetails', profitPopupAt);
   const duePopup = appJs.slice(duePopupAt, netPopupAt);
+  const netPopup = appJs.slice(netPopupAt, returnedPopupAt);
   const profitPopup = appJs.slice(profitPopupAt, openKpiAt);
-  check('بوب أب المستحق لك والفايدة الصافية يعرضان المسلّمة فقط والحساب كما هو',
+  check('بوب أب المستحق لك والمبلغ المحصّل الصافي والفايدة الصافية يعرض المسلّمة فقط والحساب كما هو',
     duePopup.includes('rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true))')
       && !duePopup.includes('...cReturned')
+      && netPopup.includes('rows: cDelivered.map((x) => shipRow(x, fmt(effectiveDue(x)), true))')
+      && !netPopup.includes('...cReturned')
       && profitPopup.includes('rows: cDelivered.map((x) => ({ ...shipRow(x, profitKnown')
       && !profitPopup.includes('...cReturned')
       && appJs.includes('const netCollectedTotal = deliveredNetDue + returnedNetDue;')
