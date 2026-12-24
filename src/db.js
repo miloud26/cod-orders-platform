@@ -248,7 +248,9 @@ for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NU
   // حالة الطلب كما هي في عمود L بالشيت + ملاحظات الشيت + كل خلايا الصف حرفيًا
   ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"],
   // حذف افتراضي: إخفاء من جدول الطلبات فقط دون أي حذف فعلي من قاعدة البيانات
-  ['hidden_from_table','INTEGER NOT NULL DEFAULT 0']]) {
+  ['hidden_from_table','INTEGER NOT NULL DEFAULT 0'],
+  // ملاحظات حرة لكل طلبية يكتبها المستخدم: فارغة ابتداءً، منفصلة عن ملاحظات الشيت والشركة
+  ['order_notes',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }

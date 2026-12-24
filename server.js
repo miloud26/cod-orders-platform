@@ -1615,6 +1615,7 @@ const server = createServer(async (req, res) => {
       if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
       const calls = body.calls !== undefined ? String(body.calls) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes) : order.notes;
+      const orderNotes = body.order_notes !== undefined ? String(body.order_notes).slice(0, 2000) : (order.order_notes || '');
       if (body.quantity !== undefined && (!Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1)) return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
       if (body.total !== undefined && (!Number.isFinite(Number(body.total)) || Number(body.total) < 0)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
       if (body.price !== undefined && body.price !== null && (!Number.isFinite(Number(body.price)) || Number(body.price) < 0)) return fail(res, 400, 'سعر المنتج يجب أن يكون رقمًا غير سالب');
@@ -1630,13 +1631,14 @@ const server = createServer(async (req, res) => {
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
       const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
+        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
       if (total !== order.total) addEvent(db, order.id, { type: 'price', from: String(order.total), to: String(total), source: 'manual', actor: user.username });
       if (commune !== order.commune || subzoneName !== (order.subzone_name || '')) addEvent(db, order.id, { type: 'zone', from: `${order.commune} / ${order.subzone_name || ''}`, to: `${commune} / ${subzoneName}`, source: 'manual', actor: user.username });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user.username });
       if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user.username });
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user.username });
+      if (orderNotes !== (order.order_notes || '')) addEvent(db, order.id, { type: 'order_notes', from: order.order_notes || '', to: orderNotes, source: 'manual', actor: user.username });
       const sheetWarning = '';
       const cfg = sheetConfig();
       if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {

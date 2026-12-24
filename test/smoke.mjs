@@ -201,18 +201,16 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المقاسات والألوان</th><th>المنتج</th><th>الكمية</th>')
+    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>ملاحظات</th><th>المنتج</th><th>الكمية</th>')
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes('title="سعر المنتج وحده"')
       && appJs.includes('شحن:'));
-  check('المقاسات والألوان قبل المنتج: قيمة الشيت والدراسة والمعروف، وdisabled بلا مقاسات، وإنشاء تلقائي',
-    appJs.includes('function variantOptions(o)')
-      && appJs.includes('variantList(study.colors)')
-      && appJs.includes('variantList(study.sizes)')
-      && appJs.includes('class="variant-inp"')
-      && appJs.includes('if (!options.length)')
-      && appJs.includes('disabled>')
-      && !appJs.includes('__create__')
+  check('خانة ملاحظات حرة مكان المقاسات والألوان: فارغة ابتداءً ومحفوظة ومنفصلة',
+    appJs.includes('function orderNotesInput(o')
+      && appJs.includes('class="order-notes-inp"')
+      && appJs.includes('order_notes: el.value')
+      && !appJs.includes('class="variant-inp"')
+      && serverJs.includes('order_notes')
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المتغير بمعرف SKU في خانة «المنتج» أولًا')

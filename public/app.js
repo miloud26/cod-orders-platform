@@ -742,17 +742,12 @@ function variantOptions(o) {
   if (colors.length && sizes.length) addCombos(colors, sizes);
   return options;
 }
-function variantSelect(o, style = 'max-width:150px') {
-  const current = orderVariant(o);
-  const options = variantOptions(o);
-  if (!canConfirm()) return esc(current) || '—';
-  // منتج بلا مقاسات/ألوان (لا قيمة من الشيت ولا دراسة ولا قيم معروفة): الخانة disabled.
-  // المقاس الجديد القادم من الشيت يدخل الخيارات تلقائيًا دون إنشاء يدوي.
-  if (!options.length) return `<select class="variant-inp" style="${style}" data-id="${o.id}" title="لا مقاسات/ألوان لهذا المنتج" disabled>
-    <option value="">—</option></select>`;
-  return `<select class="variant-inp" style="${style}" data-id="${o.id}" title="المقاسات والألوان">
-    <option value="">اختر اللون/المقاس</option>
-    ${options.map((v) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+// خانة «ملاحظات»: كتابة حرة لكل طلبية، فارغة ابتداءً، تُحفظ في قاعدة
+// البيانات (order_notes) وتبقى بعد تحديث الصفحة، منفصلة عن ملاحظات
+// الشيت والشركة وعن خانة «المنتج» بمتغيرات SKU.
+function orderNotesInput(o, style = 'max-width:150px') {
+  if (!canConfirm()) return esc(o.order_notes || '') || '—';
+  return `<input type="text" class="order-notes-inp" style="${style}" data-id="${o.id}" value="${esc(o.order_notes || '')}" placeholder="ملاحظات…" title="ملاحظات حرة لهذه الطلبية">`;
 }
 // اسم منتج الشيت المرتبط بشحنة شركة: الربط بالمعرف في الكواليس،
 // والمعروض للمستخدم اسم المنتج فقط ولا يظهر رقم المعرف أبدًا.
@@ -1518,7 +1513,7 @@ function ordersTable(orders, fst) {
             ${[...new Set([canonicalStatus(o.status), ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === canonicalStatus(o.status) ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${variantSelect(o)}</td>
+      <td>${orderNotesInput(o)}</td>
       <td>${companyProductSelect(o)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
@@ -1535,7 +1530,7 @@ function ordersTable(orders, fst) {
         <span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || 'بدون حالة')}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
-        <label class="cell-sub">المقاسات والألوان${variantSelect(o, 'width:100%')}</label>
+        <label class="cell-sub">ملاحظات${orderNotesInput(o, 'width:100%')}</label>
         <label class="cell-sub">المنتج${companyProductSelect(o, 'width:100%')}</label>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1564,7 +1559,7 @@ function ordersTable(orders, fst) {
     </div>
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
       <th><input type="checkbox" id="sel-all" title="تحديد كل الطلبات"></th><th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>
-      <th>حالة الطلب</th><th>المقاسات والألوان</th><th>المنتج</th><th>الكمية</th><th></th></tr></thead>
+      <th>حالة الطلب</th><th>ملاحظات</th><th>المنتج</th><th>الكمية</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : '<div class="empty"><div class="big">📭</div><b>لا طلبات ظاهرة مطابقة</b><div>المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر</div></div>'}
   </div>`;
@@ -1587,8 +1582,8 @@ function bindTable() {
     // variant القديم قد يكون مشتقًا من الملاحظات: يُحفظ في عموده قبل استبدالها بمنتج الشركة
     patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
   }));
-  document.querySelectorAll('.variant-inp').forEach((el) => el.addEventListener('change', () => {
-    patch(Number(el.dataset.id), { variant: el.value });
+  document.querySelectorAll('.order-notes-inp').forEach((el) => el.addEventListener('change', () => {
+    patch(Number(el.dataset.id), { order_notes: el.value });
   }));
   document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
@@ -1711,7 +1706,7 @@ async function openOrderDetail(id) {
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
       <dt>المنتج</dt><dd>${esc(o.notes) || '—'}</dd>
       ${o.sheet_notes ? `<dt>ملاحظات الشيت</dt><dd>${esc(o.sheet_notes)}</dd>` : ''}
-      <dt>المقاسات والألوان</dt><dd>${esc(orderVariant(o)) || '—'}</dd>
+      ${o.order_notes ? `<dt>ملاحظات</dt><dd>${esc(o.order_notes)}</dd>` : ''}
       ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
         ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن الشركة: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total)}` : ''}
         ${shipment.tracking_url ? `<br><a href="${esc(shipment.tracking_url)}" target="_blank" rel="noopener">رابط التتبع</a>` : ''}</dd>` : ''}
@@ -1727,7 +1722,7 @@ async function openOrderDetail(id) {
   $('#drawer-close').addEventListener('click', close);
   $('#drawer-scrim').addEventListener('click', close);
 }
-const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول' }[e.type] || e.type);
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', order_notes: 'ملاحظات الطلبية', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول' }[e.type] || e.type);
 const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', bulk: 'تحديد جماعي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
 
 // ---------- مودال عام ----------
