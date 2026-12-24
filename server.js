@@ -1698,7 +1698,9 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 201, { channel: db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id), sync });
     }
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
-      if (!need('sync')) return;
+      // زر تحديث الشيت الفوري لكل الأدوار، عامل التأكيد والمشاهد أيضًا؛
+      // الرد لعامل التأكيد بلا قنوات ولا روابط كما في bootstrap.
+      if (!need('read')) return;
       return sendJson(res, 200, { results: await syncAllChannels(user.username, { dueOnly: !!body.dueOnly }),
         channels: isConfirmation(user) ? [] : allChannels() });
     }
@@ -1731,7 +1733,7 @@ const server = createServer(async (req, res) => {
 
     // --- مزامنة واستيراد/تصدير ---
     if (path === '/api/sync/sheet' && req.method === 'POST') {
-      if (!need('sync')) return;
+      if (!need('read')) return; // تحديث الشيت الفوري لكل الأدوار
       const cfg = sheetConfig();
       let rows;
       if (cfg.appsScriptUrl) {
@@ -1770,8 +1772,9 @@ const server = createServer(async (req, res) => {
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
       // عامل التأكيد يرى التتبع والشحن وأسعار الشحن، وله صلاحية رفع
-      // الطلبية المؤكدة لشركة التوصيل (مفردًا وجماعيًا) بعد تأكيدها؛
-      // خدمات/قوائم الشركة وجلب بياناتها الكامل لعامل الشحن وحده.
+      // الطلبية المؤكدة لشركة التوصيل (مفردًا وجماعيًا) بعد تأكيدها،
+      // وزر تحديث الشركة الفوري لكل الأدوار؛ خدمات/قوائم الشركة
+      // لعامل الشحن وحده، ورد التحديث منقّى لعامل التأكيد بلا مال.
       const confirmationDeliveryRead = isConfirmation(user)
         && (path === '/api/delivery/shipment' || path === '/api/delivery/fees');
       const confirmationShip = isConfirmation(user) && req.method === 'POST'
@@ -1862,10 +1865,10 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { results });
       }
       if (path === '/api/shipments/refresh' && req.method === 'POST') {
-        // الجلب اليدوي الكامل لعامل الشحن، والجلب المستحق (مرة كل ساعة) لأي
-        // مستخدم مسجل حتى تتحدث الخانات عند فتح المنصة ولو لم يعمل مؤقّت الخادم
+        // تحديث شركة التوصيل الفوري لكل الأدوار، عامل التأكيد أيضًا،
+        // والجلب المستحق (مرة كل ساعة) عند فتح المنصة كما كان.
         const dueOnly = !!body.dueOnly;
-        if (!need(dueOnly ? 'read' : 'ship')) return;
+        if (!need('read')) return;
         const result = await syncCompanyShipments(user.username, { dueOnly });
         return sendJson(res, 200, { ...result, shipments: shipmentsForUser(user, allShipments()) });
       }
@@ -1921,10 +1924,12 @@ const server = createServer(async (req, res) => {
     // force=1 من زر السحب اليدوي: سحب فوري يتجاوز التهدئة ويحفظ اللقطة.
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('read')) return;
-      if (isConfirmation(user)) return fail(res, 403, 'إنفاق الإعلانات غير متاح لعامل التأكيد');
       const preset = META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
         ? url.searchParams.get('preset') : 'last_30d';
       const force = url.searchParams.get('force') === '1';
+      // عامل التأكيد: زر التحديث الفوري فقط (force) يسحب ويحفظ اللقطة،
+      // والرد تأكيد تحديث وحده بلا إنفاق ولا حملات؛ القراءة محجوبة.
+      if (isConfirmation(user) && !force) return fail(res, 403, 'إنفاق الإعلانات غير متاح لعامل التأكيد');
       const sources = collectMetaSources();
       if (!sources.length) {
         return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
@@ -1946,6 +1951,7 @@ const server = createServer(async (req, res) => {
       if (!result.configured) {
         return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
       }
+      if (isConfirmation(user)) return sendJson(res, 200, { ok: true, refreshedOnly: true });
       return sendJson(res, 200, result.response
         || metaSnapshotResponse(result.snapshot, preset, { cached: false, stale: !result.success }));
     }

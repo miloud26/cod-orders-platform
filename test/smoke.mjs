@@ -315,7 +315,13 @@ try {
       && !appJs.includes('const cs = [...new Map([...cUploaded, ...cDelivered, ...cReturned]')
       && appJs.includes('const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));')
       && appJs.includes("const cDelivered = allCompany.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.shipPeriod));")
-      && appJs.includes('شحنات شركة التوصيل قيد التوصيل'));
+      && appJs.includes('شحنات شركة التوصيل قيد التوصيل')
+      && ['PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR']
+        .every((c) => appJs.includes(`['${c}',`))
+      && appJs.includes('TOWARD_CUSTOMER_SHIP_STATUSES')
+      && appJs.includes('data-ship-status')
+      && appJs.includes('كل قيد التوصيل (${cs.length})')
+      && !appJs.includes('<option value="unpaid"'));
   check('خانة المنتج فيها كل متغير تفصيلي باسمه ليُختار معرفه الصحيح',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const value = `variant:${v.id}`;')
@@ -372,7 +378,7 @@ try {
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
   check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: {} });
-  check('الجلب اليدوي الكامل لعامل الشحن فقط', r.status === 403);
+  check('تحديث شركة التوصيل الفوري لكل الأدوار حتى المشاهد', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
   r = await call('/api/bootstrap', { cookie: admin });
   check('آخر جلب لشحنات الشركة في البيانات', 'companyLastSyncAt' in r.data);
   // الحذف الافتراضي: إخفاء جماعي من الجدول فقط، بلا حذف فعلي وبلا شواهد حذف،
@@ -409,6 +415,16 @@ try {
   // أول فتح: هيكل تحميل فوري في index.html وهيكل اللوحة قبل البيانات،
   // فلا صفحة بيضاء أثناء انتظار bootstrap
   const indexHtmlBoot = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+  check('الواجهة: ثلاثة أزرار تحديث فوري لكل الأدوار بجانب القمر',
+    indexHtmlBoot.includes('id="refresh-meta-btn"') && indexHtmlBoot.includes('Ads Manager')
+      && indexHtmlBoot.includes('id="sync-btn"') && indexHtmlBoot.includes('الشيت')
+      && indexHtmlBoot.includes('id="refresh-company-btn"') && indexHtmlBoot.includes('شركة التوصيل')
+      && appJsHide.includes('async function topRefresh(btn, busyHtml, fn)')
+      && appJsHide.includes("$('#refresh-meta-btn').addEventListener('click'")
+      && appJsHide.includes("$('#refresh-company-btn').addEventListener('click'")
+      && appJsHide.includes("api('/api/channels/sync-all', { method: 'POST', body: {} })")
+      && !appJsHide.includes("$('#sync-btn').style.display")
+      && serverJs.includes('refreshedOnly: true'));
   check('الواجهة: هيكل تحميل فوري ولا صفحة بيضاء عند أول فتح',
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('جارٍ تحميل لوحة التحكم')
       && appJsHide.includes('function hideBoot()')
@@ -1966,6 +1982,15 @@ try {
     const blocked = await call(path, { cookie: confirmWorker });
     workerBlocked.push(`${path}:${blocked.status}`);
   }
+  r = await call('/api/apps/meta-ads', { method: 'POST', cookie: admin, body: {
+    name: 'Meta Ads مؤقت', token: 'fake-token-for-test-only', adAccounts: ['111'] } });
+  const tempMetaAppId = r.data.app.id;
+  r = await call('/api/meta/spend?preset=last_30d&force=1', { cookie: confirmWorker });
+  check('عامل التأكيد: تحديث Ads Manager الفوري بلا إنفاق في الرد',
+    r.status === 200 && r.data.refreshedOnly === true
+      && !('campaigns' in r.data) && !('grossSpend' in r.data) && !('totalSpend' in r.data),
+    JSON.stringify(r.data));
+  await call(`/api/apps/meta-ads/${tempMetaAppId}`, { method: 'DELETE', cookie: admin });
   r = await call('/api/products', { cookie: confirmWorker });
   check('عامل التأكيد: الأقسام المحجوبة مرفوضة من الخادم والمنتجات بلا سعر شراء',
     workerBlocked.every((x) => x.endsWith(':403'))

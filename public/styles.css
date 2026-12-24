@@ -50,6 +50,11 @@ label input,label select,label textarea{margin-top:5px;font-weight:400}
 #main{flex:1;min-width:0}
 #topbar{height:58px;background:var(--card);border-bottom:3px solid var(--red);display:flex;align-items:center;gap:12px;padding:0 18px;position:sticky;top:0;z-index:30}
 #topbar h1{font-size:19px;white-space:nowrap}
+#topbar .top-refresh{white-space:nowrap}
+.ship-status-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.ship-status-chip{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:99px;padding:5px 11px;font-size:12.5px;cursor:pointer}
+.ship-status-chip.active{background:#7C3AED;border-color:#7C3AED;color:#fff;font-weight:700}
+.ship-status-chip .n{font-weight:800}
 .top-search{flex:1;max-width:520px;margin-inline:auto}
 #content{padding:20px;max-width:1440px;margin:0 auto}
 /* cards & kpi */
@@ -165,6 +170,8 @@ button:disabled{opacity:.55;cursor:wait}
   #topbar{height:54px;padding:0 10px;gap:8px}
   #topbar h1{font-size:16px;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
   #topbar .btn{height:36px;padding:0 10px;font-size:12px;white-space:nowrap}
+  #topbar .top-refresh{padding:0 8px}
+  .top-refresh-label{display:none}
   #content{padding:12px 10px 84px}
   .grid{gap:10px}
   .grid.kpi{grid-template-columns:1fr 1fr;margin-bottom:12px}

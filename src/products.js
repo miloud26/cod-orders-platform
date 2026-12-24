@@ -493,7 +493,8 @@ function addShipment(stats, x) {
   stats.uploaded++;
   if (x.status_code === 'DTR') stats.delivered++;
   else if (RETURNED_CODES.includes(x.status_code)) stats.returned++;
-  else stats.inTransit++;
+  // قيد التوصيل نحو الزبون فقط: المرفوضة RJCT ليست قيد توصيل أيضًا
+  else if (x.status_code && x.status_code !== 'RJCT') stats.inTransit++;
   stats.due += effectiveDue(x);
   stats.collected += Number(x.collected_amount ?? x.delivered_amount) || 0;
   stats.returnFees += Number(x.return_fees) || 0;
@@ -706,7 +707,7 @@ function addInventoryMovement(inv, x, pieces) {
     inv.returnedPieces += pieces;
     inv.warehouseReturnedPieces += pieces;
   } else if (['RTS', 'OTR'].includes(x.status_code)) inv.returningPieces += pieces;
-  else inv.inTransitPieces += pieces;
+  else if (x.status_code && x.status_code !== 'RJCT') inv.inTransitPieces += pieces;
 }
 function finishInventory(inv) {
   if (inv.initial !== null && inv.initial !== undefined) {

@@ -13,6 +13,16 @@ const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F5
 // إطلاقًا بأي صيغة (RTS/OTR/RTRN/RCV)، ولا المسلّمة DTR ولا المرفوضة RJCT.
 const NOT_TOWARD_CUSTOMER_SHIP_CODES = ['DTR', 'RTS', 'OTR', 'RTRN', 'RCV', 'RJCT'];
 const isInTransitShipment = (x) => !!x.status_code && !NOT_TOWARD_CUSTOMER_SHIP_CODES.includes(x.status_code);
+// كل حالات API شركة التوصيل الممكنة للشحنة في طريقها إلى الزبون حرفيًا،
+// بترتيب رحلتها: من طلب الشحن حتى فشل التسليم وبانتظار إعادة التوصيل.
+// المرتجعة (RTS/OTR/RCV/RTRN) والمسلّمة DTR والمرفوضة RJCT ليست قيد توصيل.
+const TOWARD_CUSTOMER_SHIP_STATUSES = [
+  ['PKR', 'طلب شحن'], ['PKM', 'جارٍ الاستلام'], ['PKH', 'تأجيل الاستلام'],
+  ['PKD', 'تم الاستلام'], ['RITS', 'في المخزن'], ['PRP', 'جارٍ التحضير'],
+  ['PRPD', 'جاهزة'], ['BMT', 'مرسلة لفرع آخر'], ['BMR', 'وصلت الفرع'],
+  ['STD', 'تسليم للمندوب'], ['OTD', 'خارجة للتوصيل'], ['DEX', 'فشل التسليم'],
+  ['HTR', 'بانتظار إعادة التوصيل'],
+];
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 // كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
 // و«تم التأكيد» تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة، ونص الشيت الأصلي
@@ -337,8 +347,12 @@ function renderMetaUpdateInPlace() {
   window.scrollTo(0, y);
 }
 async function syncMetaSpend({ silent = false, background = false } = {}) {
-  if (isConfirmation() || !state.settings.metaConfigured) {
-    if (!silent && !background && !isConfirmation()) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
+  const manualMeta = !silent && !background;
+  // زر التحديث الفوري لكل الأدوار: عامل التأكيد يسحب Ads Manager فورًا
+  // أيضًا، لكن الخادم يرجع له تأكيد التحديث فقط بلا إنفاق ولا حملات.
+  // metaConfigured محجوب عنه في إعداداته، فالخادم وحده يحسم الربط.
+  if ((isConfirmation() && !manualMeta) || (!state.settings.metaConfigured && !isConfirmation())) {
+    if (manualMeta && !isConfirmation()) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
     return;
   }
   if (background) {
@@ -347,9 +361,12 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
   } else {
     if (state.metaLoading) return;
     state.metaLoading = true; state.metaError = '';
-    document.querySelectorAll('.meta-sync-btn').forEach((b) => {
+    document.querySelectorAll('.meta-sync-btn, #refresh-meta-btn').forEach((b) => {
       b.disabled = true; b.classList.add('loading');
-      b.dataset.label = b.textContent; b.textContent = '⏳ جارٍ سحب البيانات من Ads Manager…';
+      b.dataset.label = b.innerHTML;
+      b.innerHTML = b.id === 'refresh-meta-btn'
+        ? '⏳<span class="top-refresh-label"> Ads Manager</span>'
+        : '⏳ جارٍ سحب البيانات من Ads Manager…';
     });
   }
   const period = state.period;
@@ -360,6 +377,7 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
     const r = await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}${force ? '&force=1' : ''}`,
       { timeoutMs: 120000 });
     if (seq !== metaRequestSeq || period !== state.period) return;
+    if (r.refreshedOnly) { toast('تم تحديث بيانات Ads Manager فورًا'); return; }
     const changed = applyMetaSpendResponse(r, period);
     if (!silent && !background) {
       const total = (r.campaigns || []).reduce((a, c) => a + (Number(c.spend) || 0), 0);
@@ -375,7 +393,13 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
     if (!silent && !background) toast('Ads Manager: ' + e.message, true);
   } finally {
     if (background) metaBackgroundRunning = false;
-    else { state.metaLoading = false; render(); }
+    else {
+      state.metaLoading = false;
+      const topBtn = $('#refresh-meta-btn');
+      if (topBtn) { topBtn.disabled = false; topBtn.classList.remove('loading');
+        if (topBtn.dataset.label) topBtn.innerHTML = topBtn.dataset.label; }
+      render();
+    }
   }
 }
 // استطلاع صامت للقطة المحفوظة: يلتقط سحب الخادم الأوتوماتيكي كل
@@ -452,10 +476,42 @@ $('#global-search').addEventListener('input', (e) => {
   render();
   api('/api/delivery/products').then((r) => { state.companyProducts = r.products || []; render(); }).catch(() => {});
 });
-$('#sync-btn').addEventListener('click', async () => {
-  try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
+// ثلاثة أزرار تحديث داتا فوري لكل الأدوار بجانب القمر: Ads Manager،
+// الشيت، وشركة التوصيل. كل زر يسحب فورًا من مصدره بمؤشر تحميل وتوست.
+async function topRefresh(btn, busyHtml, fn) {
+  if (!btn || btn.disabled) return;
+  const oldHtml = btn.innerHTML;
+  btn.disabled = true; btn.classList.add('loading'); btn.innerHTML = busyHtml;
+  try { await fn(); }
   catch (e) { toast(e.message, true); }
-});
+  finally { btn.disabled = false; btn.classList.remove('loading'); btn.innerHTML = oldHtml; }
+}
+$('#refresh-meta-btn').addEventListener('click', () => { void syncMetaSpend(); });
+$('#sync-btn').addEventListener('click', (e) => topRefresh(e.currentTarget,
+  '⏳<span class="top-refresh-label"> الشيت</span>', async () => {
+    const parts = []; let firstError = null;
+    try {
+      const r = await api('/api/channels/sync-all', { method: 'POST', body: {} });
+      const added = (r.results || []).reduce((a, x) => a + (x.inserted || 0), 0);
+      const updated = (r.results || []).reduce((a, x) => a + (x.updated || 0) + (x.statusChanged || 0), 0);
+      if ((r.results || []).length) parts.push(`قنوات الشيت: ${added} جديد، ${updated} محدّث`);
+    } catch (err) { firstError = err; }
+    try {
+      const r = await api('/api/sync/sheet', { method: 'POST' });
+      if (r.message) parts.push(r.message);
+    } catch (err) { firstError = firstError || err; }
+    if (!parts.length) throw firstError || new Error('تعذر تحديث الشيت');
+    toast(parts.join(' · '), false, firstError ? 'warn' : '');
+    await refresh();
+  }));
+$('#refresh-company-btn').addEventListener('click', (e) => topRefresh(e.currentTarget,
+  '⏳<span class="top-refresh-label"> شركة التوصيل</span>', async () => {
+    const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
+    if (r.skipped && r.reason === 'not-configured') throw new Error('شركة التوصيل غير مربوطة بعد');
+    toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
+      : `تم تحديث شركة التوصيل فورًا: ${r.checked || 0} شحنة`);
+    await refresh();
+  }));
 
 async function loadApp() {
   fetch('/zones.json').then((r) => { if (!r.ok) throw new Error('zones ' + r.status); return r.json(); }).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
@@ -464,7 +520,7 @@ async function loadApp() {
   // لا انتظار أبيض حتى ينتهي bootstrap كما كان.
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
-  $('#sync-btn').style.display = canSync() ? '' : 'none';
+  // أزرار التحديث الفوري الثلاثة ظاهرة لكل الأدوار، عامل التأكيد أيضًا
   renderNav();
   $('#content').innerHTML = '<div class="empty" style="padding:64px 16px;text-align:center">⏳ جارٍ تحميل البيانات…</div>';
   hideBoot();
@@ -2282,8 +2338,19 @@ function renderShipments() {
   const cWithdrawn = withdrawnForPeriod(state.shipPeriod);
   const cDueRemaining = remainingDue(cDue, state.shipPeriod);
   const cReturnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
-  const cFilter = state.companyFilter || 'all'; const cSearch = (state.companySearch || '').trim();
-  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter || (cFilter === 'paid' && x.paid_to_customer) || (cFilter === 'unpaid' && !x.paid_to_customer && x.status_code === 'DTR')) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone, sheetProductNameOf(x)].join(' ').includes(cSearch)));
+  const cFilterRaw = state.companyFilter || 'all';
+  const cFilter = ['paid', 'unpaid'].includes(cFilterRaw) ? 'all' : cFilterRaw;
+  const cSearch = (state.companySearch || '').trim();
+  // الجدول قيد التوصيل نحو الزبون حرفيًا فقط: المرتجعة بأي صيغة
+  // والمسلّمة والمرفوضة خارجة، والفلتر فيه كل حالات API الممكنة
+  // في طريقها للزبون بعدّاد كل حالة، حتى الصفرية منها.
+  const csCounts = new Map();
+  for (const x of cs) csCounts.set(x.status_code, (csCounts.get(x.status_code) || 0) + 1);
+  const knownCodes = new Set(TOWARD_CUSTOMER_SHIP_STATUSES.map(([c]) => c));
+  const extraStatuses = [...new Map(cs.filter((x) => !knownCodes.has(x.status_code))
+    .map((x) => [x.status_code, x.status_name || x.status_code])).entries()];
+  const allTowardStatuses = [...TOWARD_CUSTOMER_SHIP_STATUSES, ...extraStatuses];
+  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone, sheetProductNameOf(x)].join(' ').includes(cSearch)));
   const cRows = csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
@@ -2305,14 +2372,16 @@ function renderShipments() {
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل قيد التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
-      <select id="company-filter">
-        <option value="all">كل الحالات</option>
-        ${[...new Map(cs.map((x) => [x.status_code, x.status_name])).entries()].map(([c, n]) => `<option value="${c}" ${cFilter === c ? 'selected' : ''}>${esc(n)}</option>`).join('')}
-        ${confirmationView ? '' : `<option value="unpaid" ${cFilter === 'unpaid' ? 'selected' : ''}>مسلّمة غير مدفوعة لك</option>
-        <option value="paid" ${cFilter === 'paid' ? 'selected' : ''}>مدفوعة لك</option>`}
+      <select id="company-filter" title="حالة الشحنة في طريقها إلى الزبون">
+        <option value="all" ${cFilter === 'all' ? 'selected' : ''}>كل قيد التوصيل (${cs.length})</option>
+        ${allTowardStatuses.map(([c, n]) => `<option value="${c}" ${cFilter === c ? 'selected' : ''}>${esc(n)} (${csCounts.get(c) || 0})</option>`).join('')}
       </select>
       <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
-      ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
+      <button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button></div>
+      <div class="ship-status-chips">
+        <button type="button" class="ship-status-chip ${cFilter === 'all' ? 'active' : ''}" data-ship-status="all">كل قيد التوصيل <span class="n">${cs.length}</span></button>
+        ${allTowardStatuses.map(([c, n]) => `<button type="button" class="ship-status-chip ${cFilter === c ? 'active' : ''}" data-ship-status="${c}">${esc(n)} <span class="n">${csCounts.get(c) || 0}</span></button>`).join('')}
+      </div>
       ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
@@ -2320,15 +2389,18 @@ function renderShipments() {
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
   }));
-  const doRefresh = async () => {
-    try {
-      const r = await api('/api/shipments/refresh', { method: 'POST' });
-      toast(`تم جلب بيانات الشركة: ${r.checked} شحنة من حسابك عند الشركة`);
-      await refresh();
-    } catch (e) { toast(e.message, true); }
-  };
+  const doRefresh = async (e) => topRefresh(e.currentTarget, '⏳ جارٍ جلب بيانات الشركة…', async () => {
+    const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
+    if (r.skipped && r.reason === 'not-configured') throw new Error('شركة التوصيل غير مربوطة بعد');
+    toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
+      : `تم جلب بيانات الشركة: ${r.checked || 0} شحنة من حسابك عند الشركة`);
+    await refresh();
+  });
   $('#refresh-company')?.addEventListener('click', doRefresh);
   $('#company-filter')?.addEventListener('change', (e) => { state.companyFilter = e.target.value; renderShipments(); });
+  document.querySelectorAll('[data-ship-status]').forEach((el) => el.addEventListener('click', () => {
+    state.companyFilter = el.dataset.shipStatus; renderShipments();
+  }));
   $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; renderShipments(); const el = $('#company-search'); el.focus(); el.setSelectionRange(v.length, v.length); });
   document.querySelectorAll('.company-detail').forEach((a) => a.addEventListener('click', async (e) => {
     e.preventDefault();
