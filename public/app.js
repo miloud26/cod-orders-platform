@@ -390,6 +390,9 @@ const bindMetaSyncBtns = () => document.querySelectorAll('.meta-sync-btn')
   .forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); syncMetaSpend(); }));
 
 // ---------- المصادقة ----------
+// هيكل التحميل في index.html يظهر فورًا مع أول رسم؛ يُخفى عند ظهور
+// شاشة الدخول أو هيكل اللوحة، فلا صفحة بيضاء أثناء انتظار البيانات.
+function hideBoot() { const b = $('#boot'); if (b) b.remove(); }
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
   const me = await apiRetry('/api/me');
@@ -398,6 +401,7 @@ async function init() {
   await loadApp();
 }
 function showAuth() {
+  hideBoot();
   $('#auth').hidden = false; $('#app').hidden = true;
   $('#auth-title').textContent = state.setupRequired ? 'إعداد أول مدير' : 'تسجيل الدخول';
   $('#auth-subtitle').textContent = state.setupRequired
@@ -456,21 +460,31 @@ $('#sync-btn').addEventListener('click', async () => {
 async function loadApp() {
   fetch('/zones.json').then((r) => { if (!r.ok) throw new Error('zones ' + r.status); return r.json(); }).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   applyRoute();
-  await refresh(); // البيانات أولًا، ثم التوجيه للوحة مرة واحدة
+  // هيكل اللوحة يظهر فورًا بمؤشر تحميل، ثم تملؤه البيانات عند وصولها:
+  // لا انتظار أبيض حتى ينتهي bootstrap كما كان.
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
   $('#sync-btn').style.display = canSync() ? '' : 'none';
+  renderNav();
+  $('#content').innerHTML = '<div class="empty" style="padding:64px 16px;text-align:center">⏳ جارٍ تحميل البيانات…</div>';
+  hideBoot();
+  await refresh();
   // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
   void syncChannelsAutomatic(true);
   void pollMetaSpendAutomatic();
 }
 let pendingSilentRefresh = false;
 async function refresh(silent = false) {
-  const data = await apiRetry('/api/bootstrap');
+  // منتجات الشركة تُطلب بالتوازي مع bootstrap لا بعده، فلا رحلة شبكة
+  // إضافية متسلسلة تؤخر أول عرض للبيانات.
+  const [data, companyProductsRes] = await Promise.all([
+    apiRetry('/api/bootstrap'),
+    api('/api/delivery/products').catch(() => null),
+  ]);
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
   if (!silent) state.selected.clear();
   else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
-  try { state.companyProducts = (await api('/api/delivery/products')).products || []; } catch { state.companyProducts = state.companyProducts || []; }
+  state.companyProducts = companyProductsRes?.products || state.companyProducts || [];
   // تحديث صامت: لا رفراش واضح ولا فقدان تحديد/تمرير/بوب أب/كتابة جارية
   const busy = silent && ($('#modal-root')?.children.length
     || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || ''));

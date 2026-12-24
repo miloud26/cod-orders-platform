@@ -406,6 +406,14 @@ try {
       && appJsHide.includes('إخفاء المحددة من الجدول') && !appJsHide.includes('toggle-hidden')
       && appJsHide.includes('o.hidden_from_table && !state.showHidden')
       && appJsHide.includes("'/api/orders/bulk-hide'"));
+  // أول فتح: هيكل تحميل فوري في index.html وهيكل اللوحة قبل البيانات،
+  // فلا صفحة بيضاء أثناء انتظار bootstrap
+  const indexHtmlBoot = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+  check('الواجهة: هيكل تحميل فوري ولا صفحة بيضاء عند أول فتح',
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('جارٍ تحميل لوحة التحكم')
+      && appJsHide.includes('function hideBoot()')
+      && appJsHide.indexOf("$('#content').innerHTML = '<div class=\"empty\"")
+        < appJsHide.indexOf('await refresh();', appJsHide.indexOf('async function loadApp()')));
   // جدول الطلبات وشريط حالات ما قبل الشحن يعرضان كل الطلبات/المنتجات
   // بغض النظر عن الفترة المحددة (scopedAll/filteredOrders بلا inPeriod)،
   // بينما خانات الإحصائيات st تبقى حسب الفترة (scoped). الشريط يستثني

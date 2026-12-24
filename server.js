@@ -1297,7 +1297,13 @@ const server = createServer(async (req, res) => {
       if (!full.startsWith(join(ROOT, 'public')) || !existsSync(full)) {
         res.writeHead(404); return res.end('Not found');
       }
-      res.writeHead(200, { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' });
+      // ملفات مرقّمة الإصدار (?v=) تُخزَّن في المتصفح سنة فلا تُعاد
+      // تنزيلها عند كل فتح؛ index.html بلا كاش لتصل الإصدارات الجديدة،
+      // وباقي الثابت (zones.json) ساعة واحدة.
+      const cacheControl = url.searchParams.has('v')
+        ? 'public, max-age=31536000, immutable'
+        : file === 'index.html' ? 'no-cache' : 'public, max-age=3600';
+      res.writeHead(200, { 'Content-Type': MIME[extname(full)] || 'application/octet-stream', 'Cache-Control': cacheControl });
       return res.end(readFileSync(full));
     }
 
