@@ -14,6 +14,75 @@ export const normName = (v) => String(v ?? '').trim().toLowerCase()
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
 export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
 
+// أسماء المنتجات عند شركة التوصيل مقابل اسمها في الشيت: وصف الشحنة القديمة
+// «عباية» أو «فيست» وحده لا يطابق اسم الشيت، وبدون هذا الربط لا تصل
+// الشحنة لمنتجها ولا لمتغيراتها الفرعية المسجلة أصلًا.
+const COMPANY_PRODUCT_ALIASES = {
+  'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
+  'حامل تجفيف الملابس': ['منشر الملابس', 'منشر ملابس', 'منشر', 'تجفيف'],
+  'جيلي رجالي أنيق': ['فيست', 'جيلي'],
+  'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
+};
+// مطابقة بالكلمات لا بالنص الحرفي: «عباية أسود 3» و«أسود/3» و«بني/XL»
+// كلها تصل لمتغيرها المسجل «عباية أسود - 3»/«فيست غولف بني - XL» إن كانت
+// وحيدة لا لبس فيها؛ «أسود» وحدها بين 1-4 أو «M» بين الألوان لبس فلا تُخمَّن.
+export const normTokens = (v) => new Set(String(v ?? '').toLowerCase()
+  .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  .map((w) => w.replace(/^ال/, '')));
+const tokensSubset = (a, b) => a.size > 0 && [...a].every((t) => b.has(t));
+export function matchVariantByTokens(variants, text) {
+  const tokens = normTokens(text);
+  if (!tokens.size) return null;
+  const rows = (variants || []).map((v) => ({ v, vt: normTokens(v.variant_name) }))
+    .filter(({ vt }) => vt.size);
+  const exact = rows.filter(({ vt }) => vt.size === tokens.size && tokensSubset(vt, tokens));
+  if (exact.length === 1) return exact[0].v;
+  if (exact.length > 1) return null;
+  // وصف يحمل اسم المتغير كاملًا وكلمات زائدة (اسم المنتج مثلًا): الأطول
+  // وحده يفوز، والتعادل بين اسمين مختلفين لبس
+  const inside = rows.filter(({ vt }) => tokensSubset(vt, tokens))
+    .sort((a, b) => b.vt.size - a.vt.size);
+  if (inside.length) {
+    if (inside[1] && inside[1].vt.size === inside[0].vt.size
+      && normName(inside[1].v.variant_name) !== normName(inside[0].v.variant_name)) return null;
+    return inside[0].v;
+  }
+  // مقاس/لون الشيت جزء من اسم المتغير («أسود/3»، «بني/XL»): وحيد فقط،
+  // فإن تعدد («رصاصي/M» بين رصاصي ورصاصي فاتح) بقي لبسًا لا يُخمَّن
+  const containing = rows.filter(({ vt }) => tokensSubset(tokens, vt));
+  return containing.length === 1 ? containing[0].v : null;
+}
+// مقاس/لون الطلبية من كل مصدر محفوظ فعلًا: عمود Variant، اللون/المقاس في
+// الملاحظات، وخلية H في صف الشيت الكامل المحفوظ (sheet_data) إن لم يُقرأ
+// عمودها بعنوانه. القيمة الرقمية وحدها ليست متغيرًا فتُترك.
+export function orderVariantText(order) {
+  if (!order) return '';
+  const direct = String(order.variant || '').trim();
+  if (direct) return direct;
+  for (const src of [order.notes, order.sheet_notes]) {
+    const text = String(src || '');
+    const color = (text.match(/اللون:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+    const size = (text.match(/المقاس:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+    if (color || size) return [color, size].filter(Boolean).join('/');
+  }
+  try {
+    const cells = JSON.parse(order.sheet_data || '[]');
+    if (Array.isArray(cells)) {
+      for (const cell of cells) {
+        const text = String(cell ?? '');
+        const color = (text.match(/اللون:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+        const size = (text.match(/المقاس:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+        if (color || size) return [color, size].filter(Boolean).join('/');
+      }
+      const h = String(cells[7] ?? '').trim();
+      if (h && !/^[\d\s.,/+-]+$/.test(h)) return h;
+    }
+  } catch { /* sheet_data غير صالح: لا معلومة منه */ }
+  return '';
+}
+
 // سعر الشراء الفعّال لمعرف: سعر المتغير إن أُدخل يفوز، وإن تُرك فارغًا
 // يأخذ سعر المنتج العام أمام اسم الشيت (يُدخل مرة واحدة إن كان ثابتًا لكل
 // متغير). بلا الاثنين null فيظهر الربح «—» ولا يُخترع رقم.
@@ -202,20 +271,19 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
   if (!product || !product.variants?.length) return null;
   const variants = product.variants;
   if (chosen) {
-    const byChosen = variants.find((v) => normName(v.variant_name) === chosen);
+    const byChosen = variants.find((v) => normName(v.variant_name) === chosen)
+      || matchVariantByTokens(variants, chosen);
     if (byChosen) return { product, variant: byChosen };
   }
-  const orderVariant = normName(order.variant);
+  const orderVariant = orderVariantText(order);
   if (orderVariant) {
-    const exact = variants.find((v) => normName(v.variant_name) === orderVariant);
+    const exact = variants.find((v) => normName(v.variant_name) === normName(orderVariant));
     if (exact) return { product, variant: exact };
-    const contained = variants
-      .filter((v) => { const n = normName(v.variant_name); return n && (orderVariant.includes(n) || n.includes(orderVariant)); })
-      .sort((a, b) => normName(b.variant_name).length - normName(a.variant_name).length);
-    // احتواء وحيد فقط: مرشحان أو أكثر لبس («M» بين ألوان الفيست ولو
-    // اختلفت أطوال الأسماء) فلا يُختار أطولهما تخمينًا
-    if (contained.length === 1) return { product, variant: contained[0] };
-    if (contained.length > 1) return null;
+    // مطابقة بالكلمات وحيدة لا لبس فيها فقط («أسود/3» تصل لعباية أسود - 3،
+    // و«أسود» وحدها أو «M» وحده لبس فلا يُخمَّن له متغير)
+    const byTokens = matchVariantByTokens(variants, orderVariant);
+    if (byTokens) return { product, variant: byTokens };
+    return null;
   }
   if (variants.length === 1) return { product, variant: variants[0] };
   return null;
@@ -294,8 +362,32 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
       const resolved = resolveShipmentVariant([product], order);
       if (resolved?.variant?.variant_name) return resolved.variant.variant_name;
     }
-    // مقاس/لون الطلبية من الشيت حرفيًا هو متغيرها الفرعي كما هو
-    return String(order.variant || '').trim();
+    // مقاس/لون الطلبية من الشيت حرفيًا هو متغيرها الفرعي كما هو، حتى إن
+    // لم يطابق متغيرًا مسجلًا أو كان غامضًا بين متغيرات («أسود»/«M»):
+    // معلومة موجودة لا تُخفى خلف «—». واختيار خانة «المنتج» النصي كذلك.
+    const chosen = String(order.notes || '').trim();
+    if (chosen && !/^(?:variant:\d+|sku\s*\d+|\d+)$/i.test(chosen)
+      && normName(chosen) !== normName(order.product)) return chosen;
+    return orderVariantText(order);
+  };
+  // منتج الشحنة من وصف الشركة: اسم الشيت أو اسم متغير مسجل أو مرادف
+  // الشركة («عباية» للطقم، «فيست» للجيلي) — بدونه لا تصل الشحنات
+  // القديمة بلا SKU لمنتجها فتظهر متغيراتها الفرعية «—».
+  const productOfDescription = (description) => {
+    const desc = baseDescription(description);
+    if (!desc) return null;
+    const direct = bySheet.get(desc) || byVariantName.get(desc);
+    if (direct) return direct;
+    for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
+      const names = [sheet, ...aliases].map(normName);
+      if (names.some((n) => desc === n || desc.includes(n))) {
+        const hit = bySheet.get(normName(sheet));
+        if (hit) return hit;
+      }
+    }
+    const owners = (catalog || []).filter((pr) =>
+      matchVariantByTokens(pr.variants || [], baseDescription(description)));
+    return owners.length === 1 ? owners[0] : null;
   };
   return (shipments || []).map((x) => {
     const rawSkus = extractShipmentSkus(x.raw_json || x);
@@ -319,8 +411,8 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
       }
     }
     if (!product) {
-      const desc = baseDescription(x.description);
-      product = bySheet.get(desc) || byVariantName.get(desc) || null;
+      product = productOfDescription(x.description)
+        || bySheet.get(normName(x.sheet_product_name)) || null;
       if (product && !resolvedSku && product.variants?.length === 1) {
         resolvedSku = String(product.variants[0].sku || '');
       }
@@ -338,29 +430,70 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     }
     if (!variantName && order) variantName = variantNameOfOrder(order);
     if (!variantName) {
-      const desc = normName(x.description);
+      // وصف الشركة إن حمل المتغير: بالكلمات لا بالنص الحرفي وحده
+      // («عباية أسود 4» بلا شرطة تصل لمتغيرها المسجل)
       const pool = product ? [product] : (catalog || []);
-      const hits = pool.flatMap((p) => (p.variants || [])
-        .filter((v) => normName(v.variant_name) && desc.includes(normName(v.variant_name)))
-        .map((v) => v.variant_name));
-      const unique = [...new Set(hits.map((n) => normName(n)))];
-      if (unique.length === 1) variantName = hits[0];
-      else if (hits.length) {
-        variantName = hits.sort((a, b) => normName(b).length - normName(a).length)[0];
-        // اسمان مختلفان بنفس الطول داخل الوصف: غموض، لا نخترع
-        if (unique.length > 1
-          && normName(hits[1] || '').length === normName(variantName).length) variantName = '';
+      const hits = pool.map((pr) => matchVariantByTokens(pr.variants || [],
+        String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '')))
+        .filter(Boolean);
+      const names = [...new Set(hits.map((v) => v.variant_name))];
+      if (names.length === 1) variantName = names[0];
+    }
+    if (!variantName) {
+      // طلبية بديلة بنفس الهاتف أو نفس اسم الزبون ونفس المنتج (باسم الشيت
+      // أو مرادف الشركة في الوصف)، حتى إن وُجدت طلبية مرتبطة بالمرجع لكن
+      // بلا أي معلومة متغير. الترجيح بالمنطقة والكمية والسعر وقرب التاريخ؛
+      // إن تعارضت متغيرات المرشحين بلا مرجّح لا يُخترع اسم.
+      const ph = phoneKey(x.recipient_mobile);
+      const recipient = normName(x.recipient_name);
+      const descQty = Number(String(x.description || '').match(/[×x]\s*(\d+)/i)?.[1]) || null;
+      const zoneHit = (a, b) => {
+        const na = normName(a), nb = normName(b);
+        return !!na && !!nb && (na === nb || na.includes(nb) || nb.includes(na));
+      };
+      const candidates = (orders || []).filter((o) => {
+        if (order && Number(o.id) === Number(order.id)) return false;
+        const samePhone = ph && phoneKey(o.phone) === ph;
+        const sameName = recipient && normName(o.customer_name) === recipient;
+        if (!samePhone && !sameName) return false;
+        if (!variantNameOfOrder(o)) return false;
+        if (product) return normName(o.product) === normName(product.sheet_name);
+        return normName(o.product) === normName(x.sheet_product_name)
+          || normName(o.product) === baseDescription(x.description);
+      }).map((o) => {
+        let score = 0;
+        if (ph && phoneKey(o.phone) === ph) score += 4;
+        if (recipient && normName(o.customer_name) === recipient) score += 3;
+        if (zoneHit(o.wilaya, x.recipient_zone)) score += 2;
+        if (zoneHit(o.commune, x.recipient_subzone)
+          || zoneHit(o.subzone_name, x.recipient_subzone)) score += 2;
+        if (descQty && Number(o.quantity) === descQty) score += 1;
+        if (Number(x.price) > 0 && Number(o.price) === Number(x.price)) score += 1;
+        const shipDay = String(x.company_created_at || '').slice(0, 10);
+        if (shipDay && o.day
+          && Math.abs(Date.parse(shipDay) - Date.parse(o.day)) <= 7 * 864e5) score += 1;
+        return { o, score, name: variantNameOfOrder(o) };
+      }).sort((a, b) => b.score - a.score);
+      if (candidates.length) {
+        const top = candidates.filter((c) => c.score === candidates[0].score);
+        const names = [...new Set(top.map((c) => c.name))];
+        if (names.length === 1) variantName = names[0];
       }
     }
-    if (!variantName && !order) {
-      const ph = phoneKey(x.recipient_mobile);
-      const desc = baseDescription(x.description);
-      const candidates = (ordersByPhone.get(ph) || []).filter((o) =>
-        normName(o.product) && (normName(o.product) === desc
-          || normName(o.product) === normName(product?.sheet_name)
-          || normName(o.product) === normName(x.sheet_product_name)));
-      const names = [...new Set(candidates.map((o) => variantNameOfOrder(o)).filter(Boolean))];
-      if (names.length === 1) variantName = names[0];
+    if (!variantName && product) {
+      // بقايا وصف الشركة بعد اسم المنتج/مرادفه معلومة متغير كما هي
+      // («طقم ليبي ملكي أسود» ← «أسود»)، تُعرض ولا تُخفى خلف «—»
+      const strip = [product.sheet_name, ...(COMPANY_PRODUCT_ALIASES[product.sheet_name] || [])]
+        .sort((a, b) => b.length - a.length);
+      let rest = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
+      for (const name of strip) {
+        if (normName(rest).startsWith(normName(name))) {
+          rest = rest.slice(name.length).replace(/^[\s\-–—/]+/, '').trim();
+          break;
+        }
+      }
+      if (rest && normName(rest) !== normName(x.description)
+        && !/^[\d\s.,/+-]+$/.test(rest)) variantName = rest;
     }
     return {
       ...x,
@@ -702,12 +835,6 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
 // بلا SKU. إن عُرف المنتج وكانت أسعار متغيراته كلها واحدة أُخذت، وإن
 // اختلفت ولم يُعرف المتغير أو غاب السعر فالتكلفة غير معروفة
 // (known=false) فيظهر الربح «—» ولا تُحسب أي قطعة بصفر.
-const COMPANY_PRODUCT_ALIASES = {
-  'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
-  'حامل تجفيف الملابس': ['منشر الملابس', 'منشر ملابس', 'منشر', 'تجفيف'],
-  'جيلي رجالي أنيق': ['فيست', 'جيلي'],
-  'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
-};
 export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf = () => 1) {
   const bySku = new Map();
   for (const product of catalog || []) {

@@ -1049,30 +1049,87 @@ function renderDashboard() {
       const hit = variantBySku.get(skuMatch[1]);
       if (hit?.variant?.variant_name) return hit.variant.variant_name;
     }
-    const sheetVariant = String(ord?.variant || '').trim();
+    // مقاس/لون الشيت من كل مصدر محفوظ: العمود، اللون/المقاس في
+    // الملاحظات، وخلية H في صف الشيت الكامل (sheet_data)
+    const variantTextOf = (o) => {
+      if (!o) return '';
+      if (String(o.variant || '').trim()) return String(o.variant).trim();
+      for (const src of [o.notes, o.sheet_notes]) {
+        const text = String(src || '');
+        const color = (text.match(/اللون:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+        const size = (text.match(/المقاس:\s*([^|،,]+)/) || [])[1]?.trim() || '';
+        if (color || size) return [color, size].filter(Boolean).join('/');
+      }
+      try {
+        const cells = JSON.parse(o.sheet_data || '[]');
+        const h = Array.isArray(cells) ? String(cells[7] ?? '').trim() : '';
+        if (h && !/^[\d\s.,/+-]+$/.test(h)) return h;
+      } catch { /* لا معلومة */ }
+      return '';
+    };
+    const tokensOf = (v) => new Set(normAr(v).split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+    const matchByTokens = (variants, text) => {
+      const tokens = tokensOf(text);
+      if (!tokens.size) return null;
+      const rows = (variants || []).map((v) => ({ v, vt: tokensOf(v.variant_name) }))
+        .filter(({ vt }) => vt.size);
+      const subset = (a, b) => a.size && [...a].every((t) => b.has(t));
+      const exact = rows.filter(({ vt }) => vt.size === tokens.size && subset(vt, tokens));
+      if (exact.length === 1) return exact[0].v;
+      if (exact.length > 1) return null;
+      const inside = rows.filter(({ vt }) => subset(vt, tokens))
+        .sort((a, b) => b.vt.size - a.vt.size);
+      if (inside.length) {
+        return inside[1] && inside[1].vt.size === inside[0].vt.size ? null : inside[0].v;
+      }
+      const containing = rows.filter(({ vt }) => subset(tokens, vt));
+      return containing.length === 1 ? containing[0].v : null;
+    };
+    const productOfShipment = (state.catalog || []).find((pr) =>
+      normAr(pr.sheet_name) === normAr(ord?.product)
+      || normAr(pr.sheet_name) === normAr(shipmentProductName(x)));
+    const sheetVariant = variantTextOf(ord)
+      || (chosen && !/^(?:variant:\d+|sku\s*\d+|\d+)$/i.test(chosen)
+        && normAr(chosen) !== normAr(ord?.product) ? chosen : '');
     if (sheetVariant) {
-      const product = (state.catalog || []).find((pr) =>
-        normAr(pr.sheet_name) === normAr(ord?.product)
-        || normAr(pr.sheet_name) === normAr(shipmentProductName(x)));
-      const variants = product?.variants || [];
-      const exact = variants.find((v) => normAr(v.variant_name) === normAr(sheetVariant));
-      if (exact?.variant_name) return exact.variant_name;
-      const contained = variants
-        .filter((v) => normAr(v.variant_name)
-          && (normAr(sheetVariant).includes(normAr(v.variant_name))
-            || normAr(v.variant_name).includes(normAr(sheetVariant))))
-        .sort((a, b) => normAr(b.variant_name).length - normAr(a.variant_name).length);
-      // احتواء وحيد فقط؛ الغامض («أسود»/«M») يبقى كما في الشيت
-      if (contained.length === 1) return contained[0].variant_name;
+      const variants = productOfShipment?.variants || [];
+      const byTokens = matchByTokens(variants, sheetVariant);
+      if (byTokens?.variant_name) return byTokens.variant_name;
+      // الغامض («أسود»/«M») يبقى حرفيًا كما في الشيت، لا «—»
       return sheetVariant;
     }
-    const desc = normAr(x.description);
-    const hits = (state.catalog || []).flatMap((pr) => (pr.variants || [])
-      .filter((v) => normAr(v.variant_name) && desc.includes(normAr(v.variant_name)))
-      .map((v) => v.variant_name));
-    if (hits.length) {
-      const sorted = hits.sort((a, b) => normAr(b).length - normAr(a).length);
-      if (sorted.length === 1 || normAr(sorted[1]).length < normAr(sorted[0]).length) return sorted[0];
+    // وصف الشركة بالكلمات («عباية أسود 4» بلا شرطة)، ثم طلبية بنفس
+    // الهاتف ونفس المنتج إن اتفق متغيرها، ثم بقايا الوصف بعد اسم المنتج
+    const pool = productOfShipment ? [productOfShipment] : (state.catalog || []);
+    const descHits = pool.map((pr) => matchByTokens(pr.variants || [],
+      String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '')))
+      .filter(Boolean);
+    const descNames = [...new Set(descHits.map((v) => v.variant_name))];
+    if (descNames.length === 1) return descNames[0];
+    const ph = normPhone(x.recipient_mobile);
+    if (ph && productOfShipment) {
+      const names = [...new Set(state.orders
+        .filter((o) => normPhone(o.phone) === ph
+          && normAr(o.product) === normAr(productOfShipment.sheet_name)
+          && (!ord || Number(o.id) !== Number(ord.id)))
+        .map((o) => {
+          const text = variantTextOf(o);
+          return matchByTokens(productOfShipment.variants || [], text)?.variant_name || text;
+        }).filter(Boolean))];
+      if (names.length === 1) return names[0];
+    }
+    if (productOfShipment) {
+      const aliases = COMPANY_PRODUCT_ALIASES[productOfShipment.sheet_name] || [];
+      let rest = String(x.description || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
+      for (const name of [productOfShipment.sheet_name, ...aliases]
+        .sort((a, b) => b.length - a.length)) {
+        if (normAr(rest).startsWith(normAr(name))) {
+          rest = rest.slice(name.length).replace(/^[\s\-–—/]+/, '').trim();
+          break;
+        }
+      }
+      if (rest && normAr(rest) !== normAr(x.description)
+        && !/^[\d\s.,/+-]+$/.test(rest)) return rest;
     }
     return '—';
   };

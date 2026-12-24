@@ -783,7 +783,7 @@ try {
       && variantEnriched[4].variant_name === 'أحمر / M'
       && variantEnriched[5].variant_name === ''
       && appJs.includes('showVariant: true') && appJs.includes("'<th>اسم المتغير</th>'")
-      && appJs.includes('x.variant_name') && appJs.includes('ord?.variant'),
+      && appJs.includes('x.variant_name') && appJs.includes('variantTextOf(ord)'),
     JSON.stringify(variantEnriched.map((x) => [x.code, x.variant_name])));
   // سلسلة المتغير التفصيلي بمعرفه: اختيار صريح يفوز على مقاس شيت غامض،
   // والغامض وحده لا يُخمَّن، والمرتجع يعرض الاسم التفصيلي من قاعدتنا
@@ -820,6 +820,56 @@ try {
       && serverJs.includes('!params.variantId && !params.sku'),
     JSON.stringify({ explicit: explicitWins?.variant?.sku,
       returns: detailedReturn.map((x) => [x.sku, x.variant_name]) }));
+  // شكوى ميلود: مرتجعات الطقم والجيلي «—» ولا يظهر إلا منشر/أداة
+  // التكوير (متغير وحيد). الشحنات القديمة بلا SKU ولا اختيار صريح ووصفها
+  // عند الشركة «عباية»/«فيست» لا اسم الشيت، فكان ربط الهاتف يفشل.
+  const subCatalog = [
+    { id: 30, sheet_name: 'طقم ليبي ملكي', variants: [
+      ...[1, 2, 3, 4].map((n) => ({ id: 300 + n, product_id: 30,
+        sku: String(50641461 + n), variant_name: `عباية أسود - ${n}` })),
+      ...[1, 2, 3, 4].map((n) => ({ id: 310 + n, product_id: 30,
+        sku: String(50641465 + n), variant_name: `عباية أزرق كحلي - ${n}` })),
+    ] },
+    { id: 31, sheet_name: 'جيلي رجالي أنيق', variants: [
+      { id: 321, product_id: 31, sku: '50641450', variant_name: 'فيست غولف رصاصي - M' },
+      { id: 322, product_id: 31, sku: '50641454', variant_name: 'فيست غولف بني - M' },
+      { id: 323, product_id: 31, sku: '50641457', variant_name: 'فيست غولف بني - 2XL' },
+      { id: 324, product_id: 31, sku: '50641458', variant_name: 'فيست غولف رصاصي فاتح - M' },
+    ] },
+  ];
+  const subOrders = [
+    { id: 960, product: 'طقم ليبي ملكي', variant: 'أسود/2', notes: '', phone: '0911111111' },
+    { id: 961, product: 'جيلي رجالي أنيق', variant: 'بني/2XL', notes: '', phone: '0922222222' },
+    { id: 962, product: 'طقم ليبي ملكي', variant: '', notes: '', phone: '0933333333',
+      sheet_data: JSON.stringify(['1/1', 'طقم ليبي ملكي', 'زبون', '0933333333',
+        'طرابلس', 'طرابلس', '1', 'أزرق كحلي/3', '320', '15', '335']) },
+    { id: 963, product: 'جيلي رجالي أنيق', variant: 'رصاصي/M', notes: '', phone: '0944444444' },
+    { id: 964, product: 'طقم ليبي ملكي', variant: 'أسود', notes: '', phone: '0955555555' },
+  ];
+  const subEnriched = enrichCompanyShipments(subCatalog, [
+    { code: 'S1', status_code: 'RTRN', description: 'عباية × 1', ref_number: '',
+      recipient_mobile: '218911111111' },
+    { code: 'S2', status_code: 'RTRN', description: 'فيست × 1', ref_number: 'ORD-9998',
+      recipient_mobile: '0922222222' },
+    { code: 'S3', status_code: 'RTRN', description: 'عباية × 1', ref_number: 'ORD-962' },
+    { code: 'S4', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: 'ORD-963' },
+    { code: 'S5', status_code: 'RTRN', description: 'طقم ليبي ملكي × 1', ref_number: 'ORD-964' },
+    { code: 'S6', status_code: 'RTRN', description: 'عباية أسود 4 × 1', ref_number: '',
+      recipient_mobile: '0999999999' },
+    { code: 'S7', status_code: 'RTRN', description: 'عباية × 1', ref_number: '',
+      recipient_mobile: '0988888888' },
+  ], subOrders);
+  check('متغيرات الطقم والجيلي الفرعية تظهر من مرادف الشركة والهاتف والشيت',
+    subEnriched[0].variant_name === 'عباية أسود - 2'
+      && subEnriched[1].variant_name === 'فيست غولف بني - 2XL'
+      && subEnriched[2].variant_name === 'عباية أزرق كحلي - 3'
+      && subEnriched[3].variant_name === 'رصاصي/M'
+      && subEnriched[4].variant_name === 'أسود'
+      && subEnriched[5].variant_name === 'عباية أسود - 4'
+      && subEnriched[6].variant_name === ''
+      && subEnriched[0].sheet_product_name === 'طقم ليبي ملكي'
+      && subEnriched[1].sheet_product_name === 'جيلي رجالي أنيق',
+    JSON.stringify(subEnriched.map((x) => [x.code, x.sheet_product_name, x.variant_name])));
   // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
   // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
   // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.
