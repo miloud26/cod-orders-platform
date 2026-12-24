@@ -3243,11 +3243,33 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void pollMetaSpendAutomatic();
 });
 window.addEventListener('focus', () => { void pollMetaSpendAutomatic(); });
+
+// البيانات تتحدث وحدها في الواجهة كل 5 دقائق: جلب صامت من قاعدة
+// البيانات (bootstrap قراءة فقط، لا يضاعف ولا يمسح) ويُعرض في مكانه
+// دون فقدان كتابة جارية أو فلتر أو تحديد أو تمرير؛ إن كان بوب أب
+// مفتوحًا أو كتابة جارية يُؤجَّل العرض حتى الإغلاق/ترك الخانة.
+let autoDataRefreshRunning = false;
+let lastAutoDataRefreshAt = Date.now();
+async function autoRefreshData() {
+  if (!state.user || autoDataRefreshRunning) return;
+  autoDataRefreshRunning = true;
+  try { await refresh(true); lastAutoDataRefreshAt = Date.now(); }
+  catch { /* صامت: المحاولة التالية بعد 5 دقائق */ }
+  finally { autoDataRefreshRunning = false; }
+}
+setInterval(() => { void autoRefreshData(); }, 5 * 60 * 1000);
+// الرجوع للتبويب بعد غياب 5 دقائق فأكثر: تحديث فوري بدل انتظار المؤقّت
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible'
+      && Date.now() - lastAutoDataRefreshAt >= 5 * 60 * 1000) void autoRefreshData();
+});
 document.addEventListener('focusout', () => {
+  // مهلة قصيرة حتى تكتمل ضغطة زر الحفظ بعد ترك الخانة، فلا يمسح
+  // العرض المؤجَّل النموذج قبل أن يقرأ الزر قيمه
   setTimeout(() => {
     if (!pendingSilentRefresh || $('#modal-root')?.children.length) return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')) return;
     pendingSilentRefresh = false;
     const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y);
-  }, 0);
+  }, 350);
 });

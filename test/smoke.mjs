@@ -216,6 +216,19 @@ try {
   check('نبضة الحضور وخانة نشط في الواجهة',
     readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes("api('/api/presence'")
       && readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes('data-presence='));
+  // تحديث البيانات وحدها في الواجهة كل 5 دقائق: مؤقّت صامت في مكانه،
+  // والجلب نفسه (bootstrap) قراءة فقط فلا يضاعف الطلبيات ولا يمسحها
+  const appJsAuto = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const boot1 = await call('/api/bootstrap', { cookie: admin });
+  const boot2 = await call('/api/bootstrap', { cookie: admin });
+  const bootIds = (b) => (b.data.orders || []).map((o) => o.id).sort((x, y) => x - y).join(',');
+  check('تحديث تلقائي كل 5 دقائق والجلب لا يضاعف ولا يمسح',
+    appJsAuto.includes('setInterval(() => { void autoRefreshData(); }, 5 * 60 * 1000)')
+      && appJsAuto.includes('await refresh(true)')
+      && boot1.status === 200 && boot2.status === 200
+      && bootIds(boot1) === bootIds(boot2)
+      && new Set((boot2.data.orders || []).map((o) => o.id)).size === (boot2.data.orders || []).length,
+    `orders=${(boot2.data.orders || []).length}`);
   r = await call('/api/delivery/services', { cookie: worker });
   check('عامل التأكيد لا يصل لشركة التوصيل', r.status === 403);
 
