@@ -290,10 +290,54 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
   return null;
 }
 
-// لا يُبنى shipmentProducts للإرسال لشركة التوصيل: خادمها الحي يحظر
-// معه weight/piecesCount/price/typeCode، ومعرفات متغيراتنا غير موجودة
-// في منتجات الحساب عندها (PRODUCT_NOT_IN_CUSTOMER_PRODUCTS). المعرف
-// يُحفظ عندنا على الشحنة مع كود التتبع ويُربط به عند الرجوع.
+// إرسال SKU لشركة التوصيل بالشكل الذي تفرضه أخطاء خادمها الحي:
+// shipmentProducts وحده بلا weight/piecesCount/price في الأعلى وبلا
+// typeCode داخل المنتج. وثائق Accuratess تجعل productId وprice وquantity
+// إلزامية داخل ShipmentProductInput، وtypeCode اختياريًا. إن كان المعرف
+// غير مسجل في منتجات حساب العميل عند الشركة أو مخزونها غير كافٍ، يرفض
+// الخادم المحاولة كلها؛ عندها فقط نرجع لشكل الرفع الناجح الحالي حتى لا
+// ينكسر الرفع، مع بقاء SKU مكتوبًا في ملاحظة الشحنة ومحفوظًا عندنا.
+export function buildShipmentInputs(base, { sku, productPrice, quantity, weight }) {
+  const {
+    weight: _ignoredWeight,
+    piecesCount: _ignoredPiecesCount,
+    price: _ignoredPrice,
+    shipmentProducts: _ignoredShipmentProducts,
+    ...common
+  } = base || {};
+  const cleanSku = String(sku || '').trim();
+  return {
+    withSku: {
+      ...common,
+      shipmentProducts: [{
+        productId: Number(cleanSku),
+        price: Number(productPrice),
+        quantity: Number(quantity),
+      }],
+    },
+    fallback: {
+      ...common,
+      price: Number(productPrice),
+      weight: Number(weight),
+      piecesCount: Number(quantity),
+      notes: [common.notes, cleanSku ? `SKU ${cleanSku}` : '']
+        .filter(Boolean).join(' — ') || undefined,
+    },
+  };
+}
+
+// الرجوع للشكل الناجح يكون فقط عند رفض صريح متعلق بمنتج الشركة:
+// معرف غير مسجل عندها، مخزونها غير كافٍ، أو حقل محظور مع
+// shipmentProducts. أخطاء الشبكة/المهلة لا ترجع، حتى لا تُنشأ شحنة ثانية
+// إن كانت الأولى قد وصلت الشركة ولم يصلنا ردها.
+export function isShipmentProductRejection(error) {
+  const validationKeys = (error?.graphqlErrors || [])
+    .flatMap((e) => Object.keys(e?.extensions?.validation || {}));
+  if (validationKeys.some((key) => key.startsWith('input.shipmentProducts')
+    || ['input.weight', 'input.piecesCount', 'input.price'].includes(key))) return true;
+  return /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS|لا يوجد كمية كافية|shipment\s*products.*محظور|input\.(?:weight|pieces\s*count|price).*محظور/i
+    .test(String(error?.message || ''));
+}
 
 // استخراج معرفات المنتجات من رد شركة التوصيل إن وُجدت مستقبلًا في أي شكل
 // معروف. وثائق الشركة الحالية لا تعيد منتجات الشحنة في مخرجاتها (hasProducts
@@ -391,7 +435,9 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     const codeOrder = x.code ? orderByCode.get(String(x.code).trim()) : null;
     const order = codeOrder
       || (x.ref_number ? orderByRef.get(x.ref_number) : null) || null;
-    const companySku = [x.product_id, x.productId, ...rawSkus]
+    const textSkus = [x.company_notes, x.notes, x.description]
+      .map((v) => String(v || '').match(/\bSKU\s*[:#-]?\s*(\d+)\b/i)?.[1] || '');
+    const companySku = [x.product_id, x.productId, ...rawSkus, ...textSkus]
       .map((v) => String(v ?? '').trim()).find((v) => v && bySku.has(v)) || '';
     const resolvedSku = String(explicitSkuOfOrder(codeOrder) || x.sku || companySku
       || explicitSkuOfOrder(order) || '').trim();

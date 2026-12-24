@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus } from './src/orders.js';
-import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable } from './src/products.js';
+import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
@@ -437,13 +437,12 @@ async function shipOrder(order, params, actor) {
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
   if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
-  // ربط SKU: المتغير المختار بمعرفه من قسم «المنتجات» يُحفظ عندنا على
-  // الشحنة مع كود التتبع، ولا يُرسل shipmentProducts لشركة التوصيل:
-  // خادمها الحي بوجوده يحظر weight/piecesCount/price وtypeCode داخل
-  // المنتج (تُشتق من منتج الشركة)، ومعرفات متغيراتنا غير موجودة في
-  // منتجات حسابه عندها (PRODUCT_NOT_IN_CUSTOMER_PRODUCTS) وكمية مخزونها
-  // غير كافية، فيُرفض الرفع كله. بلا shipmentProducts يقبل الخادم
-  // price/weight/piecesCount كما في الشحنات الناجحة قبل إضافته.
+  // ربط SKU: يُرسل مع كل طلبية أولًا بالشكل الصحيح الذي تفرضه أخطاء
+  // خادم الشركة الحي: shipmentProducts وحده بلا weight/piecesCount/price
+  // في الأعلى وبلا typeCode داخل المنتج. إن رفضته الشركة صراحة لأن
+  // المعرف غير مسجل في منتجات الحساب عندها أو مخزونها غير كافٍ، نرجع
+  // لشكل الرفع الناجح الحالي حتى لا ينكسر الرفع، ويبقى SKU في ملاحظة
+  // الشحنة ومحفوظًا عندنا على الشحنة مع كود التتبع.
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
   // لا رفع بلا اختيار صريح للمتغير التفصيلي في خانة «المنتج» (أو
@@ -481,10 +480,7 @@ async function shipOrder(order, params, actor) {
     ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
     return ['0' + ph];
   })();
-  let created = null; let lastErr = null;
-  for (const recipientMobile of phoneFormats) {
-    try {
-      created = await client.createShipment({ recipientMobile,
+  const shipmentInputs = buildShipmentInputs({
     serviceId: Number(serviceId),
     // منطقة المرسل إلزامية عمليًا: قائمة الأسعار تُحسب من المرسل إلى
     // الزبون، وبدونها يرفض الخادم مدنًا يقبلها تطبيق الهاتف.
@@ -494,14 +490,33 @@ async function shipOrder(order, params, actor) {
     recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
-    price: productPrice, // سعر المنتج فقط؛ الشركة تضيف سعر الشحن افتراضيًا
+    // سعر المنتج فقط؛ الشركة تضيف سعر الشحن افتراضيًا. في محاولة SKU
+    // يكون السعر داخل shipmentProducts، وفي الرجوع يكون price في الأعلى.
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
-    weight, piecesCount: order.quantity, size: { length: 30, width: 20, height: 10 },
-      });
+    size: { length: 30, width: 20, height: 10 },
+  }, {
+    sku: resolvedVariant.variant.sku,
+    productPrice,
+    quantity: order.quantity,
+    weight,
+  });
+  let created = null; let lastErr = null;
+  for (const recipientMobile of phoneFormats) {
+    try {
+      try {
+        created = await client.createShipment({
+          ...shipmentInputs.withSku, recipientMobile,
+        });
+      } catch (e) {
+        if (!isShipmentProductRejection(e)) throw e;
+        created = await client.createShipment({
+          ...shipmentInputs.fallback, recipientMobile,
+        });
+      }
       break;
     } catch (e) {
       lastErr = e;

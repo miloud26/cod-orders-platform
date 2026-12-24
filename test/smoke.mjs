@@ -42,6 +42,7 @@ const metaMock = createMockServer((req, res) => {
 await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
 // محاكاة شركة التوصيل والشيت محليًا فقط: لا شحنة ولا صف حقيقي في الاختبار
 const deliveryCreateInputs = [];
+const deliveryCreateAttempts = [];
 let feeSyncEnabled = false;
 const feeDetailCodes = [];
 let deliveryCodeSeq = 0;
@@ -53,19 +54,37 @@ const deliveryMock = createMockServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     if (query.includes('login')) return res.end(JSON.stringify({ data: { login: { token: 'fake-delivery-token' } } }));
     if (query.includes('saveShipment')) {
-      // محاكاة رفض الشركة الحي حرفيًا: بوجود shipmentProducts تُحظر
-      // weight/piecesCount/price/typeCode، والمعرف غير موجود في منتجات
-      // الحساب وكمية مخزون الشركة غير كافية — فلا تُنشأ شحنة.
+      deliveryCreateAttempts.push(variables.input);
+      // محاكاة خادم الشركة الحي: مع shipmentProducts تُحظر
+      // weight/piecesCount/price/typeCode، والمنتج يجب أن يكون مسجلًا
+      // في منتجات حساب العميل وبمخزون كافٍ عند الشركة.
       if (variables.input?.shipmentProducts) {
-        return res.end(JSON.stringify({ errors: [{ message: 'Validation failed',
-          extensions: { validation: {
-            'input.weight': ['حقل input.weight محظور.'],
-            'input.piecesCount': ['حقل input.pieces count محظور.'],
-            'input.price': ['حقل input.price محظور.'],
-            'input.shipmentProducts.0.quantity': ['لا يوجد كمية كافية'],
-            'input.shipmentProducts.0.typeCode': ['حقل input.shipment products.0.type code محظور.'],
-            'input.shipmentProducts.0.productId': ['القيمة المحددة input.shipment products.0.product id غير موجودة.', 'errors.PRODUCT_NOT_IN_CUSTOMER_PRODUCTS'],
-          } } }], data: { saveShipment: null } }));
+        const input = variables.input;
+        const product = input.shipmentProducts[0] || {};
+        const validation = {};
+        if ('weight' in input) validation['input.weight'] = ['حقل input.weight محظور.'];
+        if ('piecesCount' in input) {
+          validation['input.piecesCount'] = ['حقل input.pieces count محظور.'];
+        }
+        if ('price' in input) validation['input.price'] = ['حقل input.price محظور.'];
+        if ('typeCode' in product) {
+          validation['input.shipmentProducts.0.typeCode'] =
+            ['حقل input.shipment products.0.type code محظور.'];
+        }
+        const companyProducts = { 603: 10 };
+        if (!(product.productId in companyProducts)) {
+          validation['input.shipmentProducts.0.quantity'] = ['لا يوجد كمية كافية'];
+          validation['input.shipmentProducts.0.productId'] = [
+            'القيمة المحددة input.shipment products.0.product id غير موجودة.',
+            'errors.PRODUCT_NOT_IN_CUSTOMER_PRODUCTS',
+          ];
+        } else if (Number(product.quantity) > companyProducts[product.productId]) {
+          validation['input.shipmentProducts.0.quantity'] = ['لا يوجد كمية كافية'];
+        }
+        if (Object.keys(validation).length) {
+          return res.end(JSON.stringify({ errors: [{ message: 'Validation failed',
+            extensions: { validation } }], data: { saveShipment: null } }));
+        }
       }
       deliveryCreateInputs.push(variables.input);
       deliveryCodeSeq++;
@@ -654,7 +673,8 @@ try {
   check('SKU غير رقمي مرفوض', r.status === 400);
   // مثال ميلود بالضبط: 4 متغيرات × (4 مسلّمة + 3 مرتجعة) = 16 مسلّمة و12 مرتجعًا
   const { aggregateCatalogStats, resolveShipmentVariant,
-    saveCatalogStatsSnapshots, extractShipmentSkus, enrichCompanyShipments } = await import('../src/products.js');
+    saveCatalogStatsSnapshots, extractShipmentSkus, enrichCompanyShipments,
+    buildShipmentInputs, isShipmentProductRejection } = await import('../src/products.js');
   const catalogExample = [{ id: 1, sheet_name: 'منتج A', variants: [1, 2, 3, 4].map((n) => ({
     id: n, product_id: 1, sku: String(100 + n) })) }];
   const exampleShipments = [];
@@ -699,10 +719,32 @@ try {
     { product: 'منتج A', variant: '', notes: 'SKU 103', quantity: 2 });
   check('اختيار المعرف في خانة المنتج يحدد المتغير بمعرفه وحده',
     resolved?.variant?.sku === '103');
-  check('لا shipmentProducts يُرسل للشركة أبدًا والمعرف يُحفظ عندنا',
+  const shipmentShapes = buildShipmentInputs({
+    serviceId: 1, recipientZoneId: 1, recipientSubzoneId: 1,
+    recipientMobile: '0900000000', recipientAddress: 'طرابلس',
+    price: 999, weight: 9, piecesCount: 9, notes: 'شحن مجاني',
+  }, { sku: '103', productPrice: 200, quantity: 2, weight: 1 });
+  check('SKU يُرسل أولًا بالشكل الصحيح وحده والرجوع الناجح محفوظ',
     resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
-      && !serverJs.includes('shipmentProducts ?')
-      && serverJs.includes('PRODUCT_NOT_IN_CUSTOMER_PRODUCTS')
+      && !('price' in shipmentShapes.withSku)
+      && !('weight' in shipmentShapes.withSku)
+      && !('piecesCount' in shipmentShapes.withSku)
+      && shipmentShapes.withSku.shipmentProducts.length === 1
+      && shipmentShapes.withSku.shipmentProducts[0].productId === 103
+      && shipmentShapes.withSku.shipmentProducts[0].price === 200
+      && shipmentShapes.withSku.shipmentProducts[0].quantity === 2
+      && !('typeCode' in shipmentShapes.withSku.shipmentProducts[0])
+      && !('shipmentProducts' in shipmentShapes.fallback)
+      && shipmentShapes.fallback.price === 200
+      && shipmentShapes.fallback.weight === 1
+      && shipmentShapes.fallback.piecesCount === 2
+      && shipmentShapes.fallback.notes === 'شحن مجاني — SKU 103'
+      && isShipmentProductRejection({ graphqlErrors: [{ extensions: { validation: {
+        'input.shipmentProducts.0.productId': ['errors.PRODUCT_NOT_IN_CUSTOMER_PRODUCTS'],
+      } } }] })
+      && !isShipmentProductRejection(new Error('شركة التوصيل لم ترد خلال 20 ثانية'))
+      && serverJs.includes('shipmentInputs.withSku')
+      && serverJs.includes('shipmentInputs.fallback')
       && serverJs.includes('resolvedVariant?.variant?.sku'));
   r = await call(`/api/products/${catalogId}`, { method: 'PATCH', cookie: viewer,
     body: { sheetName: 'منتج A', variants: [] } });
@@ -1595,21 +1637,35 @@ try {
     `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون كافٍ'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
-  check('طلب مؤكد ينتظر الرفع: يُرفع بلا shipmentProducts وبسعره ووزنه وقطعه، والمعرف محفوظ عندنا',
+  check('طلب مؤكد: SKU المسجل عند الشركة يُقبل بالشكل الصحيح وحده',
     r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 1
-      && !('shipmentProducts' in deliveryCreateInputs[0])
-      && deliveryCreateInputs[0].price === 200
+      && deliveryCreateAttempts.length === 1
+      && !('price' in deliveryCreateInputs[0])
+      && !('weight' in deliveryCreateInputs[0])
+      && !('piecesCount' in deliveryCreateInputs[0])
       && deliveryCreateInputs[0].priceTypeCode === 'EXCLD'
-      && deliveryCreateInputs[0].piecesCount === 2
-      && deliveryCreateInputs[0].weight >= 1
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.productId === 603
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.price === 200
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2
+      && !('typeCode' in deliveryCreateInputs[0].shipmentProducts[0])
       && deliveryCreateInputs[0].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون مجهول'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
-  check('بلا كمية مخزون مدخلة («—») لا يُمنع الرفع',
+  check('SKU غير المسجل عند الشركة: محاولة صحيحة ثم رجوع ناجح بلا كسر الرفع',
     r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 2
+      && deliveryCreateAttempts.length === 3
+      && deliveryCreateAttempts[1].shipmentProducts?.[0]?.productId === 604
+      && !('price' in deliveryCreateAttempts[1])
+      && !('weight' in deliveryCreateAttempts[1])
+      && !('piecesCount' in deliveryCreateAttempts[1])
+      && !('typeCode' in deliveryCreateAttempts[1].shipmentProducts[0])
       && !('shipmentProducts' in deliveryCreateInputs[1])
+      && deliveryCreateInputs[1].price === 500
+      && deliveryCreateInputs[1].piecesCount === 5
+      && deliveryCreateInputs[1].weight >= 1
+      && deliveryCreateInputs[1].notes === 'SKU 604'
       && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   // الباقي للكافي الآن 3: جماعي أ (2) ينجح فيصير الباقي 1، وجماعي ب (2)
@@ -1628,6 +1684,8 @@ try {
       && String(bulkById[gateOrders['زبون نافد'].id]?.error || '')
         .includes('المنتج غير متوفر في المخزن')
       && deliveryCreateInputs.length === 3
+      && deliveryCreateAttempts.length === 4
+      && deliveryCreateInputs[2].shipmentProducts?.[0]?.productId === 603
       && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
       && appJs.includes('catch (e) { toast(e.message, true);'),
     JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));
@@ -1670,6 +1728,46 @@ try {
       && deliveryCreateInputs.length === createdBeforeNoSku,
     JSON.stringify({ s1: shipNoSku1.data.error, s2: shipNoSku2.data.error,
       created: deliveryCreateInputs.length }));
+  // محاكاة كل أشكال SKU مباشرة ضد خادم الشركة الوهمي: المخلوط القديم
+  // مرفوض بالحقول المحظورة، والصحيح المسجل بمخزون ناقص مرفوض بالكمية،
+  // والصحيح المسجل الكافي مقبول.
+  const simulateSaveShipment = async (input) => {
+    const res = await fetch('http://localhost:3219/graphql', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: 'mutation CreateShipment($input: ShipmentInput!) { saveShipment(input: $input) { code } }',
+        variables: { input },
+      }),
+    });
+    return res.json();
+  };
+  const simulationBase = {
+    serviceId: 1, recipientZoneId: 1, recipientSubzoneId: 1,
+    recipientMobile: '0900000000', recipientAddress: 'طرابلس',
+  };
+  const mixedShape = await simulateSaveShipment({
+    ...simulationBase, price: 200, weight: 1, piecesCount: 2,
+    shipmentProducts: [{ productId: 603, price: 200, quantity: 2, typeCode: 'OUT' }],
+  });
+  const insufficientShape = await simulateSaveShipment({
+    ...simulationBase,
+    shipmentProducts: [{ productId: 603, price: 200, quantity: 11 }],
+  });
+  const correctShape = await simulateSaveShipment({
+    ...simulationBase,
+    shipmentProducts: [{ productId: 603, price: 200, quantity: 2 }],
+  });
+  const mixedValidation = mixedShape.errors?.[0]?.extensions?.validation || {};
+  const insufficientValidation =
+    insufficientShape.errors?.[0]?.extensions?.validation || {};
+  check('محاكاة أشكال SKU: المخلوط وناقص المخزون مرفوضان والصحيح مقبول',
+    ['input.weight', 'input.piecesCount', 'input.price',
+      'input.shipmentProducts.0.typeCode']
+      .every((key) => key in mixedValidation)
+      && insufficientValidation['input.shipmentProducts.0.quantity']
+        ?.includes('لا يوجد كمية كافية')
+      && !!correctShape.data?.saveShipment?.code,
+    JSON.stringify({ mixedValidation, insufficientValidation, correctShape }));
   // سبب الرجوع: ملاحظة رجل التوصيل من الشركة تُحفظ وتظهر، وwebhook
   // قرار الرجوع النهائي يحفظ ملاحظته وسبب الإلغاء كما وصلا.
   const noteDb = openDb(join(tmp, 'test.db'));
