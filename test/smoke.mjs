@@ -718,6 +718,16 @@ try {
     dupCh1.inserted === 1 && dupSheet.inserted === 0 && dupCh2.inserted === 0
       && dupCsv.inserted === 0 && dupCount1 === 1,
     `ch1=${dupCh1.inserted} sheet=${dupSheet.inserted} ch2=${dupCh2.inserted} csv=${dupCsv.inserted} total=${dupCount1}`);
+  // لا مسار سحب يغيّر حالة موجودة: CSV بحالة «ملغاة» فوق «مؤكدة»
+  // وسحب شيت بحالة مختلفة يتركان قاعدة البيانات كما هي حرفيًا.
+  const csvCancelRow = [...dupRow]; csvCancelRow[11] = 'ملغاة';
+  upsertOrders(dupDb, csvToOrders('Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n'
+    + csvCancelRow.join(',')), { source: 'csv' });
+  upsertOrders(dupDb, [rowToOrder(csvCancelRow, 2)], { source: 'sheet' });
+  const dupStatusAfter = dupDb.prepare('SELECT status, sheet_status FROM orders').get();
+  check('CSV وسحب الشيت لا يغيّران حالة طلبية موجودة أبدًا',
+    dupStatusAfter.status === 'مؤكدة' && dupStatusAfter.sheet_status === 'مؤكدة',
+    JSON.stringify(dupStatusAfter));
   const dupRepeat = upsertOrders(dupDb,
     channelRowsToOrders([header, dupRow, dupRow], { id: 7, name: 'قناة أولى', start_row: 2 }),
     { source: 'channel', insertOnly: true });

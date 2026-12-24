@@ -812,7 +812,7 @@ export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', targe
 // ولا بأي حقل آخر (حالة/اتصالات/ملاحظات/سعر/منطقة…). ومعرف الطلبية
 // هو رقم الهاتف مع المنتج: نفس الهاتف ونفس المنتج لا يمر أبدًا مرة
 // ثانية ولا يدخل قاعدة البيانات، ونفس الهاتف مع منتج مختلف عادي.
-// CSV اليدوي وحده يبقى تحديثًا كما كان، لأنه ليس سحب شيت.
+// CSV اليدوي يحدّث بيانات الموجودة لكنه لا يغيّر حالتها أبدًا.
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
@@ -831,22 +831,6 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     channel_name=CASE WHEN COALESCE(channel_name, '') = '' THEN ? ELSE channel_name END,
     updated_at=? WHERE id=?`);
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
-  // تأكيد ميلود مرة واحدة من قاعدة البيانات (مسار CSV القديم فقط):
-  // حالة الشيت القديمة نفسها لا ترجع فوق «مؤكدة» عند إعادة الاستيراد.
-  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY,
-    CONFIRM_PHONE_ONCE_PREV2_KEY, CONFIRM_PHONE_ONCE_PREV3_KEY,
-    CONFIRM_PHONE_ONCE_PREV4_KEY, CONFIRM_PHONE_ONCE_PREV5_KEY]
-    .map((key) => {
-      try { return JSON.parse(getSetting(db, key, '') || 'null'); } catch { return null; }
-    }).filter(Boolean);
-  const isProtectedConfirm = (existing, o) => existing.status === 'مؤكدة'
-    && confirmOnces.some((confirmOnce) => {
-      const targets = Array.isArray(confirmOnce.targets) && confirmOnce.targets.length
-        ? confirmOnce.targets : [confirmOnce];
-      return targets.some((target) => Number(target.orderId) === existing.id
-        && [target.fromSheetStatus || '', target.fromStatus || '']
-          .includes(String(o.sheet_status ?? o.status ?? '')));
-    });
   // هويات هاتف+منتج الموجودة أصلًا في قاعدة البيانات، وتُضاف إليها كل
   // طلبية تدخل في هذه الدفعة نفسها فلا تمر نسختها الثانية داخلها.
   const identityPool = new Set();
@@ -865,28 +849,21 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     const i = pool.findIndex((e) => e.id === id);
     if (i >= 0) pool.splice(i, 1);
   };
-  // تحديث CSV اليدوي فقط: المرفوعة لا ترجع لحالة الملف، وتأكيد
-  // المنصة لا يُمسح ببقاء عمود الحالة فارغًا كما كان.
+  // تحديث CSV اليدوي: حالة الطلبية الموجودة في قاعدة البيانات لا
+  // تتغير أبدًا من ملف، مهما كانت حالة الملف؛ الحالة لا تتغير إلا
+  // بفعل مقصود من عضو مخول (تعديل يدوي/جماعي/رفع للشركة).
   const handleExistingCsv = (existing, o, key) => {
     const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
-    const protectedConfirm = isProtectedConfirm(existing, o);
-    const sheetStatusChanged = o.sheet_status_present
-      && (existing.sheet_status || '') !== (o.sheet_status || '');
-    const nextStatus = uploadedExisting || protectedConfirm || !sheetStatusChanged
-      ? existing.status : o.status;
+    const nextStatus = existing.status;
     update.run(uploadedExisting ? existing.dedupe_key : key,
       o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
       o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null,
       o.delevery ?? null, o.total,
       nextStatus, o.calls,
       o.signals || existing.signals || '',
-      protectedConfirm ? (existing.sheet_status || '') : (o.sheet_status || o.status || ''),
+      existing.sheet_status || '',
       o.sheet_notes || '', o.sheet_data || '',
       o.channel_id ?? null, o.channel_name || '', nowIso(), existing.id);
-    if (!uploadedExisting && !protectedConfirm && sheetStatusChanged && existing.status !== o.status) {
-      addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من ملف CSV' });
-      statusChanged++;
-    }
     updated++;
   };
   db.exec('BEGIN');
