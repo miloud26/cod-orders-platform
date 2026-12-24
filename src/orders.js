@@ -409,15 +409,16 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
 // إعادة وتأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
 // 913260203 تعود لتظهر في جدول الطلبات وتصير «مؤكدة» من قاعدة
 // البيانات عند أول إقلاع بعد النشر، فيُلغى حذفها الافتراضي إن كانت
-// مخفية. علامة جديدة غير علامتي التأكيد السابقتين حتى تعمل الإعادة
-// من جديد ولو كانتا منجزتين، والحماية من سحب الشيت تقرأ العلامات
+// مخفية. علامة v4 جديدة غير علامات التأكيد والإعادة السابقة حتى تعمل
+// الإعادة من جديد ولو كانت منجزة، والحماية من سحب الشيت تقرأ العلامات
 // كلها. علامة الإنجاز في settings تحمل رقم الطلبية وحالتها
 // قبل التغيير، حتى لا يعيد سحب الشيت الحالة القديمة نفسها فوق
 // التأكيد؛ وإن تغيّرت حالة الشيت لاحقًا لقيمة جديدة مختلفة تسري
 // الجديدة كالمعتاد.
-export const CONFIRM_PHONE_ONCE_KEY = 'restorePhone913260203ToTable_20261224_v3';
-export const CONFIRM_PHONE_ONCE_PREV_KEY = 'confirmPhone913260203_20261224_v2';
-export const CONFIRM_PHONE_ONCE_PREV2_KEY = 'confirmPhone0913260203_20261224';
+export const CONFIRM_PHONE_ONCE_KEY = 'restorePhone913260203ToTable_20261224_v4';
+export const CONFIRM_PHONE_ONCE_PREV_KEY = 'restorePhone913260203ToTable_20261224_v3';
+export const CONFIRM_PHONE_ONCE_PREV2_KEY = 'confirmPhone913260203_20261224_v2';
+export const CONFIRM_PHONE_ONCE_PREV3_KEY = 'confirmPhone0913260203_20261224';
 export const CONFIRM_PHONE_ONCE_PHONE = '913260203';
 function phoneMatchKey(phone) {
   let digits = String(phone ?? '')
@@ -712,7 +713,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
   // تأكيد ميلود مرة واحدة من قاعدة البيانات: حالة الشيت القديمة نفسها
   // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
-  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY, CONFIRM_PHONE_ONCE_PREV2_KEY]
+  const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY,
+    CONFIRM_PHONE_ONCE_PREV2_KEY, CONFIRM_PHONE_ONCE_PREV3_KEY]
     .map((key) => {
       try { return JSON.parse(getSetting(db, key, '') || 'null'); } catch { return null; }
     }).filter(Boolean);

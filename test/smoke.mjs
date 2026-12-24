@@ -676,6 +676,10 @@ try {
     ...confirmBase, '0922222222', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115,
     'لا يرد', 'لا يرد', 'channel', '2026-12-24T14:00:00.000Z', '2026-12-24T14:00:00.000Z').lastInsertRowid);
   confirmDb.prepare('UPDATE orders SET hidden_from_table=1').run();
+  // علامة الإعادة السابقة v3 منجزة أصلًا؛ علامة v4 الجديدة وحدها هي
+  // التي ستجعل الإقلاع التالي يعيد تنفيذ التأكيد والإظهار.
+  setSetting(confirmDb, 'restorePhone913260203ToTable_20261224_v3',
+    JSON.stringify({ orderId: confirmTarget, fromStatus: 'لم يتم الرد', fromSheetStatus: 'لم يتم الرد' }));
   const confirmPlan = planConfirmOrderByPhone(confirmDb, '913260203');
   const confirmResult = confirmOrderByPhone(confirmDb, '913260203', 'test');
   setSetting(confirmDb, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(confirmResult));
@@ -686,7 +690,7 @@ try {
     .get(confirmTarget).n;
   check('إعادة الرقم مرة واحدة: أحدث غير مرفوعة وحدها ظاهرة في الجدول ومؤكدة والباقي لا يُمسّ',
     CONFIRM_PHONE_ONCE_PHONE === '913260203'
-      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v3'
+      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v4'
       && confirmPlan.found && confirmPlan.orderId === confirmTarget && confirmPlan.needsChange
       && confirmPlan.hiddenFromTable
       && confirmResult.changed && confirmRows[confirmTarget].status === 'مؤكدة'
