@@ -40,7 +40,13 @@ export function createSession(db, user, secret = '') {
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
   let token;
   if (secret && typeof user === 'object' && user.username && ROLES.includes(user.role)) {
-    const payload = Buffer.from(JSON.stringify({ u: user.username, r: user.role, exp: expires })).toString('base64url');
+    let epoch = Number(user.session_epoch) || 0;
+    try {
+      const row = db.prepare('SELECT session_epoch FROM users WHERE id = ? OR username = ?')
+        .get(userId || -1, user.username);
+      if (row) epoch = Number(row.session_epoch) || 0;
+    } catch { /* قاعدة قديمة بلا عمود الجيل */ }
+    const payload = Buffer.from(JSON.stringify({ u: user.username, r: user.role, e: epoch, exp: expires })).toString('base64url');
     token = `v2.${payload}.${signPayload(secret, payload)}`;
   } else {
     token = randomBytes(32).toString('base64url');
@@ -59,21 +65,29 @@ function userFromSignedToken(db, token, secret) {
   let data;
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
   if (!data.u || !ROLES.includes(data.r) || !data.exp || data.exp < nowIso()) return null;
-  const existing = db.prepare('SELECT id, username, role, active FROM users WHERE username = ?').get(data.u);
+  const existing = db.prepare('SELECT id, username, role, active, session_epoch FROM users WHERE username = ?').get(data.u);
   if (existing) {
+    // تغيير كلمة المرور يرفع جيل الجلسة فيبطل كل توكن موقّع سابق،
+    // حتى لو بقي التوكن محفوظًا في متصفح العامل.
+    if ((Number(data.e) || 0) !== (Number(existing.session_epoch) || 0)) return null;
     return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true } : null;
   }
   // قاعدة مصفّرة تمامًا (لا مستخدمين): أعد إنشاء حساب صاحب الجلسة الموقّعة
   // حتى تعمل المنصة دون إعداد أول مدير من جديد. كلمة المرور غير معروفة هنا،
   // فيُعاد ضبطها من صفحة الأعضاء أو عبر ADMIN_USERNAME/ADMIN_PASSWORD.
   if (db.prepare('SELECT id FROM users LIMIT 1').get()) return null;
-  const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at) VALUES(?,?,?,?,?)')
-    .run(data.u, 'session-restored', data.r, 1, nowIso());
+  const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at, session_epoch) VALUES(?,?,?,?,?,?)')
+    .run(data.u, 'session-restored', data.r, 1, nowIso(), Number(data.e) || 0);
   return { id: Number(info.lastInsertRowid), username: data.u, role: data.r, active: true };
 }
 export function userFromSession(db, token, secret = '') {
   if (!token) return null;
   const tokenHash = createHash('sha256').update(token).digest('hex');
+  try {
+    const revoked = db.prepare('SELECT token_hash FROM revoked_sessions WHERE token_hash = ? AND expires_at >= ?')
+      .get(tokenHash, nowIso());
+    if (revoked) return null;
+  } catch { /* قاعدة قديمة بلا جدول الإلغاء */ }
   const row = db.prepare(`SELECT u.id, u.username, u.role, u.active, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
   if (row) {
@@ -86,6 +100,20 @@ export function destroySession(db, token) {
   if (!token) return;
   const tokenHash = createHash('sha256').update(token).digest('hex');
   db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  // التوكن الموقّع صالح بذاته حتى بعد حذف صف الجلسة، فيُسجَّل ملغيًا
+  // صراحة حتى لا يعود تسجيل الخروج شكليًا والتوكن يعمل من جديد.
+  try {
+    const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+    db.prepare('INSERT OR REPLACE INTO revoked_sessions(token_hash, expires_at, created_at) VALUES(?,?,?)')
+      .run(tokenHash, expires, nowIso());
+    db.prepare('DELETE FROM revoked_sessions WHERE expires_at < ?').run(nowIso());
+  } catch { /* قاعدة قديمة بلا جدول الإلغاء */ }
+}
+export function revokeUserSessions(db, userId) {
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
+  try {
+    db.prepare('UPDATE users SET session_epoch = COALESCE(session_epoch, 0) + 1 WHERE id=?').run(userId);
+  } catch { /* قاعدة قديمة بلا عمود الجيل */ }
 }
 
 // تشفير كلمة مرور شركة التوصيل قبل حفظها في قاعدة البيانات (AES-256-GCM)

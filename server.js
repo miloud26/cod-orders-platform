@@ -4,7 +4,7 @@ import { join, dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
-import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, encryptSecret, decryptSecret } from './src/auth.js';
+import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
@@ -1739,9 +1739,22 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, count });
     }
     if (orderMatch && req.method === 'PATCH') {
-      if (!need('confirm')) return;
+      if (!user) { fail(res, 401, 'سجّل الدخول أولًا'); return; }
       const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
+      // عامل الشحن يجهّز الطلبية للرفع (المتغير بمعرفه والمنطقة والفرعية
+      // وملاحظاتها) فلا يقف زر الرفع عاجزًا، لكنه لا يغيّر حالة التأكيد
+      // ولا الاتصالات ولا الأسعار ولا الكمية. التأكيد والمدير كما كانا،
+      // والمشاهد لا يعدّل شيئًا.
+      const SHIPPING_PATCH_FIELDS = ['notes', 'order_notes', 'variant',
+        'wilaya', 'commune', 'subzone_name', 'zone_id', 'subzone_id'];
+      if (!can(user, 'confirm')) {
+        const fields = Object.keys(body || {});
+        if (user.role !== 'shipping' || !fields.length
+          || fields.some((f) => !SHIPPING_PATCH_FIELDS.includes(f))) {
+          return fail(res, 403, 'ليست لديك صلاحية لهذا الإجراء');
+        }
+      }
       const status = body.status !== undefined ? String(body.status).trim().slice(0, 80) : order.status;
       // حالات الشيت حرفيًا مقبولة كما هي (عمود L)، لا قائمة مغلقة فقط
       if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
@@ -1816,9 +1829,15 @@ const server = createServer(async (req, res) => {
       if (!channel) return fail(res, 404, 'القناة غير موجودة');
       if (channelMatch[2] && req.method === 'POST') {
         if (!need('sync')) return;
-        const sync = await syncChannel(channel, user.username);
-        return sendJson(res, 200, { ...sync,
-          channel: isConfirmation(user) ? null : db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
+        try {
+          const sync = await syncChannel(channel, user.username);
+          return sendJson(res, 200, { ...sync,
+            channel: isConfirmation(user) ? null : db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
+        } catch (e) {
+          // تعذّر سحب القناة خطأ مصدر لا انهيار خادم: يُقال سببه للعامل
+          // ويبقى آخر خطأ محفوظًا على القناة كما في سحب الكل.
+          return fail(res, 502, e.message || 'تعذر سحب قناة البيع');
+        }
       }
       if (req.method === 'PATCH') {
         if (!need('admin')) return;
@@ -2052,7 +2071,8 @@ const server = createServer(async (req, res) => {
       db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
       if (body.password) {
         db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.password), target.id);
-        db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        // حذف صفوف الجلسات وحده لا يبطل التوكن الموقّع المحفوظ عند العامل
+        revokeUserSessions(db, target.id);
       }
       return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
     }

@@ -2452,6 +2452,51 @@ try {
   check('الأدمن وباقي الأدوار كما هي بعد ترقية عامل التأكيد',
     adminStillSeesMoney && viewerPayouts === 200 && r.status === 200,
     `viewerPayouts=${viewerPayouts} viewerChannels=${r.status} adminMoney=${JSON.stringify(adminMoneyParts)}`);
+  // كل الأدوار تستقبل وترسل الداتا لقاعدة البيانات: عامل الشحن يجهّز
+  // الطلبية للرفع (متغير/منطقة) ويبقى تجهيزه بعد إعادة الجلب، لكنه لا
+  // يغيّر حالة التأكيد ولا السعر ولا الإدارة؛ والخروج وتغيير كلمة المرور
+  // يبطلان التوكن الموقّع المحفوظ فعلًا لا شكليًا.
+  r = await call('/api/users', { method: 'POST', cookie: admin,
+    body: { username: 'shipper1', password: 'shipper-pass-1', role: 'shipping' } });
+  const shipperId = r.data.user.id;
+  r = await call('/api/login', { method: 'POST', body: { username: 'shipper1', password: 'shipper-pass-1' } });
+  const shipper = r.cookie;
+  const shipperPrep = await call(`/api/orders/${workerBulkOrder.id}`,
+    { method: 'PATCH', cookie: shipper, body: { notes: `variant:${gateEnough.id}`,
+      zone_id: 1, subzone_id: 1, wilaya: 'طرابلس', commune: 'طرابلس', subzone_name: 'طرابلس' } });
+  const shipperStatus = await call(`/api/orders/${workerBulkOrder.id}`,
+    { method: 'PATCH', cookie: shipper, body: { status: 'ملغاة' } });
+  const shipperPrice = await call(`/api/orders/${workerBulkOrder.id}`,
+    { method: 'PATCH', cookie: shipper, body: { price: 1, total: 1 } });
+  const shipperForbidden = [];
+  for (const [path, opts] of [
+    ['/api/orders/bulk-status', { method: 'POST', body: { orderIds: [workerBulkOrder.id], status: 'ملغاة' } }],
+    ['/api/orders/bulk-hide', { method: 'POST', body: { orderIds: [workerBulkOrder.id] } }],
+    [`/api/orders/${workerBulkOrder.id}`, { method: 'DELETE' }],
+    ['/api/settings', { method: 'PUT', body: { sheetName: 'HACK' } }],
+    ['/api/users', { method: 'POST', body: { username: 'hackship', password: 'hack-pass-1', role: 'admin' } }],
+    ['/api/payouts', { method: 'POST', body: { amount: 1, period: 'all' } }],
+  ]) shipperForbidden.push((await call(path, { ...opts, cookie: shipper })).status);
+  r = await call('/api/bootstrap', { cookie: shipper });
+  const shipperOrderAfter = r.data.orders.find((o) => o.id === workerBulkOrder.id);
+  check('عامل الشحن: يجهّز المتغير والمنطقة ويبقى بعد الجلب، ولا حالة ولا سعر ولا إدارة',
+    shipperPrep.status === 200 && shipperStatus.status === 403 && shipperPrice.status === 403
+      && shipperForbidden.every((x) => x === 403)
+      && shipperOrderAfter?.notes === `variant:${gateEnough.id}`
+      && shipperOrderAfter?.zone_id === 1 && shipperOrderAfter?.subzone_id === 1
+      && appJs.includes('const canPrepareShipment')
+      && appJs.includes("${canConfirm() ? `<select id=\"bulk-status\""),
+    `prep=${shipperPrep.status} status=${shipperStatus.status} price=${shipperPrice.status} forbidden=${shipperForbidden.join(',')}`);
+  r = await call('/api/login', { method: 'POST', body: { username: 'viewer1', password: 'viewer-pass-1' } });
+  const viewerFresh = r.cookie;
+  await call('/api/logout', { method: 'POST', cookie: viewerFresh, body: {} });
+  const viewerAfterLogout = await call('/api/bootstrap', { cookie: viewerFresh });
+  await call(`/api/users/${shipperId}`, { method: 'PATCH', cookie: admin, body: { password: 'shipper-new-pass' } });
+  const shipperAfterReset = await call('/api/bootstrap', { cookie: shipper });
+  r = await call('/api/login', { method: 'POST', body: { username: 'shipper1', password: 'shipper-new-pass' } });
+  check('الخروج وتغيير كلمة المرور يبطلان التوكن المحفوظ والدخول الجديد يعمل',
+    viewerAfterLogout.status === 401 && shipperAfterReset.status === 401 && r.status === 200,
+    `logout=${viewerAfterLogout.status} reset=${shipperAfterReset.status} relogin=${r.status}`);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

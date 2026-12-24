@@ -286,6 +286,9 @@ const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
 // رفع الطلبية المؤكدة لشركة التوصيل: عامل التأكيد أيضًا بعد تأكيدها،
 // دون جلب بيانات الشركة الكامل الذي يبقى لعامل الشحن والمدير.
 const canUploadOrders = () => ['admin', 'shipping', 'confirmation'].includes(state.user?.role);
+// تجهيز الطلبية للرفع (المتغير بمعرفه والمنطقة والفرعية): عامل الشحن أيضًا،
+// فلا يرى زر الرفع عاجزًا عن إصلاح ما ينقصه. الحالة والسعر للتأكيد والمدير.
+const canPrepareShipment = () => ['admin', 'shipping', 'confirmation'].includes(state.user?.role);
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
 const isConfirmation = () => state.user?.role === 'confirmation';
@@ -888,7 +891,7 @@ function orderNotesInput(o, style = 'max-width:150px') {
     && String(chosen.product.id ?? chosen.product.sheet_name) === String(product.id ?? product.sheet_name)
     ? chosen.variant : null;
   const currentValue = chosenHere ? `variant:${chosenHere.id}` : '';
-  if (!canConfirm()) {
+  if (!canPrepareShipment()) {
     return chosenHere ? esc(chosenHere.variant_name || product.sheet_name || '') : '—';
   }
   if (!variants.length) {
@@ -935,7 +938,7 @@ function companyProductSelect(o, style = 'max-width:150px') {
   });
   const chosenVariant = chosenCatalogVariant(o)?.variant;
   const currentValue = chosenVariant ? `variant:${chosenVariant.id}` : '';
-  if (!canConfirm()) {
+  if (!canPrepareShipment()) {
     const current = options.find((x) => x.value === currentValue);
     return current ? esc(current.label) : '—';
   }
@@ -1660,8 +1663,8 @@ function ordersTable(orders, fst) {
       <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
-      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
-      <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canConfirm() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
+      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canPrepareShipment() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="تعديل المنطقة">✏️</button>` : ''}</div></td>
+      <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || '<span class="muted">غير محددة</span>'} ${canPrepareShipment() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="تعديل المنطقة الفرعية">✏️</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
       <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
         ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="سعر المنتج وحده" style="width:84px">`
@@ -1709,7 +1712,7 @@ function ordersTable(orders, fst) {
       ${isConfirmation() ? '' : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>`}
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
       ${state.selected.size ? `<span class="chip">محددة: ${state.selected.size}</span>
-      <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
+      ${canConfirm() ? `<select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>` : ''}
       ${canUploadOrders() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
       ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? 'إظهار المحددة في الجدول 👁' : 'إخفاء المحددة من الجدول 🙈'}</button>` : ''}
       ${isAdmin() ? '<button class="btn outline danger" id="bulk-delete">🗑 حذف المحددة</button>' : ''}
