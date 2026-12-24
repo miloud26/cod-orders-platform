@@ -800,21 +800,27 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     return true;
   };
   // حالة الشيت (عمود L) هي حالة الطلب قبل الشحن حرفيًا: عند تغيّرها في
-  // الشيت تنعكس هنا مع حدث دورة حياة، وعدد الاتصالات (M) وملاحظات الشيت
-  // وكل خلايا الصف تُحدَّث معها. المرفوعة لشركة التوصيل لا تُمسّ: حالتها
-  // بعد الشحن من الشركة، ولا تعود «مؤكدة» في الجدول ولا تُرفع مرتين.
+  // الشيت نفسه تنعكس هنا مع حدث دورة حياة، وعدد الاتصالات (M) وملاحظات
+  // الشيت وكل خلايا الصف تُحدَّث معها. المقارنة مع sheet_status المخزنة
+  // لا مع status المنصة: إن أكّد عامل التأكيد طلبية في المنصة وبقي عمود
+  // L فارغًا كما كان، فالسحب التالي لا يمسح تأكيده إلى «بدون حالة»؛
+  // وإن تغيّر عمود L فعلًا (ولو إلى فارغ) سرت قيمته الجديدة. المرفوعة
+  // لشركة التوصيل لا تُمسّ: حالتها بعد الشحن من الشركة، ولا تعود
+  // «مؤكدة» في الجدول ولا تُرفع مرتين.
   const syncSheetStatus = (existing, o) => {
     const sets = [], vals = [];
     let changed = false;
     const uploaded = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
     const protectedConfirm = isProtectedConfirm(existing, o);
-    if (o.sheet_status_present && !uploaded && !protectedConfirm && (existing.status || '') !== (o.status || '')) {
+    const sheetStatusChanged = o.sheet_status_present
+      && (existing.sheet_status || '') !== (o.sheet_status || '');
+    if (sheetStatusChanged && !uploaded && !protectedConfirm && (existing.status || '') !== (o.status || '')) {
       sets.push('status=?'); vals.push(o.status || '');
       addEvent(db, existing.id, { type: 'status', from: existing.status || '', to: o.status || '', source, actor, note: 'حالة الطلب من عمود L في الشيت' });
       existing.status = o.status || '';
       changed = true; statusChanged++;
     }
-    if (o.sheet_status_present && !protectedConfirm && (existing.sheet_status || '') !== (o.sheet_status || '')) {
+    if (sheetStatusChanged && !protectedConfirm) {
       sets.push('sheet_status=?'); vals.push(o.sheet_status || ''); existing.sheet_status = o.sheet_status || '';
     }
     if (o.sheet_calls_present && !uploaded && (existing.calls || '') !== (o.calls || '')) {
@@ -876,19 +882,25 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       if (filled || statusSynced) updated++; else skipped++;
       return;
     }
-    // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة
+    // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة.
+    // وحالة المنصة لا تُكتب فوقها إلا إن تغيّر عمود L نفسه عن آخر قيمة
+    // مسحوبة منه؛ بقاؤه فارغًا كما كان لا يمسح تأكيد عامل التأكيد.
     const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
     const protectedConfirm = isProtectedConfirm(existing, o);
+    const sheetStatusChanged = o.sheet_status_present
+      && (existing.sheet_status || '') !== (o.sheet_status || '');
+    const nextStatus = uploadedExisting || protectedConfirm || !sheetStatusChanged
+      ? existing.status : o.status;
     update.run(uploadedExisting ? existing.dedupe_key : key,
       o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name, o.phone,
       o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null,
       o.delevery ?? null, o.total,
-      uploadedExisting || protectedConfirm ? existing.status : o.status, o.calls,
+      nextStatus, o.calls,
       o.signals || existing.signals || '',
       protectedConfirm ? (existing.sheet_status || '') : (o.sheet_status || o.status || ''),
       o.sheet_notes || '', o.sheet_data || '',
       o.channel_id ?? null, o.channel_name || '', nowIso(), existing.id);
-    if (!uploadedExisting && !protectedConfirm && existing.status !== o.status) {
+    if (!uploadedExisting && !protectedConfirm && sheetStatusChanged && existing.status !== o.status) {
       addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
       statusChanged++;
     }

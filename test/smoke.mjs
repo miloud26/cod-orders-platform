@@ -205,6 +205,9 @@ try {
   // حضور العمال لايف: نبضة العامل تجعله «نشط» عند المدير خلال 60 ثانية
   r = await call('/api/presence', { method: 'POST', cookie: worker, body: {} });
   const presenceBeat = r.status === 200 && r.data.ok === true;
+  const workerForceRefresh = r.data.forceRefresh;
+  r = await call('/api/presence', { method: 'POST', cookie: admin, body: {} });
+  const adminForceRefresh = r.data.forceRefresh;
   r = await call('/api/users', { cookie: admin });
   const workerPresence = (r.data.users || []).find((u) => u.username === 'worker1');
   const adminPresence = (r.data.users || []).find((u) => u.username === 'admin');
@@ -229,6 +232,21 @@ try {
       && bootIds(boot1) === bootIds(boot2)
       && new Set((boot2.data.orders || []).map((o) => o.id)).size === (boot2.data.orders || []).length,
     `orders=${(boot2.data.orders || []).length}`);
+  // رفراش إجباري مرة واحدة لكل الحسابات: حسابان مفتوحان (مدير وعامل
+  // تأكيد) تصلهما نفس الإشارة مع النبضة، وإعادة جلبهما من قاعدة
+  // البيانات تعطي نفس الطلبيات ونفس الأرقام المشتركة في نفس الوقت،
+  // والواجهة تعلّمها منجزة لكل حساب بعد نجاح الجلب الصامت فقط.
+  const bootWorker = await call('/api/bootstrap', { cookie: worker });
+  check('رفراش إجباري مرة واحدة: نفس الإشارة لحسابين ونفس أرقام قاعدة البيانات',
+    !!workerForceRefresh?.id && workerForceRefresh.id === adminForceRefresh?.id
+      && workerForceRefresh.issuedAt === adminForceRefresh.issuedAt
+      && bootWorker.status === 200 && bootIds(bootWorker) === bootIds(boot1)
+      && bootWorker.data.stats.total === boot1.data.stats.total
+      && bootWorker.data.stats.confirmed === boot1.data.stats.confirmed
+      && appJsAuto.includes('handleForceRefresh(r.forceRefresh)')
+      && appJsAuto.includes('`forceRefresh:${state.user.id}`')
+      && appJsAuto.includes('if (await autoRefreshData()) localStorage.setItem(key, signal.id)'),
+    `signal=${JSON.stringify(workerForceRefresh)} adminTotal=${boot1.data.stats.total} workerTotal=${bootWorker.data.stats.total}`);
   r = await call('/api/delivery/services', { cookie: worker });
   check('عامل التأكيد لا يصل لشركة التوصيل', r.status === 403);
 
@@ -1569,6 +1587,69 @@ try {
     uploadedAfter.status === 'مرفوعة لشركة التوصيل' && uploadedAfter.sheet_status === 'لا يرد'
       && deletedBack === 0, JSON.stringify({ uploadedAfter, deletedBack }));
   sheetDb.close();
+  // صورتا ميلود: العامل واردة اليوم 34 والمؤكدة 15 (7 بانتظار الرفع +
+  // 8 مرفوعة) وشريط كل الوقت مؤكدة 7 وبدون حالة 9؛ ثم دخلت 7 واردة
+  // جديدة فصارت 41 لكن المؤكدة هبطت 11 والشريط 3 وبدون حالة 20، لأن
+  // سحب الشيت مسح 4 تأكيدات من المنصة بقي عمود L فيها فارغًا كما كان.
+  // بعد الإصلاح: إعادة السحب بلا تغيّر في عمود L لا تمس تأكيد المنصة،
+  // وتغيّر عمود L فعلًا وحده يسري.
+  const roleDb = openDb(join(tmp, 'role-numbers.db'));
+  const roleRow = (i, day, status) => [
+    `${day}/12 - 10H: ${String(i % 60).padStart(2, '0')}M`, 'منتج الأرقام', `زبون ${i}`,
+    `09${String(10000000 + i)}`, 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, status, '', ''];
+  const roleTodayStatuses = [
+    'مؤكدة', 'مؤكدة', 'مؤكدة', '', '', '', '',
+    ...Array(8).fill('مؤكدة'), ...Array(9).fill(''),
+    ...Array(4).fill('لم يتم الرد'), ...Array(3).fill('خارج التغطية'),
+    ...Array(2).fill('مغلق'), 'ملغاة',
+  ];
+  const roleOlderStatuses = [
+    ...Array(4).fill('لم يتم الرد'), ...Array(3).fill('خارج التغطية'),
+    ...Array(2).fill('مغلق'), 'مؤجلة',
+  ];
+  const roleRows = [
+    ...roleTodayStatuses.map((status, i) => roleRow(i + 1, 24, status)),
+    ...roleOlderStatuses.map((status, i) => roleRow(101 + i, 23, status)),
+  ];
+  upsertOrders(roleDb, channelRowsToOrders([sheetHeader, ...roleRows], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  // عامل التأكيد أكّد الأربع الفارغة في المنصة، وثمانية رُفعت للشركة
+  roleDb.prepare("UPDATE orders SET status='مؤكدة' WHERE day='2026-12-24' AND status='' AND id IN (SELECT id FROM orders WHERE day='2026-12-24' AND status='' ORDER BY id LIMIT 4)").run();
+  roleDb.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل' WHERE id IN (SELECT id FROM orders WHERE day='2026-12-24' AND status='مؤكدة' ORDER BY id DESC LIMIT 8)").run();
+  const roleNumbers = () => {
+    const all = roleDb.prepare('SELECT * FROM orders ORDER BY id').all();
+    const today = all.filter((o) => o.day === '2026-12-24');
+    const strip = all.filter((o) => !o.hidden_from_table && o.status !== 'مرفوعة لشركة التوصيل');
+    const count = (rows, status) => rows.filter((o) => (o.status || 'بدون حالة') === status).length;
+    return { incoming: today.length, confirmed: computeStats(today, []).confirmed,
+      stripConfirmed: count(strip, 'مؤكدة'), stripBlank: count(strip, 'بدون حالة'),
+      stripNoAnswer: count(strip, 'لم يتم الرد'), stripOutside: count(strip, 'خارج التغطية') };
+  };
+  const roleBefore = roleNumbers();
+  const roleNewRows = Array.from({ length: 7 }, (_, i) => roleRow(201 + i, 24, ''));
+  upsertOrders(roleDb, channelRowsToOrders([sheetHeader, ...roleRows, ...roleNewRows], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  const roleAfterSync = roleNumbers();
+  // تغيّر عمود L فعلًا: تأكيد منصة صار ملغاة في الشيت، ومؤكدة شيت صارت فارغة
+  const roleChangedRows = [...roleRows, ...roleNewRows].map((row) => [...row]);
+  roleChangedRows[3][11] = 'ملغاة'; roleChangedRows[0][11] = '';
+  upsertOrders(roleDb, channelRowsToOrders([sheetHeader, ...roleChangedRows], sheetChannel),
+    { source: 'channel', insertOnly: true });
+  const roleAfterSheetChange = roleNumbers();
+  check('أرقام الحسابين: سحب الشيت لا يمسح تأكيد المنصة وتغيّر عمود L يسري',
+    roleBefore.incoming === 34 && roleBefore.confirmed === 15
+      && roleBefore.stripConfirmed === 7 && roleBefore.stripBlank === 9
+      && roleBefore.stripNoAnswer === 8 && roleBefore.stripOutside === 6
+      && roleAfterSync.incoming === 41 && roleAfterSync.confirmed === 15
+      && roleAfterSync.stripConfirmed === 7 && roleAfterSync.stripBlank === 16
+      && roleAfterSheetChange.confirmed === 13 && roleAfterSheetChange.stripConfirmed === 5
+      && appJs.includes('localStorage.getItem(`period:${state.user.id}`)')
+      && appJs.includes('تشمل المرفوعة لشركة التوصيل')
+      && appJs.includes('مؤكدة بانتظار الرفع')
+      && appJs.includes('كل الوقت، بلا المرفوعة والمخفية')
+      && appJs.includes("'مرفوعة لشركة التوصيل','بدون حالة'"),
+    JSON.stringify({ roleBefore, roleAfterSync, roleAfterSheetChange }));
+  roleDb.close();
   // ---------- المخزون عبر SKU: ابتدائي لكل منتج، حركة مجمّعة عبر معرفاته ----------
   const { computeCatalogInventory, setProductStock, deliveredPurchaseCost } = await import('../src/products.js');
   const invCatalog = [{ id: 7, sheet_name: 'منتج مخزون', stock_initial: 100,
@@ -2405,7 +2486,7 @@ try {
       && appJs.includes("'الطلبات المرتجعة', '', 'returned'")
       && appJs.includes('confirmationView ? \'\' : payoutBanner')
       && appJs.includes('confirmationView ? \'\' : bestProductsPanel')
-      && appJs.includes('حالات ما قبل الشحن — انقر للفلترة')
+      && appJs.includes('حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة')
       && appJs.includes('نسبة التأكيد') && appJs.includes('نسبة التوصيل')
       && appJs.includes('canShip() || isConfirmation()'));
   // عامل التأكيد يرفع الطلبية المؤكدة بنفسه: مفردًا وجماعيًا، ورد الرفع

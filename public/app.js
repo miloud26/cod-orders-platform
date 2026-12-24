@@ -5,7 +5,7 @@ const fmt = (n) => Number(n || 0).toLocaleString('ar-LY-u-nu-latn');
 const ROLE_AR = { admin: 'مدير', confirmation: 'عامل تأكيد', shipping: 'عامل شحن', viewer: 'مشاهدة' };
 const STATUS_COLORS = {
   'مؤكدة': '#65B800', 'ملغاة': '#F43F5E', 'مغلق': '#9AA3AB', 'لم يتم الرد': '#0B4F9E',
-  'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
+  'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', 'مرفوعة لشركة التوصيل': '#7C3AED', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
 };
 const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
 // قيد التوصيل الآن: فقط الطلبات في طريقها إلى الزبون، أيًا كانت حالتها الوسيطة
@@ -514,6 +514,10 @@ $('#global-search').addEventListener('input', (e) => {
   api('/api/delivery/products').then((r) => { state.companyProducts = r.products || []; render(); }).catch(() => {});
 });
 async function loadApp() {
+  // الفترة اختيار كل حساب وحده: مدير وعامل على نفس المتصفح لا يرث
+  // أحدهما فترة الآخر، فتتطابق الأرقام عند اختيار الفترة نفسها.
+  const savedPeriod = localStorage.getItem(`period:${state.user.id}`) || localStorage.getItem('period') || 'all';
+  state.period = PERIODS.some(([v]) => v === savedPeriod) ? savedPeriod : 'all';
   fetch('/zones.json').then((r) => { if (!r.ok) throw new Error('zones ' + r.status); return r.json(); }).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   applyRoute();
   // هيكل اللوحة يظهر فورًا بمؤشر تحميل، ثم تملؤه البيانات عند وصولها:
@@ -533,9 +537,26 @@ async function loadApp() {
 // نبضة كل 15 ثانية ما دامت المنصة مفتوحة، فيلتقط النظام من هو نشط
 // حرفيًا الآن؛ «نشط» في الأعضاء والعمال = آخر نبضة خلال 60 ثانية.
 let presenceTimer = null;
+let forceRefreshHandling = false;
+// إشارة الرفراش الإجباري مرة واحدة: تصل مع نبضة الحضور، فتعيد
+// الواجهة جلب البيانات الحقيقية من قاعدة البيانات فورًا بالجلب
+// الصامت نفسه (لا فقدان كتابة/فلتر/تمرير، والعرض يُؤجَّل إن كان
+// بوب أب مفتوحًا أو كتابة جارية). تُعلَّم منجزة لكل حساب على حدة
+// بعد نجاح الجلب فقط، فلا تتكرر ولا تضيع إن فشل الجلب أول مرة.
+async function handleForceRefresh(signal) {
+  if (!signal?.id || !state.user || forceRefreshHandling) return;
+  const key = `forceRefresh:${state.user.id}`;
+  if (localStorage.getItem(key) === signal.id) return;
+  forceRefreshHandling = true;
+  try {
+    if (await autoRefreshData()) localStorage.setItem(key, signal.id);
+  } finally { forceRefreshHandling = false; }
+}
 function sendPresence() {
   if (!state.user) return;
-  api('/api/presence', { method: 'POST', body: {}, timeoutMs: 10000 }).catch(() => {});
+  api('/api/presence', { method: 'POST', body: {}, timeoutMs: 10000 })
+    .then((r) => handleForceRefresh(r.forceRefresh))
+    .catch(() => {});
 }
 function startPresenceHeartbeat() {
   sendPresence();
@@ -1523,14 +1544,19 @@ function renderDashboard() {
     </div>`;
   const statusStrip = Object.entries(stripByStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
-      style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2)}<span class="n">${n}</span></button>`).join('');
-  const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
-    `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
+      style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2 === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : s2)}<span class="n">${n}</span></button>`).join('');
+  // الأسطورة بتوزيع الفترة كاملًا: مؤكدة بانتظار الرفع + مرفوعة +
+  // بدون حالة وباقي الحالات = الواردة، فلا يبدو مجموعها ناقصًا.
+  const legendOrder = ['مؤكدة','مرفوعة لشركة التوصيل','بدون حالة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'];
+  const confirmLegend = [...legendOrder, ...Object.keys(st.byStatus).filter((k) => !legendOrder.includes(k))]
+    .filter((k) => legendOrder.includes(k) || st.byStatus[k])
+    .map((k) =>
+    `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
 
   const confirmationKpis = `
       ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
-      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '<div class="kpi-sub">تشمل المرفوعة لشركة التوصيل</div>', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المستلمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
@@ -1543,7 +1569,7 @@ function renderDashboard() {
       ${confirmationView ? confirmationKpis : `
       ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
-      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '<div class="kpi-sub">تشمل المرفوعة لشركة التوصيل</div>', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المسلّمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('🏦', 'rgba(15,118,110,.12)', fmt(dueAfterPayout), 'قيمة المسلّمة بعد حق الشركة والمرتجعات (المستحق لك)',
@@ -1566,7 +1592,7 @@ function renderDashboard() {
     </div>
     ${confirmationView ? '' : bestProductsPanel}
     </div>
-    <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
+    <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>
     <div class="grid two">
       <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
@@ -1597,7 +1623,7 @@ function renderDashboard() {
     });
   });
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
-    state.period = el.dataset.period; localStorage.setItem('period', state.period); render();
+    state.period = el.dataset.period; localStorage.setItem(`period:${state.user.id}`, state.period); render();
   }));
   document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
@@ -3254,10 +3280,10 @@ window.addEventListener('focus', () => { void pollMetaSpendAutomatic(); });
 let autoDataRefreshRunning = false;
 let lastAutoDataRefreshAt = Date.now();
 async function autoRefreshData() {
-  if (!state.user || autoDataRefreshRunning) return;
+  if (!state.user || autoDataRefreshRunning) return false;
   autoDataRefreshRunning = true;
-  try { await refresh(true); lastAutoDataRefreshAt = Date.now(); }
-  catch { /* صامت: المحاولة التالية بعد 5 دقائق */ }
+  try { await refresh(true); lastAutoDataRefreshAt = Date.now(); return true; }
+  catch { return false; /* صامت: المحاولة التالية بعد 5 دقائق أو مع النبضة */ }
   finally { autoDataRefreshRunning = false; }
 }
 setInterval(() => { void autoRefreshData(); }, 5 * 60 * 1000);

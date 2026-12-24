@@ -64,6 +64,20 @@ function acquireDbLock() {
 // القاعدة مموّهة (مرة كل 20 ثانية كحد أقصى) حتى يبقى «آخر نشاط» بعد
 // إعادة الإقلاع. النبضة لا ترفع إصدار القاعدة ولا تنسخها إلى Turso.
 const presenceSeen = new Map();
+// إشارة رفراش إجباري مرة واحدة لكل الحسابات (2026-12-24): تُحفظ عند
+// أول إقلاع بعد النشر، وتصل كل حساب مفتوح مع نبضة حضوره التالية
+// (كل 15 ثانية) فيعيد جلب أرقامه الحقيقية من قاعدة البيانات فورًا
+// وبنفس الشكل، دون انتظار تحديث الخمس دقائق ودون فقدان كتابة جارية.
+const FORCE_REFRESH_ALL_KEY = 'forceRefreshAllAccounts20261224';
+const FORCE_REFRESH_ALL_ID = '2026-12-24-all-accounts-1';
+function forceRefreshSignal() {
+  const raw = getSetting(db, FORCE_REFRESH_ALL_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return { id: parsed.id || FORCE_REFRESH_ALL_ID, issuedAt: parsed.issuedAt || null };
+  } catch { return { id: String(raw), issuedAt: null }; }
+}
 function touchPresence(userId, persist = false) {
   const now = Date.now();
   presenceSeen.set(userId, now);
@@ -283,6 +297,15 @@ if (!getSetting(db, TODAY_COUNTS_ONCE_KEY)) {
       }
     }
   }
+}
+// إصدار إشارة الرفراش الإجباري مرة واحدة عند أول إقلاع بعد النشر:
+// كل الحسابات المفتوحة تلتقطها مع نبضة الحضور وتعيد جلب البيانات
+// من قاعدة البيانات في نفس الوقت تقريبًا، مرة واحدة لكل حساب.
+if (!getSetting(db, FORCE_REFRESH_ALL_KEY)) {
+  setSetting(db, FORCE_REFRESH_ALL_KEY,
+    JSON.stringify({ id: FORCE_REFRESH_ALL_ID, issuedAt: nowIso() }));
+  bootMigrated = true;
+  console.log('أُصدرت إشارة رفراش إجباري مرة واحدة لكل الحسابات المفتوحة');
 }
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
@@ -2021,7 +2044,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now() });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), forceRefresh: forceRefreshSignal() });
     }
 
     // --- الأعضاء ---
