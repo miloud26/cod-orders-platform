@@ -1432,6 +1432,22 @@ try {
       && appJs.includes('missingPurchaseText')
       && appJs.includes('ينقص سعر شراء:'),
     JSON.stringify({ exampleDelivered, exampleWholesale, exampleUnknown, exampleProfit }));
+  // صفحة منتج واحد بأرقام ميلود المعروضة حرفيًا: محصّل صافي 4591،
+  // مسلّمة 52، إنفاق $281.04، سعر شراء القطعة 7، فالفايدة
+  // 4591 − 52×15 − 281.04×11.5 − 52×7 = 215 لا 171. وصفحة المنتج
+  // لا تضم شحنات منتج آخر بمطابقة هاتف الزبون وحده.
+  let productWholesale = 0;
+  for (let i = 0; i < 52; i++) {
+    productWholesale += profitHelpers.purchaseCostForDeliveredShipment(
+      { description: 'أداة التكوير', sku: '' },
+      { catalog: profitCatalog, order: null, pieces: 1, fallbackWholesaleRate: 0 }).cost;
+  }
+  const productProfit = profitHelpers.calculateNetProfit({ netCollectedTotal: 4591,
+    deliveredCount: 52, wholesaleCost: productWholesale, adSpendUsd: 281.04 });
+  check('فايدة صفحة المنتج تطابق أرقامها المعروضة: 4591 و52 و$281.04 و7 تعطي 215',
+    productWholesale === 364 && Math.round(productProfit) === 215
+      && !appJs.includes('productPhones.has'),
+    JSON.stringify({ productWholesale, productProfit }));
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });

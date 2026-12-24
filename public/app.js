@@ -834,7 +834,6 @@ function renderDashboard() {
   // شحنات الشركة في نفس الفترة (وللمنتج: المرتبطة بطلباته)
   const productOrderIds = new Set(scopedAll.map((o) => `ORD-${o.id}`));
   const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-9);
-  const productPhones = new Set(scopedAll.map((o) => normPhone(o.phone)).filter(Boolean));
   // أسماء المنتجات في نظام شركة التوصيل تختلف عن الشيت
   const PRODUCT_ALIASES = COMPANY_PRODUCT_ALIASES;
   const aliases = PRODUCT_ALIASES[state.product] || [state.product || ''];
@@ -843,7 +842,11 @@ function renderDashboard() {
   // المرفوعة بتاريخ إنشاء الشحنة عند الشركة، والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
   const RETURNED_CODES = ['RTRN','RTS','RCV','OTR'];
   let companyScoped = state.companyShipments || [];
-  if (state.view === 'product') companyScoped = companyScoped.filter((x) => productOrderIds.has(x.ref_number) || sheetProductNameOf(x) === state.product || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)));
+  // صفحة المنتج: شحنات هذا المنتج وحده بمرجع طلبيته أو اسم شيتها أو
+  // وصف الشركة المرادف له. لا مطابقة بالهاتف وحده: زبون اشترى منتجين
+  // كانت شحنة منتجه الآخر تدخل هنا فتُخصم بسعر شرائها من فايدة هذا
+  // المنتج وتنقصها عن أرقامها المعروضة (52 مسلّمة × 7 لا تعطي 171).
+  if (state.view === 'product') companyScoped = companyScoped.filter((x) => productOrderIds.has(x.ref_number) || sheetProductNameOf(x) === state.product || descMatch(x));
   const cUploaded = companyScoped.filter((x) => inPeriod(x.company_created_at, state.period));
   // مرتجعة في طريق الرجوع (RTS/OTR) قد لا تحمل تاريخ رجوع بعد: تُحسب في فترة تشمل اليوم فقط
   const periodIncludesToday = state.period !== 'yesterday';
@@ -1200,7 +1203,7 @@ function renderDashboard() {
         ? fmt(Math.round(effectiveDue(x) - (cDelivered.includes(x) ? purchaseCostOf(x).cost : 0))) : '—')),
       note: profitKnown
         ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
-          + ` − (${deliveredPieces} قطعة مسلّمة × ثمن القطعة الفعّال = ${fmt(wholesaleCost)})`
+          + ` − (سعر شراء ${deliveredPieces} قطعة مسلّمة = ${fmt(wholesaleCost)})`
           + ` − مصاريف (${cDelivered.length} طلب مسلّم × 15 = ${fmt(deliveredOrderExpenses)})`
           + ` − (المنفق كله $${profitAdSpend.toFixed(2)} × 11.5 = ${fmt(profitAdSpend * 11.5)})`
           + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
@@ -1258,7 +1261,7 @@ function renderDashboard() {
   // الطرود المتأخرة والمستحق غير المدفوع يُحسبان على كل الشحنات لا فترة العرض،
   // لأنهما التزام قائم حتى لو خرج تاريخهما من الفترة المختارة.
   const allCsScoped = state.view === 'product'
-    ? allCs.filter((x) => productOrderIds.has(x.ref_number) || descMatch(x) || productPhones.has(normPhone(x.recipient_mobile)))
+    ? allCs.filter((x) => productOrderIds.has(x.ref_number) || sheetProductNameOf(x) === state.product || descMatch(x))
     : allCs;
   const DAY_MS = 86400000;
   const ageDays = (x) => {
@@ -1342,10 +1345,11 @@ function renderDashboard() {
     </div>
     ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
     ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية',
-      !purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
+      profitKnown ? `<div class="kpi-sub">سعر شراء ${deliveredPieces} قطعة مسلّمة: ${fmt(wholesaleCost)}</div>`
+        : (!purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
         : (!companyDueKnown ? `<div class="kpi-sub">ينقص مستحق الشركة في ${missingCompanyDue.length} شحنة</div>`
           : (metaFetched && (state.metaErrors || []).length
-            ? '<div class="kpi-sub">إنفاق Ads Manager غير مكتمل</div>' : '')), 'profit', 'kpi-wide kpi-profit')}
+            ? '<div class="kpi-sub">إنفاق Ads Manager غير مكتمل</div>' : ''))), 'profit', 'kpi-wide kpi-profit')}
     </div>
     ${bestProductsPanel}
     </div>
