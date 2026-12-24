@@ -221,9 +221,9 @@ try {
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
-    appJs.includes('<div class="dashboard-top">')
+    appJs.includes('<div class="dashboard-top${confirmationView ? \' confirmation-top\' : \'\'}">')
       && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')
-      && appJs.includes('${bestProductsPanel}')
+      && appJs.includes("${confirmationView ? '' : bestProductsPanel}")
       && appJs.includes('function layoutKpiMasonry()')
       && appJs.includes('const cols = window.innerWidth <= 820 ? 2 : 3;')
       && appJs.includes('cards.forEach((card, i) => colEls[i % cols].appendChild(card));')
@@ -232,7 +232,7 @@ try {
       && stylesCss.includes('.kpi-masonry-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}')
       && appJs.includes('<div class="kpi-panel">')
       && appJs.includes('const adCostUsd = st.total && adSpendKnown ? adSpend / st.total : null;')
-      && appJs.includes('<div class="kpi-cost-row">')
+      && appJs.includes('<div class="kpi-cost-row">') && appJs.includes("${confirmationView ? '' : `<div class=\"kpi-cost-row\">")
       && appJs.includes("'كوست الإعلان'")
       && appJs.includes("'kpi-cost-card kpi-ad-cost'")
       && appJs.includes("'kpi-cost-card kpi-final-cost'")
@@ -514,7 +514,7 @@ try {
     && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
     && appJs.includes("navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية'")
     && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
-    && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf('${payoutBanner}')
+    && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf("${confirmationView ? '' : payoutBanner}")
     && payoutsPageSeg.includes('payout-date-btn') && payoutsPageSeg.includes('${esc(x.payout_date)}')
     && !payoutsPageSeg.includes('fmt(x.amount)') && !payoutsPageSeg.includes('<table')
     && !payoutsPageSeg.includes('إجمالي المسحوب') && !payoutsPageSeg.includes('x.reference')
@@ -1722,8 +1722,8 @@ try {
   const netSimTotal = [...netSimDelivered, ...netSimReturned]
     .reduce((a, x) => a + (Number(x.customer_due) || 0), 0);
   const dueKpiAt = appJs.indexOf("'due')}");
-  const netKpiAt = appJs.indexOf("'المبلغ المحصّل الصافي'");
-  const returnedKpiAt = appJs.indexOf("'returned')}");
+  const netKpiAt = appJs.indexOf("'المبلغ المحصّل الصافي'", dueKpiAt);
+  const returnedKpiAt = appJs.indexOf("'returned')}", netKpiAt);
   check('المبلغ المحصّل الصافي بعد المستحق لك من مستحق API دون خصم حقوق التوصيل مرتين',
     netSimTotal === 273
       && appJs.includes('const deliveredNetDue = cDelivered.reduce((a, x) => a + effectiveDue(x), 0);')
@@ -1760,6 +1760,82 @@ try {
       got.extended === false && got.notes === 'ملاحظة أساسية' && got2.notes === 'ملاحظة أساسية'
       && noteCalls === 4, String(noteCalls));
   } finally { globalThis.fetch = realFetch; }
+  // ترقية صلاحيات عامل التأكيد: يرى نظرة عامة وإحصائيات المنتجات والتتبع
+  // والشحن وأسعار الشحن فقط، وخانات المرفوعة/الواردة/المؤكدة/قيد التوصيل/
+  // المرتجعة وفلتر حالات ما قبل الشحن ونسبتي التأكيد والتوصيل وجدول
+  // الطلبات. بيانات المال/الإنفاق/الفايدة لا تصله في أي رد من الخادم.
+  r = await call('/api/login', { method: 'POST', body: { username: 'worker1', password: 'worker-pass-1' } });
+  const confirmWorker = r.cookie;
+  r = await call('/api/bootstrap', { cookie: confirmWorker });
+  const workerMoneyJson = JSON.stringify({ shipments: r.data.shipments,
+    companyShipments: r.data.companyShipments, productCatalog: r.data.productCatalog,
+    settings: r.data.settings, stats: r.data.stats });
+  check('عامل التأكيد: bootstrap بلا مال ولا إنفاق ولا فايدة ولا أقسام محجوبة',
+    r.status === 200 && r.data.user.role === 'confirmation'
+      && r.data.orders.length > 0 && r.data.products.length > 0
+      && (r.data.payouts || []).length === 0 && (r.data.channels || []).length === 0
+      && r.data.settings.metaConfigured === false
+      && (r.data.settings.metaApps || []).length === 0
+      && (r.data.settings.adAccounts || []).length === 0
+      && (r.data.settings.studies || []).every((st) => !('wholesale' in st) && !('stock' in st) && !('adsKeywords' in st))
+      && typeof r.data.stats.confirmationRate === 'number'
+      && typeof r.data.stats.deliveryRate === 'number'
+      && !('confirmedValue' in r.data.stats) && !('totalValue' in r.data.stats)
+      && !('collected' in r.data.stats) && !('paidToCustomer' in r.data.stats)
+      && !workerMoneyJson.includes('customer_due')
+      && !workerMoneyJson.includes('collected_amount')
+      && !workerMoneyJson.includes('delivered_amount')
+      && !workerMoneyJson.includes('return_fees')
+      && !workerMoneyJson.includes('paid_to_customer')
+      && !workerMoneyJson.includes('purchase_price')
+      && !workerMoneyJson.includes('stock_initial')
+      && !workerMoneyJson.includes('campaign_names')
+      && !workerMoneyJson.includes('raw_json'),
+    JSON.stringify({ payouts: r.data.payouts?.length, channels: r.data.channels?.length,
+      meta: r.data.settings.metaConfigured }));
+  const workerBlocked = [];
+  for (const path of ['/api/payouts', '/api/payouts/1', '/api/channels',
+    '/api/meta/spend?preset=last_30d', '/api/export/csv', '/api/users', '/api/apps']) {
+    const blocked = await call(path, { cookie: confirmWorker });
+    workerBlocked.push(`${path}:${blocked.status}`);
+  }
+  r = await call('/api/products', { cookie: confirmWorker });
+  check('عامل التأكيد: الأقسام المحجوبة مرفوضة من الخادم والمنتجات بلا سعر شراء',
+    workerBlocked.every((x) => x.endsWith(':403'))
+      && r.status === 200
+      && !JSON.stringify(r.data).includes('purchase_price')
+      && !JSON.stringify(r.data).includes('campaign_names')
+      && serverJs.includes('confirmationDeliveryRead')
+      && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
+    workerBlocked.join(' '));
+  check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
+    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'product', 'shipments', 'fees']")
+      && appJs.includes("label: 'التتبع والشحن'")
+      && appJs.includes("label: 'أسعار الشحن'")
+      && appJs.includes('confirmationKpis')
+      && appJs.includes("'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded'")
+      && appJs.includes("'الطلبات الواردة', '', 'incoming'")
+      && appJs.includes("'الطلبات قيد التوصيل الآن', '', 'inTransit'")
+      && appJs.includes("'الطلبات المرتجعة', '', 'returned'")
+      && appJs.includes('confirmationView ? \'\' : payoutBanner')
+      && appJs.includes('confirmationView ? \'\' : bestProductsPanel')
+      && appJs.includes('حالات ما قبل الشحن — انقر للفلترة')
+      && appJs.includes('نسبة التأكيد') && appJs.includes('نسبة التوصيل')
+      && appJs.includes('canShip() || isConfirmation()'));
+  r = await call('/api/bootstrap', { cookie: admin });
+  const adminMoneyParts = { payouts: (r.data.payouts || []).length,
+    channels: (r.data.channels || []).length,
+    purchase: JSON.stringify(r.data.productCatalog).includes('purchase_price'),
+    due: JSON.stringify(r.data.companyShipments).includes('customer_due') };
+  const adminChannels = await call('/api/channels', { cookie: admin });
+  const adminStillSeesMoney = adminMoneyParts.payouts > 0 && adminChannels.status === 200
+    && adminMoneyParts.purchase && adminMoneyParts.due;
+  r = await call('/api/payouts', { cookie: viewer });
+  const viewerPayouts = r.status;
+  r = await call('/api/channels', { cookie: viewer });
+  check('الأدمن وباقي الأدوار كما هي بعد ترقية عامل التأكيد',
+    adminStillSeesMoney && viewerPayouts === 200 && r.status === 200,
+    `viewerPayouts=${viewerPayouts} viewerChannels=${r.status} adminMoney=${JSON.stringify(adminMoneyParts)}`);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

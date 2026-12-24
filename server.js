@@ -266,6 +266,76 @@ function publicSettings() {
   };
 }
 
+
+// ---------- عامل التأكيد: ما يراه فقط، من الخادم أيضًا ----------
+// يرى نظرة عامة وإحصائيات المنتجات والتتبع والشحن وأسعار الشحن، وخانات
+// المرفوعة/الواردة/المؤكدة/قيد التوصيل/المرتجعة وفلتر حالات ما قبل الشحن
+// ونسبتي التأكيد والتوصيل وجدول الطلبات. بيانات المال (المستحق/المحصّل/
+// السحبات/سعر الشراء/المخزون/الإنفاق/الفايدة) لا تصل إليه في أي رد،
+// والأقسام المحجوبة تُرفض من الخادم لا تُخفى من الواجهة فقط.
+const isConfirmation = (user) => user?.role === 'confirmation';
+const pickFields = (row, fields) => Object.fromEntries(
+  fields.filter((f) => row && row[f] !== undefined).map((f) => [f, row[f]]));
+const CONFIRMATION_SHIPMENT_FIELDS = [
+  'id', 'order_id', 'code', 'ref_number', 'service_id', 'service_name',
+  'zone_id', 'subzone_id', 'zone_name', 'subzone_name', 'status_code',
+  'status_name', 'tracking_url', 'sku', 'sheet_product_name', 'variant_name',
+  'variant_sku', 'variant_partial', 'description', 'recipient_name',
+  'recipient_mobile', 'recipient_address', 'recipient_zone',
+  'recipient_subzone', 'attempts', 'company_notes', 'cancellation_reason_id',
+  'delivered_or_returned_date', 'company_created_at', 'created_at', 'updated_at',
+];
+const confirmationShipment = (row) => (row ? pickFields(row, CONFIRMATION_SHIPMENT_FIELDS) : row);
+const confirmationStats = (stats) => pickFields(stats, [
+  'total', 'confirmed', 'confirmationRate', 'cancelled', 'noAnswer', 'byStatus',
+  'shipped', 'delivered', 'returned', 'deliveryRate',
+]);
+const confirmationCatalogStats = (stats) => pickFields(stats || {}, [
+  'uploaded', 'delivered', 'returned', 'inTransit', 'deliveryRate',
+]);
+const confirmationCatalog = (catalog) => (catalog || []).map((pr) => ({
+  id: pr.id, sheet_name: pr.sheet_name,
+  variants: (pr.variants || []).map((v) => ({
+    id: v.id, product_id: v.product_id, variant_name: v.variant_name, sku: v.sku,
+    stats: confirmationCatalogStats(v.stats),
+  })),
+  unassigned: confirmationCatalogStats(pr.unassigned),
+  stats: confirmationCatalogStats(pr.stats),
+}));
+function confirmationSettings() {
+  const full = publicSettings();
+  return {
+    sheetName: full.sheetName, sheetConfigured: full.sheetConfigured,
+    deliveryConfigured: full.deliveryConfigured,
+    // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
+    // بلا جملة ولا مخزون ولا كلمات إعلانات.
+    studies: (full.studies || []).map((st) => pickFields(st, [
+      'name', 'sheetKeywords', 'deliveryKeywords', 'colors', 'sizes',
+    ])),
+    productWeights: {}, adAccounts: [], legacyAdAccounts: [], metaApps: [],
+    metaConfigured: false,
+  };
+}
+const settingsForUser = (user) => (isConfirmation(user) ? confirmationSettings() : publicSettings());
+const catalogForUser = (user, catalog) => (isConfirmation(user) ? confirmationCatalog(catalog) : catalog);
+const shipmentsForUser = (user, rows) => (isConfirmation(user) ? (rows || []).map(confirmationShipment) : rows);
+// تفاصيل شحنة الشركة لعامل التأكيد: التتبع والحالة والزبون والمنتج فقط،
+// بلا سعر ولا محصّل ولا مستحق ولا رسوم ولا دفع.
+function confirmationShipmentDetail(detail) {
+  if (!detail || typeof detail !== 'object') return detail;
+  const out = pickFields(detail, [
+    'code', 'refNumber', 'description', 'status', 'recipientName',
+    'recipientMobile', 'recipientAddress', 'recipientZone', 'recipientSubzone',
+    'service', 'branch', 'attempts', 'notes', 'adminNotes',
+    'deliveredOrReturnedDate', 'trackingUrl', 'sku', 'variant_name',
+    'variant_sku', 'variant_partial', 'sheet_product_name',
+  ]);
+  if (Array.isArray(detail.history)) {
+    out.history = detail.history.map((h) => pickFields(h, ['status', 'createdAt', 'notes']));
+  }
+  return out;
+}
+
 // ---------- أدوات HTTP ----------
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
@@ -1330,20 +1400,27 @@ const server = createServer(async (req, res) => {
       const shipments = enrichCompanyShipments(catalog, allShipments(), ordersForLink());
       const companyShipments = enrichCompanyShipments(catalog,
         db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), ordersForLink());
+      const stats = computeStats(orders, shipments);
       return sendJson(res, 200, {
-        user, orders, shipments, companyShipments, settings: publicSettings(),
-        productCatalog: catalogWithStats(orders, companyShipments),
+        user, orders,
+        shipments: shipmentsForUser(user, shipments),
+        companyShipments: shipmentsForUser(user, companyShipments),
+        settings: settingsForUser(user),
+        productCatalog: catalogForUser(user, catalogWithStats(orders, companyShipments)),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
-        stats: computeStats(orders, shipments),
-        statuses: PRE_SHIPMENT_STATUSES, channels: allChannels(), payouts: allPayouts(), zones: deliveryZonesStatic.zones,
+        stats: isConfirmation(user) ? confirmationStats(stats) : stats,
+        statuses: PRE_SHIPMENT_STATUSES,
+        channels: isConfirmation(user) ? [] : allChannels(),
+        payouts: isConfirmation(user) ? [] : allPayouts(),
+        zones: deliveryZonesStatic.zones,
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
       if (!need('read')) return;
-      return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
-        db.prepare('SELECT * FROM company_shipments').all()) });
+      return sendJson(res, 200, { productCatalog: catalogForUser(user, catalogWithStats(allOrders(),
+        db.prepare('SELECT * FROM company_shipments').all())) });
     }
     if (path === '/api/products' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -1422,6 +1499,7 @@ const server = createServer(async (req, res) => {
     // --- معاملات مالية: سحبات payout من شركة التوصيل ---
     if (path === '/api/payouts' && req.method === 'GET') {
       if (!need('read')) return;
+      if (isConfirmation(user)) return fail(res, 403, 'المعاملات المالية غير متاحة لعامل التأكيد');
       backfillPayoutShipmentDetails();
       return sendJson(res, 200, { payouts: allPayouts() });
     }
@@ -1448,6 +1526,7 @@ const server = createServer(async (req, res) => {
     const payoutMatch = path.match(/^\/api\/payouts\/(\d+)$/);
     if (payoutMatch && req.method === 'GET') {
       if (!need('read')) return;
+      if (isConfirmation(user)) return fail(res, 403, 'المعاملات المالية غير متاحة لعامل التأكيد');
       const details = payoutDetails(Number(payoutMatch[1]));
       if (!details) return fail(res, 404, 'السحب غير موجود');
       return sendJson(res, 200, details);
@@ -1462,14 +1541,20 @@ const server = createServer(async (req, res) => {
       if (!need('read')) return;
       const product = url.searchParams.get('product') || '';
       const orders = allOrders().filter((o) => !product || o.product === product);
-      return sendJson(res, 200, computeStats(orders, allShipments()));
+      const stats = computeStats(orders, allShipments());
+      return sendJson(res, 200, isConfirmation(user) ? confirmationStats(stats) : stats);
     }
     const eventsMatch = path.match(/^\/api\/orders\/(\d+)\/events$/);
     if (eventsMatch && req.method === 'GET') {
       if (!need('read')) return;
-      const events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(Number(eventsMatch[1]));
-      const shipment = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
-      return sendJson(res, 200, { events, shipment });
+      let events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(Number(eventsMatch[1]));
+      const shipmentRow = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
+      if (isConfirmation(user)) {
+        // أحداث السعر تحمل مبالغ: لا تصل لعامل التأكيد
+        events = events.filter((e) => e.type !== 'price');
+      }
+      return sendJson(res, 200, { events,
+        shipment: isConfirmation(user) ? confirmationShipment(shipmentRow) : shipmentRow });
     }
 
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
@@ -1567,6 +1652,7 @@ const server = createServer(async (req, res) => {
     // --- قنوات البيع ---
     if (path === '/api/channels' && req.method === 'GET') {
       if (!need('read')) return;
+      if (isConfirmation(user)) return fail(res, 403, 'قنوات البيع غير متاحة لعامل التأكيد');
       return sendJson(res, 200, { channels: allChannels() });
     }
     if (path === '/api/channels' && req.method === 'POST') {
@@ -1585,7 +1671,8 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
       if (!need('sync')) return;
-      return sendJson(res, 200, { results: await syncAllChannels(user.username, { dueOnly: !!body.dueOnly }), channels: allChannels() });
+      return sendJson(res, 200, { results: await syncAllChannels(user.username, { dueOnly: !!body.dueOnly }),
+        channels: isConfirmation(user) ? [] : allChannels() });
     }
     const channelMatch = path.match(/^\/api\/channels\/(\d+)(\/sync)?$/);
     if (channelMatch) {
@@ -1594,7 +1681,8 @@ const server = createServer(async (req, res) => {
       if (channelMatch[2] && req.method === 'POST') {
         if (!need('sync')) return;
         const sync = await syncChannel(channel, user.username);
-        return sendJson(res, 200, { ...sync, channel: db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
+        return sendJson(res, 200, { ...sync,
+          channel: isConfirmation(user) ? null : db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id) });
       }
       if (req.method === 'PATCH') {
         if (!need('admin')) return;
@@ -1638,6 +1726,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/export/csv' && req.method === 'GET') {
       if (!need('read')) return;
+      if (isConfirmation(user)) return fail(res, 403, 'تصدير الطلبات غير متاح لعامل التأكيد');
       const product = url.searchParams.get('product') || '';
       const orders = allOrders().filter((o) => !product || o.product === product);
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' });
@@ -1652,7 +1741,11 @@ const server = createServer(async (req, res) => {
     }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
-      if (path === '/api/delivery/products') { if (!need('read')) return; }
+      // عامل التأكيد يرى التتبع والشحن وأسعار الشحن: تفاصيل شحنة وحساب
+      // سعر شحن قراءةً فقط، والرفع وخدمات/قوائم الشركة لعامل الشحن وحده.
+      const confirmationDeliveryRead = isConfirmation(user)
+        && (path === '/api/delivery/shipment' || path === '/api/delivery/fees');
+      if (path === '/api/delivery/products' || confirmationDeliveryRead) { if (!need('read')) return; }
       else if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
@@ -1690,7 +1783,9 @@ const server = createServer(async (req, res) => {
               AND TRIM(COALESCE(sku,'')) = ''`).run(linked.sku, code);
           }
         }
-        return sendJson(res, 200, { shipment: { ...detail, sku: linked.sku || '', variant_name: linked.variant_name || '', variant_sku: linked.variant_sku || '', variant_partial: linked.variant_partial || '', sheet_product_name: linked.sheet_product_name || '' } });
+        const fullDetail = { ...detail, sku: linked.sku || '', variant_name: linked.variant_name || '', variant_sku: linked.variant_sku || '', variant_partial: linked.variant_partial || '', sheet_product_name: linked.sheet_product_name || '' };
+        return sendJson(res, 200, { shipment: isConfirmation(user)
+          ? confirmationShipmentDetail(fullDetail) : fullDetail });
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة
@@ -1706,6 +1801,10 @@ const server = createServer(async (req, res) => {
           senderSubzoneId: body.senderSubzoneId || getSetting(db, 'senderSubzoneId') || 1,
         });
         const fee = (fees?.delivery || 0) + (fees?.weight || 0) + (fees?.collection || 0);
+        // أسعار الشحن وحدها لعامل التأكيد، بلا محصّل من الزبون
+        if (isConfirmation(user)) return sendJson(res, 200, {
+          fees: pickFields(fees || {}, ['delivery', 'weight', 'collection', 'post', 'tax', 'return']),
+          shippingFee: fee });
         return sendJson(res, 200, { fees, shippingFee: fee, collectedTotal: (Number(body.price) || 0) + fee });
       }
       const shipMatch = path.match(/^\/api\/orders\/(\d+)\/ship$/);
@@ -1733,7 +1832,7 @@ const server = createServer(async (req, res) => {
         const dueOnly = !!body.dueOnly;
         if (!need(dueOnly ? 'read' : 'ship')) return;
         const result = await syncCompanyShipments(user.username, { dueOnly });
-        return sendJson(res, 200, { ...result, shipments: allShipments() });
+        return sendJson(res, 200, { ...result, shipments: shipmentsForUser(user, allShipments()) });
       }
     }
 
@@ -1787,6 +1886,7 @@ const server = createServer(async (req, res) => {
     // force=1 من زر السحب اليدوي: سحب فوري يتجاوز التهدئة ويحفظ اللقطة.
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('read')) return;
+      if (isConfirmation(user)) return fail(res, 403, 'إنفاق الإعلانات غير متاح لعامل التأكيد');
       const preset = META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
         ? url.searchParams.get('preset') : 'last_30d';
       const force = url.searchParams.get('force') === '1';

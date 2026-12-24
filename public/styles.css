@@ -322,6 +322,8 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 
 /* خانات KPI في نصف الصفحة + مربع أفضل المنتجات في النصف الآخر */
 .dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin-bottom:16px}
+/* عامل التأكيد: خاناته الخمس وحدها بعرض الصفحة، بلا أفضل منتجات بجانبها */
+.dashboard-top.confirmation-top{grid-template-columns:minmax(0,1fr)}
 /* خانات KPI متراصة masonry: أعمدة مرنة، كل خانة على قدر محتواها
    والتالية تلتصق تحتها دون فراغ بجانب الخانة الطويلة */
 .dashboard-top .grid.kpi.kpi-masonry{display:flex;gap:10px;margin-bottom:0;height:auto;align-items:flex-start}

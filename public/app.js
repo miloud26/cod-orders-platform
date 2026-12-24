@@ -227,9 +227,13 @@ function parseRoute() {
   if (ROUTES.includes(parts[0])) return { view: parts[0], product: null };
   return { view: 'overview', product: null };
 }
+// عامل التأكيد يرى فقط: نظرة عامة، إحصائيات المنتجات، التتبع والشحن،
+// أسعار الشحن. أي قسم آخر يُعاد لنظرة عامة ولو كُتب رابطه يدويًا.
+const CONFIRMATION_VIEWS = ['overview', 'product', 'shipments', 'fees'];
 function applyRoute() {
   const r = parseRoute();
-  if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) { state.view = 'overview'; state.product = null; }
+  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
+  else if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
 }
@@ -241,6 +245,7 @@ const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
 const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
+const isConfirmation = () => state.user?.role === 'confirmation';
 
 async function api(path, options = {}) {
   const token = localStorage.sessionToken || '';
@@ -329,8 +334,8 @@ function renderMetaUpdateInPlace() {
   window.scrollTo(0, y);
 }
 async function syncMetaSpend({ silent = false, background = false } = {}) {
-  if (!state.settings.metaConfigured) {
-    if (!silent && !background) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
+  if (isConfirmation() || !state.settings.metaConfigured) {
+    if (!silent && !background && !isConfirmation()) toast('Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات', true);
     return;
   }
   if (background) {
@@ -373,7 +378,7 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
 // استطلاع صامت للقطة المحفوظة: يلتقط سحب الخادم الأوتوماتيكي كل
 // 15 دقيقة ويحدّث الخانات في مكانها، بلا توست وبلا زر تحميل
 async function pollMetaSpendAutomatic() {
-  if (!state.user || !state.settings.metaConfigured) return;
+  if (!state.user || isConfirmation() || !state.settings.metaConfigured) return;
   if (document.visibilityState === 'hidden') return;
   await syncMetaSpend({ silent: true, background: true });
 }
@@ -494,12 +499,19 @@ function renderNav() {
       count: state.orders.filter((o) => o.product === p).length,
     })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}
   </details>`;
+  if (isConfirmation()) {
+    // الجانب لعامل التأكيد حرفيًا: نظرة عامة، إحصائيات المنتجات،
+    // التتبع والشحن، أسعار الشحن — أي شيء آخر لا يراه.
+    html += navItem({ view: 'shipments', icon: '🚚', label: 'التتبع والشحن', count: state.shipments.length });
+    html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
+  } else {
   html += navItem({ view: 'products', icon: '🏷️', label: 'المنتجات', count: (state.catalog || []).length });
   html += '<div class="nav-section">التوصيل والإدارة</div>';
   html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
   html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
   html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
   html += navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية', count: (state.payouts || []).length });
+  }
   if (isAdmin()) html += navItem({ view: 'channels', icon: '🛒', label: 'قنوات البيع', count: (state.channels || []).length });
   if (isAdmin()) html += navItem({ view: 'apps', icon: '🧩', label: 'التطبيقات', count: (state.settings.metaApps || []).length });
   if (isAdmin()) {
@@ -795,7 +807,8 @@ function companyProductSelect(o, style = 'max-width:150px') {
 
 // ---------- العرض الرئيسي ----------
 function render() {
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : 'الشحنات والتتبع', fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'products') return renderProducts();
@@ -820,6 +833,7 @@ function donut(pct, color = '#16A34A') {
 }
 
 function renderDashboard() {
+  const confirmationView = isConfirmation();
   const scopedAll = scopedOrders();
   // الواردة: ما دخل المنصة من كل قنوات البيع، بتاريخ الطلبية أو لحظة دخولها إن غاب التاريخ
   const incomingDate = (o) => o.day || o.created_at;
@@ -1210,7 +1224,7 @@ function renderDashboard() {
         + ' كما أرسلته الشركة، فيكون المبلغ المحصّل الصافي ' + fmt(netCollectedTotal)
         + ' قبل خصم سحبات payout؛ والمتبقي بعد السحب في خانة «🏦 المستحق لك».' },
     returned: { title: '↩️ الطلبات المرتجعة', showVariant: true,
-      total: `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
+      total: confirmationView ? String(cReturned.length) : `${cReturned.length} (تكلفتها ${fmt(returnsCost)})`,
       rows: cReturned.map((x) => shipRow(x, fmt(x.return_fees || 0))),
       extraHtml: (() => { const counts = new Map();
         cReturned.forEach((x) => { const n = String(x.company_notes || '').trim();
@@ -1218,7 +1232,9 @@ function renderDashboard() {
         const top = [...counts.entries()].sort((a, b) => b[1] - a[1]);
         return top.length ? `<div class="info-banner">📝 أسباب الرجوع كما كتبها رجل التوصيل: ${top.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(' · ')}</div>`
           : '<div class="info-banner">📝 الشركة لم ترسل ملاحظة رجل توصيل لهذه المرتجعات بعد — تُطلب تفاصيل كل مرتجع عند كل جلب، وتظهر هنا فور وصولها.</div>'; })(),
-      note: 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
+      note: confirmationView
+        ? 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.'
+        : 'من بيانات شركة التوصيل بتاريخ الرجوع في الفترة. القيمة هي تكلفة الرجوع، وتحت كل مرتجع ملاحظة رجل التوصيل كما كتبها إن وصلت.' },
     profit: { title: '💎 الفايدة الصافية',
       total: profitKnown ? fmt(Math.round(profit)) : '—',
       rows: [...cDelivered, ...cReturned].map((x) => ({ ...shipRow(x, profitKnown
@@ -1239,17 +1255,19 @@ function renderDashboard() {
               : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.'))) },
   };
   const openKpiDetails = (key) => {
+    // خانات عامل التأكيد فقط: مرفوعة، واردة، مؤكدة، قيد التوصيل، مرتجعة
+    if (confirmationView && !['uploaded', 'incoming', 'confirmed', 'inTransit', 'returned'].includes(key)) return;
     const d = kpiDetails[key];
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
       <div class="info-banner">${d.periodText ? esc(d.periodText) : `الفترة: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · المنتج: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || 'الإجمالي')}: <b>${esc(d.total)}</b> · الطلبيات: <b>${d.rows.length}</b></div>
       ${d.extraHtml || ''}
       ${d.rows.length ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table">
-        <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th>${d.showVariant ? '<th>اسم المتغير</th>' : ''}<th>المنطقة</th><th>الحالة</th><th>القيمة</th></tr></thead>
+        <thead><tr><th>الرقم</th><th>الزبون</th><th>المنتج</th>${d.showVariant ? '<th>اسم المتغير</th>' : ''}<th>المنطقة</th><th>الحالة</th>${confirmationView ? '' : '<th>القيمة</th>'}</tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td>${d.showVariant ? `<td>${esc(r.variant || '—')}</td>` : ''}<td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(r.attempts)}</div>` : ''}</td>
-          <td><b>${esc(r.value)}</b>${r.pieces != null ? `<div class="cell-sub">القطع: ${esc(r.pieces)}</div>` : ''}${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td></tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="${d.showVariant ? 6 : 5}">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
+          ${confirmationView ? '' : `<td><b>${esc(r.value)}</b>${r.pieces != null ? `<div class="cell-sub">القطع: ${esc(r.pieces)}</div>` : ''}${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td>`}</tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="${(d.showVariant ? 6 : 5) - (confirmationView ? 1 : 0)}">${esc(d.totalLabel || 'الإجمالي')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>` : `<div class="empty"><div class="big">📭</div><b>${d.periodText ? 'لا طلبيات قيد التوصيل الآن' : 'لا طلبيات داخل هذه الخانة في الفترة المختارة'}</b></div>`}
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
       <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">إغلاق</button></div>`, 'kpi-detail-modal');
@@ -1348,12 +1366,19 @@ function renderDashboard() {
   const confirmLegend = ['مؤكدة','ملغاة','لم يتم الرد','مغلق','خارج التغطية','مكرر','مؤجلة'].map((k) =>
     `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
 
+  const confirmationKpis = `
+      ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
+      ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
+      ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
+      ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
+      ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
   $('#content').innerHTML = `
     ${periodBar(state.period, 'period-bar')}
-    ${payoutBanner}
-    <div class="dashboard-top">
+    ${confirmationView ? '' : payoutBanner}
+    <div class="dashboard-top${confirmationView ? ' confirmation-top' : ''}">
     <div class="kpi-panel">
     <div class="grid kpi kpi-half kpi-masonry">
+      ${confirmationView ? confirmationKpis : `
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
@@ -1364,9 +1389,9 @@ function renderDashboard() {
       ${kpi('💰', 'rgba(22,163,74,.14)', fmt(netCollectedTotal), 'المبلغ المحصّل الصافي',
         `<div class="kpi-sub">بعد المرتجعات وحقوق التوصيل كلها</div>`, 'netCollected')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
-      ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
+      ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}`}
     </div>
-    <div class="kpi-cost-row">
+    ${confirmationView ? '' : `<div class="kpi-cost-row">
       ${kpi('📣', 'rgba(24,119,242,.12)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
       ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
     </div>
@@ -1375,9 +1400,9 @@ function renderDashboard() {
         : (!purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
         : (!companyDueKnown ? `<div class="kpi-sub">ينقص مستحق الشركة في ${missingCompanyDue.length} شحنة</div>`
           : (metaFetched && (state.metaErrors || []).length
-            ? '<div class="kpi-sub">إنفاق Ads Manager غير مكتمل</div>' : ''))), 'profit', 'kpi-wide kpi-profit')}
+            ? '<div class="kpi-sub">إنفاق Ads Manager غير مكتمل</div>' : ''))), 'profit', 'kpi-wide kpi-profit')}`}
     </div>
-    ${bestProductsPanel}
+    ${confirmationView ? '' : bestProductsPanel}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
@@ -1399,7 +1424,7 @@ function renderDashboard() {
     ${ordersTable(orders, fst)}`;
 
   bindMetaSyncBtns();
-  if (state.settings.metaConfigured && state.metaPeriod !== state.period && !state.metaLoading) {
+  if (!confirmationView && state.settings.metaConfigured && state.metaPeriod !== state.period && !state.metaLoading) {
     void syncMetaSpend({ silent: true, background: true });
   }
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
@@ -1515,7 +1540,7 @@ function ordersTable(orders, fst) {
       <span class="chip grey">مؤكدة بالفلتر: ${fst.confirmed}</span>
       <div class="spacer"></div>
       ${canSync() ? '<label class="btn outline" style="margin:0">استيراد CSV<input type="file" id="csv-file" accept=".csv" hidden></label>' : ''}
-      <a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>
+      ${isConfirmation() ? '' : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">تصدير CSV</a>`}
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
       ${(() => { const hn = scopedOrders().filter((o) => o.hidden_from_table && !isUploadedOrder(o)).length;
         return hn ? `<button class="btn outline" id="toggle-hidden">${state.showHidden ? 'إخفاء المخفية' : `إظهار المخفية (${hn})`} 🙈</button>` : ''; })()}
@@ -2138,15 +2163,16 @@ function renderInventory() {
 
 // ---------- الشحنات ----------
 function renderShipments() {
+  const confirmationView = isConfirmation();
   const rows = state.shipments.map((s) => {
     const o = state.orders.find((x) => x.id === s.order_id) || {};
     return `<tr>
       <td><div class="cell-main">${esc(s.code)}</div><div class="cell-sub">${esc(s.ref_number)}</div></td>
       <td><div class="cell-main">${esc(o.customer_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(s) || o.product || '')} · ${esc(s.zone_name)} / ${esc(s.subzone_name)}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[s.status_code] || '#9AA3AB'}">${esc(s.status_name || s.status_code)}</span></td>
-      <td><div class="cell-main">${fmt(s.price)}</div><div class="cell-sub">شحن: ${s.shipping_fee === null || s.shipping_fee === undefined ? '—' : fmt(s.shipping_fee)}</div></td>
+      ${confirmationView ? '' : `<td><div class="cell-main">${fmt(s.price)}</div><div class="cell-sub">شحن: ${s.shipping_fee === null || s.shipping_fee === undefined ? '—' : fmt(s.shipping_fee)}</div></td>
       <td>${fmt(s.collected_amount || s.delivered_amount || 0)}</td>
-      <td>${s.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
+      <td>${s.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
       <td>${s.tracking_url ? `<a href="${esc(s.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`;
   }).join('');
@@ -2173,9 +2199,9 @@ function renderShipments() {
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${x.company_notes ? `<div class="cell-sub">📝 ${esc(x.company_notes)}</div>` : ''}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
-      <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
+      ${confirmationView ? '' : `<td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
-      <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>
+      <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
   $('#content').innerHTML = `
@@ -2183,29 +2209,29 @@ function renderShipments() {
     <div class="grid kpi">
       ${kpi('🏢', 'rgba(124,58,237,.12)', cUploaded.length, 'المرفوعة إلى الشركة في الفترة')}
       ${kpi('✅', 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة في الفترة')}
-      ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `مرتجعة في الفترة (تكلفتها ${fmt(cReturnsCost)})`)}
-      ${kpi('💵', 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}
+      ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, confirmationView ? 'مرتجعة في الفترة' : `مرتجعة في الفترة (تكلفتها ${fmt(cReturnsCost)})`)}
+      ${confirmationView ? '' : `${kpi('💵', 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}
       ${kpi('🧾', 'rgba(227,6,19,.1)', fmt(cDueRemaining), 'المستحق لك عن مسلّمات ومرتجعات الفترة',
-        cWithdrawn ? `<div class="kpi-sub">قبل السحب ${fmt(cDue)} · سُحب ${fmt(cWithdrawn)}</div>` : '')}
+        cWithdrawn ? `<div class="kpi-sub">قبل السحب ${fmt(cDue)} · سُحب ${fmt(cWithdrawn)}</div>` : '')}`}
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
       <select id="company-filter">
         <option value="all">كل الحالات</option>
         ${[...new Map(cs.map((x) => [x.status_code, x.status_name])).entries()].map(([c, n]) => `<option value="${c}" ${cFilter === c ? 'selected' : ''}>${esc(n)}</option>`).join('')}
-        <option value="unpaid" ${cFilter === 'unpaid' ? 'selected' : ''}>مسلّمة غير مدفوعة لك</option>
-        <option value="paid" ${cFilter === 'paid' ? 'selected' : ''}>مدفوعة لك</option>
+        ${confirmationView ? '' : `<option value="unpaid" ${cFilter === 'unpaid' ? 'selected' : ''}>مسلّمة غير مدفوعة لك</option>
+        <option value="paid" ${cFilter === 'paid' ? 'selected' : ''}>مدفوعة لك</option>`}
       </select>
       <input id="company-search" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
       ${canShip() ? '<button class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>' : ''}</div>
-      ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
-      : '<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>اضغط زر الجلب لعرض كل الشحنات والمبالغ</div></div>'}
+      ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
+      : `<div class="empty"><div class="big">🏢</div><b>لم تُجلب بيانات الشركة بعد</b><div>${confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
     <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة <span class="count">(${state.shipments.length})</span></h3>
       <div class="spacer"></div>
       ${canShip() ? '<button class="btn primary" id="refresh-shipments">↻ تحديث الحالات من الشركة</button>' : ''}</div>
       ${state.shipments.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>
-        <th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        ${confirmationView ? '' : '<th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<div class="empty"><div class="big">🚚</div><b>لا شحنات بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
     </div>`;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
@@ -2233,7 +2259,7 @@ function renderShipments() {
         ${row('الزبون', d.recipientName)}${row('الهاتف', d.recipientMobile)}${row('العنوان', d.recipientAddress)}
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
         ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
-        ${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
+        ${confirmationView ? '' : `${row('سعر البيع', fmt(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
         ${row('المحصّل من الزبون', fmt(d.collectedAmount))}${row('المستحق لك', fmt(effDue))}
         ${row('الفرق عن سعر المنتج', (Number(d.price) || 0) - effDue > 0 ? `−${fmt((Number(d.price) || 0) - effDue)}` : '0')}
         ${row('رسوم التوصيل', fmt(d.deliveryFees))}${row('رسوم الوزن الزائد', fmt(d.extraWeightFees))}
@@ -2241,7 +2267,7 @@ function renderShipments() {
         ${row('عمولة التوصيل (لا تُجمع فوق كل الرسوم المستحقة)', fmt(d.deliveryCommission))}${row('البريد', fmt(d.postFees))}${row('الضريبة', fmt(d.tax))}
         ${row('كل الرسوم المستحقة', fmt(d.allDueFees))}${row('نوع السعر', d.priceType?.code || d.priceType?.name)}
         ${row('متبقٍ للتحصيل', fmt(d.pendingCollectionAmount))}${row('رسوم الإرجاع', fmt(d.returnFees))}
-        ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}
+        ${row('مدفوع لك', d.paidToCustomer ? 'نعم' : 'لا')}`}${row('تاريخ التسليم/الإرجاع', d.deliveredOrReturnedDate)}
         ${row('ملاحظة رجل التوصيل', d.notes || (state.companyShipments || []).find((x) => x.code === d.code)?.company_notes)}${row('ملاحظات الإدارة', d.adminNotes)}
       </dl>
       ${d.history?.length ? `<h4>سجل الحالات</h4><div class="timeline">${d.history.map((h) => `<div class="timeline-item"><b>${esc(h.status?.name || '')}</b><div class="muted">${esc(h.createdAt || '')} ${esc(h.notes || '')}</div></div>`).join('')}</div>` : ''}
@@ -2267,8 +2293,8 @@ async function renderFees() {
       <label>الوزن (كغ)<input type="number" id="fee-weight" step="0.1" min="0.1" value="1"></label>
       <label>سعر البيع (بدون شحن)<input type="number" id="fee-price" min="0" value="0"></label>
     </div>
-    <button class="btn primary full" id="fee-go" ${canShip() ? '' : 'disabled'}>احسب سعر الشحن</button>
-    ${canShip() ? '' : '<p class="muted">حساب الأسعار متاح للمدير وعامل الشحن.</p>'}
+    <button class="btn primary full" id="fee-go" ${canShip() || isConfirmation() ? '' : 'disabled'}>احسب سعر الشحن</button>
+    ${canShip() || isConfirmation() ? '' : '<p class="muted">حساب الأسعار متاح للمدير وعامل الشحن وعامل التأكيد.</p>'}
     <div id="fee-result"></div></div>`;
   const getZone = await bindZonePicker('fee');
   $('#fee-go')?.addEventListener('click', async () => {
@@ -2285,7 +2311,7 @@ async function renderFees() {
         <div class="fee-box" style="background:rgba(227,6,19,.07)"><div class="v">${fmt(r.shippingFee)}</div><div class="l">إجمالي رسوم الشحن</div></div>
         <div class="fee-box" style="background:rgba(14,165,233,.08)"><div class="v">${fmt(f.delivery)}</div><div class="l">توصيل</div></div>
         <div class="fee-box" style="background:rgba(245,158,11,.1)"><div class="v">${fmt(f.collection)}</div><div class="l">تحصيل</div></div>
-        <div class="fee-box" style="background:rgba(101,184,0,.12)"><div class="v">${fmt(r.collectedTotal)}</div><div class="l">المحصّل من الزبون (${fmt(price)} + ${fmt(r.shippingFee)})</div></div>
+        ${r.collectedTotal === undefined ? '' : `<div class="fee-box" style="background:rgba(101,184,0,.12)"><div class="v">${fmt(r.collectedTotal)}</div><div class="l">المحصّل من الزبون (${fmt(price)} + ${fmt(r.shippingFee)})</div></div>`}
       </div>`;
     } catch (e) { toast(e.message, true); }
   });
