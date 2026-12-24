@@ -395,14 +395,18 @@ try {
       && appJsHide.includes('إخفاء المحددة من الجدول') && !appJsHide.includes('toggle-hidden')
       && appJsHide.includes('o.hidden_from_table && !state.showHidden')
       && appJsHide.includes("'/api/orders/bulk-hide'"));
-  // شريط حالات ما قبل الشحن يستثني المحذوفة افتراضيًا من أعداده وفلترته
-  // (stripByStatus من الظاهرة فقط، وتعود عند إظهار المخفية)، بينما
-  // الإحصائيات العامة st تشملها كما هي دون تغيير
-  check('الواجهة: شريط الحالات يستثني المحذوفة افتراضيًا والإحصائيات العامة تشملها',
+  // جدول الطلبات وشريط حالات ما قبل الشحن يعرضان كل الطلبات/المنتجات
+  // بغض النظر عن الفترة المحددة (scopedAll/filteredOrders بلا inPeriod)،
+  // بينما خانات الإحصائيات st تبقى حسب الفترة (scoped). الشريط يستثني
+  // المحذوفة افتراضيًا من أعداده وفلترته، وتعود عند إظهار المخفية.
+  check('الواجهة: الجدول وشريط الحالات بلا فلتر فترة والإحصائيات حسب الفترة',
     appJsHide.includes('const stripByStatus = {}')
-      && appJsHide.includes('scoped.filter((o) => state.showHidden || !o.hidden_from_table)')
+      && appJsHide.includes('scopedAll.filter((o) => state.showHidden || !o.hidden_from_table)')
+      && appJsHide.includes('const orders = filteredOrders();')
+      && !appJsHide.includes('filteredOrders().filter((o) => inPeriod')
       && appJsHide.includes('Object.entries(stripByStatus)')
       && !appJsHide.includes('Object.entries(st.byStatus)')
+      && appJsHide.includes('const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));')
       && appJsHide.includes('const st = statsOf(scoped);'));
   r = await call('/api/orders/bulk-hide', { method: 'POST', cookie: admin, body: { orderIds: [target.id], hidden: false } });
   check('إظهار المخفية في الجدول من جديد', r.status === 200 && r.data.count === 1 && r.data.hidden === false);
@@ -1904,9 +1908,10 @@ try {
       && noteCalls === 4, String(noteCalls));
   } finally { globalThis.fetch = realFetch; }
   // ترقية صلاحيات عامل التأكيد: يرى نظرة عامة وإحصائيات المنتجات والتتبع
-  // والشحن وأسعار الشحن فقط، وخانات المرفوعة/الواردة/المؤكدة/قيد التوصيل/
-  // المرتجعة وفلتر حالات ما قبل الشحن ونسبتي التأكيد والتوصيل وجدول
-  // الطلبات. بيانات المال/الإنفاق/الفايدة لا تصله في أي رد من الخادم.
+  // والشحن وأسعار الشحن فقط، وخانات المرفوعة/الواردة/المؤكدة/المستلمة/
+  // قيد التوصيل/المرتجعة وفلتر حالات ما قبل الشحن ونسبتي التأكيد والتوصيل
+  // وجدول الطلبات، ويرفع الطلبية المؤكدة لشركة التوصيل. بيانات
+  // المال/الإنفاق/الفايدة لا تصله في أي رد من الخادم.
   r = await call('/api/login', { method: 'POST', body: { username: 'worker1', password: 'worker-pass-1' } });
   const confirmWorker = r.cookie;
   r = await call('/api/bootstrap', { cookie: confirmWorker });
@@ -1958,6 +1963,11 @@ try {
       && appJs.includes('confirmationKpis')
       && appJs.includes("'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded'")
       && appJs.includes("'الطلبات الواردة', '', 'incoming'")
+      && appJs.includes('`الطلبات المستلمة (${deliveryRate}%)`')
+      && appJs.includes("['uploaded', 'incoming', 'confirmed', 'delivered', 'inTransit', 'returned']")
+      && appJs.includes("const canUploadOrders = () => ['admin', 'shipping', 'confirmation']")
+      && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
+      && appJs.includes('id="bulk-ship"')
       && appJs.includes("'الطلبات قيد التوصيل الآن', '', 'inTransit'")
       && appJs.includes("'الطلبات المرتجعة', '', 'returned'")
       && appJs.includes('confirmationView ? \'\' : payoutBanner')
@@ -1965,6 +1975,36 @@ try {
       && appJs.includes('حالات ما قبل الشحن — انقر للفلترة')
       && appJs.includes('نسبة التأكيد') && appJs.includes('نسبة التوصيل')
       && appJs.includes('canShip() || isConfirmation()'));
+  // عامل التأكيد يرفع الطلبية المؤكدة بنفسه: مفردًا وجماعيًا، ورد الرفع
+  // بلا مال. المشاهد يبقى ممنوعًا من الرفع.
+  const workerShipOrder = noSkuOrders['زبون بلا معرف'];
+  await call(`/api/orders/${workerShipOrder.id}`,
+    { method: 'PATCH', cookie: confirmWorker, body: { notes: `variant:${gateEnough.id}` } });
+  r = await call(`/api/orders/${workerShipOrder.id}/ship`,
+    { method: 'POST', cookie: viewer, body: {} });
+  const viewerShipStatus = r.status;
+  const createdBeforeWorkerShip = deliveryCreateInputs.length;
+  r = await call(`/api/orders/${workerShipOrder.id}/ship`,
+    { method: 'POST', cookie: confirmWorker, body: {} });
+  const workerShipJson = JSON.stringify(r.data.shipment || {});
+  const workerBulkOrder = noSkuOrders['زبون اسم شيت'];
+  await call(`/api/orders/${workerBulkOrder.id}`,
+    { method: 'PATCH', cookie: confirmWorker, body: { notes: `variant:${gateUnknown.id}` } });
+  const workerBulk = await call('/api/orders/ship-bulk',
+    { method: 'POST', cookie: confirmWorker, body: { orderIds: [workerBulkOrder.id] } });
+  check('عامل التأكيد يرفع المؤكدة مفردًا وجماعيًا ورد الرفع بلا مال',
+    viewerShipStatus === 403
+      && r.status === 201 && !!r.data.shipment?.code
+      && deliveryCreateInputs.length === createdBeforeWorkerShip + 2
+      && !workerShipJson.includes('"price"')
+      && !workerShipJson.includes('shipping_fee')
+      && !workerShipJson.includes('raw_json')
+      && !workerShipJson.includes('collected')
+      && !workerShipJson.includes('customer_due')
+      && workerBulk.status === 200
+      && workerBulk.data.results?.[0]?.ok === true
+      && !!workerBulk.data.results?.[0]?.code,
+    `viewer=${viewerShipStatus} ship=${r.status} code=${r.data.shipment?.code} bulk=${JSON.stringify(workerBulk.data.results)}`);
   r = await call('/api/bootstrap', { cookie: admin });
   const adminMoneyParts = { payouts: (r.data.payouts || []).length,
     channels: (r.data.channels || []).length,

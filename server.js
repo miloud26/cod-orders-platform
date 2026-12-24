@@ -269,7 +269,7 @@ function publicSettings() {
 
 // ---------- عامل التأكيد: ما يراه فقط، من الخادم أيضًا ----------
 // يرى نظرة عامة وإحصائيات المنتجات والتتبع والشحن وأسعار الشحن، وخانات
-// المرفوعة/الواردة/المؤكدة/قيد التوصيل/المرتجعة وفلتر حالات ما قبل الشحن
+// المرفوعة/الواردة/المؤكدة/المستلمة/قيد التوصيل/المرتجعة وفلتر حالات ما قبل الشحن
 // ونسبتي التأكيد والتوصيل وجدول الطلبات. بيانات المال (المستحق/المحصّل/
 // السحبات/سعر الشراء/المخزون/الإنفاق/الفايدة) لا تصل إليه في أي رد،
 // والأقسام المحجوبة تُرفض من الخادم لا تُخفى من الواجهة فقط.
@@ -1763,11 +1763,14 @@ const server = createServer(async (req, res) => {
     }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
-      // عامل التأكيد يرى التتبع والشحن وأسعار الشحن: تفاصيل شحنة وحساب
-      // سعر شحن قراءةً فقط، والرفع وخدمات/قوائم الشركة لعامل الشحن وحده.
+      // عامل التأكيد يرى التتبع والشحن وأسعار الشحن، وله صلاحية رفع
+      // الطلبية المؤكدة لشركة التوصيل (مفردًا وجماعيًا) بعد تأكيدها؛
+      // خدمات/قوائم الشركة وجلب بياناتها الكامل لعامل الشحن وحده.
       const confirmationDeliveryRead = isConfirmation(user)
         && (path === '/api/delivery/shipment' || path === '/api/delivery/fees');
-      if (path === '/api/delivery/products' || confirmationDeliveryRead) { if (!need('read')) return; }
+      const confirmationShip = isConfirmation(user) && req.method === 'POST'
+        && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk');
+      if (path === '/api/delivery/products' || confirmationDeliveryRead || confirmationShip) { if (!need('read')) return; }
       else if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
@@ -1833,7 +1836,11 @@ const server = createServer(async (req, res) => {
       if (shipMatch && req.method === 'POST') {
         const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(shipMatch[1]));
         if (!order) return fail(res, 404, 'الطلب غير موجود');
-        return sendJson(res, 201, { shipment: await shipOrder(order, body, user.username) });
+        const shipment = await shipOrder(order, body, user.username);
+        // رد الرفع لعامل التأكيد بلا سعر ولا رسوم ولا raw_json: كود
+        // الشحنة وحالتها ومتغيرها فقط، فلا يتسرب مال الشركة إليه.
+        return sendJson(res, 201, { shipment: isConfirmation(user)
+          ? confirmationShipment(shipment) : shipment });
       }
       if (path === '/api/orders/ship-bulk' && req.method === 'POST') {
         if (!Array.isArray(body.orderIds) || !body.orderIds.length) return fail(res, 400, 'لم تُحدد طلبات للرفع');

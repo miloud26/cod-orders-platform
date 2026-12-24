@@ -243,6 +243,9 @@ window.addEventListener('hashchange', () => {
 });
 const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
 const canShip = () => ['admin', 'shipping'].includes(state.user?.role);
+// رفع الطلبية المؤكدة لشركة التوصيل: عامل التأكيد أيضًا بعد تأكيدها،
+// دون جلب بيانات الشركة الكامل الذي يبقى لعامل الشحن والمدير.
+const canUploadOrders = () => ['admin', 'shipping', 'confirmation'].includes(state.user?.role);
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
 const isConfirmation = () => state.user?.role === 'confirmation';
@@ -878,16 +881,17 @@ function renderDashboard() {
   // الواردة: ما دخل المنصة من كل قنوات البيع، بتاريخ الطلبية أو لحظة دخولها إن غاب التاريخ
   const incomingDate = (o) => o.day || o.created_at;
   const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));
-  // شريط حالات ما قبل الشحن وحده يستثني المحذوفة افتراضيًا من أعداده
-  // وفلترته كما يستثنيها الجدول؛ الإحصائيات العامة (st) كما هي تشملها.
-  // وعند إظهار المخفية تعود أعدادها إلى الشريط.
+  // جدول الطلبات وشريط حالات ما قبل الشحن يعرضان كل الطلبات/المنتجات
+  // دائمًا بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الإحصائيات
+  // وحدها (scoped/st). الشريط يستثني المحذوفة افتراضيًا من أعداده
+  // وفلترته كما يستثنيها الجدول، وعند إظهار المخفية تعود أعدادها إليه.
   const stripByStatus = {};
-  scoped.filter((o) => state.showHidden || !o.hidden_from_table)
+  scopedAll.filter((o) => state.showHidden || !o.hidden_from_table)
     .forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; stripByStatus[k] = (stripByStatus[k] || 0) + 1; });
   // فلتر حالة لم يبقَ لها طلب ظاهر في الشريط يُلغى حتى لا يبقى الجدول
   // مفلترًا بحالة لا زر لها في الشريط لإلغائها
   if (state.filters.status && !stripByStatus[canonicalStatus(state.filters.status) || 'بدون حالة']) state.filters.status = '';
-  const orders = filteredOrders().filter((o) => inPeriod(incomingDate(o), state.period));
+  const orders = filteredOrders();
   // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
   state.selected.forEach((id) => {
     const o = state.orders.find((x) => x.id === id);
@@ -1254,7 +1258,9 @@ function renderDashboard() {
       note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
       rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
-      note: 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
+      note: confirmationView
+        ? 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المستلمة ÷ المرفوعة في الفترة.'
+        : 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
     inTransit: { title: '🚛 الطلبات قيد التوصيل الآن', total: String(cInTransitNow.length),
       periodText: 'الآن لحظيًا، لا حسب فلتر الفترة',
       rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0))),
@@ -1304,8 +1310,8 @@ function renderDashboard() {
               : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.'))) },
   };
   const openKpiDetails = (key) => {
-    // خانات عامل التأكيد فقط: مرفوعة، واردة، مؤكدة، قيد التوصيل، مرتجعة
-    if (confirmationView && !['uploaded', 'incoming', 'confirmed', 'inTransit', 'returned'].includes(key)) return;
+    // خانات عامل التأكيد فقط: مرفوعة، واردة، مؤكدة، مستلمة، قيد التوصيل، مرتجعة
+    if (confirmationView && !['uploaded', 'incoming', 'confirmed', 'delivered', 'inTransit', 'returned'].includes(key)) return;
     const d = kpiDetails[key];
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
@@ -1419,6 +1425,7 @@ function renderDashboard() {
       ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
+      ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المستلمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
   $('#content').innerHTML = `
@@ -1454,7 +1461,7 @@ function renderDashboard() {
     ${confirmationView ? '' : bestProductsPanel}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — انقر للفلترة</h3>
-      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات في هذه الفترة</span>'}</div></div>
+      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>
     <div class="grid two">
       <div class="card"><h3>نسبة التأكيد</h3><div class="donut-wrap">${donut(st.rate)}
         <div class="legend">${confirmLegend}
@@ -1567,7 +1574,7 @@ function ordersTable(orders, fst) {
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
       <td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="التفاصيل ودورة الحياة">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
+        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
       </div></td>
     </tr>`;
   }).join('');
@@ -1586,7 +1593,7 @@ function ordersTable(orders, fst) {
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">شحن: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canShip() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
+        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">رفع 🚚</button>` : ''} ${hideBtn(o)} ${deleteBtn(o)}
       </div></div>`;
   }).join('');
 
@@ -1600,7 +1607,7 @@ function ordersTable(orders, fst) {
       <button class="btn outline" id="filter-btn">⚙ الفلاتر</button>
       ${state.selected.size ? `<span class="chip">محددة: ${state.selected.size}</span>
       <select id="bulk-status" style="height:36px"><option value="">تغيير الحالة…</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>
-      ${canShip() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
+      ${canUploadOrders() ? '<button class="btn primary" id="bulk-ship">رفع المحددة 🚚</button>' : ''}
       ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? 'إظهار المحددة في الجدول 👁' : 'إخفاء المحددة من الجدول 🙈'}</button>` : ''}
       ${isAdmin() ? '<button class="btn outline danger" id="bulk-delete">🗑 حذف المحددة</button>' : ''}
 }` : ''}
@@ -2694,7 +2701,7 @@ async function renderMembers() {
       <label>اسم المستخدم<input id="nu-username" required></label>
       <label>كلمة المرور<input id="nu-password" type="password" required minlength="6"></label>
       <label>الدور<select id="nu-role">
-        <option value="confirmation">عامل تأكيد — حالات ما قبل الشحن والملاحظات</option>
+        <option value="confirmation">عامل تأكيد — حالات ما قبل الشحن والملاحظات والرفع بعد التأكيد</option>
         <option value="shipping">عامل شحن — الرفع والأسعار والتتبع</option>
         <option value="viewer">مشاهدة — قراءة وإحصائيات فقط</option>
         <option value="admin">مدير — كل شيء</option></select></label>
