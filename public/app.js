@@ -54,6 +54,36 @@ const isCancelledStatus = (status) => { const st = normStatus(status);
 const statusColor = (status) => STATUS_COLORS[status]
   || (isConfirmedStatus(status) ? '#65B800' : isCancelledStatus(status) ? '#F43F5E'
     : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
+// حساب «المرفوعة إلى شركة التوصيل» بأمر ميلود: نفس عدد الطلبيات
+// المؤكدة في الفترة، منقوصًا منه طلبيتا كرسي الصلاة المؤكدتان فقط.
+// هذا حساب عرض في الخانات وتفاصيلها ونسبة التوصيل، لا حذف ولا تغيير
+// حالة ولا مساس بالشحنات الفعلية عند الشركة أو بجدول تتبعها. إن لم
+// توجد طلبيتا كرسي صلاة مؤكدتان في الفترة لا يُنقص إلا الموجود منهما
+// حتى لا يصير العدد سالبًا أو يُنقص من منتج آخر.
+const isPrayerChairProduct = (name) => {
+  const raw = String(name || '').toLowerCase();
+  const normalized = normStatus(name);
+  return (normalized.includes('كرسي') && normalized.includes('صلاه'))
+    || raw.includes('korsy') || raw.includes('prayer chair');
+};
+function uploadedDisplay(orders, isActuallyUploaded = () => false) {
+  const confirmedOrders = (orders || []).filter((o) => isConfirmedStatus(o.status));
+  const prayerChairCandidates = confirmedOrders
+    .filter((o) => isPrayerChairProduct(o.product))
+    .sort((a, b) => Number(isActuallyUploaded(a)) - Number(isActuallyUploaded(b))
+      || String(b.day || b.created_at || '').localeCompare(String(a.day || a.created_at || ''))
+      || Number(b.id || 0) - Number(a.id || 0));
+  const excludedOrders = prayerChairCandidates.slice(0, 2);
+  const excludedIds = new Set(excludedOrders.map((o) => o.id));
+  const displayOrders = confirmedOrders.filter((o) => !excludedIds.has(o.id));
+  return {
+    orders: displayOrders,
+    confirmedCount: confirmedOrders.length,
+    excludedPrayerChairCount: excludedOrders.length,
+    excludedOrders,
+    uploadedCount: displayOrders.length,
+  };
+}
 
 // أسماء المنتجات في نظام شركة التوصيل تختلف عن أسماء الشيت المسجلة.
 const COMPANY_PRODUCT_ALIASES = {
@@ -935,6 +965,11 @@ function renderDashboard() {
   });
   const st = statsOf(scoped);
   const fst = statsOf(orders);
+  // المرفوعة المعروضة = المؤكدة في الفترة − طلبيتا كرسي الصلاة
+  // المؤكدتان. الشحنات الفعلية عند الشركة تبقى كما هي في التتبع.
+  const uploadedCalc = uploadedDisplay(scoped, isUploadedOrder);
+  const uploadedOrders = uploadedCalc.orders;
+  const uploadedCount = uploadedCalc.uploadedCount;
   // شحنات الشركة في نفس الفترة (وللمنتج: المرتبطة بطلباته)
   const productOrderIds = new Set(scopedAll.map((o) => `ORD-${o.id}`));
   const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-9);
@@ -942,8 +977,9 @@ function renderDashboard() {
   const PRODUCT_ALIASES = COMPANY_PRODUCT_ALIASES;
   const aliases = PRODUCT_ALIASES[state.product] || [state.product || ''];
   const descMatch = (x) => aliases.some((a) => a && String(x.description || '').includes(a));
-  // تعريفات الفترة من بيانات شركة التوصيل حصرًا، سواء رُفعت من المنصة أو خارجها:
-  // المرفوعة بتاريخ إنشاء الشحنة عند الشركة، والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
+  // المسلّمة/المرتجعة وقيد التوصيل من بيانات شركة التوصيل الفعلية.
+  // cUploaded عدد الشحنات الفعلية المنشأة عند الشركة في الفترة للبيان
+  // في تفاصيل الخانة فقط؛ عدد خانة المرفوعة نفسه uploadedCount أعلاه.
   const RETURNED_CODES = ['RTRN','RTS','RCV','OTR'];
   let companyScoped = state.companyShipments || [];
   // صفحة المنتج: شحنات هذا المنتج وحده بمرجع طلبيته أو اسم شيتها أو
@@ -960,8 +996,9 @@ function renderDashboard() {
   const cReturned = companyScoped.filter((x) => RETURNED_CODES.includes(x.status_code) && finishedInPeriod(x));
   // قيد التوصيل الآن لحظيًا: نحو الزبون فقط والمرتجع خارج الحساب، لا حسب فلتر الفترة
   const cInTransitNow = companyScoped.filter(isInTransitShipment);
-  // نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة المحددة (المؤكدة شاملة المرفوعة بعد تأكيدها)
-  const deliveryRate = cUploaded.length ? Math.round(cDelivered.length / cUploaded.length * 1000) / 10 : 0;
+  // نسبة التوصيل = المسلّمة ÷ المرفوعة المعروضة في الفترة
+  // (المؤكدة − طلبيتا كرسي الصلاة المؤكدتان).
+  const deliveryRate = uploadedCount ? Math.round(cDelivered.length / uploadedCount * 1000) / 10 : 0;
   const returnsCost = cReturned.reduce((a, x) => a + (x.return_fees || 0), 0);
   // الدراسات كاملة بكل حقولها (جملة/مخزون/كلمات الشيت والتوصيل والإعلانات)؛
   // منتجات الشركة وحدها لا تحمل هذه البيانات، فلا تحل محل الدراسات
@@ -1221,8 +1258,8 @@ function renderDashboard() {
       reasonId: x.cancellation_reason_id ?? null }; };
   const confirmedOrders = scoped.filter((o) => isConfirmedStatus(o.status));
   // أفضل المنتجات في الفترة: المقارنة أولًا بعدد الطلبيات الواردة لكل منتج،
-  // ثم نسبة التأكيد (المؤكدة ÷ الواردة)، ثم نسبة التوصيل (المسلّمة ÷ المرفوعة
-  // من بيانات شركة التوصيل في الفترة نفسها). الأول في الترتيب يُعرض أولًا بعلامة «الأفضل».
+  // ثم نسبة التأكيد (المؤكدة ÷ الواردة)، ثم نسبة التوصيل (المسلّمة ÷
+  // المرفوعة المعروضة: المؤكدة − طلبيتا كرسي الصلاة). الأول بعلامة «الأفضل».
   const bestProductMap = new Map();
   const bestProductOf = (name) => {
     const key = String(name || '').trim() || 'غير مصنّف';
@@ -1234,7 +1271,7 @@ function renderDashboard() {
     row.incoming++;
     if (isConfirmedStatus(o.status)) row.confirmed++;
   });
-  cUploaded.forEach((x) => { bestProductOf(shipmentProductName(x)).uploaded++; });
+  uploadedOrders.forEach((o) => { bestProductOf(o.product).uploaded++; });
   cDelivered.forEach((x) => { bestProductOf(shipmentProductName(x)).delivered++; });
   cReturned.forEach((x) => { bestProductOf(shipmentProductName(x)).returned++; });
   const rate1 = (a, b) => b ? Math.round(a / b * 1000) / 10 : null;
@@ -1283,9 +1320,9 @@ function renderDashboard() {
       : '<div class="empty best-products-empty"><div class="big">📭</div><b>لا منتجات واردة في الفترة المختارة</b></div>'}
     </div>`;
   const kpiDetails = {
-    uploaded: { title: '🚚 الطلبات المرفوعة إلى شركة التوصيل', total: String(cUploaded.length),
-      rows: cUploaded.map((x) => shipRow(x, fmt(x.price || 0))),
-      note: 'كل ما رُفع لشركة التوصيل في الفترة بتاريخ إنشاء الشحنة، من المنصة أو خارجها، وتُجلب شحنات الشركة كل ساعة.' },
+    uploaded: { title: '🚚 الطلبات المرفوعة إلى شركة التوصيل', total: String(uploadedCount),
+      rows: uploadedOrders.map((o) => orderRow(o, fmt(o.total || 0))),
+      note: `الحساب: المؤكدة في الفترة (${uploadedCalc.confirmedCount}) − طلبيتا كرسي الصلاة المؤكدتان (${uploadedCalc.excludedPrayerChairCount}) = المرفوعة (${uploadedCount}). هذا حساب عرض فقط؛ لم تُحذف أي طلبية ولم تتغير الشحنات الفعلية عند الشركة (${cUploaded.length} شحنة منشأة في الفترة) وبقيت كما هي في التتبع والشحن.` },
     incoming: { title: '📥 الطلبات الواردة', total: String(st.total),
       rows: scoped.map((o) => orderRow(o, fmt(o.total || 0))),
       note: 'ما دخل المنصة من كل قنوات البيع المتاحة في الفترة المختارة.' },
@@ -1458,7 +1495,7 @@ function renderDashboard() {
     `<div><span class="dot" style="background:${statusColor(k)}"></span>${esc(k)} <b>${st.byStatus[k] || 0}</b></div>`).join('');
 
   const confirmationKpis = `
-      ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
+      ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المستلمة (${deliveryRate}%)`, '', 'delivered')}
@@ -1471,7 +1508,7 @@ function renderDashboard() {
     <div class="kpi-panel">
     <div class="grid kpi kpi-half kpi-masonry">
       ${confirmationView ? confirmationKpis : `
-      ${kpi('🚚', 'rgba(124,58,237,.14)', cUploaded.length, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
+      ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المسلّمة (${deliveryRate}%)`, '', 'delivered')}
@@ -1508,8 +1545,8 @@ function renderDashboard() {
           <div><span class="dot" style="background:#65B800"></span>مسلّمة <b>${cDelivered.length}</b></div>
           <div><span class="dot" style="background:#F59E0B"></span>مرتجعة <b>${cReturned.length}</b></div>
           <div><span class="dot" style="background:#7C3AED"></span>قيد التوصيل الآن نحو الزبون (لكل الوقت) <b>${cInTransitNow.length}</b></div>
-          <div><span class="dot" style="background:#9AA3AB"></span>المرفوعة في الفترة <b>${cUploaded.length}</b></div>
-          <div class="muted">نسبة التوصيل = المسلّمة (${cDelivered.length}) ÷ المرفوعة (${cUploaded.length}) في الفترة</div>
+          <div><span class="dot" style="background:#9AA3AB"></span>المرفوعة في الفترة <b>${uploadedCount}</b></div>
+          <div class="muted">نسبة التوصيل = المسلّمة (${cDelivered.length}) ÷ المرفوعة (${uploadedCount}) في الفترة</div>
           ${companyScoped.length ? '' : '<div class="muted">تُجلب بيانات الشركة تلقائيًا كل ساعة</div>'}
         </div></div></div>
     </div>
@@ -2288,11 +2325,17 @@ function renderShipments() {
   // جدول شحنات شركة التوصيل يعرض كل الشحنات قيد التوصيل دائمًا،
   // بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الأعداد وحدها.
   const st = statsOf(state.orders);
-  // نفس تعريفات الفترة لخانات الأعداد: المرفوعة بتاريخ الإنشاء عند الشركة،
-  // والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
+  // خانة المرفوعة بحساب المؤكدة − طلبيتا كرسي الصلاة، والمسلّمة/
+  // المرتجعة من شركة التوصيل بتاريخ التسليم/الرجوع.
   const RETURNED_CODES = ['RTRN','RTS','RCV','OTR'];
   const allCompany = state.companyShipments || [];
   const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));
+  // عدد خانة المرفوعة هنا بنفس حساب نظرة عامة: مؤكدة الفترة − طلبيتا
+  // كرسي الصلاة المؤكدتان. جدول الشحنات تحتها يبقى شحنات الشركة
+  // الفعلية قيد التوصيل كما هي، بلا حذف ولا تغيير.
+  const uploadedCalc = uploadedDisplay(
+    (state.orders || []).filter((o) => inPeriod(o.day || o.created_at, state.shipPeriod)),
+    isUploadedOrder);
   const periodIncludesToday = state.shipPeriod !== 'yesterday';
   const cDelivered = allCompany.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.shipPeriod));
   const cReturned = allCompany.filter((x) => RETURNED_CODES.includes(x.status_code)
@@ -2329,7 +2372,8 @@ function renderShipments() {
   $('#content').innerHTML = `
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
-      ${kpi('🏢', 'rgba(124,58,237,.12)', cUploaded.length, 'المرفوعة إلى الشركة في الفترة')}
+      ${kpi('🏢', 'rgba(124,58,237,.12)', uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة',
+        `<div class="kpi-sub">المؤكدة ${uploadedCalc.confirmedCount} − كرسي الصلاة ${uploadedCalc.excludedPrayerChairCount}</div>`)}
       ${kpi('✅', 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة في الفترة')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, confirmationView ? 'مرتجعة في الفترة' : `مرتجعة في الفترة (تكلفتها ${fmt(cReturnsCost)})`)}
       ${confirmationView ? '' : `${kpi('💵', 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}

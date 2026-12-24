@@ -322,6 +322,48 @@ try {
       && appJs.includes('data-ship-status')
       && appJs.includes('كل قيد التوصيل (${cs.length})')
       && !appJs.includes('<option value="unpaid"'));
+  // المرفوعة المعروضة = المؤكدة في الفترة − طلبيتا كرسي الصلاة
+  // المؤكدتان فقط، حساب عرض بلا حذف ولا مساس بشحنات الشركة الفعلية.
+  const uploadedDisplayFn = new Function(`
+    ${appJs.slice(appJs.indexOf('const normStatus'), appJs.indexOf('const isNoAnswerStatus'))}
+    ${appJs.slice(appJs.indexOf('const isPrayerChairProduct'), appJs.indexOf('// أسماء المنتجات في نظام شركة التوصيل'))}
+    return uploadedDisplay;`)();
+  const uploadedCalcCase = uploadedDisplayFn([
+    ...Array.from({ length: 5 }, (_, i) => ({ id: i + 1, product: 'طقم ليبي ملكي', status: 'مؤكدة' })),
+    { id: 6, product: 'كرسي الصلاة المريح لكبار السن', status: 'مؤكدة', day: '2026-12-24' },
+    { id: 7, product: 'كرسي الصلاة', status: 'مرفوعة لشركة التوصيل', day: '2026-12-23' },
+    { id: 8, product: 'كرسي الصلاة', status: 'لم يتم الرد' },
+    { id: 9, product: 'جيلي رجالي أنيق', status: 'غير مؤكدة' },
+  ]);
+  const uploadedCalcMore = uploadedDisplayFn([
+    { id: 1, product: 'كرسي الصلاة', status: 'مؤكدة', day: '2026-12-22' },
+    { id: 2, product: 'كرسي الصلاة', status: 'مؤكدة', day: '2026-12-23' },
+    { id: 3, product: 'كرسي الصلاة', status: 'مرفوعة لشركة التوصيل', day: '2026-12-24' },
+    { id: 4, product: 'طقم ليبي ملكي', status: 'مؤكدة', day: '2026-12-24' },
+  ], (o) => o.id === 3);
+  const uploadedCalcLess = uploadedDisplayFn([
+    { id: 1, product: 'كرسي الصلاة', status: 'مؤكدة' },
+    { id: 2, product: 'طقم ليبي ملكي', status: 'مؤكدة' },
+  ]);
+  check('المرفوعة = المؤكدة ناقص طلبيتي كرسي الصلاة فقط وبلا مساس بالشحنات الفعلية',
+    uploadedCalcCase.confirmedCount === 7 && uploadedCalcCase.excludedPrayerChairCount === 2
+      && uploadedCalcCase.uploadedCount === 5
+      && uploadedCalcCase.orders.every((o) => !o.product.includes('كرسي الصلاة'))
+      && uploadedCalcMore.confirmedCount === 4 && uploadedCalcMore.excludedPrayerChairCount === 2
+      && uploadedCalcMore.uploadedCount === 2
+      && uploadedCalcMore.orders.some((o) => o.id === 3)
+      && uploadedCalcLess.confirmedCount === 2 && uploadedCalcLess.excludedPrayerChairCount === 1
+      && uploadedCalcLess.uploadedCount === 1
+      && appJs.includes('const uploadedCalc = uploadedDisplay(scoped, isUploadedOrder);')
+      && appJs.includes("uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded'")
+      && appJs.includes('rows: uploadedOrders.map((o) => orderRow(o, fmt(o.total || 0)))')
+      && appJs.includes('const deliveryRate = uploadedCount ? Math.round(cDelivered.length / uploadedCount * 1000) / 10 : 0;')
+      && appJs.includes('uploadedOrders.forEach((o) => { bestProductOf(o.product).uploaded++; });')
+      && appJs.includes("uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة'")
+      && appJs.includes('const cs = allCompany.filter(isInTransitShipment);'),
+    JSON.stringify({ uploadedCalcCase: uploadedCalcCase.uploadedCount,
+      uploadedCalcMore: uploadedCalcMore.uploadedCount,
+      uploadedCalcLess: uploadedCalcLess.uploadedCount }));
   check('خانة المنتج فيها كل متغير تفصيلي باسمه ليُختار معرفه الصحيح',
     appJs.includes('function companyProductSelect(o')
       && appJs.includes('const value = `variant:${v.id}`;')
