@@ -45,6 +45,153 @@ const statusColor = (status) => STATUS_COLORS[status]
   || (isConfirmedStatus(status) ? '#65B800' : isCancelledStatus(status) ? '#F43F5E'
     : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
 
+// أسماء المنتجات في نظام شركة التوصيل تختلف عن أسماء الشيت المسجلة.
+const COMPANY_PRODUCT_ALIASES = {
+  'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
+  'حامل تجفيف الملابس': ['منشر الملابس', 'منشر ملابس', 'منشر', 'تجفيف'],
+  'جيلي رجالي أنيق': ['فيست', 'جيلي'],
+  'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
+};
+const normPurchaseName = (v) => String(v || '').toLowerCase()
+  .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[إأآ]/g, 'ا').replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .split(/\s+/).filter(Boolean).map((w) => w.replace(/^ال/, '')).join(' ').trim();
+const purchaseBaseName = (v) => String(v || '').replace(/\s*[×x]\s*\d+.*$/i, '').trim();
+
+// سعر شراء كل قطعة مسلّمة من قاعدة بياناتنا فقط: بمعرف SKU أولًا، ثم
+// اختيار الطلبية الصريح، ثم اسم المنتج/المتغير المسجل أو اسم الشركة
+// المرادف له. الشحنات القديمة بلا SKU لا تُحسب بصفر: إن عُرف منتجها
+// وكانت أسعار متغيراته كلها واحدة أُخذ ذلك السعر، وإن اختلفت الأسعار
+// ولم يُعرف المتغير، أو غاب السعر أصلًا، فالنتيجة غير معروفة وتظهر
+// الفايدة «—» مع بيان الناقص، لا فايدة مضخمة بسعر شراء صفري.
+function purchaseCostForDeliveredShipment(x, { catalog = [], order = null, pieces = 1,
+  fallbackWholesaleRate = 0 } = {}) {
+  const qty = Math.max(1, Number(pieces) || 1);
+  const products = catalog || [];
+  const findVariant = (pred) => {
+    for (const product of products) {
+      const variant = (product.variants || []).find(pred);
+      if (variant) return { product, variant };
+    }
+    return null;
+  };
+  const chosen = String(order?.notes || '').trim();
+  let hit = x?.sku ? findVariant((v) => String(v.sku) === String(x.sku)) : null;
+  if (!hit && (order?.shipment_sku || order?.sku)) {
+    hit = findVariant((v) => String(v.sku) === String(order.shipment_sku || order.sku));
+  }
+  if (!hit) {
+    const idMatch = chosen.match(/^variant:(\d+)$/i);
+    if (idMatch) hit = findVariant((v) => String(v.id) === idMatch[1]);
+  }
+  if (!hit) {
+    const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
+    if (skuMatch) hit = findVariant((v) => String(v.sku) === skuMatch[1]);
+  }
+
+  const desc = normPurchaseName(purchaseBaseName(x?.description));
+  const sheetName = normPurchaseName(x?.sheet_product_name);
+  const orderProduct = normPurchaseName(order?.product);
+  const chosenName = normPurchaseName(purchaseBaseName(chosen));
+  let product = hit?.product || null;
+  if (!product) {
+    product = products.find((pr) => {
+      const name = normPurchaseName(pr.sheet_name);
+      return name && (name === sheetName || name === orderProduct || name === desc || name === chosenName);
+    }) || null;
+  }
+  if (!product) {
+    // اسم متغير مسجل داخل وصف الشركة أو اختيار الطلبية يدل على منتجه،
+    // بشرط ألا يطابق الاسم نفسه متغيرات منتجين مختلفين.
+    const variantHits = products.flatMap((pr) => (pr.variants || [])
+      .filter((v) => {
+        const name = normPurchaseName(v.variant_name);
+        return name && (name === desc || name === chosenName
+          || (desc && desc.includes(name)) || (chosenName && chosenName.includes(name)));
+      })
+      .map((v) => ({ product: pr, variant: v })));
+    const ownerIds = [...new Set(variantHits.map((h) => h.product.id ?? h.product.sheet_name))];
+    if (ownerIds.length === 1) {
+      product = variantHits[0].product;
+      const longest = Math.max(...variantHits.map((h) => normPurchaseName(h.variant.variant_name).length));
+      const top = variantHits.filter((h) => normPurchaseName(h.variant.variant_name).length === longest);
+      if (top.length === 1) hit = top[0];
+    }
+  }
+  let aliasProductName = '';
+  if (!product) {
+    const haystacks = [desc, sheetName, orderProduct, chosenName].filter(Boolean);
+    for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
+      const names = [sheet, ...aliases].map(normPurchaseName).filter(Boolean);
+      if (haystacks.some((h) => names.some((n) => h === n || h.includes(n)))) {
+        aliasProductName = sheet;
+        product = products.find((pr) => normPurchaseName(pr.sheet_name) === normPurchaseName(sheet)) || null;
+        break;
+      }
+    }
+  }
+  if (!product) {
+    const rate = Number(fallbackWholesaleRate) || 0;
+    if (rate > 0) return { cost: rate * qty, known: true, unitPrice: rate,
+      productName: aliasProductName || order?.product || purchaseBaseName(x?.description) || 'منتج غير معروف',
+      variantName: '', missingLabel: '' };
+    return { cost: 0, known: false, unitPrice: null,
+      productName: aliasProductName || order?.product || purchaseBaseName(x?.description) || 'منتج غير معروف',
+      variantName: String(x?.variant_name || order?.variant || '').trim(),
+      missingLabel: aliasProductName || order?.product || purchaseBaseName(x?.description) || 'منتج غير معروف' };
+  }
+
+  let variant = hit?.variant || null;
+  if (!variant) {
+    const candidates = [x?.variant_name, chosenName ? purchaseBaseName(chosen) : '', order?.variant]
+      .map(normPurchaseName).filter(Boolean);
+    for (const candidate of candidates) {
+      const exact = (product.variants || []).filter((v) => normPurchaseName(v.variant_name) === candidate);
+      if (exact.length === 1) { variant = exact[0]; break; }
+      const contained = (product.variants || []).filter((v) => {
+        const name = normPurchaseName(v.variant_name);
+        return name && (candidate.includes(name) || name.includes(candidate));
+      });
+      if (contained.length === 1) { variant = contained[0]; break; }
+    }
+  }
+  if (!variant && desc) {
+    const contained = (product.variants || []).filter((v) => {
+      const name = normPurchaseName(v.variant_name);
+      return name && desc.includes(name);
+    });
+    if (contained.length) {
+      const longest = Math.max(...contained.map((v) => normPurchaseName(v.variant_name).length));
+      const top = contained.filter((v) => normPurchaseName(v.variant_name).length === longest);
+      if (top.length === 1) variant = top[0];
+    }
+  }
+
+  const effectivePrice = (v) => {
+    const price = v ? (v.purchase_price ?? product.purchase_price) : product.purchase_price;
+    return price === null || price === undefined || price === '' ? null : Number(price);
+  };
+  let unitPrice = null;
+  if (variant) unitPrice = effectivePrice(variant);
+  else if ((product.variants || []).length) {
+    const prices = product.variants.map(effectivePrice);
+    // متغير غير معروف لكن كل المتغيرات بسعر شراء واحد: السعر معلوم يقينًا.
+    if (prices.every((p) => p !== null && Number.isFinite(p))
+      && new Set(prices).size === 1) unitPrice = prices[0];
+  } else unitPrice = effectivePrice(null);
+
+  if (unitPrice === null || !Number.isFinite(unitPrice)) {
+    const variantName = variant?.variant_name || String(x?.variant_name || order?.variant || '').trim();
+    return { cost: 0, known: false, unitPrice: null, productName: product.sheet_name,
+      variantName, missingLabel: variantName ? `${product.sheet_name} — ${variantName}` : product.sheet_name };
+  }
+  return { cost: unitPrice * qty, known: true, unitPrice, productName: product.sheet_name,
+    variantName: variant?.variant_name || '', missingLabel: '' };
+}
+const calculateNetProfit = ({ netCollectedTotal, deliveredCount, wholesaleCost, adSpendUsd }) =>
+  Number(netCollectedTotal || 0) - Number(wholesaleCost || 0)
+  - Number(deliveredCount || 0) * 15 - Number(adSpendUsd || 0) * 11.5;
+
 const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
@@ -673,12 +820,7 @@ function renderDashboard() {
   const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-9);
   const productPhones = new Set(scopedAll.map((o) => normPhone(o.phone)).filter(Boolean));
   // أسماء المنتجات في نظام شركة التوصيل تختلف عن الشيت
-  const PRODUCT_ALIASES = {
-    'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
-    'حامل تجفيف الملابس': ['منشر الملابس', 'منشر', 'تجفيف'],
-    'جيلي رجالي أنيق': ['فيست', 'جيلي'],
-    'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
-  };
+  const PRODUCT_ALIASES = COMPANY_PRODUCT_ALIASES;
   const aliases = PRODUCT_ALIASES[state.product] || [state.product || ''];
   const descMatch = (x) => aliases.some((a) => a && String(x.description || '').includes(a));
   // تعريفات الفترة من بيانات شركة التوصيل حصرًا، سواء رُفعت من المنصة أو خارجها:
@@ -768,16 +910,14 @@ function renderDashboard() {
   const studyOfShipment = (x) => studies.find((st2) => kw2(st2.deliveryKeywords).some((k) =>
     normAr(x.description).includes(normAr(k))));
   // الفايدة الصافية = المبلغ المحصّل الصافي − (قطع المسلّمة × ثمن القطعة)
-  // − مصاريف 15 لكل طلب مسلّم − (المنفق بالدولار كله في الفترة × 11.5)
-  // سعر الشراء الفعّال للمعرف المرتبط بالشحنة المسلّمة: سعر المتغير إن
-  // أُدخل يفوز، وإن تُرك فارغًا يأخذ سعر المنتج العام أمام اسم الشيت.
-  // بلا الاثنين الفايدة «—» ولا يُخترع رقم. شحنة غير مربوطة بأي منتج
-  // مسجل تبقى على جملة دراستها كما كانت.
+  // − مصاريف 15 لكل طلب مسلّم − (المنفق بالدولار كله في الفترة × 11.5).
+  // سعر شراء كل قطعة من قاعدتنا عبر SKU أو اختيار الطلبية أو اسم المنتج
+  // المسجل/مرادف الشركة؛ الشحنة القديمة بلا SKU لا تُحسب بصفر أبدًا.
+  // إن نقص سعر أي منتج مسلّم فالفايدة «—» مع بيان الناقص بالاسم والعدد.
   const variantBySku = new Map();
   (state.catalog || []).forEach((pr) => (pr.variants || []).forEach((v) => {
     if (v.sku) variantBySku.set(String(v.sku), { product: pr, variant: v });
   }));
-  const catalogSheetNames = new Set((state.catalog || []).map((pr) => pr.sheet_name));
   let productWholesaleRate = 0;
   if (state.view === 'product') {
     const stw = studies.find((x) => kw2(x.sheetKeywords).some((k) =>
@@ -785,43 +925,33 @@ function renderDashboard() {
     productWholesaleRate = Number(stw?.wholesale || 0);
   }
   const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
-  const purchaseCostOf = (x) => {
-    // سعر الشراء من نفس المتغير في قاعدة بياناتنا: بمعرف SKU المحفوظ على
-    // الشحنة أولًا، وإن غاب فباختيار الطلبية الصريح (variant:…/SKU …)
-    let hit = x.sku ? variantBySku.get(String(x.sku)) : null;
-    if (!hit) {
-      const chosen = String(orderByRefForCost.get(x.ref_number)?.notes || '').trim();
-      const idMatch = chosen.match(/^variant:(\d+)$/i);
-      if (idMatch) {
-        for (const pr of state.catalog || []) {
-          const v = (pr.variants || []).find((y) => String(y.id) === idMatch[1]);
-          if (v) { hit = { product: pr, variant: v }; break; }
-        }
-      } else {
-        const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
-        if (skuMatch) hit = variantBySku.get(skuMatch[1]) || null;
-      }
-    }
-    if (hit) {
-      const price = hit.variant.purchase_price ?? hit.product.purchase_price;
-      return price === null || price === undefined
-        ? { cost: 0, known: false }
-        : { cost: Number(price) * piecesOf(x), known: true };
-    }
-    if (catalogSheetNames.has(sheetProductNameOf(x))) return { cost: 0, known: false };
-    const rate = state.view === 'product' ? productWholesaleRate
-      : Number(studyOfShipment(x)?.wholesale || 0);
-    return { cost: rate * piecesOf(x), known: true };
-  };
+  const purchaseCostOf = (x) => purchaseCostForDeliveredShipment(x, {
+    catalog: state.catalog || [],
+    order: orderByRefForCost.get(x.ref_number) || null,
+    pieces: piecesOf(x),
+    // جملة الدراسة احتياط لمنتج غير مسجل في «المنتجات» فقط، وبشرط أن
+    // تكون أكبر من صفر؛ الصفر ليس سعر شراء معروفًا ولا يُخصم كأنه سعر.
+    fallbackWholesaleRate: state.view === 'product' ? productWholesaleRate
+      : Number(studyOfShipment(x)?.wholesale || 0),
+  });
   let wholesaleCost = 0;
-  let purchaseKnown = true;
   let deliveredPieces = 0;
+  const missingPurchase = new Map();
   cDelivered.forEach((x) => {
     const pc = purchaseCostOf(x);
+    const pieces = piecesOf(x);
     wholesaleCost += pc.cost;
-    deliveredPieces += piecesOf(x);
-    if (!pc.known) purchaseKnown = false;
+    deliveredPieces += pieces;
+    if (!pc.known) {
+      const label = pc.missingLabel || pc.productName || 'منتج غير معروف';
+      const row = missingPurchase.get(label) || { orders: 0, pieces: 0 };
+      row.orders++; row.pieces += pieces;
+      missingPurchase.set(label, row);
+    }
   });
+  const purchaseKnown = missingPurchase.size === 0;
+  const missingPurchaseText = [...missingPurchase.entries()]
+    .map(([label, row]) => `${label} (${row.orders} طلب، ${row.pieces} قطعة)`).join(' · ');
   // المستحق لك في الفترة: مستحق المسلّمة فيها بعد حق الشركة، ناقص مستحق مرتجعاتها (سالب عند الشركة)
   // «المبلغ المحصّل الصافي»: صافي ما يصله فعليًا في الفترة من أرقام API
   // كما هي. مستحق المسلّمة customerDue أصلًا بعد اقتطاع حق خدمة التوصيل
@@ -853,8 +983,16 @@ function renderDashboard() {
   // الفعّال) − مصاريف 15 دينارًا ليبيًا لكل طلب مسلّم − (المنفق بالدولار
   // كله في الفترة المحددة × 11.5). إن غاب سعر الشراء أو الإنفاق تظهر «—».
   const deliveredOrderExpenses = cDelivered.length * 15;
-  const profitKnown = adSpendKnown && purchaseKnown;
-  const profit = netCollectedTotal - wholesaleCost - deliveredOrderExpenses - adSpend * 11.5;
+  // في النظرة العامة يُخصم المنفق بالدولار كله في الفترة، لا الجزء
+  // المنسوب بكلمات الحملات فقط؛ وفي صفحة منتج يُخصم إنفاق ذلك المنتج.
+  const grossAdSpend = metaFetched
+    ? state.metaCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0) : 0;
+  const profitAdSpend = state.view === 'product' ? adSpend : grossAdSpend;
+  const profitAdSpendKnown = state.view === 'product'
+    ? metaFetched && spendMap.size > 0 : metaFetched;
+  const profitKnown = profitAdSpendKnown && purchaseKnown;
+  const profit = calculateNetProfit({ netCollectedTotal,
+    deliveredCount: cDelivered.length, wholesaleCost, adSpendUsd: profitAdSpend });
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = (PERIODS.find(([v]) => v === state.period) || [])[1] || state.period;
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -1057,10 +1195,10 @@ function renderDashboard() {
         ? `تفصيل المعادلة في فترة «${periodLabel}»: المبلغ المحصّل الصافي ${fmt(netCollectedTotal)}`
           + ` − (${deliveredPieces} قطعة مسلّمة × ثمن القطعة الفعّال = ${fmt(wholesaleCost)})`
           + ` − مصاريف (${cDelivered.length} طلب مسلّم × 15 = ${fmt(deliveredOrderExpenses)})`
-          + ` − (المنفق $${adSpend.toFixed(2)} × 11.5 = ${fmt(adSpend * 11.5)})`
+          + ` − (المنفق كله $${profitAdSpend.toFixed(2)} × 11.5 = ${fmt(profitAdSpend * 11.5)})`
           + ` = الفايدة الصافية ${fmt(Math.round(profit))}.`
         : (!purchaseKnown
-          ? 'لا يمكن حساب الفايدة: متغير مسلّم بلا سعر شراء في قسم المنتجات، فتظهر «—» ولا يُخترع رقم.'
+          ? `لا يمكن حساب الفايدة: ينقص سعر شراء ${missingPurchaseText} في قسم المنتجات، فتظهر «—» ولا تُحسب القطع الناقصة بصفر.`
           : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.') },
   };
   const openKpiDetails = (key) => {
@@ -1192,7 +1330,8 @@ function renderDashboard() {
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
     </div>
     ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
-    ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية', '', 'profit', 'kpi-wide kpi-profit')}
+    ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية',
+      !purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>` : '', 'profit', 'kpi-wide kpi-profit')}
     </div>
     ${bestProductsPanel}
     </div>

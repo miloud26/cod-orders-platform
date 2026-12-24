@@ -1098,7 +1098,7 @@ try {
     variantShipments.filter((x) => x.status_code === 'DTR'), piecesFromDesc);
   check('الربح بسعر شراء المعرف المسلّم: 2×30 + 1×45 = 105، وبلا سعر غير معروف',
     purchase.cost === 105 && purchase.known === true && purchaseUnknown.known === false
-      && appJs.includes('purchaseCostOf') && appJs.includes('variant.purchase_price'),
+      && appJs.includes('purchaseCostOf') && appJs.includes('purchaseCostForDeliveredShipment'),
     JSON.stringify({ purchase, purchaseUnknown }));
   r = await call(`/api/products/${variantProduct.id}`, { method: 'PATCH', cookie: admin, body: {
     sheetName: 'منتج متغيرات',
@@ -1278,19 +1278,64 @@ try {
       && !appJs.includes("confirm('حذف")
       && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
       && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== state.period'));
-  // معادلة الفايدة الصافية الأحدث حرفيًا: المحصّل الصافي − (قطع المسلّمة
-  // × ثمن القطعة) − مصاريف 15 لكل طلب مسلّم − (المنفق بالدولار × 11.5).
-  // مثال ميلود: 20129 − (106×15=1590) − (588×11.5=6762) − سعر القطع
-  // (40×145 + 7×145 + 52×7 + 7×70 = 7669) = 4108. وإن كان سعر أداة
-  // اللحم 70 لا 7: سعر القطع 10945 والفايدة 832.
-  check('الفايدة الصافية بمعادلة ميلود: صافي − قطع×ثمن − 15 لكل مسلّم − منفق×11.5',
-    appJs.includes('const deliveredOrderExpenses = cDelivered.length * 15;')
-      && appJs.includes('const profit = netCollectedTotal - wholesaleCost - deliveredOrderExpenses - adSpend * 11.5;')
-      && appJs.includes('const profitKnown = adSpendKnown && purchaseKnown;')
-      && appJs.includes('deliveredPieces += piecesOf(x);')
-      && appJs.includes('تفصيل المعادلة في فترة')
-      && 20129 - 106 * 15 - 588 * 11.5 - (40 * 145 + 7 * 145 + 52 * 7 + 7 * 70) === 4108
-      && 20129 - 106 * 15 - 588 * 11.5 - (40 * 145 + 7 * 145 + 52 * 70 + 7 * 70) === 832);
+  // معادلة الفايدة الصافية الأحدث حرفيًا، مختبرة بدوال الواجهة نفسها لا
+  // بحساب جانبي: شحنات قديمة بلا SKU وبلا طلبية مرتبطة، بأسماء شركة
+  // التوصيل فقط، يجب أن تصل لأسعار شرائها من قاعدتنا عبر اسم المنتج
+  // المسجل/مرادفه (منشر 40×145 + عباية 7×145 + تكوير 52×7 + فيست
+  // 7×70 = 7669)، فتكون الفايدة 20129 − 106×15 − 588×11.5 − 7669
+  // = 4108 لا نحو 12000. وسعر ناقص أو متغيرات مختلفة الأسعار بلا
+  // متغير معروف = غير معروف، فتظهر «—» ولا تُحسب القطع بصفر.
+  const profitHelpers = new Function(
+    appJs.slice(appJs.indexOf('// أسماء المنتجات في نظام شركة التوصيل'),
+      appJs.indexOf('\nconst state = {'))
+    + '\nreturn { purchaseCostForDeliveredShipment, calculateNetProfit };')();
+  const profitCatalog = [
+    { id: 1, sheet_name: 'حامل تجفيف الملابس', purchase_price: null,
+      variants: [{ id: 11, variant_name: 'منشر ملابس', sku: '50641447', purchase_price: 145 }] },
+    { id: 2, sheet_name: 'طقم ليبي ملكي', purchase_price: null, variants: [
+      { id: 21, variant_name: 'عباية أسود - 1', sku: '50641462', purchase_price: 145 },
+      { id: 22, variant_name: 'عباية أسود - 2', sku: '50641463', purchase_price: 145 },
+      { id: 23, variant_name: 'عباية أزرق كحلي - 1', sku: '50641466', purchase_price: 145 }] },
+    { id: 3, sheet_name: 'أداة كويرات اللحم', purchase_price: null,
+      variants: [{ id: 31, variant_name: 'أداة التكوير', sku: '9001', purchase_price: 7 }] },
+    { id: 4, sheet_name: 'جيلي رجالي أنيق', purchase_price: null, variants: [
+      { id: 41, variant_name: 'فيست غولف رصاصي - M', sku: '50641450', purchase_price: 70 },
+      { id: 42, variant_name: 'فيست غولف بني - M', sku: '50641454', purchase_price: 70 }] },
+  ];
+  let exampleWholesale = 0;
+  let exampleDelivered = 0;
+  let exampleUnknown = 0;
+  for (const [description, count] of [['منشر ملابس', 40], ['عباية', 7], ['أداة التكوير', 52], ['فيست غولف', 7]]) {
+    for (let i = 0; i < count; i++) {
+      const pc = profitHelpers.purchaseCostForDeliveredShipment(
+        { description, sku: '' },
+        { catalog: profitCatalog, order: null, pieces: 1, fallbackWholesaleRate: 0 });
+      exampleWholesale += pc.cost;
+      exampleDelivered++;
+      if (!pc.known) exampleUnknown++;
+    }
+  }
+  const exampleProfit = profitHelpers.calculateNetProfit({ netCollectedTotal: 20129,
+    deliveredCount: exampleDelivered, wholesaleCost: exampleWholesale, adSpendUsd: 588 });
+  const ambiguousPrice = profitHelpers.purchaseCostForDeliveredShipment(
+    { description: 'عباية', sku: '' },
+    { catalog: [{ id: 2, sheet_name: 'طقم ليبي ملكي', purchase_price: null, variants: [
+      { variant_name: 'عباية أسود - 1', sku: '1', purchase_price: 145 },
+      { variant_name: 'عباية أسود - 2', sku: '2', purchase_price: 150 }] }],
+      order: null, pieces: 1, fallbackWholesaleRate: 0 });
+  const missingPrice = profitHelpers.purchaseCostForDeliveredShipment(
+    { description: 'منتج مجهول', sku: '' },
+    { catalog: profitCatalog, order: null, pieces: 2, fallbackWholesaleRate: 0 });
+  check('الفايدة الصافية بمثال ميلود كاملًا: شحنات قديمة بلا SKU تصل لأسعار شرائها والنتيجة 4108',
+    exampleDelivered === 106 && exampleWholesale === 7669 && exampleUnknown === 0
+      && exampleProfit === 4108
+      && ambiguousPrice.known === false && missingPrice.known === false
+      && appJs.includes('const deliveredOrderExpenses = cDelivered.length * 15;')
+      && appJs.includes('const grossAdSpend = metaFetched')
+      && appJs.includes('const profitAdSpend = state.view === \'product\' ? adSpend : grossAdSpend;')
+      && appJs.includes('missingPurchaseText')
+      && appJs.includes('ينقص سعر شراء:'),
+    JSON.stringify({ exampleDelivered, exampleWholesale, exampleUnknown, exampleProfit }));
   r = await call(`/api/apps/meta-ads/${metaApp.id}`, { method: 'DELETE', cookie: admin });
   check('حذف اتصال Meta Ads للمدير', r.status === 200 && r.data.count === 1);
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });

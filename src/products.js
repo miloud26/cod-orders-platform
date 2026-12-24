@@ -697,10 +697,17 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
   return { known: true, quantity, remaining };
 }
 
-// تكلفة شراء القطع المسلّمة بالسعر الفعّال للمعرف المرتبط بكل شحنة:
-// سعر المتغير إن أُدخل، وإلا سعر المنتج العام. شحنة مربوطة بمتغير بلا
-// أي سعر تجعل التكلفة غير معروفة (known=false)
-// فيظهر الربح «—» ولا يُخترع رقم. piecesOf تحسب قطع الشحنة.
+// تكلفة شراء القطع المسلّمة بالسعر الفعّال من قاعدتنا: بمعرف SKU أولًا،
+// ثم اسم المنتج/المتغير المسجل أو مرادف شركة التوصيل للشحنات القديمة
+// بلا SKU. إن عُرف المنتج وكانت أسعار متغيراته كلها واحدة أُخذت، وإن
+// اختلفت ولم يُعرف المتغير أو غاب السعر فالتكلفة غير معروفة
+// (known=false) فيظهر الربح «—» ولا تُحسب أي قطعة بصفر.
+const COMPANY_PRODUCT_ALIASES = {
+  'أداة كويرات اللحم': ['أداة التكوير', 'التكوير', 'كويرات'],
+  'حامل تجفيف الملابس': ['منشر الملابس', 'منشر ملابس', 'منشر', 'تجفيف'],
+  'جيلي رجالي أنيق': ['فيست', 'جيلي'],
+  'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
+};
 export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf = () => 1) {
   const bySku = new Map();
   for (const product of catalog || []) {
@@ -712,11 +719,51 @@ export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf
   let known = true;
   let catalogLinked = 0;
   for (const x of deliveredShipments || []) {
-    const hit = x.sku ? bySku.get(String(x.sku)) : null;
-    if (!hit) continue;
+    let hit = x.sku ? bySku.get(String(x.sku)) : null;
+    let product = hit?.product || null;
+    const desc = baseDescription(x.description);
+    const sheetName = normName(x.sheet_product_name);
+    const variantName = normName(x.variant_name);
+    if (!product) {
+      product = (catalog || []).find((pr) => {
+        const name = normName(pr.sheet_name);
+        return name && (name === sheetName || name === desc);
+      }) || null;
+    }
+    if (!product) {
+      const variantHits = (catalog || []).flatMap((pr) => (pr.variants || [])
+        .filter((v) => {
+          const name = normName(v.variant_name);
+          return name && (name === variantName || name === desc || desc.includes(name));
+        })
+        .map((v) => ({ product: pr, variant: v })));
+      const owners = [...new Set(variantHits.map((h) => h.product.id ?? h.product.sheet_name))];
+      if (owners.length === 1) {
+        product = variantHits[0].product;
+        const longest = Math.max(...variantHits.map((h) => normName(h.variant.variant_name).length));
+        const top = variantHits.filter((h) => normName(h.variant.variant_name).length === longest);
+        if (top.length === 1) hit = top[0];
+      }
+    }
+    if (!product) {
+      for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
+        const names = [sheet, ...aliases].map(normName);
+        if ([desc, sheetName].some((h) => h && names.some((n) => h === n || h.includes(n)))) {
+          product = (catalog || []).find((pr) => normName(pr.sheet_name) === normName(sheet)) || null;
+          break;
+        }
+      }
+    }
+    if (!product) { known = false; continue; }
     catalogLinked++;
-    const price = effectivePurchasePrice(hit.product, hit.variant);
-    if (price === null) known = false;
+    let price = null;
+    if (hit?.variant) price = effectivePurchasePrice(product, hit.variant);
+    else if ((product.variants || []).length) {
+      const prices = product.variants.map((v) => effectivePurchasePrice(product, v));
+      if (prices.every((v) => v !== null && Number.isFinite(v))
+        && new Set(prices).size === 1) price = prices[0];
+    } else price = effectivePurchasePrice(product, null);
+    if (price === null || !Number.isFinite(price)) known = false;
     else cost += price * piecesOf(x);
   }
   return { cost, known, catalogLinked };
