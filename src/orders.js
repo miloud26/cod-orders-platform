@@ -410,17 +410,26 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
 // 913260203 تعود لتظهر في جدول الطلبات وتصير «مؤكدة» من قاعدة
 // البيانات عند أول إقلاع بعد النشر، فيُلغى حذفها الافتراضي إن كانت
 // مخفية، فيصير عدد المؤكدة الظاهرة في جدول منتجها 2 بسطرين (المؤكدة
-// الموجودة وطلبية هذا الرقم). علامة v5 جديدة غير علامات التأكيد
+// الموجودة وطلبية هذا الرقم). علامة v6 جديدة غير علامات التأكيد
 // والإعادة السابقة حتى تعمل الإعادة من جديد ولو كانت منجزة، والحماية
-// من سحب الشيت تقرأ العلامات كلها. علامة الإنجاز في settings تحمل رقم الطلبية وحالتها
-// قبل التغيير، حتى لا يعيد سحب الشيت الحالة القديمة نفسها فوق
-// التأكيد؛ وإن تغيّرت حالة الشيت لاحقًا لقيمة جديدة مختلفة تسري
-// الجديدة كالمعتاد.
-export const CONFIRM_PHONE_ONCE_KEY = 'restorePhone913260203ToTable_20261224_v5';
-export const CONFIRM_PHONE_ONCE_PREV_KEY = 'restorePhone913260203ToTable_20261224_v4';
-export const CONFIRM_PHONE_ONCE_PREV2_KEY = 'restorePhone913260203ToTable_20261224_v3';
-export const CONFIRM_PHONE_ONCE_PREV3_KEY = 'confirmPhone913260203_20261224_v2';
-export const CONFIRM_PHONE_ONCE_PREV4_KEY = 'confirmPhone0913260203_20261224';
+// من سحب الشيت تقرأ العلامات كلها. علامة الإنجاز في settings تحمل أرقام
+// الطلبيات وحالاتها قبل التغيير، حتى لا يعيد سحب الشيت الحالة القديمة
+// نفسها فوق التأكيد؛ وإن تغيّرت حالة الشيت لاحقًا لقيمة جديدة مختلفة
+// تسري الجديدة كالمعتاد.
+//
+// سبب بقائها خارج الشريط والجدول رغم حسابها مؤكدة: حالتها «مرفوعة
+// لشركة التوصيل»؛ نسبة التأكيد تعدّ المرفوعة مؤكدة، بينما أسطورتها
+// والشريط يعرضان «مؤكدة» وحدها، والجدول يستثني المرفوعة. وكان الترحيل
+// يعامل اسم الحالة وحده كرفع فعلي فيتخطاها حتى لو لا شحنة عندنا ولا
+// مرجع شركة مرتبط بها. لذلك الرفع الفعلي هنا بشحنة/مرجع شركة فقط،
+// وتُستهدف نسخ كرسي الصلاة لهذا الرقم كلها أولًا ولا تُختار نسخة منتج
+// آخر مكانها. المخفية افتراضيًا أيضًا تدخل الإحصائيات وتخرج من العرض.
+export const CONFIRM_PHONE_ONCE_KEY = 'restorePhone913260203ToTable_20261224_v6';
+export const CONFIRM_PHONE_ONCE_PREV_KEY = 'restorePhone913260203ToTable_20261224_v5';
+export const CONFIRM_PHONE_ONCE_PREV2_KEY = 'restorePhone913260203ToTable_20261224_v4';
+export const CONFIRM_PHONE_ONCE_PREV3_KEY = 'restorePhone913260203ToTable_20261224_v3';
+export const CONFIRM_PHONE_ONCE_PREV4_KEY = 'confirmPhone913260203_20261224_v2';
+export const CONFIRM_PHONE_ONCE_PREV5_KEY = 'confirmPhone0913260203_20261224';
 export const CONFIRM_PHONE_ONCE_PHONE = '913260203';
 function phoneMatchKey(phone) {
   let digits = String(phone ?? '')
@@ -444,31 +453,60 @@ function uploadedOrderIds(db) {
   }
   return ids;
 }
-// الطلبية المقصودة واحدة فقط: أحدث طلبية غير مرفوعة لهذا الرقم، مهما
-// كانت صيغة الرقم المخزنة (09… أو 9 أرقام أو +218…). المرفوعة لشركة
-// التوصيل لا تُرجع إلى «مؤكدة» ولا تُمسّ، وباقي الطلبيات لا تُمسّ.
+const isPrayerChairOrder = (o) => {
+  const product = normStatus(o?.product);
+  return product.includes('كرسي') && product.includes('صلاه');
+};
+// الطلبية المقصودة هي نسخة كرسي الصلاة لهذا الرقم، مهما كانت صيغة الرقم
+// المخزنة (09… أو 9 أرقام أو +218…). إن تعددت نسخ كرسي الصلاة بلا شحنة
+// فعلية عولجت كلها حتى لا تختار نسخة ظاهرة مكان المقصودة. المرفوعة
+// فعلًا بشحنة عندنا أو مرجع شركة لا تُرجع إلى «مؤكدة» ولا تُمسّ؛ أما
+// حالة «مرفوعة» وحدها بلا شحنة/مرجع فتُعاد «مؤكدة» ظاهرة بأمر ميلود.
+// وإن لم توجد نسخة كرسي صلاة أصلًا بقي السلوك السابق: أحدث طلبية بلا
+// شحنة فعلية لهذا الرقم.
 export function planConfirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE) {
   const key = phoneMatchKey(phone);
   const matches = key ? db.prepare('SELECT * FROM orders').all()
     .filter((o) => phoneMatchKey(o.phone) === key) : [];
-  if (!matches.length) return { found: false, matched: 0, needsChange: false, changed: false };
+  if (!matches.length) {
+    return { found: false, matched: 0, chairMatched: 0, orderIds: [], targets: [], needsChange: false, changed: false };
+  }
   const uploadedIds = uploadedOrderIds(db);
   const byRecency = (a, b) => String(b.day || '').localeCompare(String(a.day || ''))
     || (Number(b.hour ?? -1) - Number(a.hour ?? -1)) || (b.id - a.id);
-  const pending = matches
-    .filter((o) => o.status !== 'مرفوعة لشركة التوصيل' && !uploadedIds.has(o.id))
-    .sort(byRecency);
-  const target = pending[0] || [...matches].sort(byRecency)[0];
-  const uploaded = !pending.length;
+  const isPending = (o) => !uploadedIds.has(o.id);
+  const chairMatches = matches.filter(isPrayerChairOrder).sort(byRecency);
+  const pendingChair = chairMatches.filter(isPending);
+  const pending = matches.filter(isPending).sort(byRecency);
+  const targets = pendingChair.length ? pendingChair
+    : chairMatches.length ? []
+      : pending.slice(0, 1);
+  const target = targets[0] || chairMatches[0] || [...matches].sort(byRecency)[0];
+  const uploaded = !targets.length;
+  const targetPlans = targets.map((o) => ({
+    orderId: o.id,
+    product: o.product || '',
+    fromStatus: o.status || '',
+    fromSheetStatus: o.sheet_status || '',
+    hiddenFromTable: !!o.hidden_from_table,
+    needsChange: !!o.hidden_from_table
+      || o.status !== 'مؤكدة' || (o.sheet_status || '') !== 'مؤكدة',
+  }));
   return {
     found: true,
     matched: matches.length,
+    chairMatched: chairMatches.length,
     orderId: target.id,
+    orderIds: targets.map((o) => o.id),
+    targets: targetPlans,
     uploaded,
-    alreadyConfirmed: isConfirmedStatus(target.status),
-    hiddenFromTable: !!target.hidden_from_table,
-    needsChange: !uploaded && (!!target.hidden_from_table
-      || target.status !== 'مؤكدة' || (target.sheet_status || '') !== 'مؤكدة'),
+    alreadyConfirmed: targets.length
+      ? targets.every((o) => isConfirmedStatus(o.status))
+      : isConfirmedStatus(target.status),
+    hiddenFromTable: targets.length
+      ? targets.some((o) => !!o.hidden_from_table)
+      : !!target.hidden_from_table,
+    needsChange: targetPlans.some((o) => o.needsChange),
     changed: false,
     fromStatus: target.status || '',
     fromSheetStatus: target.sheet_status || '',
@@ -479,12 +517,15 @@ export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor 
   if (!plan.found || !plan.needsChange) return plan;
   db.exec('BEGIN');
   try {
-    db.prepare("UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', hidden_from_table=0, updated_at=? WHERE id=?")
-      .run(nowIso(), plan.orderId);
-    addEvent(db, plan.orderId, {
-      type: 'status', from: plan.fromStatus, to: 'مؤكدة', source: 'system', actor,
-      note: 'أُعيدت الطلبية لتظهر في الجدول وغُيّرت حالتها إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
-    });
+    const update = db.prepare(
+      "UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', hidden_from_table=0, updated_at=? WHERE id=?");
+    for (const target of plan.targets.filter((o) => o.needsChange)) {
+      update.run(nowIso(), target.orderId);
+      addEvent(db, target.orderId, {
+        type: 'status', from: target.fromStatus, to: 'مؤكدة', source: 'system', actor,
+        note: 'أُعيدت الطلبية لتظهر في الجدول وغُيّرت حالتها إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
+      });
+    }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return { ...plan, changed: true };
@@ -717,15 +758,18 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
   const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY,
     CONFIRM_PHONE_ONCE_PREV2_KEY, CONFIRM_PHONE_ONCE_PREV3_KEY,
-    CONFIRM_PHONE_ONCE_PREV4_KEY]
+    CONFIRM_PHONE_ONCE_PREV4_KEY, CONFIRM_PHONE_ONCE_PREV5_KEY]
     .map((key) => {
       try { return JSON.parse(getSetting(db, key, '') || 'null'); } catch { return null; }
     }).filter(Boolean);
-  const isProtectedConfirm = (existing, o) => confirmOnces.some((confirmOnce) =>
-    Number(confirmOnce.orderId) === existing.id
-    && existing.status === 'مؤكدة'
-    && [confirmOnce.fromSheetStatus || '', confirmOnce.fromStatus || '']
-      .includes(String(o.sheet_status ?? o.status ?? '')));
+  const isProtectedConfirm = (existing, o) => existing.status === 'مؤكدة'
+    && confirmOnces.some((confirmOnce) => {
+      const targets = Array.isArray(confirmOnce.targets) && confirmOnce.targets.length
+        ? confirmOnce.targets : [confirmOnce];
+      return targets.some((target) => Number(target.orderId) === existing.id
+        && [target.fromSheetStatus || '', target.fromStatus || '']
+          .includes(String(o.sheet_status ?? o.status ?? '')));
+    });
   // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
   // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
   // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.

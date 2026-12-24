@@ -15,7 +15,8 @@ export function openDb(dbPath) {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'viewer',
       active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -313,6 +314,8 @@ for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER']
 for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
   try { db.exec(`ALTER TABLE product_variants ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
+// تتبع حضور العمال لايف: آخر نبضة من متصفح المستخدم، إضافة فقط
+try { db.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT'); } catch { /* موجود */ }
   return db;
 }
 

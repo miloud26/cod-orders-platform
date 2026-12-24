@@ -520,11 +520,41 @@ async function loadApp() {
   renderNav();
   $('#content').innerHTML = '<div class="empty" style="padding:64px 16px;text-align:center">⏳ جارٍ تحميل البيانات…</div>';
   hideBoot();
+  startPresenceHeartbeat();
   await refresh();
   // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
   void syncChannelsAutomatic(true);
   void pollMetaSpendAutomatic();
 }
+// ---------- حضور العمال لايف ----------
+// نبضة كل 15 ثانية ما دامت المنصة مفتوحة، فيلتقط النظام من هو نشط
+// حرفيًا الآن؛ «نشط» في الأعضاء والعمال = آخر نبضة خلال 60 ثانية.
+let presenceTimer = null;
+function sendPresence() {
+  if (!state.user) return;
+  api('/api/presence', { method: 'POST', body: {}, timeoutMs: 10000 }).catch(() => {});
+}
+function startPresenceHeartbeat() {
+  sendPresence();
+  if (presenceTimer) return;
+  presenceTimer = setInterval(sendPresence, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sendPresence();
+  });
+  window.addEventListener('focus', sendPresence);
+}
+function lastSeenLabel(u) {
+  if (u.online) return u.seconds_ago <= 20 ? 'الآن لايف' : `قبل ${u.seconds_ago} ثانية`;
+  if (!u.last_seen_at) return 'لم يدخل بعد';
+  const mins = Math.floor((u.seconds_ago || 0) / 60);
+  if (mins < 60) return `آخر نشاط قبل ${Math.max(1, mins)} دقيقة`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `آخر نشاط قبل ${hours} ساعة`;
+  return `آخر نشاط ${String(u.last_seen_at).slice(0, 10)}`;
+}
+const presenceCell = (u) => `<span class="presence ${u.online ? 'on' : 'off'}">
+  <span class="presence-dot"></span><b>${u.online ? 'نشط' : 'غير نشط'}</b></span>
+  <div class="cell-sub">${esc(lastSeenLabel(u))}</div>`;
 let pendingSilentRefresh = false;
 async function refresh(silent = false) {
   // منتجات الشركة تُطلب بالتوازي مع bootstrap لا بعده، فلا رحلة شبكة
@@ -2758,13 +2788,16 @@ async function renderMembers() {
   const { users } = state.usersCache ? { users: state.usersCache } : await api('/api/users');
   state.usersCache = users;
   api('/api/users').then((r) => { state.usersCache = r.users; }).catch(() => {});
+  const onlineCount = users.filter((u) => u.online).length;
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
-    <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span></h3></div>
-      <div class="table-scroll"><table style="min-width:520px"><thead><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
+    <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span>
+      <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></h3></div>
+      <div class="table-scroll"><table style="min-width:620px"><thead><tr><th>نشط</th><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
       <tbody>${users.map((u) => `<tr>
+        <td data-presence="${u.id}">${presenceCell(u)}</td>
         <td><div class="cell-main">${esc(u.username)}</div><div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}</div></td>
         <td><select class="role-sel" data-id="${u.id}">${Object.entries(ROLE_AR).map(([k, v]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
-        <td>${u.active ? '<span class="chip">نشط</span>' : '<span class="chip red">موقوف</span>'}</td>
+        <td>${u.active ? '<span class="chip">مفعّل</span>' : '<span class="chip red">موقوف</span>'}</td>
         <td><div class="row-actions">
           <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
           <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
@@ -2780,6 +2813,21 @@ async function renderMembers() {
         <option value="admin">مدير — كل شيء</option></select></label>
       <button class="btn green full" type="submit">إضافة العضو</button></form>
   </div>`;
+  // خانة «نشط» تتحدث لايف في مكانها كل 10 ثوانٍ، بلا رفراش ولا فقدان كتابة
+  clearInterval(window._presencePoll);
+  window._presencePoll = setInterval(async () => {
+    if (state.view !== 'members') { clearInterval(window._presencePoll); return; }
+    try {
+      const r = await api('/api/users', { timeoutMs: 10000 });
+      state.usersCache = r.users;
+      for (const u of r.users) {
+        const cell = document.querySelector(`[data-presence="${u.id}"]`);
+        if (cell) cell.innerHTML = presenceCell(u);
+      }
+      const badge = $('#online-count');
+      if (badge) badge.textContent = `🟢 نشط الآن: ${r.users.filter((u) => u.online).length}`;
+    } catch { /* المحاولة التالية بعد 10 ثوانٍ */ }
+  }, 10000);
   $('#add-user').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {

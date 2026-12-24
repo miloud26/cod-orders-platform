@@ -60,6 +60,22 @@ function acquireDbLock() {
 }
 // عند الإقلاع: إن كانت نسخة Turso أحدث من المحلية (حتى لو فيها مستخدمون)
 // تُستعاد الأحدث؛ المحلية الأحدث إصدارًا تبقى وتُنسخ عند أول تعديل.
+// حضور العمال لايف: آخر نبضة لكل مستخدم في ذاكرة العملية، وتُحفظ في
+// القاعدة مموّهة (مرة كل 20 ثانية كحد أقصى) حتى يبقى «آخر نشاط» بعد
+// إعادة الإقلاع. النبضة لا ترفع إصدار القاعدة ولا تنسخها إلى Turso.
+const presenceSeen = new Map();
+function touchPresence(userId, persist = false) {
+  const now = Date.now();
+  presenceSeen.set(userId, now);
+  if (!persist) return;
+  try {
+    const row = db.prepare('SELECT last_seen_at FROM users WHERE id = ?').get(userId);
+    const stored = row?.last_seen_at ? Date.parse(row.last_seen_at) : 0;
+    if (now - stored >= 20000) {
+      db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(new Date(now).toISOString(), userId);
+    }
+  } catch { /* الحضور لا يكسر أي طلب */ }
+}
 const bootSync = await syncDbFromTurso();
 ensureDbVersion(db, bootSync?.version || 0);
 const bootChanges = totalChanges(db);
@@ -204,10 +220,11 @@ if (!getSetting(db, 'dedupeDuplicateOrders20261224')) {
     }
   }
 }
-// إعادة وتأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية رقم الهاتف
-// 913260203 تعود لتظهر في جدول الطلبات (يُلغى حذفها الافتراضي إن
-// كانت مخفية) وتصير «مؤكدة» من قاعدة البيانات عند أول إقلاع بعد النشر،
-// وحدها دون مساس بباقي الطلبيات. لا تغيير قبل نسخة Turso الاحتياطية:
+// إعادة وتأكيد مرة واحدة (2026-12-24) بأمر ميلود: طلبية كرسي الصلاة
+// لرقم الهاتف 913260203 تعود لتظهر في جدول الطلبات (يُلغى حذفها
+// الافتراضي إن كانت مخفية) وتصير «مؤكدة» من قاعدة البيانات عند أول
+// إقلاع بعد النشر، دون اختيار نسخة منتج آخر لنفس الرقم مكانها ودون
+// مساس بباقي الطلبيات. لا تغيير قبل نسخة Turso الاحتياطية:
 // إن فشل النسخ يُؤجَّل للإقلاع التالي ولا يُعلَّم منجزًا. وإن لم توجد
 // الطلبية بعد لا يُعلَّم أيضًا، فيُعاد عند الإقلاع التالي حتى توجد.
 if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
@@ -228,7 +245,7 @@ if (!getSetting(db, CONFIRM_PHONE_ONCE_KEY)) {
       if (result.found) {
         setSetting(db, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(result));
         bootMigrated = true;
-        console.log(`إعادة مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${result.orderId}) عادت لتظهر في الجدول وصارت مؤكدة من قاعدة البيانات`);
+        console.log(`إعادة مرة واحدة: طلبية ${CONFIRM_PHONE_ONCE_PHONE} (#${(result.orderIds || [result.orderId]).join(', #')}) عادت لتظهر في الجدول وصارت مؤكدة من قاعدة البيانات`);
       } else {
         console.warn(`أُجّلت إعادة طلبية ${CONFIRM_PHONE_ONCE_PHONE} إلى الجدول: الرقم غير موجود في قاعدة البيانات بعد`);
       }
@@ -1429,7 +1446,7 @@ const server = createServer(async (req, res) => {
       ended = true;
       (async () => {
         try {
-          if (totalChanges(db) !== changesAtStart) {
+          if (path !== '/api/presence' && totalChanges(db) !== changesAtStart) {
             bumpDbVersion(db);
             await backupDb();
           }
@@ -1439,6 +1456,7 @@ const server = createServer(async (req, res) => {
       return res;
     };
     const user = userFromSession(db, cookieToken(req), APP_SECRET);
+    if (user) touchPresence(user.id);
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const need = (perm) => {
       if (!user) { fail(res, 401, 'سجّل الدخول أولًا'); return false; }
@@ -1980,10 +1998,26 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    // --- حضور العمال لايف: نبضة من المتصفح كل 15 ثانية ---
+    if (path === '/api/presence' && req.method === 'POST') {
+      if (!need('read')) return;
+      touchPresence(user.id, true);
+      return sendJson(res, 200, { ok: true, serverNow: Date.now() });
+    }
+
     // --- الأعضاء ---
     if (path === '/api/users' && req.method === 'GET') {
       if (!need('admin')) return;
-      return sendJson(res, 200, { users: db.prepare('SELECT id, username, role, active, created_at FROM users ORDER BY id').all() });
+      const now = Date.now();
+      const users = db.prepare('SELECT id, username, role, active, created_at, last_seen_at FROM users ORDER BY id').all()
+        .map((u) => {
+          const lastMs = Math.max(presenceSeen.get(u.id) || 0,
+            u.last_seen_at ? Date.parse(u.last_seen_at) || 0 : 0);
+          return { ...u, last_seen_at: lastMs ? new Date(lastMs).toISOString() : null,
+            online: !!u.active && lastMs > 0 && now - lastMs <= 60000,
+            seconds_ago: lastMs ? Math.max(0, Math.round((now - lastMs) / 1000)) : null };
+        });
+      return sendJson(res, 200, { users, serverNow: now });
     }
     if (path === '/api/users' && req.method === 'POST') {
       if (!need('admin')) return;

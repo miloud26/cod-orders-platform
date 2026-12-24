@@ -202,6 +202,20 @@ try {
     `events=${r.data.events.length}`);
   r = await call('/api/users', { cookie: worker });
   check('العامل لا يرى الأعضاء', r.status === 403);
+  // حضور العمال لايف: نبضة العامل تجعله «نشط» عند المدير خلال 60 ثانية
+  r = await call('/api/presence', { method: 'POST', cookie: worker, body: {} });
+  const presenceBeat = r.status === 200 && r.data.ok === true;
+  r = await call('/api/users', { cookie: admin });
+  const workerPresence = (r.data.users || []).find((u) => u.username === 'worker1');
+  const adminPresence = (r.data.users || []).find((u) => u.username === 'admin');
+  r = await call('/api/presence', { method: 'POST', body: {} });
+  check('خانة نشط لايف: نبضة العامل تظهر نشطًا عند المدير وآخر نشاط محفوظ',
+    presenceBeat && workerPresence?.online === true && !!workerPresence?.last_seen_at
+      && workerPresence.seconds_ago <= 60 && adminPresence?.online === true && r.status === 401,
+    `worker=${JSON.stringify(workerPresence)} noLogin=${r.status}`);
+  check('نبضة الحضور وخانة نشط في الواجهة',
+    readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes("api('/api/presence'")
+      && readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes('data-presence='));
   r = await call('/api/delivery/services', { cookie: worker });
   check('عامل التأكيد لا يصل لشركة التوصيل', r.status === 403);
 
@@ -683,9 +697,9 @@ try {
   const confirmedVisibleBefore = confirmDb.prepare(
     "SELECT COUNT(*) AS n FROM orders WHERE product=? AND status='مؤكدة' AND hidden_from_table=0")
     .get('منتج تأكيد').n;
-  // علامة الإعادة السابقة v4 منجزة أصلًا؛ علامة v5 الجديدة وحدها هي
+  // علامة الإعادة السابقة v5 منجزة أصلًا؛ علامة v6 الجديدة وحدها هي
   // التي ستجعل الإقلاع التالي يعيد تنفيذ التأكيد والإظهار.
-  setSetting(confirmDb, 'restorePhone913260203ToTable_20261224_v4',
+  setSetting(confirmDb, 'restorePhone913260203ToTable_20261224_v5',
     JSON.stringify({ orderId: confirmTarget, fromStatus: 'لم يتم الرد', fromSheetStatus: 'لم يتم الرد' }));
   const confirmPlan = planConfirmOrderByPhone(confirmDb, '913260203');
   const confirmResult = confirmOrderByPhone(confirmDb, '913260203', 'test');
@@ -700,7 +714,7 @@ try {
     .all('منتج تأكيد').map((o) => o.id);
   check('إعادة الرقم مرة واحدة: المؤكدة تصير 2 وسطراها ظاهران في الجدول والباقي لا يُمسّ',
     CONFIRM_PHONE_ONCE_PHONE === '913260203'
-      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v5'
+      && CONFIRM_PHONE_ONCE_KEY === 'restorePhone913260203ToTable_20261224_v6'
       && confirmedVisibleBefore === 1
       && confirmedVisibleRows.length === 2
       && confirmedVisibleRows.includes(existingConfirmed)
@@ -733,6 +747,92 @@ try {
       && afterNewPull.status === 'ملغاة' && afterNewPull.sheet_status === 'ملغاة',
     `old=${JSON.stringify(afterOldPull)} new=${JSON.stringify(afterNewPull)}`);
   confirmDb.close();
+  // محاكاة صورة ميلود حرفيًا لكرسي الصلاة: واردة الفترة 9 والمؤكدة في
+  // الحساب 2، لكن أسطورة نسبة التأكيد والشريط مؤكدة 1 وبدون حالة 2
+  // والجدول 1 من أصل 8 ظاهرة. الفرق طلبية الرقم نفسها: حالتها «مرفوعة
+  // لشركة التوصيل» ومخفية افتراضيًا بلا شحنة/مرجع شركة، فتُحسب مؤكدة
+  // وتخرج من الشريط والجدول. ونسخة أحدث لنفس الرقم من منتج آخر مؤكدة
+  // وظاهرة كانت تجعل الاختيار السابق يقول «لا تغيير».
+  const chairDb = openDb(join(tmp, 'confirm-phone-chair.db'));
+  const insChair = chairDb.prepare(`INSERT INTO orders(dedupe_key, sheet_row, date_raw, day, hour,
+      product, customer_name, phone, wilaya, commune, quantity, variant, price, delevery, total,
+      status, sheet_status, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const chairProduct = 'كرسي الصلاة المريح لكبار السن';
+  const addChairOrder = (key, row, day, hour, phone, status, {
+    sheetStatus = status, hidden = 0, product = chairProduct,
+  } = {}) => {
+    const id = Number(insChair.run(key, row, `${day} ${hour}:00`, day, hour,
+      product, 'زبون وهمي', phone, 'طرابلس', 'طرابلس', 1, '', 799, 15, 814,
+      status, sheetStatus, 'channel', `${day}T${String(hour).padStart(2, '0')}:00:00.000Z`,
+      `${day}T${String(hour).padStart(2, '0')}:00:00.000Z`).lastInsertRowid);
+    if (hidden) chairDb.prepare('UPDATE orders SET hidden_from_table=1 WHERE id=?').run(id);
+    return id;
+  };
+  const chairExistingConfirmed = addChairOrder('chair-existing-confirmed', 2, '2026-12-24', 12,
+    '0916806056', 'مؤكدة');
+  addChairOrder('chair-no-answer-1', 3, '2026-12-24', 9, '0911111111', 'لم يتم الرد');
+  addChairOrder('chair-no-answer-2', 4, '2026-12-24', 10, '0911111112', 'لم يتم الرد');
+  addChairOrder('chair-no-answer-3', 5, '2026-12-24', 11, '0911111113', 'لم يتم الرد');
+  addChairOrder('chair-no-status-1', 6, '2026-12-24', 13, '0911111114', '');
+  addChairOrder('chair-no-status-2', 7, '2026-12-24', 14, '0911111115', '');
+  addChairOrder('chair-outside', 8, '2026-12-24', 15, '0911111116', 'خارج التغطية');
+  addChairOrder('chair-postponed', 9, '2026-12-24', 16, '0911111117', 'مؤجلة');
+  const chairPhoneTarget = addChairOrder('chair-phone-target', 10, '2026-12-24', 17,
+    '913260203', 'مرفوعة لشركة التوصيل', { sheetStatus: 'مؤكدة', hidden: 1 });
+  addChairOrder('chair-older-hidden-1', 11, '2026-12-23', 10, '0911111118', 'لم يتم الرد', { hidden: 1 });
+  addChairOrder('chair-older-hidden-2', 12, '2026-12-23', 11, '0911111119', '', { hidden: 1 });
+  const samePhoneOtherProduct = addChairOrder('same-phone-other-product', 13, '2026-12-24', 23,
+    '0913260203', 'مؤكدة', { product: 'منتج آخر' });
+  setSetting(chairDb, 'restorePhone913260203ToTable_20261224_v5',
+    JSON.stringify({ orderId: samePhoneOtherProduct, fromStatus: 'مؤكدة', fromSheetStatus: 'مؤكدة' }));
+  const chairSnapshot = () => {
+    const chairOrders = chairDb.prepare('SELECT * FROM orders WHERE product=? ORDER BY id').all(chairProduct);
+    const periodOrders = chairOrders.filter((o) => o.day === '2026-12-24');
+    const stats = computeStats(periodOrders, []);
+    const stripByStatus = {};
+    chairOrders.filter((o) => !o.hidden_from_table).forEach((o) => {
+      const k = canonicalStatus(o.status) || 'بدون حالة';
+      stripByStatus[k] = (stripByStatus[k] || 0) + 1;
+    });
+    const tableVisible = chairOrders.filter((o) => !o.hidden_from_table
+      && o.status !== 'مرفوعة لشركة التوصيل');
+    const tableConfirmed = tableVisible.filter((o) => canonicalStatus(o.status) === 'مؤكدة');
+    return {
+      productTotal: chairOrders.length, incoming: stats.total, confirmed: stats.confirmed,
+      rate: stats.confirmationRate, statsByStatus: stats.byStatus, stripByStatus,
+      tableVisible: tableVisible.length, tableConfirmedIds: tableConfirmed.map((o) => o.id),
+    };
+  };
+  const chairBefore = chairSnapshot();
+  const chairPlan = planConfirmOrderByPhone(chairDb, '913260203');
+  const chairResult = confirmOrderByPhone(chairDb, '913260203', 'test');
+  setSetting(chairDb, CONFIRM_PHONE_ONCE_KEY, JSON.stringify(chairResult));
+  const chairAfter = chairSnapshot();
+  const chairTargetRow = chairDb.prepare(
+    'SELECT status, sheet_status, hidden_from_table FROM orders WHERE id=?').get(chairPhoneTarget);
+  check('صورة كرسي الصلاة: واردة 9 ومؤكدة حسابيًا 2 وشريط 1 وجدول 1 من 8 ثم مؤكدة 2 وسطرين',
+    chairBefore.productTotal === 11 && chairBefore.incoming === 9 && chairBefore.confirmed === 2
+      && chairBefore.rate === 22.2 && chairBefore.statsByStatus['مؤكدة'] === 1
+      && chairBefore.statsByStatus['مرفوعة لشركة التوصيل'] === 1
+      && chairBefore.statsByStatus['بدون حالة'] === 2
+      && chairBefore.stripByStatus['مؤكدة'] === 1
+      && chairBefore.stripByStatus['بدون حالة'] === 2
+      && chairBefore.stripByStatus['لم يتم الرد'] === 3
+      && chairBefore.tableVisible === 8 && chairBefore.tableConfirmedIds.length === 1
+      && chairPlan.chairMatched === 1 && chairPlan.orderIds.length === 1
+      && chairPlan.orderIds[0] === chairPhoneTarget && chairPlan.needsChange && chairPlan.hiddenFromTable
+      && chairResult.changed && chairTargetRow.status === 'مؤكدة'
+      && chairTargetRow.sheet_status === 'مؤكدة' && chairTargetRow.hidden_from_table === 0
+      && chairAfter.incoming === 9 && chairAfter.confirmed === 2
+      && chairAfter.statsByStatus['مؤكدة'] === 2
+      && !chairAfter.statsByStatus['مرفوعة لشركة التوصيل']
+      && chairAfter.stripByStatus['مؤكدة'] === 2 && chairAfter.stripByStatus['بدون حالة'] === 2
+      && chairAfter.tableVisible === 9 && chairAfter.tableConfirmedIds.length === 2
+      && chairAfter.tableConfirmedIds.includes(chairExistingConfirmed)
+      && chairAfter.tableConfirmedIds.includes(chairPhoneTarget),
+    `before=${JSON.stringify(chairBefore)} plan=${JSON.stringify(chairPlan)} after=${JSON.stringify(chairAfter)}`);
+  chairDb.close();
   // ضبط حساب اليوم من المكررات فقط: واردة اليوم 7 ومؤكدته 2، والهدف
   // المصغّر للاختبار 4 واردة و1 مؤكدة، فيُحذف فائض النسخ المكررة
   // وحده (مؤكدة مكررة وغير مؤكدتين مكررتين) وتبقى الحقيقية كلها،
