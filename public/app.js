@@ -593,8 +593,10 @@ function sheetProductNameOf(x) {
     String(pr.sheet_name || '').trim().toLowerCase() === desc.toLowerCase());
   return byDesc?.sheet_name || '';
 }
-// خانة «المنتج»: يظهر اسم المنتج فقط؛ قيمة الخيار الداخلية قد تكون المعرف
-// حتى يعمل الربط في الكواليس دون أن يراه المستخدم.
+// خانة «المنتج»: كل متغير تفصيلي باسمه كما في قاعدة بياناتنا (عباية
+// أسود - 1، فيست غولف رصاصي - M…) حتى يُختار معرفه SKU الصحيح، وقيمة
+// الخيار الداخلية variant:… ومنها يُحفظ المعرف عند الرفع ويُقرأ الاسم
+// التفصيلي وسعر الشراء من قاعدتنا. بلا اسم متغير يظهر اسم الشيت وحده.
 function companyProductSelect(o, style = 'max-width:150px') {
   const options = [];
   const seen = new Set();
@@ -604,7 +606,8 @@ function companyProductSelect(o, style = 'max-width:150px') {
   };
   (state.companyProducts || []).forEach((name) => addOption(name, name));
   (state.catalog || []).forEach((pr) => {
-    if (pr.variants?.length) pr.variants.forEach((v) => addOption(`variant:${v.id}`, pr.sheet_name));
+    if (pr.variants?.length) pr.variants.forEach((v) => addOption(`variant:${v.id}`,
+      v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name));
     else addOption(pr.sheet_name, pr.sheet_name);
   });
   const legacySku = String(o.notes || '').match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
@@ -781,8 +784,24 @@ function renderDashboard() {
       state.product.toLowerCase().includes(k) || k.includes(state.product.toLowerCase())));
     productWholesaleRate = Number(stw?.wholesale || 0);
   }
+  const orderByRefForCost = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
   const purchaseCostOf = (x) => {
-    const hit = x.sku ? variantBySku.get(String(x.sku)) : null;
+    // سعر الشراء من نفس المتغير في قاعدة بياناتنا: بمعرف SKU المحفوظ على
+    // الشحنة أولًا، وإن غاب فباختيار الطلبية الصريح (variant:…/SKU …)
+    let hit = x.sku ? variantBySku.get(String(x.sku)) : null;
+    if (!hit) {
+      const chosen = String(orderByRefForCost.get(x.ref_number)?.notes || '').trim();
+      const idMatch = chosen.match(/^variant:(\d+)$/i);
+      if (idMatch) {
+        for (const pr of state.catalog || []) {
+          const v = (pr.variants || []).find((y) => String(y.id) === idMatch[1]);
+          if (v) { hit = { product: pr, variant: v }; break; }
+        }
+      } else {
+        const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
+        if (skuMatch) hit = variantBySku.get(skuMatch[1]) || null;
+      }
+    }
     if (hit) {
       const price = hit.variant.purchase_price ?? hit.product.purchase_price;
       return price === null || price === undefined
@@ -904,8 +923,9 @@ function renderDashboard() {
         .filter((v) => normAr(v.variant_name)
           && (normAr(sheetVariant).includes(normAr(v.variant_name))
             || normAr(v.variant_name).includes(normAr(sheetVariant))))
-        .sort((a, b) => normAr(b.variant_name).length - normAr(a.variant_name).length)[0];
-      if (contained?.variant_name) return contained.variant_name;
+        .sort((a, b) => normAr(b.variant_name).length - normAr(a.variant_name).length);
+      // احتواء وحيد فقط؛ الغامض («أسود»/«M») يبقى كما في الشيت
+      if (contained.length === 1) return contained[0].variant_name;
       return sheetVariant;
     }
     const desc = normAr(x.description);
@@ -1600,12 +1620,22 @@ async function openShipModal(orderIds) {
       if (sub) { o.subzone_id = sub.id; o.subzone_name = sub.name; } }
   });
   const missing = orders.filter((o) => !o.zone_id || !o.subzone_id || orderPriceParts(o).shipping === null);
-  const catalogOf = (o) => (state.catalog || []).find((pr) => pr.sheet_name === o.product);
-  // المعروض اسم المنتج فقط، والمعرف يعمل في الكواليس
+  // المختار صراحة في خانة «المنتج» وحده: يُعرض باسمه التفصيلي من قاعدة
+  // بياناتنا (منتج الشيت — المتغير) ليتأكد قبل الرفع أن معرفه SKU هو
+  // الصحيح. خانة فارغة تعني لا اختيار، ولو عُرف مقاس الشيت.
   const chosenProductOf = (o) => {
-    if (catalogOf(o)?.variants?.length) return catalogOf(o).sheet_name;
-    if (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(o.notes || '').trim())) return o.product || '';
-    return o.notes || '';
+    const chosen = String(o.notes || '').trim();
+    if (!chosen) return '';
+    const idMatch = chosen.match(/^variant:(\d+)$/i);
+    const skuMatch = chosen.match(/^(?:SKU\s*)?(\d+)$/i);
+    for (const pr of state.catalog || []) {
+      const v = (pr.variants || []).find((y) => (idMatch && String(y.id) === idMatch[1])
+        || (skuMatch && String(y.sku) === skuMatch[1])
+        || String(y.variant_name || '').trim() === chosen);
+      if (v) return v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name;
+    }
+    if (idMatch || skuMatch) return o.product || '';
+    return chosen;
   };
   const noProduct = orders.filter((o) => !chosenProductOf(o));
   openModal(`<h2>تأكيد الرفع لشركة التوصيل 🚚</h2>

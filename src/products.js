@@ -164,44 +164,58 @@ export function deleteCatalogProduct(db, id) {
   return Number(info.changes || 0);
 }
 
-// مطابقة طلبية بمنتج مسجل ومعرفه: اسم الشيت أولًا، ثم المعرف المختار
-// صراحة (variantId/SKU أو «SKU …» في خانة «المنتج»)، ثم مقاس/لون الطلبية
-// لبيانات قديمة، ثم المعرف الوحيد إن لم يوجد غيره. بلا مطابقة يرجع null ويبقى
-// سلوك الرفع الحالي كما هو دون كسر.
+// مطابقة طلبية بمنتج مسجل ومعرفه: الاختيار الصريح أولًا دائمًا
+// (variant:… أو «SKU …» أو الرقم في خانة «المنتج»، أو variantId/sku في
+// الطلب) — منه يُقرأ الاسم التفصيلي وسعر الشراء من قاعدة بياناتنا، ولا
+// يغلبه مقاس/لون الشيت وحده. ثم اسم الشيت مع مقاس/لون مطابق حرفيًا،
+// ثم احتواء وحيد لا لبس فيه، ثم المعرف الوحيد إن لم يوجد غيره. مقاس
+// غامض («أسود» بين عباية أسود 1-4، أو «M» بين ألوان الفيست) لا يُخمَّن
+// له متغير، فيرجع null حتى يُختار المتغير التفصيلي صراحة.
 export function resolveShipmentVariant(catalog, order, params = {}) {
-  const chosenVariantId = String(order?.notes || '').trim().match(/^variant:(\d+)$/i)?.[1];
-  if (chosenVariantId) {
+  const findVariant = (pred) => {
     for (const p of catalog || []) {
-      const variant = (p.variants || []).find((v) => Number(v.id) === Number(chosenVariantId));
+      const variant = (p.variants || []).find(pred);
       if (variant) return { product: p, variant };
     }
+    return null;
+  };
+  const chosenVariantId = String(order?.notes || '').trim().match(/^variant:(\d+)$/i)?.[1];
+  if (chosenVariantId) {
+    const hit = findVariant((v) => Number(v.id) === Number(chosenVariantId));
+    if (hit) return hit;
+  }
+  if (params.variantId) {
+    const hit = findVariant((v) => Number(v.id) === Number(params.variantId));
+    if (hit) return hit;
+  }
+  if (params.sku) {
+    const hit = findVariant((v) => String(v.sku) === String(params.sku));
+    if (hit) return hit;
+  }
+  const chosen = baseDescription(order?.notes);
+  const chosenSku = chosen.match(/^(?:sku\s*)?(\d+)$/)?.[1];
+  if (chosenSku) {
+    const hit = findVariant((v) => String(v.sku) === chosenSku);
+    if (hit) return hit;
   }
   const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
   if (!product || !product.variants?.length) return null;
   const variants = product.variants;
-  const byId = params.variantId ? variants.find((v) => Number(v.id) === Number(params.variantId)) : null;
-  if (byId) return { product, variant: byId };
-  const bySku = params.sku ? variants.find((v) => String(v.sku) === String(params.sku)) : null;
-  if (bySku) return { product, variant: bySku };
+  if (chosen) {
+    const byChosen = variants.find((v) => normName(v.variant_name) === chosen);
+    if (byChosen) return { product, variant: byChosen };
+  }
   const orderVariant = normName(order.variant);
   if (orderVariant) {
     const exact = variants.find((v) => normName(v.variant_name) === orderVariant);
     if (exact) return { product, variant: exact };
     const contained = variants
       .filter((v) => { const n = normName(v.variant_name); return n && (orderVariant.includes(n) || n.includes(orderVariant)); })
-      .sort((a, b) => normName(b.variant_name).length - normName(a.variant_name).length)[0];
-    if (contained) return { product, variant: contained };
-  }
-  const chosen = baseDescription(order.notes);
-  if (chosen) {
-    // خانة «المنتج» تتعامل بالمعرف: «SKU 12345» أو الرقم وحده
-    const skuMatch = chosen.match(/^(?:sku\s*)?(\d+)$/);
-    if (skuMatch) {
-      const byChosenSku = variants.find((v) => String(v.sku) === skuMatch[1]);
-      if (byChosenSku) return { product, variant: byChosenSku };
-    }
-    const byChosen = variants.find((v) => normName(v.variant_name) === chosen);
-    if (byChosen) return { product, variant: byChosen };
+      .sort((a, b) => normName(b.variant_name).length - normName(a.variant_name).length);
+    // احتواء وحيد فقط: مرشحان أو أكثر لبس («M» بين ألوان الفيست ولو
+    // اختلفت أطوال الأسماء) فلا يُختار أطولهما تخمينًا
+    if (contained.length === 1) return { product, variant: contained[0] };
+    if (contained.length > 1) return null;
   }
   if (variants.length === 1) return { product, variant: variants[0] };
   return null;

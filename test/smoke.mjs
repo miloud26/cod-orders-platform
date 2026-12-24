@@ -261,9 +261,10 @@ try {
       && appJs.includes("periodText: 'الآن لحظيًا، لا حسب فلتر الفترة'")
       && appJs.includes('rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0)))'),
     `inTransit=${inTransitCases.filter((x) => inTransitFn(x)).length}/${inTransitCases.length}`);
-  check('خانة المنتج فيها منتجات شركة التوصيل فقط',
+  check('خانة المنتج فيها كل متغير تفصيلي باسمه ليُختار معرفه الصحيح',
     appJs.includes('function companyProductSelect(o')
-      && appJs.includes('addOption(`variant:${v.id}`, pr.sheet_name)')
+      && appJs.includes('addOption(`variant:${v.id}`,')
+      && appJs.includes('`${pr.sheet_name} — ${v.variant_name}`')
       && !appJs.includes('`SKU ${v.sku}`')
       && appJs.includes('<option value="">اختر المنتج</option>'));
   check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض غير منتج الشركة',
@@ -784,6 +785,41 @@ try {
       && appJs.includes('showVariant: true') && appJs.includes("'<th>اسم المتغير</th>'")
       && appJs.includes('x.variant_name') && appJs.includes('ord?.variant'),
     JSON.stringify(variantEnriched.map((x) => [x.code, x.variant_name])));
+  // سلسلة المتغير التفصيلي بمعرفه: اختيار صريح يفوز على مقاس شيت غامض،
+  // والغامض وحده لا يُخمَّن، والمرتجع يعرض الاسم التفصيلي من قاعدتنا
+  // بمعرف SKU المحفوظ (عباية/فيست كما سجلها ميلود بأسعار شرائها).
+  const detailedCatalog = [
+    { id: 20, sheet_name: 'طقم ليبي ملكي', variants: [1, 2, 3, 4].map((n) => ({
+      id: 200 + n, product_id: 20, sku: String(50641461 + n),
+      variant_name: `عباية أسود - ${n}`, purchase_price: 145 })) },
+    { id: 21, sheet_name: 'جيلي رجالي أنيق', variants: [
+      { id: 211, product_id: 21, sku: '50641450', variant_name: 'فيست غولف رصاصي - M', purchase_price: 70 },
+      { id: 212, product_id: 21, sku: '50641454', variant_name: 'فيست غولف بني - M', purchase_price: 70 },
+    ] },
+  ];
+  const explicitWins = resolveShipmentVariant(detailedCatalog,
+    { product: 'طقم ليبي ملكي', variant: 'أسود', notes: 'SKU 50641464', quantity: 1 });
+  const ambiguousSheet = resolveShipmentVariant(detailedCatalog,
+    { product: 'طقم ليبي ملكي', variant: 'أسود', notes: '', quantity: 1 });
+  const ambiguousSize = resolveShipmentVariant(detailedCatalog,
+    { product: 'جيلي رجالي أنيق', variant: 'M', notes: '', quantity: 1 });
+  const detailedReturn = enrichCompanyShipments(detailedCatalog, [
+    { code: 'DET-1', status_code: 'RTRN', sku: '50641464', description: 'طقم ليبي ملكي × 1', ref_number: '' },
+    { code: 'DET-2', status_code: 'RTRN', description: 'جيلي رجالي أنيق × 1', ref_number: 'ORD-950' },
+  ], [{ id: 950, product: 'جيلي رجالي أنيق', variant: 'M', notes: 'variant:212',
+    shipment_sku: '50641454', phone: '0911111111' }]);
+  check('المتغير التفصيلي بمعرفه: الصريح يفوز والغامض لا يُخمَّن والمرتجع باسمه من قاعدتنا',
+    explicitWins?.variant?.sku === '50641464'
+      && explicitWins?.variant?.variant_name === 'عباية أسود - 3'
+      && buildShipmentProducts({ quantity: 1 }, explicitWins, 320)[0].productId === 50641464
+      && ambiguousSheet === null && ambiguousSize === null
+      && detailedReturn[0].variant_name === 'عباية أسود - 3'
+      && detailedReturn[1].sku === '50641454'
+      && detailedReturn[1].variant_name === 'فيست غولف بني - M'
+      && appJs.includes('orderByRefForCost')
+      && serverJs.includes('!params.variantId && !params.sku'),
+    JSON.stringify({ explicit: explicitWins?.variant?.sku,
+      returns: detailedReturn.map((x) => [x.sku, x.variant_name]) }));
   // ناشر الملابس 299 EXCLD: الشركة تحصّل 299+شحن 15=314، تأخذ
   // حقها 21 (توصيل 15 + تحصيل 6) فيبقى المستحق 299−6=293 لا 299،
   // والفرق 6 سببه رسوم التحصيل بأرقام الشركة نفسها.
@@ -1327,10 +1363,11 @@ try {
     `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون كافٍ'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
-  check('مخزون كافٍ يرفع للشركة بمعرف المتغير',
+  check('مخزون كافٍ يرفع للشركة بمعرف المتغير ويُحفظ المعرف على الشحنة',
     r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 1
       && deliveryCreateInputs[0].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2,
+      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2
+      && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون مجهول'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });

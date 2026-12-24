@@ -373,7 +373,11 @@ async function shipOrder(order, params, actor) {
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
   const shipmentProducts = buildShipmentProducts(order, resolvedVariant, productPrice);
-  if (!String(order.notes || '').trim() && !shipmentProducts) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
+  // لا رفع بلا اختيار صريح للمتغير التفصيلي في خانة «المنتج» (أو
+  // variantId/sku في الطلب): مقاس الشيت وحده لا يحدد معرف SKU، ومن
+  // الاختيار يُرسل المعرف ويُحفظ على الشحنة فيُقرأ اسمه وسعر شرائه
+  // من قاعدة بياناتنا عند المرتجعات والمسلّمة والفائدة.
+  if (!String(order.notes || '').trim() && !params.variantId && !params.sku) throw new Error(`الطلب ${order.id}: اختر المنتج في خانة «المنتج» أولًا — هو المنتج الذي يُرسل لشركة التوصيل`);
   const knownCompanyProducts = [...new Set([
     ...db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
       .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean),
