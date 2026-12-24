@@ -333,10 +333,13 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .dashboard-top .kpi-hint{font-size:10px}
 .kpi-panel{display:flex;flex-direction:column;gap:10px;min-width:0}
 .dashboard-top .kpi-wide{width:100%;box-sizing:border-box;align-items:center}
-.dashboard-top .kpi-final-cost{padding:14px 16px}
-.dashboard-top .kpi-final-cost .kpi-chip{width:40px;height:40px;border-radius:11px;font-size:20px}
-.dashboard-top .kpi-final-cost .kpi-num{font-size:28px}
-.dashboard-top .kpi-final-cost .kpi-label{font-size:13.5px;font-weight:700}
+/* كوست الإعلان أولًا (يمين RTL) والكوست النهائي بجانبه يسارًا،
+   مقتسمين عرض العنصر بالتساوي */
+.dashboard-top .kpi-cost-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%}
+.dashboard-top .kpi-cost-card{padding:14px 16px;align-items:center;box-sizing:border-box}
+.dashboard-top .kpi-cost-card .kpi-chip{width:40px;height:40px;border-radius:11px;font-size:20px}
+.dashboard-top .kpi-cost-card .kpi-num{font-size:28px}
+.dashboard-top .kpi-cost-card .kpi-label{font-size:13.5px;font-weight:700}
 .dashboard-top .kpi-profit{padding:18px 20px;border-color:rgba(22,163,74,.38);background:linear-gradient(135deg,rgba(22,163,74,.10),var(--card) 58%);box-shadow:0 5px 18px rgba(22,163,74,.12)}
 .dashboard-top .kpi-profit .kpi-chip{width:48px;height:48px;border-radius:13px;font-size:24px}
 .dashboard-top .kpi-profit .kpi-num{font-size:37px;line-height:1.05}
@@ -375,8 +378,8 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
   .dashboard-top .kpi-chip{width:38px;height:38px;font-size:19px}
   .dashboard-top .kpi-num{font-size:20px}
   .dashboard-top .kpi-label{font-size:11.5px}
-  .dashboard-top .kpi-final-cost{padding:14px 15px}
-  .dashboard-top .kpi-final-cost .kpi-num{font-size:25px}
+  .dashboard-top .kpi-cost-card{padding:14px 15px}
+  .dashboard-top .kpi-cost-card .kpi-num{font-size:25px}
   .dashboard-top .kpi-profit{padding:16px}
   .dashboard-top .kpi-profit .kpi-chip{width:44px;height:44px;font-size:22px}
   .dashboard-top .kpi-profit .kpi-num{font-size:32px}
@@ -391,8 +394,11 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
   .dashboard-top .kpi-chip{width:30px;height:30px;font-size:15px;border-radius:9px}
   .dashboard-top .kpi-num{font-size:17px}
   .dashboard-top .kpi-label{font-size:10.5px;line-height:1.45}
-  .dashboard-top .kpi-final-cost .kpi-num{font-size:23px}
-  .dashboard-top .kpi-final-cost .kpi-label{font-size:12.5px}
+  .dashboard-top .kpi-cost-row{gap:8px}
+  .dashboard-top .kpi-cost-card{padding:12px 10px}
+  .dashboard-top .kpi-cost-card .kpi-chip{width:34px;height:34px;font-size:17px}
+  .dashboard-top .kpi-cost-card .kpi-num{font-size:23px}
+  .dashboard-top .kpi-cost-card .kpi-label{font-size:12.5px}
   .dashboard-top .kpi-profit{padding:15px 14px}
   .dashboard-top .kpi-profit .kpi-num{font-size:30px}
   .dashboard-top .kpi-profit .kpi-label{font-size:14.5px}

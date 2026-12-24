@@ -911,6 +911,9 @@ function renderDashboard() {
   }
   const spendByProduct = [...spendMap.entries()].map(([name, amount]) => ({ name, amount }));
   const adSpendKnown = metaFetched;
+  // كوست الإعلان = إنفاق الفترة ÷ الطلبات الواردة في الفترة نفسها؛
+  // والكوست النهائي بعده = الإنفاق نفسه ÷ الطلبات المسلّمة.
+  const adCostUsd = st.total && adSpendKnown ? adSpend / st.total : null;
   const finalCostUsd = cDelivered.length && adSpendKnown ? adSpend / cDelivered.length : null;
   // عدد القطع في الشحنة: كمية الطلبية المرتبطة أولًا، ثم بيانات الشركة،
   // ثم «×N» في الوصف؛ حتى لا تُخصم قطعة واحدة من طلبية متعددة القطع.
@@ -1363,7 +1366,10 @@ function renderDashboard() {
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, `الطلبات المرتجعة (تكلفتها ${fmt(returnsCost)})`, '', 'returned')}
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}
     </div>
-    ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-wide kpi-final-cost')}
+    <div class="kpi-cost-row">
+      ${kpi('📣', 'rgba(24,119,242,.12)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
+      ${kpi('🎯', 'rgba(220,38,38,.12)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
+    </div>
     ${kpi('💎', 'rgba(22,163,74,.16)', profitKnown ? fmt(Math.round(profit)) : '—', 'الفايدة الصافية',
       profitKnown ? `<div class="kpi-sub">سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة: ${fmt(wholesaleCost)}</div>`
         : (!purchaseKnown ? `<div class="kpi-sub">ينقص سعر شراء: ${esc(missingPurchaseText)}</div>`
