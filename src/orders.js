@@ -40,6 +40,61 @@ export function isCancelledStatus(status) {
   return st.includes('ملغ') || st.includes('إلغاء') || st.includes('الغاء') || st === 'cancelled' || st === 'canceled';
 }
 
+// أي طلبية ملغاة تُخفى افتراضيًا من الواجهة وحدها أوتوماتيكيًا بعد 24
+// ساعة من إدراجها ملغاة، دون أي تدخل بشري ودون حذف حقيقي: تبقى في
+// قاعدة البيانات ومحسوبة في كل الإحصائيات كما في الحذف الافتراضي.
+// لحظة الإلغاء تُختم في cancelled_at من أحدث حدث حالة إلى ملغاة (تعديل
+// يدوي/جماعي/CSV أو إنشاء ملغاة من الشيت)، فلا يصفّرها تعديل ملاحظات
+// لاحق؛ وبلا حدث (ملغاة قديمة قبل الميزة) تُؤخذ من آخر تحديث للطلبية.
+// إن خرجت من الإلغاء مُسح الختم، فإلغاؤها من جديد يبدأ 24 ساعة جديدة.
+export const CANCELLED_AUTO_HIDE_MS = 24 * 60 * 60 * 1000;
+export function autoHideCancelledOrders(db, now = new Date()) {
+  try { db.exec('ALTER TABLE orders ADD COLUMN cancelled_at TEXT'); } catch { /* موجود */ }
+  const nowMs = now.getTime();
+  const orders = db.prepare(
+    'SELECT id, status, hidden_from_table, cancelled_at, updated_at FROM orders').all();
+  const cancelledIds = new Set(orders.filter((o) => isCancelledStatus(o.status)).map((o) => o.id));
+  const latestCancelEvent = new Map();
+  if (cancelledIds.size) {
+    for (const e of db.prepare(
+      "SELECT order_id, to_value, created_at FROM order_events WHERE type IN ('status','created')").all()) {
+      if (!cancelledIds.has(e.order_id) || !isCancelledStatus(e.to_value)) continue;
+      const prev = latestCancelEvent.get(e.order_id);
+      if (!prev || Date.parse(e.created_at) > Date.parse(prev)) {
+        latestCancelEvent.set(e.order_id, e.created_at);
+      }
+    }
+  }
+  let stamped = 0, cleared = 0, hidden = 0;
+  db.exec('BEGIN');
+  try {
+    for (const o of orders) {
+      if (!isCancelledStatus(o.status)) {
+        if (o.cancelled_at) {
+          db.prepare('UPDATE orders SET cancelled_at=NULL WHERE id=?').run(o.id);
+          cleared++;
+        }
+        continue;
+      }
+      const stamp = latestCancelEvent.get(o.id) || o.cancelled_at || o.updated_at;
+      if (stamp !== o.cancelled_at) {
+        db.prepare('UPDATE orders SET cancelled_at=? WHERE id=?').run(stamp, o.id);
+        stamped++;
+      }
+      if (!o.hidden_from_table && Date.parse(stamp) <= nowMs - CANCELLED_AUTO_HIDE_MS) {
+        db.prepare('UPDATE orders SET hidden_from_table=1, updated_at=? WHERE id=?')
+          .run(now.toISOString(), o.id);
+        addEvent(db, o.id, { type: 'hide', from: 'ظاهرة في الجدول', to: 'مخفية من الجدول',
+          source: 'auto', actor: 'النظام',
+          note: 'إخفاء افتراضي تلقائي: ملغاة منذ أكثر من 24 ساعة' });
+        hidden++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { stamped, cleared, hidden };
+}
+
 // صيغة تاريخ الشيت: 15/12 - 14H : 11M (يوم/شهر - ساعة:دقيقة، بلا سنة)
 // وقد يصل ISO (خلية تاريخ في الشيت تُسلسل من Apps Script getValues)
 // مثل 2026-12-20T09:11:00.000Z أو 20/12/2026 — بدون دعمهما يضيع
@@ -243,6 +298,18 @@ export function orderFingerprint(o) {
     .update(`${phone}|${String(o.product).trim()}|${String(o.date_raw).trim()}`).digest('hex');
 }
 
+// معرف الطلبية عند ميلود هو رقم الهاتف مع المنتج: نفس الهاتف ونفس
+// المنتج طلبية واحدة تمر مرة واحدة فقط أبدًا، مهما اختلف التاريخ أو
+// الصف أو باقي المعلومات؛ ونفس الهاتف مع منتج مختلف طلبية عادية
+// تدخل. الهاتف يُطبَّع (09… أو 9 أرقام أو +218… شيء واحد) والمنتج
+// يُطبَّع (همزات/ة/مسافات) حتى لا تمر النسخة بصيغة كتابة مختلفة.
+export function phoneProductKey(o) {
+  const phone = phoneMatchKey(o?.phone);
+  const product = normStatus(o?.product);
+  if (!phone || !product) return '';
+  return 'pp:' + createHash('sha256').update(`${phone}|${product}`).digest('hex');
+}
+
 // حذف فعلي نهائي: شاهد بمفتاح dedupe + مسح الطلبية وأحداثها وشحنتها في transaction واحدة.
 // يرجع عدد ما حُذف فعلًا (المعرّفات غير الموجودة أو المكررة لا تُحتسب).
 export function deleteOrders(db, ids, actor = '') {
@@ -264,6 +331,8 @@ export function deleteOrders(db, ids, actor = '') {
       if (order.dedupe_key) tombstone.run(order.dedupe_key, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
       const fp = orderFingerprint(order);
       if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      const pp = phoneProductKey(order);
+      if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
       delEvents.run(id);
       delShipments.run(id);
       deleted += Number(delOrder.run(id).changes || 0);
@@ -736,10 +805,18 @@ export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', targe
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-// إدخال/تحديث طلبات من الشيت أو CSV دون تكرار، مع أحداث دورة حياة
+// إدخال الطلبات من الشيت/قنوات البيع وCSV دون تكرار، مع أحداث دورة حياة.
+// قاعدة ميلود حرفيًا: مصدر بيانات الطلبات هو قاعدة البيانات فقط. الشيت
+// يُستعمل أول مرة فقط لإدخال الطلبات غير المكررة وتنتهي مهمته: عند أي
+// سحب جديد تبقى قاعدة البيانات كما هي، لا تتأثر بحالة المنتج في الشيت
+// ولا بأي حقل آخر (حالة/اتصالات/ملاحظات/سعر/منطقة…). ومعرف الطلبية
+// هو رقم الهاتف مع المنتج: نفس الهاتف ونفس المنتج لا يمر أبدًا مرة
+// ثانية ولا يدخل قاعدة البيانات، ونفس الهاتف مع منتج مختلف عادي.
+// CSV اليدوي وحده يبقى تحديثًا كما كان، لأنه ليس سحب شيت.
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
-  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0;
+  const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
+  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0;
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
@@ -754,8 +831,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     channel_name=CASE WHEN COALESCE(channel_name, '') = '' THEN ? ELSE channel_name END,
     updated_at=? WHERE id=?`);
   const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
-  // تأكيد ميلود مرة واحدة من قاعدة البيانات: حالة الشيت القديمة نفسها
-  // لا ترجع فوق «مؤكدة» عند كل سحب، وقيمة جديدة مختلفة في الشيت تسري.
+  // تأكيد ميلود مرة واحدة من قاعدة البيانات (مسار CSV القديم فقط):
+  // حالة الشيت القديمة نفسها لا ترجع فوق «مؤكدة» عند إعادة الاستيراد.
   const confirmOnces = [CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PREV_KEY,
     CONFIRM_PHONE_ONCE_PREV2_KEY, CONFIRM_PHONE_ONCE_PREV3_KEY,
     CONFIRM_PHONE_ONCE_PREV4_KEY, CONFIRM_PHONE_ONCE_PREV5_KEY]
@@ -770,94 +847,17 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         && [target.fromSheetStatus || '', target.fromStatus || '']
           .includes(String(o.sheet_status ?? o.status ?? '')));
     });
-  // سحب القنوات insert-only: لا نكتب فوق تعديلات المنصة أبدًا، لكن صفًا
-  // وصل ناقصًا من الشيت (بلا منطقة/سعر/مقاس) ثم اكتمل فيه يجب أن
-  // يكتمل هنا — نملأ الحقول الفارغة فقط، ولا نمسّ حالة/ملاحظات ممتلئة.
-  const fillEmpty = (existing, o, { sheetRow = false } = {}) => {
-    const sets = [], vals = [];
-    for (const f of ['date_raw', 'product', 'customer_name', 'phone', 'wilaya', 'commune', 'variant', 'offer']) {
-      if (!existing[f] && o[f]) { sets.push(`${f}=?`); vals.push(o[f]); existing[f] = o[f]; }
-    }
-    if (!existing.day && o.day) { sets.push('day=?', 'hour=?'); vals.push(o.day, o.hour); existing.day = o.day; }
-    if ((existing.price === null || existing.price === undefined) && o.price !== null && o.price !== undefined) {
-      sets.push('price=?'); vals.push(o.price); existing.price = o.price;
-    }
-    if ((existing.delevery === null || existing.delevery === undefined) && o.delevery !== null && o.delevery !== undefined) {
-      sets.push('delevery=?'); vals.push(o.delevery); existing.delevery = o.delevery;
-    }
-    if (!existing.total && o.total) { sets.push('total=?'); vals.push(o.total); existing.total = o.total; }
-    if (sheetRow && o.sheet_row && existing.sheet_row !== o.sheet_row) {
-      sets.push('sheet_row=?'); vals.push(o.sheet_row); existing.sheet_row = o.sheet_row;
-    }
-    if ((existing.channel_id === null || existing.channel_id === undefined) && o.channel_id) {
-      sets.push('channel_id=?'); vals.push(o.channel_id); existing.channel_id = o.channel_id;
-    }
-    if (!existing.channel_name && o.channel_name) {
-      sets.push('channel_name=?'); vals.push(o.channel_name); existing.channel_name = o.channel_name;
-    }
-    if (!sets.length) return false;
-    db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
-    return true;
-  };
-  // حالة الشيت (عمود L) هي حالة الطلب قبل الشحن حرفيًا: عند تغيّرها في
-  // الشيت نفسه تنعكس هنا مع حدث دورة حياة، وعدد الاتصالات (M) وملاحظات
-  // الشيت وكل خلايا الصف تُحدَّث معها. المقارنة مع sheet_status المخزنة
-  // لا مع status المنصة: إن أكّد عامل التأكيد طلبية في المنصة وبقي عمود
-  // L فارغًا كما كان، فالسحب التالي لا يمسح تأكيده إلى «بدون حالة»؛
-  // وإن تغيّر عمود L فعلًا (ولو إلى فارغ) سرت قيمته الجديدة. المرفوعة
-  // لشركة التوصيل لا تُمسّ: حالتها بعد الشحن من الشركة، ولا تعود
-  // «مؤكدة» في الجدول ولا تُرفع مرتين.
-  const syncSheetStatus = (existing, o) => {
-    const sets = [], vals = [];
-    let changed = false;
-    const uploaded = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
-    const protectedConfirm = isProtectedConfirm(existing, o);
-    const sheetStatusChanged = o.sheet_status_present
-      && (existing.sheet_status || '') !== (o.sheet_status || '');
-    if (sheetStatusChanged && !uploaded && !protectedConfirm && (existing.status || '') !== (o.status || '')) {
-      sets.push('status=?'); vals.push(o.status || '');
-      addEvent(db, existing.id, { type: 'status', from: existing.status || '', to: o.status || '', source, actor, note: 'حالة الطلب من عمود L في الشيت' });
-      existing.status = o.status || '';
-      changed = true; statusChanged++;
-    }
-    if (sheetStatusChanged && !protectedConfirm) {
-      sets.push('sheet_status=?'); vals.push(o.sheet_status || ''); existing.sheet_status = o.sheet_status || '';
-    }
-    if (o.sheet_calls_present && !uploaded && (existing.calls || '') !== (o.calls || '')) {
-      sets.push('calls=?'); vals.push(o.calls || ''); existing.calls = o.calls || ''; changed = true;
-    }
-    if ((existing.sheet_notes || '') !== (o.sheet_notes || '')) {
-      sets.push('sheet_notes=?'); vals.push(o.sheet_notes || ''); existing.sheet_notes = o.sheet_notes || '';
-    }
-    if ((existing.sheet_data || '') !== (o.sheet_data || '')) {
-      sets.push('sheet_data=?'); vals.push(o.sheet_data || ''); existing.sheet_data = o.sheet_data || '';
-    }
-    if (!sets.length) return false;
-    db.prepare(`UPDATE orders SET ${sets.join(', ')}, updated_at=? WHERE id=?`).run(...vals, nowIso(), existing.id);
-    return changed;
-  };
-  // مفتاح dedupe الموحّد فيه رقم الصف: حذف/إدراج صف في الشيت يزيح كل
-  // الصفوف فتتكرر كل الطلبيات. بصمة (هاتف+منتج+تاريخ) بعدّاد في كل
-  // مسارات الإدخال وبلا ربط برقم القناة: كل نسخة موجودة أصلًا تستهلك
-  // ظهورًا واحدًا في الدفعة المسحوبة، فلا تتكرر المنزاحة ولا تدخل نفس
-  // الطلبية مرة من قناة ومرة من الشيت المباشر، وتبقى طلبية جديدة
-  // متماثلة تمامًا تُدخل عاديًا لأن ظهورها زائد عن الموجود.
+  // هويات هاتف+منتج الموجودة أصلًا في قاعدة البيانات، وتُضاف إليها كل
+  // طلبية تدخل في هذه الدفعة نفسها فلا تمر نسختها الثانية داخلها.
+  const identityPool = new Set();
   const fpPool = new Map();
-  const fpAllowance = new Map();
   for (const e of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
+    const pp = phoneProductKey(e);
+    if (pp) identityPool.add(pp);
     const fp = orderFingerprint(e);
     if (!fp) continue;
     if (!fpPool.has(fp)) fpPool.set(fp, []);
     fpPool.get(fp).push(e);
-  }
-  // المسموح إدخاله من كل بصمة = ظهورها في الدفعة ناقص الموجود أصلًا
-  const sheetCounts = new Map();
-  for (const o of orders) {
-    const fp = orderFingerprint(o);
-    if (fp) sheetCounts.set(fp, (sheetCounts.get(fp) || 0) + 1);
-  }
-  for (const [fp, n] of sheetCounts) {
-    fpAllowance.set(fp, Math.max(0, n - (fpPool.get(fp)?.length || 0)));
   }
   const removeFromPool = (fp, id) => {
     const pool = fp ? fpPool.get(fp) : null;
@@ -865,26 +865,9 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     const i = pool.findIndex((e) => e.id === id);
     if (i >= 0) pool.splice(i, 1);
   };
-  // نسخة قديمة بمفتاح ما قبل التوحيد تُنقل للمفتاح الموحّد عند أول
-  // مطابقة بالبصمة، إن كان حرًا؛ المرفوعة لا يُمسّ مفتاحها.
-  const migrateKey = (existing, key) => {
-    if (existing.dedupe_key === key) return;
-    if (existing.status === 'مرفوعة لشركة التوصيل' || hasShipment.get(existing.id)) return;
-    if (find.get(key)) return;
-    db.prepare('UPDATE orders SET dedupe_key=? WHERE id=?').run(key, existing.id);
-    existing.dedupe_key = key;
-  };
-  const handleExisting = (existing, o, key, { shifted = false } = {}) => {
-    if (insertOnly) {
-      const filled = fillEmpty(existing, o, { sheetRow: shifted });
-      const statusSynced = syncSheetStatus(existing, o);
-      migrateKey(existing, key);
-      if (filled || statusSynced) updated++; else skipped++;
-      return;
-    }
-    // المرفوعة لا ترجع لحالة الشيت: ما بعد الشحن حقيقته عند الشركة.
-    // وحالة المنصة لا تُكتب فوقها إلا إن تغيّر عمود L نفسه عن آخر قيمة
-    // مسحوبة منه؛ بقاؤه فارغًا كما كان لا يمسح تأكيد عامل التأكيد.
+  // تحديث CSV اليدوي فقط: المرفوعة لا ترجع لحالة الملف، وتأكيد
+  // المنصة لا يُمسح ببقاء عمود الحالة فارغًا كما كان.
+  const handleExistingCsv = (existing, o, key) => {
     const uploadedExisting = existing.status === 'مرفوعة لشركة التوصيل' || !!hasShipment.get(existing.id);
     const protectedConfirm = isProtectedConfirm(existing, o);
     const sheetStatusChanged = o.sheet_status_present
@@ -901,7 +884,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       o.sheet_notes || '', o.sheet_data || '',
       o.channel_id ?? null, o.channel_name || '', nowIso(), existing.id);
     if (!uploadedExisting && !protectedConfirm && sheetStatusChanged && existing.status !== o.status) {
-      addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من عمود L في الشيت' });
+      addEvent(db, existing.id, { type: 'status', from: existing.status, to: o.status, source, actor, note: 'حالة الطلب من ملف CSV' });
       statusChanged++;
     }
     updated++;
@@ -910,44 +893,50 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   try {
     for (const o of orders) {
       if (!o.date_raw && !o.phone && !o.product) continue;
-      // مفتاح واحد حرفيًا مهما كان مسار السحب أو القناة
       const key = dedupeKey(o);
-      // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب القنوات أو إعادة الاستيراد،
-      // وإن وُجدت نسخة منها رغم الشاهد (استعادة قديمة مثلًا) تُمسح فورًا.
       const fp = orderFingerprint(o);
-      if (findDeleted.get(key) || (fp && findDeleted.get(fp))) {
+      const pp = phoneProductKey(o);
+      // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب الشيت أو إعادة
+      // الاستيراد، وإن وُجدت نسخة منها رغم الشاهد تُمسح فورًا.
+      if (findDeleted.get(key) || (fp && findDeleted.get(fp)) || (pp && findDeleted.get(pp))) {
         const ghost = find.get(key);
         if (ghost) {
           db.prepare('DELETE FROM order_events WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM shipments WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM orders WHERE id = ?').run(ghost.id);
           removeFromPool(fp, ghost.id);
+          if (pp) identityPool.delete(pp);
         }
         deletedSkipped++;
+        continue;
+      }
+      // نفس الهاتف ونفس المنتج موجود أصلًا: لا يمر أبدًا ولا يدخل
+      // قاعدة البيانات، وقاعدة البيانات تبقى كما هي حرفيًا.
+      if (sheetPull && pp && identityPool.has(pp)) {
+        duplicateSkipped++; skipped++;
         continue;
       }
       const existing = find.get(key);
       if (existing) {
         removeFromPool(fp, existing.id);
-        handleExisting(existing, o, key);
+        if (sheetPull) { skipped++; continue; }
+        handleExistingCsv(existing, o, key);
         continue;
       }
-      // لا مطابقة بالمفتاح: البصمة بعدّادها تقرر. نسخة بنفس الصف أولًا
-      // (مفتاحها قديم قبل التوحيد)، وإلا إن زاد ظهور البصمة في الدفعة
-      // عن الموجود فهي طلبية جديدة متماثلة وتُدخل، وإلا فهي نفس
-      // الطلبية منزاحة الصف أو قادمة من مسار سحب آخر فتُطابَق.
+      // بلا هوية هاتف+منتج كاملة (هاتف أو منتج فارغ): بصمة
+      // هاتف+منتج+تاريخ تمنع تكرار نفس الصف المنزاح من الشيت،
+      // وموجودها لا يُعدَّل من سحب الشيت أيضًا.
       const pool = fp ? fpPool.get(fp) : null;
-      let matched = null;
       if (pool?.length) {
         const sameRow = pool.findIndex((e) => Number(e.sheet_row) === Number(o.sheet_row));
-        if (sameRow >= 0) matched = pool.splice(sameRow, 1)[0];
-        else if (!(fpAllowance.get(fp) > 0)) matched = pool.shift();
+        const matched = sameRow >= 0 ? pool.splice(sameRow, 1)[0]
+          : (sheetPull ? pool.shift() : null);
+        if (matched) {
+          if (sheetPull) { skipped++; continue; }
+          handleExistingCsv(matched, o, key);
+          continue;
+        }
       }
-      if (matched) {
-        handleExisting(matched, o, key, { shifted: true });
-        continue;
-      }
-      if (fp && fpAllowance.get(fp) > 0) fpAllowance.set(fp, fpAllowance.get(fp) - 1);
       const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
         o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes || '',
         o.signals || '', source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso(),
@@ -955,8 +944,9 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const newId = Number(info.lastInsertRowid);
       addEvent(db, newId, {
         type: 'created', to: o.status || 'جديد', source, actor,
-        note: source === 'sheet' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
+        note: source === 'sheet' || source === 'channel' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
       });
+      if (pp) identityPool.add(pp);
       if (fp) {
         if (!fpPool.has(fp)) fpPool.set(fp, []);
         fpPool.get(fp).push({ ...o, id: newId, dedupe_key: key });
@@ -965,7 +955,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, deletedSkipped, statusChanged, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, statusChanged, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

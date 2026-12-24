@@ -256,6 +256,9 @@ for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NU
   ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"],
   // حذف افتراضي: إخفاء من جدول الطلبات فقط دون أي حذف فعلي من قاعدة البيانات
   ['hidden_from_table','INTEGER NOT NULL DEFAULT 0'],
+  // لحظة إدراج الطلبية ملغاة: بعد 24 ساعة منها تُخفى افتراضيًا وحدها
+  // أوتوماتيكيًا دون تدخل بشري، وتبقى في القاعدة والإحصائيات
+  ['cancelled_at','TEXT'],
   // ملاحظات حرة لكل طلبية يكتبها المستخدم: فارغة ابتداءً، منفصلة عن ملاحظات الشيت والشركة
   ['order_notes',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }

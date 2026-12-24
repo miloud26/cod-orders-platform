@@ -232,6 +232,18 @@ try {
       && bootIds(boot1) === bootIds(boot2)
       && new Set((boot2.data.orders || []).map((o) => o.id)).size === (boot2.data.orders || []).length,
     `orders=${(boot2.data.orders || []).length}`);
+  // دورة مصادر صامتة كل 3 دقائق: ريكوست حرفي للشيت وشركة التوصيل
+  // وAds Manager، وعرض في مكانه إن تغير شيء فقط بلا إعادة رسم إن لم
+  // يتغير، فلا ينتبه صاحب الشغل أن الواجهة تحدثت ولا يحتاج رفراش.
+  check('دورة مصادر كل 3 دقائق وعرض صامت بلا إعادة رسم عند عدم التغيّر',
+    appJsAuto.includes('async function syncSourcesAutomatic(dueOnly = true)')
+      && appJsAuto.includes("api('/api/sync/sheet', { method: 'POST', body: { dueOnly }")
+      && appJsAuto.includes("api('/api/shipments/refresh', { method: 'POST', body: { dueOnly: true }")
+      && appJsAuto.includes('pollMetaSpendAutomatic().catch(() => null)')
+      && appJsAuto.includes('setInterval(() => { void syncSourcesAutomatic(true); }, 3 * 60 * 1000)')
+      && appJsAuto.includes('const unchanged = silent && bootstrapRendered && signature === lastBootstrapSignature;')
+      && appJsAuto.includes('if (unchanged) return;')
+      && !appJsAuto.includes('syncChannelsAutomatic'));
   // رفراش إجباري مرة واحدة لكل الحسابات: حسابان مفتوحان (مدير وعامل
   // تأكيد) تصلهما نفس الإشارة مع النبضة، وإعادة جلبهما من قاعدة
   // البيانات تعطي نفس الطلبيات ونفس الأرقام المشتركة في نفس الوقت،
@@ -461,7 +473,7 @@ try {
       && appJs2.includes('canonicalStatus(o.status) || \'بدون حالة\'')
       && appJs2.includes("(canonicalStatus(o.status) || 'بدون حالة') !== canonicalStatus(f.status)"),
     JSON.stringify({ confirmed: cs3.confirmed, rate: cs3.confirmationRate, byStatus: cs3.byStatus }));
-  // الجلب المستحق لشحنات الشركة (كل ساعة) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
+  // الجلب المستحق لشحنات الشركة (كل 5 دقائق) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
   check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: {} });
@@ -535,6 +547,54 @@ try {
   r = await call('/api/bootstrap', { cookie: admin });
   check('المُظهَرة عادت ظاهرة وبقيت محسوبة',
     r.data.orders.find((o) => o.id === target.id)?.hidden_from_table === 0 && r.data.stats.total === 5);
+  { // الملغاة تُخفى افتراضيًا وحدها بعد 24 ساعة من إلغائها، بلا حذف
+    // حقيقي وتبقى في الإحصائيات؛ قبلها ظاهرة، والخروج من الإلغاء
+    // يمسح الختم فالإلغاء الجديد يبدأ عدّادًا جديدًا
+    const { openDb: openTmpDb, addEvent: addTmpEvent } = await import('../src/db.js');
+    const { upsertOrders: upsertTmp, rowToOrder: rowTmp,
+      autoHideCancelledOrders, computeStats: statsTmp } = await import('../src/orders.js');
+    const tmpDb = openTmpDb(join(tmp, 'cancel-hide.db'));
+    const mkRow = (phone, status) => rowTmp(['24/12 - 10H : 00M', 'منتج', 'زبون', phone,
+      'طرابلس', 'طرابلس', '1', '', 100, 15, 115, status, '', ''], 2);
+    upsertTmp(tmpDb, [mkRow('0911111111', ''), mkRow('0922222222', 'ملغاة'),
+      mkRow('0933333333', 'مؤكدة')], { source: 'channel', insertOnly: true });
+    const byPhone = Object.fromEntries(tmpDb.prepare('SELECT id, phone FROM orders').all()
+      .map((o) => [o.phone, o.id]));
+    const t0 = new Date('2026-12-24T12:00:00Z');
+    tmpDb.prepare("UPDATE orders SET status='ملغاة', updated_at=? WHERE id=?")
+      .run(t0.toISOString(), byPhone['0911111111']);
+    addTmpEvent(tmpDb, byPhone['0911111111'],
+      { type: 'status', from: '', to: 'ملغاة', source: 'manual', actor: 'worker' });
+    tmpDb.prepare("UPDATE order_events SET created_at=? WHERE order_id=? AND type='status'")
+      .run(t0.toISOString(), byPhone['0911111111']);
+    tmpDb.prepare("UPDATE order_events SET created_at=? WHERE order_id=? AND type='created'")
+      .run(t0.toISOString(), byPhone['0922222222']);
+    const hiddenOf = (phone) => tmpDb.prepare(
+      'SELECT hidden_from_table, cancelled_at FROM orders WHERE phone=?').get(phone);
+    let sweep = autoHideCancelledOrders(tmpDb, new Date(t0.getTime() + 23 * 3600e3));
+    check('ملغاة قبل 24 ساعة: ظاهرة وختم الإلغاء محفوظ',
+      sweep.hidden === 0 && hiddenOf('0911111111').hidden_from_table === 0
+        && hiddenOf('0911111111').cancelled_at === t0.toISOString()
+        && hiddenOf('0922222222').hidden_from_table === 0,
+      JSON.stringify(sweep));
+    sweep = autoHideCancelledOrders(tmpDb, new Date(t0.getTime() + 24 * 3600e3 + 1000));
+    const tmpStats = statsTmp(tmpDb.prepare('SELECT * FROM orders').all(), []);
+    check('ملغاة بعد 24 ساعة: مخفية افتراضيًا وباقية في القاعدة والإحصائيات',
+      sweep.hidden === 2 && hiddenOf('0911111111').hidden_from_table === 1
+        && hiddenOf('0922222222').hidden_from_table === 1
+        && hiddenOf('0933333333').hidden_from_table === 0
+        && tmpStats.total === 3 && tmpStats.cancelled === 2,
+      JSON.stringify({ sweep, total: tmpStats.total, cancelled: tmpStats.cancelled }));
+    tmpDb.prepare("UPDATE orders SET status='مؤكدة', hidden_from_table=0 WHERE id=?")
+      .run(byPhone['0911111111']);
+    sweep = autoHideCancelledOrders(tmpDb, new Date(t0.getTime() + 30 * 3600e3));
+    check('الخروج من الإلغاء يمسح الختم ولا إخفاء',
+      sweep.cleared === 1 && sweep.hidden === 0
+        && hiddenOf('0911111111').cancelled_at === null
+        && hiddenOf('0911111111').hidden_from_table === 0,
+      JSON.stringify(sweep));
+    tmpDb.close();
+  }
   // الواجهة: الحذف النهائي عاد (أيقونة 🗑 لكل طلبية وزر «حذف المحددة»
   // للمدير فقط) والحذف الافتراضي 🙈 باقٍ كما هو
   check('الواجهة: حذف نهائي فردي وجماعي للمدير والحذف الافتراضي باقٍ',
@@ -579,7 +639,7 @@ try {
   const left = chDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
   const tombstones = chDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
   check('سحب القناة لا يعيد المحذوفة', pull1.inserted === 1 && removed === 1 && pull2.inserted === 0
-    && pull2.deletedSkipped === 1 && left === 0 && tombstones === 2,
+    && pull2.deletedSkipped === 1 && left === 0 && tombstones === 3,
     `pull2.inserted=${pull2.inserted} deletedSkipped=${pull2.deletedSkipped} left=${left} tombstones=${tombstones}`);
   const row2 = ['19/12 - 11H: 00M', 'منتج', 'زبون آخر', '0922222222', 'طرابلس', 'طرابلس', 2, 'أزرق/l', 120, 0, 120, 'مؤكدة'];
   const pull3 = upsertOrders(chDb, channelRowsToOrders([header, row1, row2], channel), { source: 'channel', insertOnly: true });
@@ -595,25 +655,26 @@ try {
   const ghostBack = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0911111111'").get().n;
   check('المحذوفة لا تعود بتغيّر الصف أو إعادة ربط القناة', pull4.deletedSkipped === 1 && ghostBack === 0,
     `deletedSkipped=${pull4.deletedSkipped} ghostBack=${ghostBack}`);
-  // انزياح صفوف الشيت لا يكرّر، والمتماثلة الجديدة تدخل، والناقص يكتمل
-  const rowA = ['20/12 - 10H: 5M', 'منتج', 'أ', '0911111111', 'طرابلس', 'طرابلس', 1, '', 320, 15, 335];
-  const rowB = ['20/12 - 11H: 5M', 'منتج', 'ب', '0922222222', 'بنغازى', 'الكيش', 1, '', 320, 25, 345];
+  // انزياح صفوف الشيت لا يكرّر، ونفس الهاتف والمنتج لا يمر ثانية
+  // أبدًا، والناقص لا يكتمل من سحب جديد: قاعدة البيانات كما هي
+  const rowA = ['20/12 - 10H: 5M', 'منتج انزياح', 'أ', '0911111111', 'طرابلس', 'طرابلس', 1, '', 320, 15, 335];
+  const rowB = ['20/12 - 11H: 5M', 'منتج انزياح', 'ب', '0922222222', 'بنغازى', 'الكيش', 1, '', 320, 25, 345];
   const ch2 = { id: 8, name: 'قناة انزياح', start_row: 2 };
   upsertOrders(chDb, channelRowsToOrders([header, rowA, rowB], ch2), { source: 'channel', insertOnly: true });
   const shifted = upsertOrders(chDb, channelRowsToOrders([header, rowB], ch2), { source: 'channel', insertOnly: true });
   const repeat = upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB], ch2), { source: 'channel', insertOnly: true });
   const bCount = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0922222222' AND channel_id = 8").get().n;
-  check('انزياح صفوف الشيت لا يكرّر والمتماثلة الجديدة تدخل',
-    shifted.inserted === 0 && repeat.inserted === 1 && bCount === 2,
+  check('انزياح صفوف الشيت لا يكرّر ونفس الهاتف والمنتج لا يمر ثانية',
+    shifted.inserted === 0 && repeat.inserted === 0 && repeat.duplicateSkipped === 2 && bCount === 1,
     `shifted=${shifted.inserted} repeat=${repeat.inserted} bCount=${bCount}`);
-  const rowInc = ['20/12 - 12H: 5M', 'منتج', 'ج', '0933333333', '', '', 2, '', '', '', ''];
-  const rowFull = ['20/12 - 12H: 5M', 'منتج', 'ج', '0933333333', 'مصراتة', 'مصراتة', 2, 'أسود/xl', 640, 0, 640];
+  const rowInc = ['20/12 - 12H: 5M', 'منتج انزياح', 'ج', '0933333333', '', '', 2, '', '', '', ''];
+  const rowFull = ['20/12 - 12H: 5M', 'منتج انزياح', 'ج', '0933333333', 'مصراتة', 'مصراتة', 2, 'أسود/xl', 640, 0, 640];
   upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB, rowInc], ch2), { source: 'channel', insertOnly: true });
   const completed = upsertOrders(chDb, channelRowsToOrders([header, rowB, rowB, rowFull], ch2), { source: 'channel', insertOnly: true });
   const cRow = chDb.prepare("SELECT wilaya, variant, price, delevery, total FROM orders WHERE phone = '0933333333'").get();
-  check('الصف الناقص يكتمل من الشيت دون كتابة فوق تعديلات المنصة',
-    completed.updated === 1 && cRow.wilaya === 'مصراتة' && cRow.variant === 'أسود/xl'
-    && cRow.price === 640 && cRow.delevery === 0 && cRow.total === 640, JSON.stringify(cRow));
+  check('سحب الشيت لا يكمل ولا يغيّر الموجود: قاعدة البيانات كما هي',
+    completed.inserted === 0 && completed.updated === 0 && completed.duplicateSkipped === 3
+    && !cRow.wilaya && !cRow.variant && cRow.price === null && !cRow.total, JSON.stringify(cRow));
   const { headerIndexMap, parseSheetDate } = await import('../src/orders.js');
   const mapFee = headerIndexMap(['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'prix', 'deleveryPrice', 'total']);
   const mapName = headerIndexMap(['Date', 'product name', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total']);
@@ -625,9 +686,9 @@ try {
   check('الأرقام العربية وتاريخ ISO يُقرآن صحيحًا',
     arRow.phone === '0935987848' && arRow.quantity === 2 && arRow.price === 320 && arRow.total === 345
     && parseSheetDate('2026-12-20T09:11:00.000Z').day === '2026-12-20', JSON.stringify(arRow));
-  // مسار سحب واحد بمفتاح وبصمة موحّدين بلا رقم قناة: نفس صف الشيت من
-  // قناة ثم الشيت المباشر ثم قناة أخرى ثم CSV طلبية واحدة لا أربع،
-  // والمتماثلة الجديدة في صف آخر تدخل بعدّاد البصمة ولا تتكرر بعده.
+  // مسار سحب واحد ومعرف هاتف+منتج: نفس صف الشيت من قناة ثم الشيت
+  // المباشر ثم قناة أخرى ثم CSV طلبية واحدة لا أربع، ونفس الهاتف
+  // والمنتج في صف آخر أو بتاريخ آخر لا يمر أبدًا، ومنتج مختلف يدخل.
   const dupDb = openDb(join(tmp, 'duplicates.db'));
   const dupRow = ['24/12 - 10H: 00M', 'منتج مكرر', 'زبون وهمي', '0944444444', 'طرابلس', 'طرابلس', 1, 'أسود', 100, 15, 115, 'مؤكدة'];
   const dupCh1 = upsertOrders(dupDb, channelRowsToOrders([header, dupRow], { id: 7, name: 'قناة أولى', start_row: 2 }),
@@ -648,9 +709,15 @@ try {
     { source: 'channel', insertOnly: true });
   const dupRepeatAgain = upsertOrders(dupDb, [rowToOrder(dupRow, 2), rowToOrder(dupRow, 3)], { source: 'sheet' });
   const dupCount2 = dupDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
-  check('المتماثلة الجديدة في صف آخر تدخل مرة واحدة بعدّاد البصمة',
-    dupRepeat.inserted === 1 && dupRepeatAgain.inserted === 0 && dupCount2 === 2,
-    `repeat=${dupRepeat.inserted} again=${dupRepeatAgain.inserted} total=${dupCount2}`);
+  const dupOtherProduct = upsertOrders(dupDb, channelRowsToOrders([header,
+    ['25/12 - 09H: 00M', 'منتج آخر', 'زبون وهمي', '+218944444444', 'طرابلس', 'طرابلس', 1, '', 50, 15, 65, 'مؤكدة']],
+    { id: 7, name: 'قناة أولى', start_row: 2 }), { source: 'channel', insertOnly: true });
+  const dupFinalCount = dupDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  check('نفس الهاتف والمنتج لا يمر أبدًا ونفس الهاتف بمنتج مختلف يدخل',
+    dupRepeat.inserted === 0 && dupRepeat.duplicateSkipped === 2
+      && dupRepeatAgain.inserted === 0 && dupCount2 === 1
+      && dupOtherProduct.inserted === 1 && dupFinalCount === 2,
+    `repeat=${dupRepeat.inserted} again=${dupRepeatAgain.inserted} other=${dupOtherProduct.inserted} total=${dupFinalCount}`);
   dupDb.close();
   // تنظيف المكررات الموجودة: إبقاء صاحبة الاختيار/الملاحظات ودمج
   // الناقص، المرفوعة لا تُمسّ، المتعارضة البيانات تبقى، والمتماثلة في
@@ -773,9 +840,9 @@ try {
   upsertOrders(confirmDb, channelRowsToOrders([header, newSheetRow], { id: 7, name: 'قناة تأكيد', start_row: 2 }),
     { source: 'channel', insertOnly: true });
   const afterNewPull = confirmDb.prepare('SELECT status, sheet_status FROM orders WHERE id=?').get(confirmTarget);
-  check('حالة الشيت القديمة لا ترجع فوق التأكيد والجديدة المختلفة تسري',
+  check('سحب الشيت بحالة مختلفة لا يغيّر قاعدة البيانات أبدًا',
     afterOldPull.status === 'مؤكدة' && afterOldPull.sheet_status === 'مؤكدة'
-      && afterNewPull.status === 'ملغاة' && afterNewPull.sheet_status === 'ملغاة',
+      && afterNewPull.status === 'مؤكدة' && afterNewPull.sheet_status === 'مؤكدة',
     `old=${JSON.stringify(afterOldPull)} new=${JSON.stringify(afterNewPull)}`);
   confirmDb.close();
   // محاكاة صورة ميلود حرفيًا لكرسي الصلاة: واردة الفترة 9 والمؤكدة في
@@ -1551,18 +1618,19 @@ try {
       && sheetStats.confirmed === 2 && sheetStats.confirmationRate === 50
       && sheetStats.noAnswer === 1 && sheetStats.cancelled === 1,
     JSON.stringify({ statuses: sheetOrders.map((o) => o.status), sheetStats }));
-  // تغيّرت الحالة في الشيت: تنعكس عند السحب التالي مع حدث، بلا تكرار
+  // تغيّرت الحالة في الشيت: لا تنعكس أبدًا، قاعدة البيانات مصدر الحقيقة
   const changedRows = sheetRows.map((row) => [...row]);
   changedRows[1][11] = 'مؤكدة'; changedRows[1][12] = '';
   const sheetPull2 = upsertOrders(sheetDb, channelRowsToOrders([sheetHeader, ...changedRows], sheetChannel),
     { source: 'channel', insertOnly: true });
   const afterChange = sheetDb.prepare("SELECT status, sheet_status FROM orders WHERE phone = '0922222222'").get();
   const statusEvents = sheetDb.prepare("SELECT COUNT(*) AS n FROM order_events WHERE type = 'status'").get().n;
-  check('تحديث حالة الشيت ينعكس ونسبة التأكيد تتحدث',
-    sheetPull2.inserted === 0 && sheetPull2.statusChanged === 1
-      && afterChange.status === 'مؤكدة' && afterChange.sheet_status === 'مؤكدة'
-      && statusEvents === 1
-      && computeStats(sheetDb.prepare('SELECT * FROM orders').all(), []).confirmationRate === 75,
+  check('سحب الشيت بحالة مختلفة يبقي قاعدة البيانات كما هي',
+    sheetPull2.inserted === 0 && sheetPull2.updated === 0 && sheetPull2.statusChanged === 0
+      && sheetPull2.duplicateSkipped === 4
+      && afterChange.status === 'لا يرد' && afterChange.sheet_status === 'لا يرد'
+      && statusEvents === 0
+      && computeStats(sheetDb.prepare('SELECT * FROM orders').all(), []).confirmationRate === 50,
     JSON.stringify({ sheetPull2, afterChange, statusEvents }));
   // عنوان الحالة غائب: العمود L نفسه يُقرأ
   const noHeaderStatus = channelRowsToOrders(
@@ -1584,15 +1652,15 @@ try {
   const uploadedAfter = sheetDb.prepare('SELECT status, sheet_status FROM orders WHERE id = ?').get(uploadedId);
   const deletedBack = sheetDb.prepare('SELECT COUNT(*) AS n FROM orders WHERE id = ?').get(deletedId).n;
   check('المرفوعة تبقى مرفوعة والمحذوفة لا تعود رغم تغيّر الشيت',
-    uploadedAfter.status === 'مرفوعة لشركة التوصيل' && uploadedAfter.sheet_status === 'لا يرد'
+    uploadedAfter.status === 'مرفوعة لشركة التوصيل' && uploadedAfter.sheet_status === 'مؤكدة'
       && deletedBack === 0, JSON.stringify({ uploadedAfter, deletedBack }));
   sheetDb.close();
   // صورتا ميلود: العامل واردة اليوم 34 والمؤكدة 15 (7 بانتظار الرفع +
   // 8 مرفوعة) وشريط كل الوقت مؤكدة 7 وبدون حالة 9؛ ثم دخلت 7 واردة
   // جديدة فصارت 41 لكن المؤكدة هبطت 11 والشريط 3 وبدون حالة 20، لأن
   // سحب الشيت مسح 4 تأكيدات من المنصة بقي عمود L فيها فارغًا كما كان.
-  // بعد الإصلاح: إعادة السحب بلا تغيّر في عمود L لا تمس تأكيد المنصة،
-  // وتغيّر عمود L فعلًا وحده يسري.
+  // بعد القاعدة الجديدة: إعادة السحب لا تمس قاعدة البيانات أصلًا،
+  // ولو تغيّر عمود L فعلًا في الشيت.
   const roleDb = openDb(join(tmp, 'role-numbers.db'));
   const roleRow = (i, day, status) => [
     `${day}/12 - 10H: ${String(i % 60).padStart(2, '0')}M`, 'منتج الأرقام', `زبون ${i}`,
@@ -1630,19 +1698,20 @@ try {
   upsertOrders(roleDb, channelRowsToOrders([sheetHeader, ...roleRows, ...roleNewRows], sheetChannel),
     { source: 'channel', insertOnly: true });
   const roleAfterSync = roleNumbers();
-  // تغيّر عمود L فعلًا: تأكيد منصة صار ملغاة في الشيت، ومؤكدة شيت صارت فارغة
+  // تغيّر عمود L فعلًا: تأكيد منصة صار ملغاة في الشيت، ومؤكدة شيت صارت فارغة — لا يسري شيء
   const roleChangedRows = [...roleRows, ...roleNewRows].map((row) => [...row]);
   roleChangedRows[3][11] = 'ملغاة'; roleChangedRows[0][11] = '';
   upsertOrders(roleDb, channelRowsToOrders([sheetHeader, ...roleChangedRows], sheetChannel),
     { source: 'channel', insertOnly: true });
   const roleAfterSheetChange = roleNumbers();
-  check('أرقام الحسابين: سحب الشيت لا يمسح تأكيد المنصة وتغيّر عمود L يسري',
+  check('أرقام الحسابين: سحب الشيت لا يغيّر قاعدة البيانات ولو تغيّر عمود L',
     roleBefore.incoming === 34 && roleBefore.confirmed === 15
       && roleBefore.stripConfirmed === 7 && roleBefore.stripBlank === 9
       && roleBefore.stripNoAnswer === 8 && roleBefore.stripOutside === 6
       && roleAfterSync.incoming === 41 && roleAfterSync.confirmed === 15
       && roleAfterSync.stripConfirmed === 7 && roleAfterSync.stripBlank === 16
-      && roleAfterSheetChange.confirmed === 13 && roleAfterSheetChange.stripConfirmed === 5
+      && roleAfterSheetChange.confirmed === 15 && roleAfterSheetChange.stripConfirmed === 7
+      && roleAfterSheetChange.stripBlank === 16
       && appJs.includes('localStorage.getItem(`period:${state.user.id}`)')
       && appJs.includes('تشمل المرفوعة لشركة التوصيل')
       && appJs.includes('مؤكدة بانتظار الرفع')
@@ -1899,7 +1968,7 @@ try {
   tokenDb.close();
   check('التوكن محفوظ مشفرًا في قاعدة البيانات لا نصًا صريحًا',
     storedToken.startsWith('enc:') && !storedToken.includes('fake-token-for-test-only'));
-  // مؤقّت الخادم (15 دقيقة في الإنتاج، ثانية في الاختبار) يسحب كل
+  // مؤقّت الخادم (5 دقائق في الإنتاج، ثانية في الاختبار) يسحب كل
   // الفترات ويحفظ لقطاتها في قاعدة البيانات دون أي طلب سحب يدوي
   const autoDb = openDb(join(tmp, 'test.db'));
   let autoSnapshots = [];
@@ -1913,7 +1982,7 @@ try {
   check('مؤقّت Ads Manager الأوتوماتيكي سحب وحفظ لقطات الفترات الست في قاعدة البيانات',
     autoSnapshots.length === 6
       && autoSnapshots.every((x) => x.fetched_at && x.gross_spend === 123)
-      && serverJs.includes('15 * 60 * 1000')
+      && serverJs.includes('5 * 60 * 1000')
       && serverJs.includes('runAutomaticMetaSync')
       && serverJs.includes('enqueueMetaSync'),
     JSON.stringify(autoSnapshots));

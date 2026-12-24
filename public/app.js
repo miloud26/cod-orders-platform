@@ -529,9 +529,9 @@ async function loadApp() {
   hideBoot();
   startPresenceHeartbeat();
   await refresh();
-  // سحب مستحق فور الدخول: تحديث الصفحة لا يصفّر عدّاد الثلاث دقائق
-  void syncChannelsAutomatic(true);
-  void pollMetaSpendAutomatic();
+  // دورة مصادر مستحقة فور الدخول: الشيت وشركة التوصيل وAds Manager
+  // تُجلب وحدها دون رفراش، وتحديث الصفحة لا يصفّر عدّاد الدقائق.
+  void syncSourcesAutomatic(true);
 }
 // ---------- حضور العمال لايف ----------
 // نبضة كل 15 ثانية ما دامت المنصة مفتوحة، فيلتقط النظام من هو نشط
@@ -580,6 +580,8 @@ const presenceCell = (u) => `<span class="presence ${u.online ? 'on' : 'off'}">
   <span class="presence-dot"></span><b>${u.online ? 'نشط' : 'غير نشط'}</b></span>
   <div class="cell-sub">${esc(lastSeenLabel(u))}</div>`;
 let pendingSilentRefresh = false;
+let lastBootstrapSignature = '';
+let bootstrapRendered = false;
 async function refresh(silent = false) {
   // منتجات الشركة تُطلب بالتوازي مع bootstrap لا بعده، فلا رحلة شبكة
   // إضافية متسلسلة تؤخر أول عرض للبيانات.
@@ -588,6 +590,19 @@ async function refresh(silent = false) {
     api('/api/delivery/products').catch(() => null),
   ]);
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
+  // إطلاقًا، فلا ينتبه صاحب الشغل أن الواجهة تحدثت. وقت آخر سحب
+  // قناة وحده ليس تغييرًا يستحق إعادة الرسم.
+  const signature = JSON.stringify({
+    orders: state.orders, shipments: state.shipments,
+    companyShipments: state.companyShipments, products: state.products,
+    catalog: state.catalog, settings: state.settings, statuses: state.statuses,
+    payouts: state.payouts,
+    channels: state.channels.map(({ last_sync_at, last_result, updated_at, ...c }) => c),
+  });
+  const unchanged = silent && bootstrapRendered && signature === lastBootstrapSignature;
+  lastBootstrapSignature = signature;
+  if (unchanged) return;
   if (!silent) state.selected.clear();
   else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
   state.companyProducts = companyProductsRes?.products || state.companyProducts || [];
@@ -598,12 +613,13 @@ async function refresh(silent = false) {
   else {
     const y = window.scrollY;
     renderNav(); render();
+    bootstrapRendered = true;
     if (silent) window.scrollTo(0, y);
   }
-  // جلب شحنات الشركة كل ساعة: الخادم يجلبها بمؤقّته، وعند فتح المنصة إن
-  // مرّت ساعة على آخر جلب (أو لا بيانات بعد) يُطلب الجلب المستحق فورًا
+  // جلب شحنات الشركة كل 5 دقائق: الخادم يجلبها بمؤقّته، وعند فتح
+  // المنصة إن مرّت 5 دقائق على آخر جلب يُطلب الجلب المستحق فورًا
   const lastCompanySync = data.companyLastSyncAt ? Date.parse(data.companyLastSyncAt) : 0;
-  if ((!lastCompanySync || Date.now() - lastCompanySync >= 60 * 60 * 1000)
+  if ((!lastCompanySync || Date.now() - lastCompanySync >= 5 * 60 * 1000)
       && Date.now() - (state.autoFetchedCompanyAt || 0) > 60 * 1000) {
     state.autoFetchedCompanyAt = Date.now();
     api('/api/shipments/refresh', { method: 'POST', body: { dueOnly: true } })
@@ -3250,24 +3266,45 @@ document.addEventListener('click', async (e) => {
 });
 init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر تحميل المنصة: ${esc(e.message)}</div>`; });
 
-// سحب قنوات البيع كل 3 دقائق أثناء فتح المنصة (الجديد فقط، دون تكرار)،
-// مع سحب مستحق عند الدخول إن مرّت المدة أثناء إغلاق الصفحة/تجميد Vercel.
-let channelAutoSyncRunning = false;
-async function syncChannelsAutomatic(dueOnly = false) {
-  if (!state.user || !canSync() || channelAutoSyncRunning) return;
-  if (!(state.channels || []).some((c) => c.active)) return;
-  channelAutoSyncRunning = true;
+// دورة مصادر واحدة كل 3 دقائق أثناء فتح المنصة، لكل الأدوار: ريكوست
+// حرفي لجلب الداتا الجديدة من المصادر المعروفة كلها — الشيت (قنوات
+// البيع أو الشيت المباشر، مسار واحد من الخادم)، شركة التوصيل، وAds
+// Manager — ثم عرض صامت في مكانه إن تغير شيء فقط، دون توست ودون أن
+// ينتبه صاحب الشغل أن الواجهة تحدثت. الاستحقاق في الخادم (شيت ~3
+// دقائق، شركة وAds كل 5 دقائق) يمنع تكرار الجلب مع تعدد الحسابات
+// المفتوحة، ومؤقّتات الخادم نفسها تعمل ولو أُغلقت الواجهة.
+let sourcesAutoSyncRunning = false;
+let lastSourcesSyncAt = 0;
+async function syncSourcesAutomatic(dueOnly = true) {
+  if (!state.user || sourcesAutoSyncRunning) return;
+  if (document.visibilityState === 'hidden') return;
+  sourcesAutoSyncRunning = true;
+  lastSourcesSyncAt = Date.now();
   try {
-    const r = await api('/api/channels/sync-all', { method: 'POST', body: { dueOnly } });
-    state.channels = r.channels || state.channels;
-    if (r.results.some((x) => x.inserted > 0 || x.updated > 0 || x.statusChanged > 0)) await refresh(true);
-    else if (r.results.length) { renderNav(); if (state.view === 'channels') render(); }
+    const [sheet, company] = await Promise.all([
+      api('/api/sync/sheet', { method: 'POST', body: { dueOnly }, timeoutMs: 60000 }).catch(() => null),
+      api('/api/shipments/refresh', { method: 'POST', body: { dueOnly: true }, timeoutMs: 120000 }).catch(() => null),
+      pollMetaSpendAutomatic().catch(() => null),
+    ]);
+    const changed = (sheet?.inserted > 0)
+      || (company && !company.skipped
+        && (company.changed > 0 || company.imported > 0 || company.detectedPayout));
+    if (changed) await refresh(true);
+    else if (sheet?.results?.length && state.view === 'channels') render();
   } catch { /* صامت: المحاولة التالية بعد 3 دقائق */ }
-  finally { channelAutoSyncRunning = false; }
+  finally { sourcesAutoSyncRunning = false; }
 }
-setInterval(() => { void syncChannelsAutomatic(false); }, 3 * 60 * 1000);
+setInterval(() => { void syncSourcesAutomatic(true); }, 3 * 60 * 1000);
+// الرجوع للتبويب بعد غياب 3 دقائق فأكثر: دورة مصادر فورية
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible'
+      && Date.now() - lastSourcesSyncAt >= 3 * 60 * 1000) void syncSourcesAutomatic(true);
+});
+window.addEventListener('focus', () => {
+  if (Date.now() - lastSourcesSyncAt >= 3 * 60 * 1000) void syncSourcesAutomatic(true);
+});
 
-// الخادم يسحب Ads Manager أوتوماتيكيًا كل 15 دقيقة ويحفظ اللقطات؛
+// الخادم يسحب Ads Manager أوتوماتيكيًا كل 5 دقائق ويحفظ اللقطات؛
 // الواجهة المفتوحة تستطلعها صامتًا كل دقيقة فتتحدث الخانات في مكانها
 // عند وصول سحب جديد، دون توست ودون تحديث الصفحة
 setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000);

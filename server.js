@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -334,6 +334,8 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
     .run(process.env.ADMIN_USERNAME, hashPassword(process.env.ADMIN_PASSWORD), 'admin', 1, nowIso());
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
+// الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
+autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
   bumpDbVersion(db);
   await backupDb();
@@ -850,7 +852,9 @@ function saveCompanyShipmentFees(code, detail) {
   return info.changes > 0;
 }
 
-const COMPANY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+// جلب شركة التوصيل كل 5 دقائق حرفيًا، لا كل ساعة: البيانات الجديدة
+// تصل وحدها دون رفراش، والاستحقاق يحرس تعدد الحسابات المفتوحة.
+const COMPANY_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 let companySyncRunning = false;
 function companySyncDue() {
   const last = getSetting(db, 'companyShipmentsLastSyncAt');
@@ -1065,8 +1069,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false } = {}) {
       companyTotal: db.prepare('SELECT COUNT(*) c FROM company_shipments').get().c };
   } finally { companySyncRunning = false; }
 }
-// مؤقّت خادم كل ساعة، وفحص استحقاق عند الإقلاع وكل ربع ساعة حتى لا يعتمد
-// الجلب على بقاء نسخة Vercel حيّة ساعة كاملة؛ الجلب الفعلي مرة كل ساعة فقط.
+// مؤقّت خادم يفحص الاستحقاق كل دقيقة وعند الإقلاع حتى لا يعتمد
+// الجلب على بقاء نسخة Vercel حيّة؛ الجلب الفعلي مرة كل 5 دقائق فقط.
 // كل جلب يفحص إصدار Turso أولًا ويُنسخ إن تغيّر شيء، كسحب القنوات تمامًا.
 async function runAutomaticCompanySync() {
   const release = await acquireDbLock();
@@ -1082,7 +1086,7 @@ async function runAutomaticCompanySync() {
   finally { release(); }
 }
 setTimeout(() => { void runAutomaticCompanySync(); }, 10000).unref?.();
-setInterval(() => { void runAutomaticCompanySync(); }, 15 * 60 * 1000).unref?.();
+setInterval(() => { void runAutomaticCompanySync(); }, 60 * 1000).unref?.();
 
 // ---------- قنوات البيع: سحب Google Sheets كل 3 دقائق، الجديد فقط ----------
 const allChannels = () => db.prepare('SELECT * FROM sales_channels ORDER BY id').all();
@@ -1095,9 +1099,10 @@ async function syncChannel(channel, actor = 'auto') {
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
+  // الشيت إدخال أول مرة فقط: لا تحديث ولا تغيير حالة للموجود أبدًا،
+  // ونفس الهاتف والمنتج مكرر لا يمر.
   const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`
-    + (result.statusChanged ? `، ${result.statusChanged} تغيّرت حالتها من عمود L في الشيت` : '')
-    + (result.updated ? `، ${result.updated} اكتملت بياناتها من الشيت` : '')
+    + (result.duplicateSkipped ? ` (منها ${result.duplicateSkipped} نفس الهاتف والمنتج)` : '')
     + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
@@ -1144,6 +1149,24 @@ async function runAutomaticChannelSync() {
 setTimeout(() => { void runAutomaticChannelSync(); }, 5000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 
+// الملغاة تُخفى افتراضيًا وحدها بعد 24 ساعة من إلغائها: مؤقّت خادم كل
+// 15 دقيقة (وعند الإقلاع وفي bootstrap) حتى لا تنتظر فتح الواجهة،
+// ويُنسخ إن تغيّر شيء كسحب القنوات تمامًا.
+async function runAutoHideCancelled() {
+  const release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    const before = totalChanges(db);
+    autoHideCancelledOrders(db);
+    if (totalChanges(db) !== before) {
+      bumpDbVersion(db);
+      await backupDb();
+    }
+  } catch (e) { console.warn('تعذر الإخفاء التلقائي للملغاة:', e.message); }
+  finally { release(); }
+}
+setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
+
 // ---------- Ads Manager: سحب أوتوماتيكي كل 15 دقيقة + حفظ اللقطات ----------
 // مؤقّت الخادم يسحب إنفاق كل اتصالات Meta Ads وحساباتها لكل فترات العرض
 // ويحفظ لقطة لكل فترة في قاعدة البيانات؛ الواجهة المفتوحة تقرأ اللقطة
@@ -1153,7 +1176,7 @@ setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 // الحساب ساعة كاملة في السحب الأوتوماتيكي فلا تتكرر المحاولة بعنف،
 // وخطأ حد الطلبات يهدّئه نصف ساعة. السحب اليدوي وحده يتجاوز التهدئة.
 const META_AUTO_INTERVAL_MS = Math.max(1000,
-  Number(process.env.META_ADS_AUTO_SYNC_INTERVAL_MS) || 15 * 60 * 1000);
+  Number(process.env.META_ADS_AUTO_SYNC_INTERVAL_MS) || 5 * 60 * 1000);
 const META_SPEND_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
 const META_AUTO_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_30d', 'maximum'];
 let metaSyncQueue = Promise.resolve();
@@ -1384,7 +1407,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false }
 }
 const syncMetaSpendPreset = (preset, options = {}) =>
   enqueueMetaSync(() => performMetaSpendSync(preset, options));
-// دورة أوتوماتيكية: الفترات المستحقة فقط (لقطتها أقدم من 15 دقيقة أو
+// دورة أوتوماتيكية: الفترات المستحقة فقط (لقطتها أقدم من 5 دقائق أو
 // حساباتها تغيّرت)، فترة بعد فترة داخل نفس الطابور فلا يتداخل سحبان
 async function runAutomaticMetaSync() {
   if (metaAutoCycleRunning) return;
@@ -1548,6 +1571,9 @@ const server = createServer(async (req, res) => {
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
       if (!need('read')) return;
+      // الملغاة بعد 24 ساعة من إلغائها تختفي من الواجهة وحدها عند أول
+      // جلب بعدها (التحديث التلقائي كل 5 دقائق)، بلا تدخل بشري
+      autoHideCancelledOrders(db);
       backfillPayoutShipmentDetails();
       detectStoredCompanyPayoutOnce();
       const orders = allOrders();
@@ -1895,10 +1921,20 @@ const server = createServer(async (req, res) => {
         const sum = (k) => results.reduce((a, x) => a + (x[k] || 0), 0);
         const failed = results.filter((x) => !x.ok).length;
         return sendJson(res, 200, { path: 'channels', results,
-          inserted: sum('inserted'), updated: sum('updated'),
-          statusChanged: sum('statusChanged'), deletedSkipped: sum('deletedSkipped'),
-          message: `مزامنة الشيت: ${sum('inserted')} جديد، ${sum('updated') + sum('statusChanged')} محدّث`
+          inserted: sum('inserted'), updated: 0, statusChanged: 0,
+          duplicateSkipped: sum('duplicateSkipped'), deletedSkipped: sum('deletedSkipped'),
+          message: `مزامنة الشيت: ${sum('inserted')} جديد فقط، وقاعدة البيانات كما هي`
             + (failed ? `، تعذّر سحب ${failed} قناة` : '') });
+      }
+      // سحب تلقائي مستحق: حسابات مفتوحة كثيرة لا تسحب الشيت المباشر
+      // معًا كل مرة؛ مرة كل ~3 دقائق تكفي، واليدوي بلا dueOnly فوري.
+      if (body.dueOnly) {
+        const lastDirect = Date.parse(getSetting(db, 'directSheetLastSyncAt') || '') || 0;
+        if (lastDirect && Date.now() - lastDirect < 150 * 1000) {
+          return sendJson(res, 200, { path: 'sheet', skipped: true, reason: 'not-due',
+            inserted: 0, updated: 0, statusChanged: 0, duplicateSkipped: 0,
+            message: 'سحب الشيت غير مستحق بعد' });
+        }
       }
       const cfg = sheetConfig();
       let rows;
@@ -1910,8 +1946,9 @@ const server = createServer(async (req, res) => {
         rows = await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
       }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
-      const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username });
-      return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد، ${result.updated} محدّث، ${result.statusChanged || 0} تغيّرت حالتها من عمود L` });
+      const result = upsertOrders(db, orders, { source: 'sheet', actor: user.username, insertOnly: true });
+      setSetting(db, 'directSheetLastSyncAt', nowIso());
+      return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد فقط، وقاعدة البيانات كما هي` });
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;
@@ -2032,7 +2069,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/shipments/refresh' && req.method === 'POST') {
         // تحديث شركة التوصيل الفوري لكل الأدوار، عامل التأكيد أيضًا،
-        // والجلب المستحق (مرة كل ساعة) عند فتح المنصة كما كان.
+        // والجلب المستحق مرة كل 5 دقائق من دورة الواجهة الصامتة.
         const dueOnly = !!body.dueOnly;
         if (!need('read')) return;
         const result = await syncCompanyShipments(user.username, { dueOnly });
@@ -2100,8 +2137,8 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
     }
 
-    // --- إنفاق Meta Ads: لقطات محفوظة تُسحب أوتوماتيكيًا كل 15 دقيقة ---
-    // بلا force: تُقرأ اللقطة المحفوظة، وإن استحقت (أقدم من 15 دقيقة أو
+    // --- إنفاق Meta Ads: لقطات محفوظة تُسحب أوتوماتيكيًا كل 5 دقائق ---
+    // بلا force: تُقرأ اللقطة المحفوظة، وإن استحقت (أقدم من 5 دقائق أو
     // تغيّرت الحسابات) تُسحب هذه الفترة الآن صامتًا — فتتحدث الواجهة
     // المفتوحة في مكانها حتى لو تجمّد مؤقّت الخادم على Vercel.
     // force=1 من زر السحب اليدوي: سحب فوري يتجاوز التهدئة ويحفظ اللقطة.
