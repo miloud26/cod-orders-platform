@@ -2249,21 +2249,8 @@ function renderInventory() {
 // ---------- الشحنات ----------
 function renderShipments() {
   const confirmationView = isConfirmation();
-  // جدولا التتبع والشحن يعرضان كل الشحنات قيد التوصيل دائمًا،
+  // جدول شحنات شركة التوصيل يعرض كل الشحنات قيد التوصيل دائمًا،
   // بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الأعداد وحدها.
-  const platformShipments = state.shipments.filter(isInTransitShipment);
-  const rows = platformShipments.map((s) => {
-    const o = state.orders.find((x) => x.id === s.order_id) || {};
-    return `<tr>
-      <td><div class="cell-main">${esc(s.code)}</div><div class="cell-sub">${esc(s.ref_number)}</div></td>
-      <td><div class="cell-main">${esc(o.customer_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(s) || o.product || '')} · ${esc(s.zone_name)} / ${esc(s.subzone_name)}</div></td>
-      <td><span class="pill" style="background:${SHIP_COLORS[s.status_code] || '#9AA3AB'}">${esc(s.status_name || s.status_code)}</span></td>
-      ${confirmationView ? '' : `<td><div class="cell-main">${fmt(s.price)}</div><div class="cell-sub">شحن: ${s.shipping_fee === null || s.shipping_fee === undefined ? '—' : fmt(s.shipping_fee)}</div></td>
-      <td>${fmt(s.collected_amount || s.delivered_amount || 0)}</td>
-      <td>${s.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
-      <td>${s.tracking_url ? `<a href="${esc(s.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
-    </tr>`;
-  }).join('');
   const st = statsOf(state.orders);
   // نفس تعريفات الفترة لخانات الأعداد: المرفوعة بتاريخ الإنشاء عند الشركة،
   // والمسلّمة/المرتجعة بتاريخ التسليم/الرجوع.
@@ -2315,13 +2302,7 @@ function renderShipments() {
       ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
-    <div class="card table-card"><div class="toolbar"><h3>شحنات مرفوعة من المنصة قيد التوصيل <span class="count">(${platformShipments.length})</span></h3>
-      <div class="spacer"></div>
-      ${canShip() ? '<button class="btn primary" id="refresh-shipments">↻ تحديث الحالات من الشركة</button>' : ''}</div>
-      ${platformShipments.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>
-        ${confirmationView ? '' : '<th>سعر البيع / الشحن</th><th>المحصّل</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : '<div class="empty"><div class="big">🚚</div><b>لا شحنات قيد التوصيل بعد</b><div>ارفع الطلبات المؤكدة من جدول الطلبات</div></div>'}
-    </div>`;
+    `;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
   }));
@@ -2362,13 +2343,6 @@ function renderShipments() {
       <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إغلاق</button></div>`);
     } catch (err) { toast(err.message, true); }
   }));
-  $('#refresh-shipments')?.addEventListener('click', async () => {
-    try {
-      const r = await api('/api/shipments/refresh', { method: 'POST' });
-      toast(`تم جلب ${r.checked} شحنة من الشركة، تحدّثت ${r.changed} منها`);
-      await refresh();
-    } catch (e) { toast(e.message, true); }
-  });
 }
 
 // ---------- أسعار الشحن ----------
