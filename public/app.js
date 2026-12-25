@@ -2495,47 +2495,82 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   // التتبع إن وجد وإلا رقم الطلب، وتاريخ الطلب تحته. غير المدير كما كان.
   const workQueue = !!opts.workQueue;
   const selCell = (o, ship) => (admin || workQueue)
-    ? `<label class="dorvilo-sel"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
+    ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>`;
+  const phoneText = (o) => String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
+  const phoneCell = (o) => workQueue
+    ? `<a class="work-phone-link" dir="ltr" href="tel:${esc(String(o.phone || '').replace(/[^+\d]/g, ''))}" title="${L('اضغط رقم الهاتف للاتصال', 'Tap phone number to call')}">${esc(phoneText(o))}</a>`
+    : `<div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(phoneText(o))}</div>`;
+  const zoneCell = (o, kind, value, fallback) => {
+    const shown = value ? esc(value) : `<span class="muted">${esc(fallback)}</span>`;
+    if (!canPrepareShipment()) return `<div class="cell-main work-name">${shown}</div>`;
+    if (workQueue) return `<button type="button" class="work-zone-btn zone-edit-btn" data-id="${o.id}" data-kind="${kind}" title="${kind === 'zone' ? L('تعديل المنطقة', 'Edit region') : L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${shown}</button>`;
+    return `<div class="cell-main">${kind === 'zone' ? `<span class="chip">${shown}</span>` : shown} <button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="${kind}" title="${kind === 'zone' ? L('تعديل المنطقة', 'Edit region') : L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${L('تعديل', 'Edit')}</button></div>`;
+  };
+  // شريط حالة الطلب فوق سطرها مباشرة: كل الخيارات ظاهرة بلا dropdown،
+  // وفيه التأكيد والتأجيل والإلغاء وإلغاء التأكيد والحذف الافتراضي.
+  // صاحب العملية يعرفه الخادم من JWT فلا يُعرض معرف العامل في السطر.
+  const workStatusStrip = (o, ship) => {
+    if (!workQueue) return '';
+    const current = canonicalStatus(o.status) || '';
+    const values = [...new Set(['', ...state.statuses, current])];
+    const labelOf = (v) => v === '' ? L('بدون حالة', 'No status')
+      : v === 'مؤكدة' ? L('تأكيد', 'Confirm')
+      : v === 'مؤجلة' ? L('تأجيل', 'Postpone')
+      : v === 'ملغاة' ? L('إلغاء', 'Cancel') : v;
+    return `<div class="work-status-strip" role="group" aria-label="${L('حالة الطلب', 'Order status')}">
+      <span class="work-status-title">${L('الحالة', 'Status')}</span>
+      ${values.map((v) => `<button type="button" class="work-status-chip quick-status${v === current ? ' active' : ''}" data-id="${o.id}" data-status="${esc(v)}" aria-pressed="${v === current}" title="${v === '' ? L('إلغاء التأكيد', 'Undo confirmation') : esc(v)}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${canConfirm() ? '' : 'disabled'}>${esc(labelOf(v))}</button>`).join('')}
+      ${canConfirm() ? `<button type="button" class="work-status-chip work-hide-chip hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? L('إظهار في الجدول', 'Show in table') : L('حذف افتراضي من الجدول فقط', 'Virtual delete from table only')}">${o.hidden_from_table ? L('إظهار', 'Show') : L('حذف افتراضي', 'Virtual delete')}</button>` : ''}
+      <label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${canConfirm()
+        ? `<select class="calls-sel" data-id="${o.id}" aria-label="${L('عدد الاتصالات', 'Call attempts')}">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>`
+        : `<b>${esc(o.calls || '—')}</b>`}</label>
+      <span class="work-strip-spacer"></span>
+      ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button type="button" class="work-status-chip work-upload-chip ship-btn" data-id="${o.id}">${L('رفع للشركة', 'Upload')}</button>` : ''}
+      <button type="button" class="work-icon-btn detail-btn" data-id="${o.id}" title="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}" aria-label="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}">◷</button>
+      ${admin ? `<button type="button" class="work-icon-btn work-delete-btn delete-btn" data-id="${o.id}" title="${L('حذف نهائي من قاعدة البيانات', 'Delete permanently from database')}" aria-label="${L('حذف نهائي من قاعدة البيانات', 'Delete permanently from database')}">⌫</button>` : ''}
+    </div>`;
+  };
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    return `<tr class="${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
+    return `${workQueue ? `<tr class="work-status-row${state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}"><td colspan="11">${workStatusStrip(o, ship)}</td></tr>` : ''}<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
-      <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div>${o.phone_profile ? `<button type="button" class="chip phone-profile-btn" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${admin ? `<div class="cell-sub">عامل: <select class="assign-sel" data-id="${o.id}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))} (${esc(personCode(w))})</option>`).join('')}</select></div>` : ''}${workQueue ? `<div class="dorvilo-call-actions"><a class="btn small primary" href="tel:${esc(String(o.phone||'').replace(/[^+\d]/g,''))}">اتصال</a><button type="button" class="btn small outline copy-phone" data-phone="${esc(o.phone || '')}">نسخ الرقم</button></div>` : ''}</td>
-      <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canPrepareShipment() ? `<button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="zone" title="${L('تعديل المنطقة', 'Edit region')}">${L('تعديل', 'Edit')}</button>` : ''}</div></td>
-      <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || `<span class="muted">${L('غير محددة', 'Not set')}</span>`} ${canPrepareShipment() ? `<button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="${L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${L('تعديل', 'Edit')}</button>` : ''}</div></td>
+      <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
+      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${admin ? `<div class="cell-sub work-assign"><span>${L('العامل', 'Worker')}</span><select class="assign-sel" data-id="${o.id}" aria-label="${L('إسناد الطلبية لعامل تأكيد', 'Assign order to confirmation worker')}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))}</option>`).join('')}</select></div>` : ''}</td>
+      <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
+      <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
       <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
-        ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="${L('سعر المنتج وحده', 'Product price only')}" style="width:84px">`
+        ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="${L('سعر المنتج وحده', 'Product price only')}" style="width:${workQueue ? 72 : 84}px">`
         : `<div class="cell-main" title="${L('سعر المنتج وحده', 'Product price only')}">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
         <div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
-      <td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}" title="${L('حالة الطلب من عمود L في الشيت', 'Order status from sheet column L')}">
+      ${workQueue ? '' : `<td>${canConfirm() ? `<select class="status-sel" data-id="${o.id}" title="${L('حالة الطلب من عمود L في الشيت', 'Order status from sheet column L')}">
             <option value="">${L('بدون حالة', 'No status')}</option>
             ${[...new Set([canonicalStatus(o.status), ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === canonicalStatus(o.status) ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}
-        <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>
-      <td>${localProductInput(o, 'max-width:150px', en)}</td>
-      <td>${companyProductSelect(o, 'max-width:150px', en)}</td>
-      <td>${freeNotesInput(o, 'max-width:170px', en)}</td>
-      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:48px">` : o.quantity}</td>
-      <td><div class="row-actions">
+        <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>`}
+      <td>${localProductInput(o, workQueue ? 'width:100%;min-width:150px' : 'max-width:150px', en)}</td>
+      <td>${companyProductSelect(o, workQueue ? 'width:100%;min-width:170px' : 'max-width:150px', en)}</td>
+      <td>${freeNotesInput(o, workQueue ? 'width:100%;min-width:150px' : 'max-width:170px', en)}</td>
+      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 44 : 48}px">` : o.quantity}</td>
+      ${workQueue ? '' : `<td><div class="row-actions">
         <button class="icon-btn detail-btn" data-id="${o.id}" title="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}">🕘</button>
-        ${workQueue && canConfirm() ? `<button type="button" class="btn small green quick-status" data-id="${o.id}" data-status="مؤكدة">تأكيد</button><button type="button" class="btn small outline quick-status" data-id="${o.id}" data-status="مؤجلة">تأجيل</button><button type="button" class="btn small outline danger quick-status" data-id="${o.id}" data-status="ملغاة">إلغاء</button>` : ''}
         ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}
-      </div></td>
+      </div></td>`}
     </tr>`;
   }).join('');
   const cards = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    return `<div class="order-card${(admin || workQueue) && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
-      ${(admin || workQueue) ? selCell(o, ship) : ''}
-      <div style="display:flex;justify-content:space-between;gap:8px">
-        <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
-        <span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span></div>
-      <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>${o.phone_profile ? `<button type="button" class="chip phone-profile-btn" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}
-      ${workQueue ? `<div class="dorvilo-call-actions"><a class="btn small primary" href="tel:${esc(String(o.phone||'').replace(/[^+\d]/g,''))}">اتصال</a><button type="button" class="btn small outline copy-phone" data-phone="${esc(o.phone || '')}">نسخ الرقم</button>
-        <button type="button" class="btn small green quick-status" data-id="${o.id}" data-status="مؤكدة">تأكيد</button><button type="button" class="btn small outline quick-status" data-id="${o.id}" data-status="مؤجلة">تأجيل</button><button type="button" class="btn small outline danger quick-status" data-id="${o.id}" data-status="ملغاة">إلغاء</button></div>` : ''}
+    return `<div class="order-card${workQueue ? ' work-order-card' : ''}${(admin || workQueue) && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
+      ${workQueue ? workStatusStrip(o, ship) : ''}
+      <div class="work-card-head">
+        ${(admin || workQueue) ? selCell(o, ship) : ''}
+        <div class="work-card-title"><div class="cell-main work-name">${esc(o.customer_name)}</div><div class="cell-sub work-name">${esc(o.product)} ×${o.quantity}</div>
+        ${workQueue ? `<div class="work-card-zones">${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}<span aria-hidden="true">·</span>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</div>`
+          : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
+        ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
+      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</div>
+      ${workQueue && admin ? `<label class="work-card-assign"><span>${L('العامل', 'Worker')}</span><select class="assign-sel" data-id="${o.id}" aria-label="${L('إسناد الطلبية لعامل تأكيد', 'Assign order to confirmation worker')}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))}</option>`).join('')}</select></label>` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
@@ -2544,20 +2579,20 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
-        <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}
+        ${workQueue ? '' : `<button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
+        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}`}
       </div></div>`;
   }).join('');
 
-  return `<div class="card table-card orders-table-card">
+  return `<div class="card table-card orders-table-card${workQueue ? ' dorvilo-work-table-card' : ' '}">
     <div class="toolbar">
       <h3>${L('الطلبات', 'Orders')} <span class="count">(${orders.length} ${L('من أصل', 'of')} ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden) && (!admin || inPeriod(o.day || o.created_at, state.period))).length} ${L('ظاهرة', 'shown')})</span></h3>
-      <span class="chip grey">${L('مؤكدة بالفلتر', 'Confirmed in filter')}: ${fst.confirmed}</span>
       <div class="spacer"></div>
-      ${canSync() ? `<label class="btn outline" style="margin:0">${L('استيراد CSV', 'Import CSV')}<input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
-      ${isConfirmation() && !workQueue ? '' : (admin || workQueue) ? `<button type="button" class="btn outline" id="export-selected">${L('تصدير CSV', 'Export CSV')}</button>`
-        : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">${L('تصدير CSV', 'Export CSV')}</a>`}
-      <button class="btn outline" id="filter-btn">⚙ ${L('الفلاتر', 'Filters')}</button>
+      <div class="orders-toolbar-actions">
+      ${canSync() ? `<label class="btn orders-action-btn orders-import-btn" title="${L('استيراد طلبات من ملف CSV', 'Import orders from a CSV file')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><span>${L('استيراد CSV', 'Import CSV')}</span><input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
+      ${(admin || workQueue) ? `<button type="button" class="btn orders-action-btn orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط', 'Export selected orders only')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg></span><span>${L('تصدير المختارة CSV', 'Export selected CSV')}</span>${state.selected.size ? `<span class="orders-action-count">${state.selected.size}</span>` : ''}</button>` : ''}
+      <button type="button" class="btn orders-action-btn orders-filter-btn" id="filter-btn" title="${L('فلاتر الطلبات', 'Order filters')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg></span><span>${L('الفلاتر', 'Filters')}</span></button>
+      </div>
       ${state.selected.size ? `<span class="chip">${L('محددة', 'Selected')}: ${state.selected.size}</span>
       ${canConfirm() ? `<select id="bulk-status" style="height:36px"><option value="">${L('تغيير الحالة…', 'Change status…')}</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>` : ''}
       ${canUploadOrders() ? `<button class="btn primary" id="bulk-ship">${L('رفع المحددة', 'Upload selected')} 🚚</button>` : ''}
@@ -2566,9 +2601,9 @@ function ordersTable(orders, fst, en = false, opts = {}) {
 }` : ''}
     </div>
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
-    ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
+    ${orders.length ? `<div class="table-scroll orders-scroll"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}><thead><tr>
       <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('المنطقة الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>
-      <th>${L('حالة الطلب', 'Order status')}</th><th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead>
+      ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th>${workQueue ? '' : '<th></th>'}</tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر', 'Uploaded orders do not appear in the table; sync Google Sheet, import CSV, or adjust filters')}</div></div>`}
   </div>`;
@@ -2612,6 +2647,8 @@ function bindTable() {
       toast('حُفظ الإسناد'); await refresh(); } catch (e) { toast(e.message, true); }
   }));
   document.querySelectorAll('.quick-status').forEach((el) => el.addEventListener('click', async () => {
+    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
+    if ((canonicalStatus(order?.status) || '') === el.dataset.status) return;
     if (el.dataset.status === 'ملغاة' && !await confirmPopup('إلغاء هذه الطلبية؟')) return;
     patch(Number(el.dataset.id), { status: el.dataset.status });
   }));
@@ -2634,10 +2671,17 @@ function bindTable() {
     patch(Number(el.dataset.id), { price: product, delevery: shipping, total: shipping === null ? product : product + shipping });
   }));
   document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
+  const rerenderKeepingBox = (selector) => {
+    const before = document.querySelector(selector)?.getBoundingClientRect();
+    render();
+    const afterEl = [...document.querySelectorAll(selector)].find((el) => el.offsetParent !== null) || document.querySelector(selector);
+    if (before && afterEl) window.scrollBy(0, afterEl.getBoundingClientRect().top - before.top);
+    afterEl?.focus({ preventScroll: true });
+  };
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
     const id = Number(el.dataset.id);
     el.checked ? state.selected.add(id) : state.selected.delete(id);
-    render();
+    rerenderKeepingBox(`.orders-table-card .sel[data-id="${id}"]`);
   }));
   document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
   document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
@@ -2647,7 +2691,7 @@ function bindTable() {
     box.indeterminate = !box.checked && uniqueVisible.some((id) => state.selected.has(id));
     box.addEventListener('change', (e) => {
       uniqueVisible.forEach((id) => { e.target.checked ? state.selected.add(id) : state.selected.delete(id); });
-      render();
+      rerenderKeepingBox('.orders-table-card .sel-all');
     });
   });
   $('#bulk-ship')?.addEventListener('click', async () => {
@@ -2709,7 +2753,7 @@ function bindTable() {
   $('#export-selected')?.addEventListener('click', async () => {
     // تصدير المدير للمحددة فقط: بلا تحديد رسالة واضحة ولا تنزيل كلي صامت
     const ids = [...state.selected];
-    if (!ids.length) { toast('حدّد طلبات أولًا: التصدير للمحددة فقط، ولن يُصدَّر الكل دون تحديد.', true, 'warn'); return; }
+    if (!ids.length) { toast('اختر طلبات أولًا: التصدير للمختارة فقط، ولن يتم تنزيل أي ملف دون اختيار.', true, 'warn'); return; }
     try {
       const res = await fetch('/api/export/csv', {
         method: 'POST', credentials: 'include',
