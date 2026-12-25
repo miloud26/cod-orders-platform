@@ -2601,15 +2601,13 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <div class="spacer"></div>
       <div class="orders-toolbar-actions">
       ${canSync() ? `<label class="btn orders-action-btn orders-import-btn" title="${L('استيراد طلبات من ملف CSV', 'Import orders from a CSV file')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><span>${L('استيراد CSV', 'Import CSV')}</span><input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
-      ${(admin || workQueue) ? `<button type="button" class="btn orders-action-btn orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط', 'Export selected orders only')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg></span><span>${L('تصدير المختارة CSV', 'Export selected CSV')}</span>${state.selected.size ? `<span class="orders-action-count">${state.selected.size}</span>` : ''}</button>` : ''}
+      ${(admin || workQueue) ? `<button type="button" class="btn orders-action-btn orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط', 'Export selected orders only')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg></span><span>${L('تصدير المختارة CSV', 'Export selected CSV')}</span><span class="orders-action-count" id="export-count" ${state.selected.size ? '' : 'hidden'}>${state.selected.size}</span></button>` : ''}
       <button type="button" class="btn orders-action-btn orders-filter-btn" id="filter-btn" title="${L('فلاتر الطلبات', 'Order filters')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg></span><span>${L('الفلاتر', 'Filters')}</span></button>
       </div>
-      ${state.selected.size ? `<span class="chip">${L('محددة', 'Selected')}: ${state.selected.size}</span>
-      ${canConfirm() ? `<select id="bulk-status" style="height:36px"><option value="">${L('تغيير الحالة…', 'Change status…')}</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>` : ''}
+      <span class="bulk-actions" id="bulk-actions" ${state.selected.size ? '' : 'hidden'}><span class="chip" id="selected-chip">${L('محددة', 'Selected')}: ${state.selected.size}</span>
       ${canUploadOrders() ? `<button class="btn primary" id="bulk-ship">${L('رفع المحددة', 'Upload selected')} 🚚</button>` : ''}
       ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? L('إظهار المحددة في الجدول 👁', 'Show selected in table 👁') : L('إخفاء المحددة من الجدول 🙈', 'Hide selected from table 🙈')}</button>` : ''}
-      ${isAdmin() ? `<button class="btn outline danger" id="bulk-delete">🗑 ${L('حذف المحددة', 'Delete selected')}</button>` : ''}
-}` : ''}
+      ${isAdmin() ? `<button class="btn outline danger" id="bulk-delete">🗑 ${L('حذف المحددة', 'Delete selected')}</button>` : ''}</span>
     </div>
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}><thead><tr>
@@ -2682,17 +2680,40 @@ function bindTable() {
     patch(Number(el.dataset.id), { price: product, delevery: shipping, total: shipping === null ? product : product + shipping });
   }));
   document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
-  const rerenderKeepingBox = (selector) => {
-    const before = document.querySelector(selector)?.getBoundingClientRect();
-    render();
-    const afterEl = [...document.querySelectorAll(selector)].find((el) => el.offsetParent !== null) || document.querySelector(selector);
-    if (before && afterEl) window.scrollBy(0, afterEl.getBoundingClientRect().top - before.top);
-    afterEl?.focus({ preventScroll: true });
+  // التحديد يُحدَّث في المكان نفسه بلا إعادة رسم: إعادة الرسم كانت تعيد
+  // بناء الجدول وتغيّر ارتفاع الشريط فتقفز الصفحة ويضيع موضع المستخدم.
+  // شريط الإجراءات الجماعية موجود دائمًا في DOM مخفيًا، وعند ظهوره/اختفائه
+  // نعوّض فرق موضع مربع التحديد نفسه مرة واحدة فلا يتحرك من مكانه.
+  const updateSelectionUI = (anchor) => {
+    const beforeTop = anchor?.getBoundingClientRect().top;
+    document.querySelectorAll('.orders-table-card .sel').forEach((box) => {
+      const on = state.selected.has(Number(box.dataset.id));
+      box.checked = on;
+      const row = box.closest('tr, .order-card');
+      row?.classList.toggle('dorvilo-row-selected', on);
+      const strip = row?.previousElementSibling;
+      if (strip?.classList.contains('work-status-row')) strip.classList.toggle('dorvilo-row-selected', on);
+    });
+    const visibleIds = [...new Set([...document.querySelectorAll('.orders-table-card .sel')].map((el) => Number(el.dataset.id)))];
+    document.querySelectorAll('.sel-all').forEach((box) => {
+      box.checked = visibleIds.length > 0 && visibleIds.every((id) => state.selected.has(id));
+      box.indeterminate = !box.checked && visibleIds.some((id) => state.selected.has(id));
+    });
+    const bulk = $('#bulk-actions'); if (bulk) bulk.hidden = !state.selected.size;
+    const chip = $('#selected-chip'); if (chip) chip.textContent = `${L('محددة', 'Selected')}: ${state.selected.size}`;
+    const count = $('#export-count'); if (count) { count.textContent = state.selected.size; count.hidden = !state.selected.size; }
+    const hideBtnEl = $('#bulk-hide');
+    if (hideBtnEl) hideBtnEl.textContent = [...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table)
+      ? L('إظهار المحددة في الجدول 👁', 'Show selected in table 👁') : L('إخفاء المحددة من الجدول 🙈', 'Hide selected from table 🙈');
+    if (anchor && beforeTop !== undefined) {
+      const delta = anchor.getBoundingClientRect().top - beforeTop;
+      if (delta) window.scrollBy(0, delta);
+    }
   };
   document.querySelectorAll('.sel').forEach((el) => el.addEventListener('change', () => {
     const id = Number(el.dataset.id);
     el.checked ? state.selected.add(id) : state.selected.delete(id);
-    rerenderKeepingBox(`.orders-table-card .sel[data-id="${id}"]`);
+    updateSelectionUI(el);
   }));
   document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
   document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
@@ -2702,7 +2723,7 @@ function bindTable() {
     box.indeterminate = !box.checked && uniqueVisible.some((id) => state.selected.has(id));
     box.addEventListener('change', (e) => {
       uniqueVisible.forEach((id) => { e.target.checked ? state.selected.add(id) : state.selected.delete(id); });
-      rerenderKeepingBox('.orders-table-card .sel-all');
+      updateSelectionUI(e.target);
     });
   });
   $('#bulk-ship')?.addEventListener('click', async () => {
@@ -2752,13 +2773,6 @@ function bindTable() {
       toast(L(`تم حذف ${r.count} طلبية نهائيًا من قاعدة البيانات`, `${r.count} orders permanently deleted from the database`));
       await refresh();
     } catch (e) { toast(e.message, true); }
-  });
-  $('#bulk-status')?.addEventListener('change', async (e) => {
-    if (!e.target.value) return;
-    if (!await confirmPopup(L(`تغيير حالة ${state.selected.size} طلبية إلى «${e.target.value}»؟`, `Change the status of ${state.selected.size} orders to “${e.target.value}”?`), en)) { render(); return; }
-    try { const r = await api('/api/orders/bulk-status', { method: 'POST', body: { orderIds: [...state.selected], status: e.target.value } });
-      toast(L(`تم تحديث حالة ${r.count} طلبية بنجاح`, `Status of ${r.count} orders updated`)); await refresh();
-    } catch (err) { toast(err.message, true); }
   });
   $('#filter-btn')?.addEventListener('click', openFilterModal);
   $('#export-selected')?.addEventListener('click', async () => {
