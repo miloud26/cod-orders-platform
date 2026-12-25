@@ -1344,3 +1344,34 @@ body.dark .skl-counter span{color:#B8C4D4}
   .skl-table{min-height:360px}
 }
 @media(prefers-reduced-motion:reduce){.skl::after{animation:none}}
+
+/* تاب الطلبيات: السكرول الأفقي داخل الجدول وحده لا في الصفحة كلها،
+   وشريطه مختفٍ، والأسهم تمرّر الجدول فقط. */
+body{overflow-x:clip}
+#content{min-width:0}
+.orders-table-card{margin-inline:0;max-width:100%;min-width:0}
+.orders-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-x:contain}
+.orders-scroll::-webkit-scrollbar{display:none;width:0;height:0}
+.orders-scroll:focus-visible{outline:2px solid #D9480F;outline-offset:-2px}
+/* بوكس استيراد/تصدير/فلاتر أنحف عموديًا وفي سطر واحد */
+.orders-table-card .toolbar{padding:6px 10px;gap:6px;flex-wrap:nowrap;min-height:0}
+.orders-toolbar-actions{padding:2px}
+.orders-tool{min-height:26px;padding:3px 9px;font-size:11.5px}
+.orders-selected-chip{min-height:26px;padding:3px 9px}
+@media(max-width:820px){.orders-table-card .toolbar{padding:6px 8px}.orders-tool{min-height:30px}.orders-selected-chip{min-height:30px}}
+/* حذف افتراضي داخل قائمة حالات الأعلى، يتفعّل مع تحديد طلبية واحدة */
+.order-status-bar.is-single .virtual-delete-chip{opacity:1;filter:none}
+.virtual-delete-chip{color:#9F1239}
+body.dark .virtual-delete-chip{color:#FFB4B4}
+/* أعمدة الجدول على حسب حجم الكتابة فيها: الضيقة للقصير والواسعة للطويل */
+.dorvilo-work-table{table-layout:fixed;min-width:1340px;width:100%}
+.dorvilo-work-table .wc-sel{width:52px}.dorvilo-work-table .wc-customer{width:150px}
+.dorvilo-work-table .wc-phone{width:132px}.dorvilo-work-table .wc-zone{width:84px}
+.dorvilo-work-table .wc-subzone{width:96px}.dorvilo-work-table .wc-date{width:86px}
+.dorvilo-work-table .wc-price{width:76px}.dorvilo-work-table .wc-calls{width:72px}
+.dorvilo-work-table .wc-local{width:150px}.dorvilo-work-table .wc-company{width:170px}
+.dorvilo-work-table .wc-notes{width:150px}.dorvilo-work-table .wc-qty{width:46px}
+.dorvilo-work-table .wc-actions{width:76px}
+.dorvilo-work-table td{min-width:0}
+.dorvilo-work-table td select,.dorvilo-work-table td input{max-width:100%}
+.work-calls-cell .work-calls-sel{width:60px;min-height:32px;height:32px;padding:2px 6px;font-size:11.5px}
