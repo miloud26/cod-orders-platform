@@ -3847,47 +3847,53 @@ async function renderMembers() {
   const users = first.users; state.usersCache = users; state.usersProducts = first.products || state.usersProducts || [];
   api('/api/users').then((r) => { state.usersCache = r.users; state.usersProducts = r.products || []; }).catch(() => {});
   const onlineCount = users.filter((u) => u.online).length;
-  $('#content').innerHTML = `<div class="grid two${isAdmin() ? ' dorvilo-page dorvilo-members' : ''}" style="align-items:start">
-    <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span>
-      <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></h3></div>
-      <div class="table-scroll"><table style="min-width:620px"><thead><tr><th>نشط</th><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
-      <tbody>${users.map((u) => `<tr>
-        <td data-presence="${u.id}">${presenceCell(u)}</td>
-        <td><div class="cell-main">${esc(u.username)} ${u.worker_code ? `<span class="chip" dir="ltr">${esc(u.worker_code)}</span>` : ''}</div><div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}</div>
-          ${u.role === 'confirmation' ? `<label class="cell-sub" style="display:flex;gap:6px;align-items:center;margin-top:6px">
-            <input type="checkbox" class="prod-toggle" data-id="${u.id}" ${u.product_assignment_enabled ? 'checked' : ''}> تأكيد منتج واحد فقط</label>
-            <select class="prod-sel" data-id="${u.id}" ${u.product_assignment_enabled ? '' : 'disabled'}>
-              <option value="">اختر المنتج…</option>
-              ${(state.usersProducts || []).map((pr) => `<option ${pr === u.assigned_product ? 'selected' : ''}>${esc(pr)}</option>`).join('')}
-            </select>
-            <div class="cell-sub" style="margin-top:6px">المفاهمة:
-              <select class="comp-type" data-id="${u.id}">
-                <option value="commission" ${u.earnings?.compensation.type === 'commission' ? 'selected' : ''}>عمولة</option>
-                <option value="salary" ${u.earnings?.compensation.type === 'salary' ? 'selected' : ''}>راتب شهري</option></select>
-              <select class="comp-basis" data-id="${u.id}">
-                <option value="delivered" ${u.earnings?.compensation.basis === 'delivered' ? 'selected' : ''}>على المستلمة</option>
-                <option value="confirmed" ${u.earnings?.compensation.basis === 'confirmed' ? 'selected' : ''}>على المؤكدة</option></select>
-              <input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" style="width:90px" value="${u.earnings?.compensation.amount ?? 0}">
-              <input class="comp-currency" data-id="${u.id}" style="width:64px" value="${esc(u.earnings?.compensation.currency || 'LYD')}">
-              <button class="btn small primary comp-save" data-id="${u.id}">حفظ المفاهمة</button></div>` : ''}</td>
-        <td><select class="role-sel" data-id="${u.id}">
-          ${!['admin','confirmation'].includes(u.role) ? `<option value="${u.role}" selected disabled>${esc(ROLE_AR[u.role] || u.role)} (قديم — اختر مدير أو عامل تأكيد)</option>` : ''}
-          <option value="confirmation" ${u.role === 'confirmation' ? 'selected' : ''}>عامل تأكيد</option>
-          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>مدير</option></select></td>
-        <td>${u.active ? '<span class="chip">مفعّل</span>' : '<span class="chip red">موقوف</span>'}</td>
-        <td><div class="row-actions">
-          ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>` : ''}
-          <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
-          <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
-          <button class="btn danger del-user" data-id="${u.id}">حذف</button>
-        </div></td></tr>`).join('')}</tbody></table></div></div>
-    <form class="card" id="add-user"><h3>إضافة عامل جديد</h3>
+  $('#content').innerHTML = `<div class="dorvilo-page dorvilo-members">
+    <form class="card member-add" id="add-user"><h3>إضافة عامل جديد</h3>
+      <div class="member-add-grid">
       <label>اسم المستخدم<input id="nu-username" required></label>
       <label>كلمة المرور<input id="nu-password" type="password" required minlength="10"></label>
       <label>الدور<select id="nu-role">
         <option value="confirmation">عامل تأكيد</option>
         <option value="admin">مدير — كل شيء</option></select></label>
-      <button class="btn green full" type="submit">إضافة العضو</button></form>
+      <button class="btn green member-add-btn" type="submit">إضافة العضو</button></div></form>
+    <div class="member-list-head"><h3>الأعضاء <span class="count">(${users.length})</span></h3>
+      <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></div>
+    <div class="member-cards">${users.map((u) => `<article class="card member-card">
+      <div class="member-card-head">
+        <div class="member-identity"><span data-presence="${u.id}">${presenceCell(u)}</span>
+          <div><div class="cell-main">${esc(u.username)} ${u.worker_code ? `<span class="chip" dir="ltr">${esc(u.worker_code)}</span>` : ''}</div>
+          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}</div></div></div>
+        <div class="member-head-controls">
+          <label class="member-field"><span>الدور</span><select class="role-sel" data-id="${u.id}">
+            ${!['admin','confirmation'].includes(u.role) ? `<option value="${u.role}" selected disabled>${esc(ROLE_AR[u.role] || u.role)} (قديم — اختر مدير أو عامل تأكيد)</option>` : ''}
+            <option value="confirmation" ${u.role === 'confirmation' ? 'selected' : ''}>عامل تأكيد</option>
+            <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>مدير</option></select></label>
+          ${u.active ? '<span class="chip">مفعّل</span>' : '<span class="chip red">موقوف</span>'}
+        </div>
+      </div>
+      ${u.role === 'confirmation' ? `<div class="member-work-grid">
+        <label class="member-toggle"><input type="checkbox" class="prod-toggle" data-id="${u.id}" ${u.product_assignment_enabled ? 'checked' : ''}> تأكيد منتج واحد فقط</label>
+        <label class="member-field"><span>المنتج</span><select class="prod-sel" data-id="${u.id}" ${u.product_assignment_enabled ? '' : 'disabled'}>
+          <option value="">اختر المنتج…</option>
+          ${(state.usersProducts || []).map((pr) => `<option ${pr === u.assigned_product ? 'selected' : ''}>${esc(pr)}</option>`).join('')}
+        </select></label>
+        <label class="member-field"><span>المفاهمة</span><select class="comp-type" data-id="${u.id}">
+          <option value="commission" ${u.earnings?.compensation.type === 'commission' ? 'selected' : ''}>عمولة</option>
+          <option value="salary" ${u.earnings?.compensation.type === 'salary' ? 'selected' : ''}>راتب شهري</option></select></label>
+        <label class="member-field"><span>على</span><select class="comp-basis" data-id="${u.id}">
+          <option value="delivered" ${u.earnings?.compensation.basis === 'delivered' ? 'selected' : ''}>على المستلمة</option>
+          <option value="confirmed" ${u.earnings?.compensation.basis === 'confirmed' ? 'selected' : ''}>على المؤكدة</option></select></label>
+        <label class="member-field"><span>المبلغ</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
+        <label class="member-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
+        <button class="btn small primary comp-save" data-id="${u.id}">حفظ المفاهمة</button>
+      </div>` : ''}
+      <div class="row-actions member-actions">
+        ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>` : ''}
+        <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
+        <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
+        <button class="btn danger del-user" data-id="${u.id}">حذف</button>
+      </div>
+    </article>`).join('')}</div>
   </div>`;
   // خانة «نشط» تتحدث لايف في مكانها كل 10 ثوانٍ، بلا رفراش ولا فقدان كتابة
   clearInterval(window._presencePoll);

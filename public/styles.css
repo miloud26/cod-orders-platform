@@ -963,7 +963,48 @@ body.dark .dorvilo-app-card{background:#16283F;border-color:#2A3D57}
 .dorvilo-app-card .study-head b{font-size:16px;color:#10243E}
 body.dark .dorvilo-app-card .study-head b{color:#F4F7FA}
 .dorvilo-app-card .study-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.dorvilo-members table{min-width:620px}
+/* الأعضاء والعمال: إضافة مضغوطة بعرض الشاشة ثم كارد صغير كامل لكل عضو */
+.dorvilo-members{display:grid;gap:12px;width:100%;max-width:100%;min-width:0;overflow-x:hidden}
+.dorvilo-members *{box-sizing:border-box;min-width:0}
+.member-add{width:100%;padding:14px 16px}
+.member-add h3{margin:0 0 10px;font-size:15px}
+.member-add-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:end}
+.member-add-grid label{display:grid;gap:5px;margin:0;font-size:12.5px;font-weight:700}
+.member-add-grid input,.member-add-grid select,.member-field input,.member-field select{width:100%;max-width:100%;min-height:40px}
+.member-add-btn{min-height:40px;padding-inline:22px;white-space:nowrap}
+.member-list-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-inline:2px}
+.member-list-head h3{margin:0;font-size:15px}
+.member-cards{display:grid;gap:10px;width:100%}
+.member-card{width:100%;padding:14px 16px;overflow:hidden}
+.member-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.member-identity{display:flex;align-items:center;gap:10px;flex:1 1 220px;min-width:0}
+.member-identity .cell-main{overflow-wrap:anywhere}
+.member-head-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.member-field{display:grid;gap:5px;margin:0;font-size:12px;font-weight:700}
+.member-field>span{color:#5B6B7F}
+body.dark .member-field>span{color:#B8C4D4}
+.member-head-controls .member-field{width:190px;max-width:100%}
+.member-work-grid{display:grid;grid-template-columns:auto repeat(5,minmax(0,1fr)) auto;gap:10px;align-items:end;margin-top:12px;padding-top:12px;border-top:1px solid #E2E8F0}
+body.dark .member-work-grid{border-color:#2A3D57}
+.member-toggle{display:flex;align-items:center;gap:7px;min-height:40px;margin:0;font-size:12.5px;font-weight:800;white-space:nowrap}
+.member-toggle input{width:19px;height:19px;flex:none;accent-color:#D9480F}
+.member-work-grid .comp-save{min-height:40px;white-space:nowrap}
+.member-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.member-actions .btn{min-height:38px}
+@media(max-width:1100px){
+  .member-add-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .member-work-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .member-toggle{grid-column:span 2}
+}
+@media(max-width:640px){
+  .member-add,.member-card{padding:12px}
+  .member-add-grid,.member-work-grid{grid-template-columns:1fr}
+  .member-toggle{grid-column:auto}
+  .member-add-btn,.member-work-grid .comp-save{width:100%}
+  .member-head-controls{width:100%}
+  .member-head-controls .member-field{flex:1;width:auto}
+  .member-actions .btn{flex:1 1 120px}
+}
 
 /* ===== نقد DORVILO: داكن المدير بألوانه حرفيًا لا رمادي قديم ===== */
 body.dorvilo-admin input,body.dorvilo-admin select,body.dorvilo-admin textarea{background:#fff;border-color:#E2E8F0;color:#10243E;border-radius:10px}
