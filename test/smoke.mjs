@@ -537,8 +537,8 @@ try {
       && appJsHide.includes('id="settings-general"') && appJsHide.includes('id="settings-channels"')
       && appJsHide.includes('id="settings-apps"') && appJsHide.includes('id="settings-members"')
       && appJsHide.includes('id="settings-studies"')
-      && appJsHide.includes('href="#/channels"') && appJsHide.includes('href="#/apps"')
-      && appJsHide.includes('href="#/members"'));
+      && appJsHide.includes('href="/channels"') && appJsHide.includes('href="/apps"')
+      && appJsHide.includes('href="/members"'));
   check('الواجهة: هيكل تحميل فوري ولا صفحة بيضاء عند أول فتح',
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('جارٍ تحميل لوحة التحكم')
       && indexHtmlBoot.includes('class="boot-logo dorvilo-logo-img"') && indexHtmlBoot.includes('/brand.css?v=1') && !indexHtmlBoot.includes('dorvilo-logo.png')
@@ -2609,7 +2609,7 @@ try {
       && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
     workerBlocked.join(' '));
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
-    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'product', 'shipments', 'fees']")
+    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'customers', 'tasks', 'product', 'shipments', 'fees']")
       && appJs.includes("label: 'التتبع والشحن'")
       && appJs.includes("label: 'أسعار الشحن'")
       && appJs.includes('confirmationKpis')
@@ -2669,7 +2669,7 @@ try {
   const viewerPayouts = r.status;
   r = await call('/api/channels', { cookie: viewer });
   check('الأدمن وباقي الأدوار كما هي بعد ترقية عامل التأكيد',
-    adminStillSeesMoney && viewerPayouts === 200 && r.status === 200,
+    adminStillSeesMoney && viewerPayouts === 200 && r.status === 403,
     `viewerPayouts=${viewerPayouts} viewerChannels=${r.status} adminMoney=${JSON.stringify(adminMoneyParts)}`);
   // كل الأدوار تستقبل وترسل الداتا لقاعدة البيانات: عامل الشحن يجهّز
   // الطلبية للرفع (متغير/منطقة) ويبقى تجهيزه بعد إعادة الجلب، لكنه لا
@@ -2710,9 +2710,9 @@ try {
   const viewerFresh = r.cookie;
   await call('/api/logout', { method: 'POST', cookie: viewerFresh, body: {} });
   const viewerAfterLogout = await call('/api/bootstrap', { cookie: viewerFresh });
-  await call(`/api/users/${shipperId}`, { method: 'PATCH', cookie: admin, body: { password: 'shipper-new-pass' } });
+  await call(`/api/users/${shipperId}`, { method: 'PATCH', cookie: admin, body: { password: 'shipper-new-pass-2' } });
   const shipperAfterReset = await call('/api/bootstrap', { cookie: shipper });
-  r = await call('/api/login', { method: 'POST', body: { username: 'shipper1', password: 'shipper-new-pass' } });
+  r = await call('/api/login', { method: 'POST', body: { username: 'shipper1', password: 'shipper-new-pass-2' } });
   check('الخروج وتغيير كلمة المرور يبطلان التوكن المحفوظ والدخول الجديد يعمل',
     viewerAfterLogout.status === 401 && shipperAfterReset.status === 401 && r.status === 200,
     `logout=${viewerAfterLogout.status} reset=${shipperAfterReset.status} relogin=${r.status}`);
@@ -2742,7 +2742,7 @@ try {
       && appJs.includes('adminMetaSpendKnown && (adminHome || spendMap.size)')
       && appJs.includes('(adminHome ? grossAdSpend : adSpend).toFixed(2)')
       && appJs.includes('adminTheme:${state.user.id}')
-      && appJs.includes("adminHome ? adminFooter + '</div>' : adminProduct ? ordersTable(orders, fst, adminEn) + adminFooter + '</div>' : ordersTable(orders, fst, adminEn)") && appJs.includes('function ordersTable(orders, fst, en = false)') && appJs.includes('if (!adminHome) bindTable(orders)')
+      && appJs.includes("adminHome ? adminFooter + '</div>' : adminProduct ? ordersTable(orders, fst, adminEn) + adminFooter + '</div>' : ordersTable(orders, fst, adminEn)") && appJs.includes('function ordersTable(orders, fst, en = false, opts = {})') && appJs.includes('if (!adminHome) bindTable(orders)')
       && appJs.includes('enhanceAdminModal')
       && appJs.includes("total: fmt(rows.reduce((a, r) => a + (Number(r.valueNum) || 0), 0))")
       && appJs.includes("['sheet', 'channel', 'csv'].includes(o.source)")
@@ -2800,7 +2800,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=57') && indexHtml.includes('/app.js?v=197') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=58') && indexHtml.includes('/app.js?v=198') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -2880,7 +2880,7 @@ try {
       && invSeg.includes('variant-stock-inp') && invSeg.includes('stock-inp'));
   check('قنوات المدير الاسم فقط في البطاقة بلا رابط أو معلومات شيت والأزرار باقية',
     chanSeg.includes('dorvilo-channel-card')
-      && chanSeg.indexOf('dorvilo-channel-card') < chanSeg.indexOf('esc(c.fetch_url)')
+      && !chanSeg.includes('esc(c.fetch_url)')
       && chanSeg.includes('data-edit-channel') && chanSeg.includes('data-sync-channel')
       && chanSeg.includes('data-toggle-channel') && chanSeg.includes('data-del-channel')
       && chanSeg.includes('channels-sync-all') && chanSeg.includes('id="ch-url"'));
@@ -2986,6 +2986,61 @@ try {
       && profileRestored.status === 200 && profileRestored.data.user.username === 'admin'
       && profileRestored.data.user.email === 'admin@example.com',
     `wrong=${pwWrong.status} mismatch=${pwMismatch.status} changed=${pwChanged.status} old=${oldPwCookie.status} super=${superChanged.status}`);
+
+  // --- حزمة: إصلاح admin، روابط نظيفة، CRM، PWA، أمان، سرعة ---
+  const appJsFinal = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const serverJsFinal = readFileSync(join(ROOT, 'server.js'), 'utf8');
+  check('لا رجوع admin is not defined: بطاقة المرتجعة تستعمل adminDash المعرف',
+    appJsFinal.includes("adminDash ? 'rgba(201,42,42,.10)'") && !/[^A-Za-z]admin \? 'rgba\(201/.test(appJsFinal));
+  check('روابط نظيفة بلا # مع تحويل القديمة وpopstate',
+    appJsFinal.includes("return view === 'product' && product ? `/product/") && appJsFinal.includes('history.replaceState')
+      && appJsFinal.includes("addEventListener('popstate'") && !appJsFinal.includes("location.hash ="));
+  const spaRes = await fetch(BASE + '/orders');
+  const spaHtml = await spaRes.text();
+  const spaProduct = await fetch(BASE + '/product/test');
+  check('فتح مباشر /orders و/product على الخادم يخدم الهيكل', spaRes.status === 200 && spaHtml.includes('id="app"') && spaProduct.status === 200);
+  const gzRes = await fetch(BASE + '/app.js?v=198', { headers: { 'Accept-Encoding': 'gzip' } });
+  check('كاش أصول مرقمة + gzip', gzRes.headers.get('cache-control')?.includes('immutable') && gzRes.headers.get('content-encoding') === 'gzip');
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
+  const swJs = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  check('PWA manifest/service worker هيكل فقط لا API',
+    manifest.start_url === '/overview' && manifest.icons.length >= 1 && swJs.includes("startsWith('/api/')")
+      && swJs.includes("addEventListener('push'") && swJs.includes('notificationclick'));
+  const workerLogin2 = await call('/api/login', { method: 'POST', body: { username: 'worker1', password: 'worker-pass-1' } });
+  const worker2 = workerLogin2.cookie;
+  const bootWorkerFinal = await call('/api/bootstrap', { cookie: worker2 });
+  check('bootstrap عامل التأكيد بلا روابط شيت ولا VAPID خاص ولا zones ثقيلة',
+    !JSON.stringify(bootWorkerFinal.data).includes('fetch_url') && !JSON.stringify(bootWorkerFinal.data).includes('vapidPrivate')
+      && !('zones' in bootWorkerFinal.data));
+  const adminFresh = (await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'admin-pass-1' } })).cookie;
+  const weakUser = await call('/api/users', { method: 'POST', cookie: adminFresh, body: { username: 'weak1', password: 'weak', role: 'viewer' } });
+  check('سياسة كلمة مرور قوية عند الإنشاء', weakUser.status === 400);
+  const customersRes = await call('/api/crm/customers', { cookie: worker2 });
+  const customersViewer = await call('/api/crm/customers', { cookie: (await call('/api/login', { method: 'POST', body: { username: 'viewer1', password: 'viewer-pass-1' } })).cookie });
+  check('CRM زبائن بالهاتف للمدير/التأكيد وممنوع المشاهد وبلا مال',
+    customersRes.status === 200 && Array.isArray(customersRes.data.customers) && customersViewer.status === 403
+      && !JSON.stringify(customersRes.data).includes('purchase'));
+  const taskRes = await call('/api/crm/tasks', { method: 'POST', cookie: worker2, body: { title: 'اتصال متابعة اختبار', type: 'اتصال', dueAt: '2026-12-26T10:00', phone: '0910000000' } });
+  const taskDone = taskRes.data.task ? await call(`/api/crm/tasks/${taskRes.data.task.id}`, { method: 'PATCH', cookie: worker2, body: { status: 'منجزة' } }) : { status: 0 };
+  check('CRM مهام إنشاء وإنجاز', taskRes.status === 201 && taskDone.status === 200 && taskDone.data.task.status === 'منجزة');
+  const auditRes = await call('/api/crm/audit', { cookie: adminFresh });
+  const auditWorker = await call('/api/crm/audit', { cookie: worker2 });
+  const teamRes = await call('/api/crm/team?days=7', { cookie: adminFresh });
+  check('سجل تدقيق وأداء فريق للمدير فقط', auditRes.status === 200 && auditRes.data.audit.length > 0 && auditWorker.status === 403
+    && teamRes.status === 200 && teamRes.data.team.some((u) => u.username === 'worker1'));
+  const pushKey = await call('/api/push/public-key', { cookie: worker2 });
+  const pushSub = await call('/api/push/subscribe', { method: 'POST', cookie: worker2, body: { endpoint: 'https://push.example.test/sub1', keys: { p256dh: 'test-p256dh', auth: 'test-auth' } } });
+  const pushUnsub = await call('/api/push/unsubscribe', { method: 'POST', cookie: worker2, body: { endpoint: 'https://push.example.test/sub1' } });
+  check('Push مفتاح عام فقط واشتراك/إلغاء لكل مستخدم',
+    pushKey.status === 200 && !!pushKey.data.publicKey && !JSON.stringify(pushKey.data).includes('private')
+      && pushSub.status === 201 && pushUnsub.status === 200 && pushUnsub.data.removed === 1);
+  const firstOrderId = bootWorkerFinal.data.orders[0]?.id;
+  const workerExport = await fetch(BASE + '/api/export/csv', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: worker2 }, body: JSON.stringify({ ids: [firstOrderId] }) });
+  const workerExportAll = await call('/api/export/csv', { cookie: worker2 });
+  check('عامل التأكيد يصدّر المحددة فقط من الطلبيات', workerExport.status === 200 && workerExportAll.status === 403);
+  check('ملاحظات مندوب وسبب إرجاع برقمه دون اختراع اسم',
+    serverJsFinal.includes('company_webhook_notes') && appJsFinal.includes('سبب الإرجاع/الإلغاء عند الشركة: رقم'));
+
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

@@ -302,7 +302,7 @@ for (const table of ['company_shipments', 'company_paid_shipments']) {
   try { db.exec(`ALTER TABLE ${table} ADD COLUMN price_type_code TEXT NOT NULL DEFAULT ''`); } catch { /* موجود */ }
 }
 for (const table of ['company_shipments', 'shipments', 'company_paid_shipments']) {
-  for (const [col, type] of [['company_notes', "TEXT NOT NULL DEFAULT ''"], ['cancellation_reason_id', 'INTEGER']]) {
+  for (const [col, type] of [['company_notes', "TEXT NOT NULL DEFAULT ''"], ['company_admin_notes', "TEXT NOT NULL DEFAULT ''"], ['cancellation_reason_id', 'INTEGER']]) {
     try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
   }
 }
@@ -334,6 +334,47 @@ try { db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAU
 // إضافة فقط لقواعد موجودة فلا يُمسح أي حساب أو بيانات عند التحديث.
 try { db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE sales_channels ADD COLUMN fetch_url_enc TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS login_attempts (
+  attempt_key TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  window_started_at TEXT NOT NULL,
+  locked_until TEXT
+)`);
+// ملاحظات webhook قد تصل قبل جلب الشحنة في القائمة: تُحفظ هنا وتُدمج
+// في company_shipments/shipments عند وصول الشحنة، فلا تضيع ملاحظة مندوب
+// أو سبب إلغاء لمجرد ترتيب الوصول.
+db.exec(`CREATE TABLE IF NOT EXISTS company_webhook_notes (
+  code TEXT PRIMARY KEY,
+  status_code TEXT NOT NULL DEFAULT '',
+  company_notes TEXT NOT NULL DEFAULT '',
+  cancellation_reason_id INTEGER,
+  received_at TEXT NOT NULL
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS crm_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'اتصال',
+  status TEXT NOT NULL DEFAULT 'مفتوحة', due_at TEXT NOT NULL DEFAULT '', assignee_id INTEGER,
+  assignee_name TEXT NOT NULL DEFAULT '', order_id INTEGER, phone TEXT NOT NULL DEFAULT '',
+  customer_name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, done_at TEXT
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER, actor TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, entity TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_due ON crm_tasks(status, due_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS revoked_sessions (
   token_hash TEXT PRIMARY KEY,
   expires_at TEXT NOT NULL,

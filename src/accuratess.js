@@ -175,12 +175,22 @@ export class Accuratess {
 // استخراج ملاحظة رجل التوصيل من تفاصيل شحنة: آخر ملاحظة غير فارغة في
 // سجل الحالات (قرار الرجوع النهائي آخرها)، ثم adminNotes، ثم notes.
 // لا يُخترع سبب: إن لم يصل شيء ترجع ''.
-export function courierNoteOf(detail) {
+export function courierNotesOf(detail) {
   const clean = (v) => String(v || '').trim();
   const hist = Array.isArray(detail?.history) ? detail.history : [];
+  // أحدث سجل فيه ملاحظة هو المرجع، فلا تتقدم ملاحظة قديمة على سبب أحدث
+  let courier = '', admin = '';
   for (let i = hist.length - 1; i >= 0; i--) {
-    const n = clean(hist[i]?.adminNotes) || clean(hist[i]?.notes);
-    if (n) return n;
+    if (clean(hist[i]?.notes) || clean(hist[i]?.adminNotes)) {
+      courier = clean(hist[i]?.notes); admin = clean(hist[i]?.adminNotes); break;
+    }
   }
-  return clean(detail?.adminNotes) || clean(detail?.notes);
+  return {
+    courier: courier || clean(detail?.notes),
+    admin: admin || clean(detail?.adminNotes),
+  };
+}
+export function courierNoteOf(detail) {
+  const n = courierNotesOf(detail);
+  return n.courier || n.admin;
 }

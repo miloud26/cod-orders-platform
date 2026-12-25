@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","functions":{"api/[...path].js":{"maxDuration":60}}}
+{"$schema": "https://openapi.vercel.sh/vercel.json", "functions": {"api/[...path].js": {"maxDuration": 60}}, "rewrites": [{"source": "/((?!api/|app\\.js|styles\\.css|brand\\.css|zones\\.json|manifest\\.webmanifest|sw\\.js|icon\\.svg|dorvilo-).*)", "destination": "/index.html"}]}
