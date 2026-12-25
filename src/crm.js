@@ -1,0 +1,254 @@
+import { nowIso, getSetting, setSetting, addEvent, actorSnapshot } from './db.js';
+import { normalizePhone, displayName, personCodeFor, redistributeWorkerOrders } from './workers.js';
+
+export const ORDER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
+export const CALLBACK_EXCLUDED = new Set(['مؤكدة','ملغاة','مؤجلة','مرفوعة لشركة التوصيل']);
+export const CALLBACK_DELAY_HOURS = {'لم يتم الرد':2,'مغلق':2,'خارج التغطية':4,'خارج الخدمة':24,'مزال يتشاور':24,'تحويل':4,'مكرر':24,'بدون حالة':2,'':2};
+const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون حالة'; if(x.includes('ملغ'))return 'ملغاة'; if(x==='مرفوعة لشركة التوصيل')return x; if(!x.includes('غير')&&(x.includes('مؤكد')||x.includes('تأكيد')))return 'مؤكدة'; return x;};
+export { canonical as canonicalOrderStatus };
+
+export function ensureCrmTables(db){
+  for(const [col,type] of [['daily_cap','INTEGER'],['assigned_products',"TEXT NOT NULL DEFAULT '[]'"]])
+    try{db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`)}catch{}
+  db.exec(`CREATE TABLE IF NOT EXISTS notifications(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, role TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '/overview',
+    entity TEXT NOT NULL DEFAULT '', entity_id TEXT NOT NULL DEFAULT '', dedupe_key TEXT NOT NULL DEFAULT '',
+    read_at TEXT, created_at TEXT NOT NULL)`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key) WHERE dedupe_key<>''`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+    assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending', notified_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_callbacks_due ON callback_reminders(state,due_at,assignee_id)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS automation_rules(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1, config TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS automation_runs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, rule_key TEXT NOT NULL, entity TEXT NOT NULL DEFAULT '',
+    entity_id TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, details TEXT NOT NULL DEFAULT '',
+    dedupe_key TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_dedupe ON automation_runs(dedupe_key) WHERE dedupe_key<>''`);
+  const defaults=[
+    ['no_answer_postpone','إذا لم يرد 3 مرات أجّل',{attempts:3}],
+    ['stuck_shipment_task','إذا تعثر الطرد أنشئ مهمة متابعة',{hours:48,attempts:3}],
+    ['callback_due','تنبيه إعادة الاتصال عند حلوله',{}],
+    ['confirmed_no_upload','تنبيه مؤكدة بلا رفع',{hours:24}],
+    ['low_stock','تنبيه مخزون عند بقاء قطعة واحدة',{remaining:1}],
+    ['stale_worker','عامل متوقف وطلباته عالقة يعاد توزيعها',{hours:24}],
+    ['courier_note','تنبيه ملاحظة الساعي فورًا',{}],
+  ];
+  const ins=db.prepare(`INSERT OR IGNORE INTO automation_rules(key,name,enabled,config,created_at,updated_at) VALUES(?,?,1,?,?,?)`);
+  for(const [key,name,config] of defaults) ins.run(key,name,JSON.stringify(config),nowIso(),nowIso());
+}
+export function automationRules(db){ensureCrmTables(db);return db.prepare('SELECT * FROM automation_rules ORDER BY id').all().map(r=>({...r,enabled:!!r.enabled,config:JSON.parse(r.config||'{}')}));}
+export function updateAutomationRule(db,key,{enabled,config}={}){
+  ensureCrmTables(db); const row=db.prepare('SELECT * FROM automation_rules WHERE key=?').get(key); if(!row)return null;
+  const cfg={...JSON.parse(row.config||'{}'),...(config&&typeof config==='object'?config:{})};
+  db.prepare('UPDATE automation_rules SET enabled=?,config=?,updated_at=? WHERE key=?').run(enabled===undefined?row.enabled:(enabled?1:0),JSON.stringify(cfg),nowIso(),key);
+  return automationRules(db).find(r=>r.key===key);
+}
+const ruleMap=(db)=>new Map(automationRules(db).map(r=>[r.key,r]));
+
+export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}){
+  ensureCrmTables(db);
+  const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(userId,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
+  return {created:info.changes>0,id:info.changes?Number(info.lastInsertRowid):null};
+}
+export function listNotifications(db,user,limit=100){
+  ensureCrmTables(db);
+  return db.prepare(`SELECT * FROM notifications WHERE (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))
+    ORDER BY id DESC LIMIT ?`).all(user.id,user.role,Math.min(200,limit));
+}
+export function markNotificationsRead(db,user,ids=null){
+  ensureCrmTables(db);
+  if(Array.isArray(ids)&&ids.length){
+    const q=ids.map(()=>'?').join(',');
+    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))`)
+      .run(nowIso(),...ids.map(Number),user.id,user.role).changes;
+  }
+  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))`)
+    .run(nowIso(),user.id,user.role).changes;
+}
+export async function sendTelegramNotification(text,env=process.env){
+  const token=env.TELEGRAM_BOT_TOKEN||'', chatId=env.TELEGRAM_CHAT_ID||'';
+  if(!token||!chatId)return {configured:false,sent:false,reason:'TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID غير مضبوطين في بيئة الخادم'};
+  try{
+    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,text:String(text).slice(0,3900)})});
+    return {configured:true,sent:r.ok,status:r.status};
+  }catch(e){return {configured:true,sent:false,reason:e.message};}
+}
+
+export function scheduleCallback(db,order,status,now=new Date()){
+  ensureCrmTables(db); const st=canonical(status);
+  if(CALLBACK_EXCLUDED.has(st)){
+    db.prepare(`UPDATE callback_reminders SET state='cancelled',updated_at=? WHERE order_id=? AND state='pending'`).run(nowIso(),order.id);
+    return null;
+  }
+  const hours=CALLBACK_DELAY_HOURS[st]??4;
+  const due=new Date(now.getTime()+hours*3600000).toISOString();
+  const assignee=order.assigned_to_id||order.worked_by_id||null;
+  db.prepare(`INSERT INTO callback_reminders(order_id,assignee_id,status,due_at,state,notified_at,created_at,updated_at)
+    VALUES(?,?,?,?, 'pending',NULL,?,?) ON CONFLICT(order_id) DO UPDATE SET assignee_id=excluded.assignee_id,
+    status=excluded.status,due_at=excluded.due_at,state='pending',notified_at=NULL,updated_at=excluded.updated_at`)
+    .run(order.id,assignee,st,due,nowIso(),nowIso());
+  return db.prepare('SELECT * FROM callback_reminders WHERE order_id=?').get(order.id);
+}
+export function dueCallbacks(db,user=null,now=new Date()){
+  ensureCrmTables(db);
+  const rows=db.prepare(`SELECT c.*,o.customer_name,o.phone,o.product,o.status AS order_status
+    FROM callback_reminders c JOIN orders o ON o.id=c.order_id
+    WHERE c.state='pending' AND c.due_at<=? ORDER BY c.due_at`).all(now.toISOString());
+  return user?.role==='confirmation'?rows.filter(r=>r.assignee_id===user.id):rows;
+}
+
+function outcomeStats(rows){let d=0,r=0;for(const x of rows){if(x.status_code==='DTR')d++;else if(['RTS','OTR','RCV','RTRN','RJCT'].includes(x.status_code))r++;}return{delivered:d,returned:r,decided:d+r,rate:d+r?d/(d+r):null};}
+export function attachOrderRisk(db,orders){
+  if(!orders?.length)return orders;
+  let profiles=new Map(); try{profiles=new Map(db.prepare('SELECT * FROM phone_profiles').all().map(p=>[p.phone,p]));}catch{}
+  let company=[]; try{company=db.prepare(`SELECT status_code,recipient_mobile,recipient_zone,sheet_product_name,description FROM company_shipments`).all();}catch{}
+  const byPhone=new Map(),byRegion=new Map(),byProduct=new Map();
+  const push=(m,k,v)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
+  for(const s of company){push(byPhone,normalizePhone(s.recipient_mobile),s);push(byRegion,s.recipient_zone,s);push(byProduct,s.sheet_product_name||s.description,s);}
+  return orders.map(o=>{
+    const phone=normalizePhone(o.phone),profile=profiles.get(phone);
+    const phoneStats=profile?{delivered:profile.delivered||0,returned:profile.returned||0,decided:(profile.delivered||0)+(profile.returned||0),rate:profile.delivery_rate==null?null:profile.delivery_rate/100}:outcomeStats(byPhone.get(phone)||[]);
+    const regionStats=outcomeStats(byRegion.get(o.wilaya||o.commune)||[]);
+    const productStats=outcomeStats(byProduct.get(o.product)||[]);
+    const parts=[[phoneStats,.6],[regionStats,.2],[productStats,.2]].filter(([s])=>s.decided>=3&&s.rate!==null);
+    const weight=parts.reduce((a,[,w])=>a+w,0);
+    const delivery=weight?Math.round(parts.reduce((a,[s,w])=>a+s.rate*w,0)/weight*100):null;
+    const trust=phoneStats.decided?Math.round(phoneStats.rate*100):null;
+    const label=profile?.flag||(trust===null?'لا هيستوري كافٍ':trust>=80?'موثوق':trust>=50?'متوسط':'خطر');
+    const unclear=!['مؤكدة','ملغاة','مرفوعة لشركة التوصيل'].includes(canonical(o.status));
+    return {...o,crm_risk:{trustScore:trust,trustLabel:label,delivered:phoneStats.delivered,returned:phoneStats.returned,
+      sample:phoneStats.decided,deliveryProbability:unclear?delivery:null,returnProbability:unclear&&delivery!==null?100-delivery:null,
+      basis:parts.length?`هاتف ${phoneStats.decided} · منطقة ${regionStats.decided} · منتج ${productStats.decided}`:'بيانات غير كافية (يلزم 3 نتائج محسومة على الأقل في مصدر واحد)'}};
+  });
+}
+
+export function financeDiscrepancies(db){
+  const out=[]; const money=v=>v===null||v===undefined?null:Number(v);
+  let rows=[];try{rows=db.prepare('SELECT * FROM company_shipments ORDER BY code').all();}catch{}
+  const payoutByCode=new Map();try{for(const p of db.prepare('SELECT code,SUM(amount) total,COUNT(*) n FROM payout_shipments GROUP BY code').all())payoutByCode.set(p.code,p);}catch{}
+  for(const s of rows){
+    const add=(type,details,expected=null,actual=null)=>out.push({type,code:s.code,refNumber:s.ref_number||'',status:s.status_code,details,expected,actual,difference:expected!==null&&actual!==null?Math.round((actual-expected)*100)/100:null});
+    if(s.status_code==='DTR'&&(money(s.customer_due)===null&&money(s.collected_amount)===null))add('مسلّمة بلا مال','لا مستحق ولا محصّل مسجل من الشركة');
+    if(['RTS','OTR','RCV','RTRN'].includes(s.status_code)&&money(s.return_fees)===null)add('مرتجعة بلا رسم روتور','رسم الإرجاع غير مسجل من الشركة');
+    const price=money(s.price),due=money(s.customer_due),fees=money(s.all_due_fees);
+    if(price!==null&&due!==null&&fees!==null&&Math.abs(price-(due+fees))>1)
+      add('فرق سعر/مستحق/رسوم','سعر المنتج لا يساوي المستحق + كل الرسوم المستحقة',price,due+fees);
+    const components=['delivery_fees','extra_weight_fees','collection_fees','post_fees','tax'].map(k=>money(s[k]));
+    if(fees!==null&&components.every(v=>v!==null)&&Math.abs(fees-components.reduce((a,b)=>a+b,0))>1)
+      add('فرق بنود الرسوم','كل الرسوم المستحقة لا تساوي مجموع بنودها المسجلة',components.reduce((a,b)=>a+b,0),fees);
+    if(s.paid_to_customer&&!payoutByCode.has(s.code))add('مدفوعة بلا ربط سحب','الشركة تقول مدفوعة ولا توجد في تفاصيل أي سحب');
+    const linked=payoutByCode.get(s.code);
+    if(linked&&due!==null&&Math.abs(linked.total-due)>1)add('فرق ربط السحب','مجموع المخصص في السحبات لا يساوي مستحق الشحنة',due,linked.total);
+  }
+  return out;
+}
+
+export function searchCrm(db,q,{orderIds=null}={}){
+  const query=String(q||'').trim(); if(!query)return[];
+  const like=`%${query}%`, digits=query.replace(/\D/g,'');
+  let orders=db.prepare(`SELECT * FROM orders WHERE CAST(id AS TEXT)=? OR customer_name LIKE ? OR phone LIKE ?
+    OR product LIKE ? OR status LIKE ? OR wilaya LIKE ? OR commune LIKE ? OR notes LIKE ? OR order_notes LIKE ?
+    ORDER BY id DESC LIMIT 100`).all(query.replace(/^#/,''),like,digits?`%${digits}%`:like,like,like,like,like,like,like);
+  let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
+    FROM company_shipments WHERE code LIKE ? OR ref_number LIKE ? OR recipient_name LIKE ? OR recipient_mobile LIKE ?
+    OR sheet_product_name LIKE ? OR description LIKE ? ORDER BY updated_at DESC LIMIT 100`).all(like,like,like,digits?`%${digits}%`:like,like,like);}catch{}
+  const byId=new Map(orders.map(o=>[o.id,o]));
+  for(const s of company){const id=Number(String(s.ref_number||'').replace(/^ORD-/,''));if(id&&!byId.has(id)){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
+  let result=[...byId.values()];
+  if(orderIds)result=result.filter(o=>orderIds.has(o.id));
+  const allowedCodes=new Set(result.map(o=>`ORD-${o.id}`));
+  return {orders:result,companyShipments:orderIds?company.filter(s=>allowedCodes.has(s.ref_number)):company};
+}
+
+function automationLog(db,ruleKey,entity,entityId,action,details,dedupeKey){
+  const info=db.prepare(`INSERT OR IGNORE INTO automation_runs(rule_key,entity,entity_id,action,details,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?)`)
+    .run(ruleKey,entity,String(entityId),action,details,dedupeKey,nowIso());
+  return info.changes>0;
+}
+export function runAutomations(db,{now=new Date(),inventory=[]}={}){
+  ensureCrmTables(db);const rules=ruleMap(db),actions=[];
+  const enabled=k=>rules.get(k)?.enabled, cfg=k=>rules.get(k)?.config||{};
+  if(enabled('callback_due')){
+    for(const c of dueCallbacks(db,null,now)){
+      const key=`callback:${c.id}:${c.due_at}`;
+      if(createNotification(db,{userId:c.assignee_id,role:c.assignee_id?'':'confirmation',type:'callback_due',title:'حان وقت إعادة الاتصال',
+        body:`طلبية #${c.order_id} · ${c.customer_name||''} · ${c.phone||''} · ${c.status}`,url:'/orders',entity:'order',entityId:c.order_id,dedupeKey:key}).created){
+        db.prepare('UPDATE callback_reminders SET notified_at=?,updated_at=? WHERE id=?').run(nowIso(),nowIso(),c.id);
+        automationLog(db,'callback_due','order',c.order_id,'تنبيه إعادة اتصال',c.status,key);actions.push({rule:'callback_due',orderId:c.order_id});
+      }
+    }
+  }
+  if(enabled('no_answer_postpone')){
+    const attempts=Number(cfg('no_answer_postpone').attempts)||3;
+    const rows=db.prepare(`SELECT * FROM orders WHERE COALESCE(hidden_from_table,0)=0 AND status IN ('لم يتم الرد','مغلق','خارج التغطية','خارج الخدمة')`).all()
+      .filter(o=>{const n=Number(String(o.calls||'').match(/\d+/)?.[0]||0);return n>=attempts;});
+    for(const o of rows){
+      db.prepare("UPDATE orders SET status='مؤجلة',updated_at=? WHERE id=?").run(nowIso(),o.id);
+      addEvent(db,o.id,{type:'status',from:o.status,to:'مؤجلة',source:'automation',actor:'النظام',note:`أتمتة: لم يرد ${attempts} مرات فأُجّلت`});
+      scheduleCallback(db,o,'مؤجلة',now);
+      if(automationLog(db,'no_answer_postpone','order',o.id,'تأجيل تلقائي',`${attempts} محاولات`,`no-answer:${o.id}:${o.calls}:${o.updated_at}`))actions.push({rule:'no_answer_postpone',orderId:o.id});
+    }
+  }
+  if(enabled('confirmed_no_upload')){
+    const hours=Number(cfg('confirmed_no_upload').hours)||24,cutoff=new Date(now-hours*3600000).toISOString();
+    const rows=db.prepare(`SELECT o.* FROM orders o WHERE o.status='مؤكدة' AND COALESCE(o.hidden_from_table,0)=0
+      AND COALESCE(o.confirmed_at,o.updated_at)<? AND NOT EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id)
+      AND NOT EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id)`).all(cutoff);
+    for(const o of rows){const key=`confirmed-no-upload:${o.id}:${String(o.confirmed_at||o.updated_at).slice(0,10)}`;
+      if(createNotification(db,{role:'admin',type:'confirmed_no_upload',title:'مؤكدة بلا رفع',body:`طلبية #${o.id} مؤكدة منذ أكثر من ${hours} ساعة ولم تُرفع`,url:'/orders',entity:'order',entityId:o.id,dedupeKey:key}).created){
+        automationLog(db,'confirmed_no_upload','order',o.id,'تنبيه مؤكدة بلا رفع',`${hours} ساعة`,key);actions.push({rule:'confirmed_no_upload',orderId:o.id});}}
+  }
+  if(enabled('stuck_shipment_task')){
+    const hours=Number(cfg('stuck_shipment_task').hours)||48,attempts=Number(cfg('stuck_shipment_task').attempts)||3;
+    const cutoff=new Date(now-hours*3600000).toISOString();
+    let rows=[];try{rows=db.prepare(`SELECT cs.*,o.id AS order_id,o.assigned_to_id,o.customer_name,o.phone FROM company_shipments cs
+      LEFT JOIN orders o ON cs.ref_number='ORD-'||o.id
+      WHERE cs.status_code IN ('PKR','PKM','PKH','PKD','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR')
+      AND (COALESCE(cs.company_updated_at,cs.updated_at)<? OR COALESCE(cs.attempts,0)>=?)`).all(cutoff,attempts);}catch{}
+    for(const s of rows){const key=`stuck:${s.code}:${s.status_code}:${String(s.company_updated_at||s.updated_at||'').slice(0,10)}`;
+      if(automationLog(db,'stuck_shipment_task','shipment',s.code,'إنشاء مهمة متابعة طرد متعثر',`${s.status_name||s.status_code} · محاولات ${s.attempts||0}`,key)){
+        db.prepare(`INSERT INTO crm_tasks(title,type,status,due_at,assignee_id,assignee_name,order_id,phone,customer_name,note,created_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(`متابعة طرد متعثر ${s.code}`,'متابعة توصيل','مفتوحة',nowIso(),s.assigned_to_id||null,'',s.order_id||null,s.phone||s.recipient_mobile||'',s.customer_name||s.recipient_name||'',s.company_notes||'','النظام',nowIso(),nowIso());
+        createNotification(db,{userId:s.assigned_to_id||null,role:s.assigned_to_id?'':'admin',type:'stuck_shipment',title:'طرد متعثر يحتاج متابعة',body:`${s.code} · ${s.status_name||s.status_code}`,url:'/shipments',entity:'shipment',entityId:s.code,dedupeKey:key+':notify'});
+        actions.push({rule:'stuck_shipment_task',code:s.code});}}
+  }
+  if(enabled('low_stock')){
+    const threshold=Number(cfg('low_stock').remaining);const limit=Number.isFinite(threshold)?threshold:1;
+    for(const p of inventory||[]){
+      const variants=p.variants?.length?p.variants:[p];
+      for(const v of variants){const remaining=v.inventory?.remaining??v.remaining;if(remaining===null||remaining===undefined||remaining>limit)continue;
+        const label=`${p.sheet_name||p.name||''}${v.variant_name?' · '+v.variant_name:''}${v.sku?' · SKU '+v.sku:''}`;
+        const key=`low-stock:${v.sku||p.id||label}:${remaining}:${now.toISOString().slice(0,10)}`;
+        if(createNotification(db,{role:'admin',type:'low_stock',title:remaining===0?'المخزون صفر — الرفع موقوف':'المخزون قرب النفاد',body:`${label}: باقي ${remaining} قطعة`,url:'/inventory',entity:'product',entityId:v.sku||p.id||label,dedupeKey:key}).created){
+          automationLog(db,'low_stock','product',v.sku||p.id||label,'تنبيه مخزون',label,key);actions.push({rule:'low_stock',product:label,remaining});}}
+    }
+  }
+  if(enabled('stale_worker')){
+    const hours=Number(cfg('stale_worker').hours)||24,cutoff=new Date(now-hours*3600000).toISOString();
+    const workers=db.prepare(`SELECT u.* FROM users u WHERE u.role='confirmation' AND u.active=1
+      AND COALESCE(u.last_seen_at,'')<>'' AND u.last_seen_at<?
+      AND EXISTS(SELECT 1 FROM orders o WHERE o.assigned_to_id=u.id AND COALESCE(o.hidden_from_table,0)=0
+        AND o.status NOT LIKE '%ملغ%' AND o.status<>'مرفوعة لشركة التوصيل')`).all(cutoff);
+    for(const w of workers){const key=`stale-worker:${w.id}:${now.toISOString().slice(0,10)}`;
+      if(automationLog(db,'stale_worker','user',w.id,'إعادة توزيع طلبات عامل متوقف',`${displayName(w)} (${personCodeFor(w)}) بلا نشاط منذ ${hours} ساعة`,key)){
+        const r=redistributeWorkerOrders(db,w.id);
+        createNotification(db,{role:'admin',type:'stale_worker',title:'عامل متوقف أُعيد توزيع طلباته',body:`${displayName(w)}: أُعيدت قسمة ${r.reassigned} وبقيت ${r.unassigned} بلا إسناد`,url:'/members',entity:'user',entityId:w.id,dedupeKey:key+':notify'});
+        actions.push({rule:'stale_worker',workerId:w.id,...r});}}
+  }
+  return {actions,count:actions.length,ranAt:now.toISOString()};
+}
+export function notifyCourierNote(db,{code,note,order=null}){
+  if(!note)return{created:false};
+  const key=`courier-note:${code}:${Buffer.from(String(note)).toString('base64url').slice(0,80)}`;
+  return createNotification(db,{userId:order?.assigned_to_id||order?.worked_by_id||null,
+    role:order?.assigned_to_id||order?.worked_by_id?'':'admin',type:'courier_note',title:'ملاحظة ساعي جديدة',
+    body:`${code}: ${String(note).slice(0,300)}`,url:'/shipments',entity:'shipment',entityId:code,dedupeKey:key});
+}

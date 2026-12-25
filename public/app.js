@@ -5,7 +5,7 @@ const fmt = (n) => Number(n || 0).toLocaleString('ar-LY-u-nu-latn');
 const ROLE_AR = { admin: 'مدير', confirmation: 'عامل تأكيد', shipping: 'عامل شحن', viewer: 'مشاهدة' };
 const STATUS_COLORS = {
   'مؤكدة': '#65B800', 'ملغاة': '#F43F5E', 'مغلق': '#9AA3AB', 'لم يتم الرد': '#0B4F9E',
-  'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', 'مرفوعة لشركة التوصيل': '#7C3AED', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
+  'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', 'مزال يتشاور': '#9333EA', 'تحويل': '#0891B2', 'خارج الخدمة': '#C92A2A', 'مرفوعة لشركة التوصيل': '#7C3AED', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
 };
 const SHIP_COLORS = { PKR: '#10243E', PKM: '#0B4F9E', PKH: '#D97706', PKD: '#2563EB',
   RJCT: '#C92A2A', RITS: '#5B6B7F', PRP: '#7C3AED', PRPD: '#0F766E', BMT: '#9333EA',
@@ -264,7 +264,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '', navStatsOpen: false,
+  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '', navStatsOpen: false, notifications: [], callbacksDue: [], financeDiscrepancies: [], searchQuery: '', searchResults: null, auditData: null,
 };
 
 // ---------- قاعدة عامة: تحديث في المكان نفسه بلا رفراش أو سكرول غريب ----------
@@ -527,7 +527,8 @@ function preserveUi(fn, opts = {}) {
 }
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'orders', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
+const ROUTES = ['overview', 'orders', 'search', 'audit', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
+const ORDER_FILTER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
 function routeFor(view, product) {
   return view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
 }
@@ -553,12 +554,12 @@ function parseRoute() {
 }
 // عامل التأكيد يرى فقط: نظرة عامة، إحصائيات المنتجات، التتبع والشحن،
 // أسعار الشحن. أي قسم آخر يُعاد لنظرة عامة ولو كُتب رابطه يدويًا.
-const CONFIRMATION_VIEWS = ['overview', 'orders', 'earnings', 'product', 'shipments', 'fees'];
+const CONFIRMATION_VIEWS = ['overview', 'orders', 'search', 'earnings', 'product', 'shipments', 'fees'];
 function applyRoute() {
   const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
-  else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
+  else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps' || r.view === 'audit') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
@@ -802,8 +803,8 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
 // «الطلبيات» وعدّادات هيكلية «—» من أول لحظة، لا نظرة عامة ولا صفر مضلل.
 let bootstrapDataReady = false;
 function pageHeading() {
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings' };
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات', search: 'البحث', audit: 'سجل التدقيق' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings', search: 'Search', audit: 'Audit log' };
   const en = state.adminLang === 'en';
   const adminHome = isAdmin() && state.view === 'overview';
   return {
@@ -1120,7 +1121,7 @@ async function refresh(silent = false, prefetchedBootstrap = null) {
   const data = prefetchedBootstrap || await apiRetry('/api/bootstrap');
   api('/api/delivery/products').then((r) => { if (r?.products) state.companyProducts = r.products; }).catch(() => {});
   if (data.user) { state.user = data.user; renderUserBox(); maybeForcePasswordChange(); }
-  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [], workers: data.workers || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [], workers: data.workers || [], notifications: data.notifications || [], callbacksDue: data.callbacksDue || [], financeDiscrepancies: data.financeDiscrepancies || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
   bootstrapDataReady = true;
   // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
   // إطلاقًا، فلا ينتبه صاحب الشغل أن الواجهة تحدثت. وقت آخر سحب
@@ -1205,6 +1206,8 @@ const NAV_ICON_PATHS = {
   channels: '<path d="M4 10v10h16V10"/><path d="M3 6l1.5-3h15L21 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z"/><path d="M9 20v-6h6v6"/>',
   apps: '<path d="m3 11 14-6v14L3 13Z"/><path d="M7 13v5a2 2 0 0 0 4 0v-4"/>',
   members: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5a3.5 3.5 0 0 1 0 6.5M21 20c0-2.8-1.9-5.1-4.5-5.8"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  audit: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
 function navIcon(name) {
@@ -1227,6 +1230,7 @@ function renderNav() {
     // الجانب لعامل التأكيد حرفيًا: نظرة عامة، إحصائيات المنتجات،
     // التتبع والشحن، أسعار الشحن — أي شيء آخر لا يراه.
     html += navItem({ view: 'orders', icon: 'orders', label: 'الطلبيات', count: state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table).length });
+    html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
     html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحك' });
     html += productStatsNav;
     html += navItem({ view: 'shipments', icon: 'shipments', label: 'التتبع والشحن', count: state.shipments.length });
@@ -1244,6 +1248,8 @@ function renderNav() {
     html += navItem({ view: 'payouts', icon: 'payouts', label: 'معاملات مالية', count: (state.payouts || []).length });
     html += navItem({ view: 'channels', icon: 'channels', label: 'قنوات البيع', count: (state.channels || []).length });
     html += navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
+    html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
+    html += navItem({ view: 'audit', icon: 'audit', label: 'سجل التدقيق', count: (state.notifications||[]).filter(n=>!n.read_at).length || undefined });
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
@@ -1696,6 +1702,8 @@ function renderNow() {
   setPageHeading();
   if (!bootstrapDataReady) { renderRouteSkeleton(); return; }
   if (state.view === 'orders') return preserveUi(renderWorkOrders);
+  if (state.view === 'search') return preserveUi(renderSearch);
+  if (state.view === 'audit') return preserveUi(renderCrmAudit);
   if (state.view === 'earnings') return preserveUi(renderEarnings);
   if (state.view === 'products') return preserveUi(renderProducts);
   if (state.view === 'shipments') return preserveUi(renderShipments);
@@ -1719,6 +1727,117 @@ function donut(pct, color = '#16A34A', track = '#F43F5E', label = '') {
     <circle cx="64" cy="64" r="${r}" fill="none" stroke="${color}" stroke-width="15"
       stroke-dasharray="${filled} ${c}" stroke-linecap="round"/></svg>
     <div class="donut-center"${label ? ' aria-hidden="true"' : ''}>${pct}%</div></div>`;
+}
+
+function notificationListHtml(){
+  const rows=state.notifications||[];
+  return `<div class="card"><h3>تنبيهات المنصة <span class="count">(${rows.filter(n=>!n.read_at).length} غير مقروء)</span></h3>
+    ${state.callbacksDue?.length?`<p class="chip red">إعادة اتصال مستحقة الآن: ${state.callbacksDue.length}</p>`:''}
+    ${rows.length?rows.map(n=>`<div class="order-card" style="${n.read_at?'opacity:.65':''}"><b>${esc(n.title)}</b>
+      <div>${esc(n.body||'')}</div><div class="cell-sub">${esc(String(n.created_at||'').replace('T',' ').slice(0,16))} · ${esc(n.type)}</div></div>`).join('')
+      :'<div class="empty">لا تنبيهات بعد</div>'}
+    ${rows.some(n=>!n.read_at)?'<button class="btn outline" id="notif-read-all">تعليم الكل كمقروء</button>':''}</div>`;
+}
+function bindNotifications(){
+  $('#notif-read-all')?.addEventListener('click',async()=>{
+    try{await api('/api/crm/notifications/read',{method:'POST',body:{}});
+      state.notifications=(state.notifications||[]).map(n=>({...n,read_at:n.read_at||new Date().toISOString()}));
+      toast('عُلّمت التنبيهات كمقروءة');renderNav();render();
+    }catch(e){toast(e.message,true);}
+  });
+}
+async function renderSearch(){
+  const r=state.searchResults;
+  $('#content').innerHTML=`<div class="dorvilo-page">
+    <form class="card" id="crm-search-form"><h3>البحث</h3>
+      <label>رقم تتبع التوصيل أو رقم الطلبية في قاعدة البيانات أو الهاتف أو الاسم أو المنتج أو أي بيانات
+      <input id="crm-search-q" value="${esc(state.searchQuery||'')}" placeholder="مثال: N7040000 أو 431 أو 0912345678 أو اسم الزبون" autocomplete="off"></label>
+      <button class="btn primary" type="submit">بحث</button></form>
+    ${notificationListHtml()}
+    <div id="crm-search-results">${r?searchResultsHtml(r):'<div class="card empty">اكتب أي بيانات وابحث؛ النتيجة تعرض الطلبية وتاريخها كله مرحلة مرحلة.</div>'}</div>
+  </div>`;
+  bindNotifications(); bindSearchResults();
+  $('#crm-search-form').addEventListener('submit',async(e)=>{
+    e.preventDefault();state.searchQuery=$('#crm-search-q').value.trim();
+    const box=$('#crm-search-results');box.innerHTML='<div class="card empty">جارٍ البحث…</div>';
+    try{state.searchResults=await api(`/api/crm/search?q=${encodeURIComponent(state.searchQuery)}`);
+      box.innerHTML=searchResultsHtml(state.searchResults);bindSearchResults();
+    }catch(err){box.innerHTML=`<div class="card empty">${esc(err.message)}</div>`;}
+  });
+}
+function searchResultsHtml(r){
+  const orders=r.orders||[],ships=r.companyShipments||[];
+  if(!orders.length&&!ships.length)return '<div class="card empty">لا نتائج مطابقة</div>';
+  return `<div class="card"><h3>النتائج (${orders.length} طلبية · ${ships.length} شحنة شركة)</h3>
+    ${orders.map(o=>`<div class="order-card"><b>#${o.id} · ${esc(o.customer_name||'—')}</b>
+      <div>${esc(o.product||'')} · <span dir="ltr">${esc(o.phone||'')}</span> · ${esc(o.wilaya||'')} / ${esc(o.commune||'')}</div>
+      <div class="cell-sub">${esc(o.day||'')} · ${esc(canonicalStatus(o.status)||'بدون حالة')} · ${esc(o.crm_risk?`ثقة ${o.crm_risk.trustScore??'—'}% · استلام ${o.crm_risk.deliveryProbability??'—'}% · رجوع ${o.crm_risk.returnProbability??'—'}%`:'')}</div>
+      <button class="btn small primary search-history-btn" data-id="${o.id}">تاريخ الطلب كله</button></div>`).join('')}
+    ${ships.map(x=>`<div class="order-card"><b dir="ltr">${esc(x.code)}</b><div>${esc(x.recipient_name||'')} · ${esc(x.status_name||x.status_code||'')}</div>
+      <div class="cell-sub">${esc(x.ref_number||'')} · ${esc(x.sheet_product_name||x.description||'')}</div></div>`).join('')}
+  </div>`;
+}
+function bindSearchResults(){
+  document.querySelectorAll('.search-history-btn').forEach(el=>el.addEventListener('click',()=>{
+    const id=Number(el.dataset.id);
+    if(!state.orders.some(o=>o.id===id)){const found=(state.searchResults?.orders||[]).find(o=>o.id===id);if(found)state.orders=[found,...state.orders];}
+    openOrderDetail(id);
+  }));
+}
+async function renderCrmAudit(){
+  if(!state.auditData)$('#content').innerHTML='<div class="card empty">جارٍ تحميل سجل التدقيق…</div>';
+  if(!state.auditData){
+    try{
+      const [audit,automation,finance]=await Promise.all([api('/api/crm/audit'),api('/api/crm/automation'),api('/api/crm/finance-discrepancies')]);
+      state.auditData={audit:audit.audit||[],rules:automation.rules||[],runs:automation.runs||[],telegramConfigured:automation.telegramConfigured,discrepancies:finance.discrepancies||[]};
+    }catch(e){$('#content').innerHTML=`<div class="card empty">${esc(e.message)}</div>`;return;}
+  }
+  const d=state.auditData;
+  $('#content').innerHTML=`<div class="dorvilo-page">
+    ${notificationListHtml()}
+    <div class="card"><h3>قواعد الأتمتة بلا كود</h3>
+      <p class="muted">تعمل وحدها عند تحديث المنصة/السحب، وكل إجراء يُسجل هنا. تلغرام: ${d.telegramConfigured?'مربوط من بيئة الخادم':'غير مربوط — التنبيهات تصل داخل المنصة وإشعارات الجهاز، ولتلغرام اضبط TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID في بيئة الخادم'}</p>
+      ${d.rules.map(r=>`<div class="order-card"><label><input type="checkbox" class="automation-toggle" data-key="${esc(r.key)}" ${r.enabled?'checked':''}> <b>${esc(r.name)}</b></label>
+        <div class="cell-sub" dir="ltr">${esc(JSON.stringify(r.config||{}))}</div></div>`).join('')}
+      <button class="btn primary" id="automation-run">تشغيل الأتمتة الآن</button>
+      ${d.telegramConfigured?'<button class="btn outline" id="telegram-test">اختبار تلغرام</button>':''}
+    </div>
+    <div class="card"><h3>فروقات المال والرسوم (${d.discrepancies.length})</h3>
+      ${d.discrepancies.length?d.discrepancies.map(x=>`<div class="order-card"><b>${esc(x.type)} · <span dir="ltr">${esc(x.code)}</span></b>
+        <div>${esc(x.details)}</div><div class="cell-sub">متوقع ${x.expected??'—'} · فعلي ${x.actual??'—'} · فرق ${x.difference??'—'}</div></div>`).join('')
+        :'<div class="empty">لا فروقات مكشوفة من البيانات الحالية</div>'}
+    </div>
+    <div class="card"><h3>سجل التدقيق (${d.audit.length})</h3>
+      <label>بحث في السجل<input id="audit-search" value="${esc(state.auditSearch||'')}" placeholder="اسم، معرف، عملية، طلبية…"></label>
+      <div id="audit-rows">${auditRowsHtml(d.audit)}</div>
+    </div></div>`;
+  bindNotifications();
+  document.querySelectorAll('.automation-toggle').forEach(el=>el.addEventListener('change',async()=>{
+    try{await api(`/api/crm/automation/${el.dataset.key}`,{method:'PATCH',body:{enabled:el.checked}});
+      const rule=d.rules.find(r=>r.key===el.dataset.key);if(rule)rule.enabled=el.checked;
+      toast(el.checked?'فُعّلت القاعدة':'أُوقفت القاعدة');
+    }catch(e){toast(e.message,true);el.checked=!el.checked;}
+  }));
+  $('#automation-run')?.addEventListener('click',async()=>{
+    try{const r=await api('/api/crm/automation/run',{method:'POST',body:{}});
+      toast(`نفذت الأتمتة ${r.result?.count||0} إجراء`);state.auditData=null;preserveUi(renderCrmAudit);
+    }catch(e){toast(e.message,true);}
+  });
+  $('#telegram-test')?.addEventListener('click',async()=>{
+    try{await api('/api/crm/telegram/test',{method:'POST',body:{}});toast('أُرسل تنبيه تلغرام التجريبي');}
+    catch(e){toast(e.message,true);}
+  });
+  $('#audit-search')?.addEventListener('input',e=>{
+    state.auditSearch=e.target.value;const q=e.target.value.trim().toLowerCase();
+    $('#audit-rows').innerHTML=auditRowsHtml(d.audit.filter(r=>!q||JSON.stringify(r).toLowerCase().includes(q)));
+  });
+}
+function auditRowsHtml(rows){
+  return rows.length?rows.map(r=>`<div class="order-card"><b>${esc(r.action||'')}</b>
+    <div>${esc(r.actor_name||r.actor||'النظام')}${r.actor_code?` · <span dir="ltr">${esc(r.actor_code)}</span>`:''} · ${esc(r.entity||'')} ${esc(r.entity_id||'')}</div>
+    <div class="cell-sub">${esc(r.details||'')}</div>
+    <div class="cell-sub">${esc(String(r.created_at||'').replace('T',' ').slice(0,19))} · ${esc(r.source||'')}</div></div>`).join('')
+    :'<div class="empty">لا سجلات مطابقة</div>';
 }
 
 function renderDashboard() {
@@ -2666,7 +2785,7 @@ async function renderAudit() {
     <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>متى</th><th>من</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead>
     <tbody>${audit.map((a) => `<tr><td>${esc(String(a.created_at || '').replace('T', ' ').slice(0, 16))}</td><td><b>${esc(a.actor_name || a.actor || '—')}</b>${a.actor_code ? ` <span class="chip" dir="ltr">${esc(a.actor_code)}</span>` : ''}${a.role ? `<div class="cell-sub">${esc(ROLE_AR[a.role] || a.role)}</div>` : ''}</td>
       <td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.entity_id)}</td><td>${esc(a.details || '')}</td></tr>`).join('') || '<tr><td colspan="5">لا سجلات بعد</td></tr>'}</tbody></table></div></div></div>`;
-  $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; preserveUi(renderAudit); });
+  $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; preserveUi(renderCrmAudit); });
 }
 async function renderTeam() {
   crmLoading('أداء الفريق');
@@ -2779,8 +2898,8 @@ function renderWorkOrders() {
   const today = localDateStr();
   // كل الطلبيات المتاحة للعمل بلا فيلتر وقت، ما عدا الملغاة والمرفوعة
   // والمخفية؛ state.orders نفسها مقيدة خادميًا بإسناد العامل أو كلها للمدير.
-  const base = state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table && !isCancelledStatus(o.status));
-  if (state.workStatus && isCancelledStatus(state.workStatus)) state.workStatus = '';
+  const base = state.orders.filter((o) => !o.hidden_from_table);
+  const available = base.filter((o) => !isUploadedOrder(o) && !isCancelledStatus(o.status));
   const products = [...new Set(base.map((o) => o.product).filter(Boolean))].sort();
   const regions = [...new Set(base.map((o) => o.wilaya || o.commune).filter(Boolean))].sort();
   const statusCounts = new Map();
@@ -2806,12 +2925,12 @@ function renderWorkOrders() {
       || a.id - b.id);
   const todayOrders = state.orders.filter((o) => (o.day || '') === today);
   const counters = [
-    ['كل المتاحة للعمل', base.length],
+    ['كل المتاحة للعمل', available.length],
     ['واردة اليوم', todayOrders.filter((o) => !isCancelledStatus(o.status)).length],
     ['مؤكدة اليوم', todayOrders.filter((o) => isConfirmedStatus(o.status)).length],
-    ['بانتظار الاتصال', base.filter((o) => !(canonicalStatus(o.status) || '')).length],
-    ['لا يرد/مغلق', base.filter((o) => isNoAnswerStatus(o.status) || canonicalStatus(o.status) === 'مغلق').length],
-    ['مؤكدة بانتظار الرفع', base.filter((o) => isConfirmedStatus(o.status)).length],
+    ['بانتظار الاتصال', available.filter((o) => !(canonicalStatus(o.status) || '')).length],
+    ['لا يرد/مغلق', available.filter((o) => isNoAnswerStatus(o.status) || canonicalStatus(o.status) === 'مغلق').length],
+    ['مؤكدة بانتظار الرفع', available.filter((o) => isConfirmedStatus(o.status) && canonicalStatus(o.status)==='مؤكدة').length],
   ];
   const bubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-work-bubble ${state.workStatus === value ? 'active' : 'dim'}"
     data-work-status="${esc(value)}" aria-pressed="${state.workStatus === value}" style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
@@ -2827,8 +2946,8 @@ function renderWorkOrders() {
         <label>بحث هاتف/اسم<input id="work-search" value="${esc(state.workSearch)}" placeholder="ابحث برقم الهاتف أو اسم الزبون"></label>
       </div>
       <div class="pill-strip dorvilo-work-bubbles">
-        ${bubble('', 'كل الحالات', base.length, '#10243E')}
-        ${[...statusCounts.entries()].map(([st,n]) => bubble(st, st === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : st, n, statusColorAdmin(st))).join('')}
+        ${bubble('', 'الكل', base.length, '#10243E')}
+        ${ORDER_FILTER_STATUSES.map((st) => bubble(st, st, statusCounts.get(st)||0, statusColorAdmin(st))).join('')}
       </div>
     </div>
     ${ordersTable(queue, statsOf(queue), false, { workQueue: true })}
@@ -2855,6 +2974,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>`;
   const phoneText = (o) => String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
+  const riskChip = (o) => o.crm_risk ? `<span class="chip crm-risk-chip" title="${esc(o.crm_risk.basis||'')}">ثقة ${o.crm_risk.trustScore===null?'—':o.crm_risk.trustScore+'%'} · ${esc(o.crm_risk.trustLabel)}${o.crm_risk.deliveryProbability!==null&&o.crm_risk.deliveryProbability!==undefined?` · استلام ${o.crm_risk.deliveryProbability}% · رجوع ${o.crm_risk.returnProbability}%`:''}</span>` : '';
   const phoneCell = (o) => workQueue
     ? `<a class="work-phone-link" dir="ltr" href="tel:${esc(String(o.phone || '').replace(/[^+\d]/g, ''))}" title="${L('اضغط رقم الهاتف للاتصال', 'Tap phone number to call')}">${esc(phoneText(o))}</a>`
     : `<div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(phoneText(o))}</div>`;
@@ -2907,7 +3027,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     return `<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
       <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</td>
+      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${riskChip(o)}</td>
       <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
       <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
@@ -2937,7 +3057,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
         ${workQueue ? `<div class="work-card-zones">${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}<span aria-hidden="true">·</span>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</div>`
           : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
         ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
-      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</div>
+      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${riskChip(o)}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
@@ -4554,7 +4674,7 @@ function renderPayouts() {
       <button type="button" class="btn primary dorvilo-payout-details" data-id="${x.id}">تفاصيل</button>
     </div>`;
   };
-  $('#content').innerHTML = `<div class="card table-card payout-page${admin ? ' dorvilo-page dorvilo-payouts' : ''}">
+  $('#content').innerHTML = `${admin&&state.financeDiscrepancies?.length?`<div class="card"><h3>فروقات المال والرسوم (${state.financeDiscrepancies.length})</h3>${state.financeDiscrepancies.slice(0,50).map(x=>`<div class="order-card"><b>${esc(x.type)} · <span dir="ltr">${esc(x.code)}</span></b><div>${esc(x.details)}</div><div class="cell-sub">متوقع ${x.expected??'—'} · فعلي ${x.actual??'—'} · فرق ${x.difference??'—'}</div></div>`).join('')}</div>`:''}<div class="card table-card payout-page${admin ? ' dorvilo-page dorvilo-payouts' : ''}">
     <div class="toolbar payout-toolbar">
       <h3>${admin ? 'المدفوعات' : '🏧 تواريخ السحب'} <span class="count">(${visible.length})</span></h3>
       <div class="spacer"></div>
@@ -4621,11 +4741,12 @@ async function renderMembers() {
         </div>
       </div>
       ${u.role === 'confirmation' ? `<div class="member-work-grid">
-        <label class="member-toggle"><input type="checkbox" class="prod-toggle" data-id="${u.id}" ${u.product_assignment_enabled ? 'checked' : ''}> تأكيد منتج واحد فقط</label>
-        <label class="member-field"><span>المنتج</span><select class="prod-sel" data-id="${u.id}" ${u.product_assignment_enabled ? '' : 'disabled'}>
-          <option value="">اختر المنتج…</option>
-          ${(state.usersProducts || []).map((pr) => `<option ${pr === u.assigned_product ? 'selected' : ''}>${esc(pr)}</option>`).join('')}
+        <label class="member-toggle"><input type="checkbox" class="prod-toggle" data-id="${u.id}" ${u.product_assignment_enabled ? 'checked' : ''}> عامل متخصص في منتجات محددة</label>
+        <label class="member-field"><span>المنتجات (اختيار متعدد)</span><select class="prod-sel" data-id="${u.id}" multiple size="4" ${u.product_assignment_enabled ? '' : 'disabled'}>
+          ${(state.usersProducts || []).map((pr) => {let chosen=[];try{chosen=JSON.parse(u.assigned_products||'[]')}catch{} if(u.assigned_product&&!chosen.includes(u.assigned_product))chosen.push(u.assigned_product);return `<option ${chosen.includes(pr) ? 'selected' : ''}>${esc(pr)}</option>`}).join('')}
         </select></label>
+        <label class="member-field"><span>سقف يومي (فارغ = بلا سقف)</span><input class="daily-cap" data-id="${u.id}" type="number" min="0" step="1" value="${u.daily_cap ?? ''}"></label>
+        <button class="btn small outline assignment-save" data-id="${u.id}">حفظ التخصص والسقف</button>
         <label class="member-field"><span>المفاهمة</span><select class="comp-type" data-id="${u.id}">
           <option value="commission" ${u.earnings?.compensation.type === 'commission' ? 'selected' : ''}>عمولة</option>
           <option value="salary" ${u.earnings?.compensation.type === 'salary' ? 'selected' : ''}>راتب شهري</option></select></label>
@@ -4709,12 +4830,14 @@ async function renderMembers() {
   document.querySelectorAll('.prod-toggle').forEach((el) => el.addEventListener('change', () => {
     const sel = document.querySelector(`.prod-sel[data-id="${el.dataset.id}"]`);
     if (sel) sel.disabled = !el.checked;
-    if (!el.checked) patchUser(el.dataset.id, { productAssignmentEnabled: false, assignedProduct: '' });
-    else if (sel?.value) patchUser(el.dataset.id, { productAssignmentEnabled: true, assignedProduct: sel.value });
-    else toast('اختر منتج العامل من القائمة', false, 'warn');
   }));
-  document.querySelectorAll('.prod-sel').forEach((el) => el.addEventListener('change', () => {
-    if (el.value) patchUser(el.dataset.id, { productAssignmentEnabled: true, assignedProduct: el.value });
+  document.querySelectorAll('.assignment-save').forEach((el) => el.addEventListener('click', () => {
+    const id=el.dataset.id, toggle=document.querySelector(`.prod-toggle[data-id="${id}"]`);
+    const sel=document.querySelector(`.prod-sel[data-id="${id}"]`);
+    const cap=document.querySelector(`.daily-cap[data-id="${id}"]`)?.value;
+    patchUser(id,{productAssignmentEnabled:!!toggle?.checked,
+      assignedProducts:[...(sel?.selectedOptions||[])].map(o=>o.value),
+      dailyCap:cap===''?null:Number(cap)});
   }));
   document.querySelectorAll('.comp-save').forEach((el) => el.addEventListener('click', () => {
     const id = el.dataset.id;

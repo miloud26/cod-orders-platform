@@ -33,28 +33,33 @@ export const publicPerson = (row) => row ? { ...row, fullName: row.full_name || 
   personCode: row.person_code || row.personCode || row.worker_code || '', displayName: displayName(row) } : row;
 export const activeWorkers = (db) => {
   ensureWorkerCodes(db);
-  return db.prepare(`SELECT id, username, full_name, person_code, worker_code, product_assignment_enabled, assigned_product
+  try{db.exec("ALTER TABLE users ADD COLUMN daily_cap INTEGER");}catch{} try{db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'");}catch{}
+  return db.prepare(`SELECT id, username, full_name, person_code, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap
     FROM users WHERE role='confirmation' AND active=1 ORDER BY id`).all();
 };
+export const workerProducts=(w)=>{let list=[];try{list=JSON.parse(w.assigned_products||'[]')}catch{} if(!Array.isArray(list))list=[]; if(w.assigned_product&&!list.includes(w.assigned_product))list.push(w.assigned_product); return list.filter(Boolean);};
+function assignedToday(db,workerId){const day=new Date().toISOString().slice(0,10);return db.prepare("SELECT COUNT(*) c FROM orders WHERE assigned_to_id=? AND substr(COALESCE(assigned_at,''),1,10)=?").get(workerId,day).c;}
 function nextRoundRobin(db, key, workers) {
   if (!workers.length) return null;
-  const cursor = Number(getSetting(db, key) || 0);
-  const worker = workers[((cursor % workers.length) + workers.length) % workers.length];
-  setSetting(db, key, String(cursor + 1));
-  return worker;
+  let cursor = Number(getSetting(db, key) || 0);
+  for(let i=0;i<workers.length;i++){
+    const worker = workers[((cursor % workers.length) + workers.length) % workers.length]; cursor++;
+    const cap=Number(worker.daily_cap);
+    if(!Number.isFinite(cap)||cap<=0||assignedToday(db,worker.id)<cap){setSetting(db,key,String(cursor));return worker;}
+  }
+  setSetting(db,key,String(cursor)); return null;
 }
 export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null } = {}) {
   if (!order || order.assigned_to_id) return order?.assigned_to_id || null;
   const workers = activeWorkers(db);
   if (!workers.length) return null;
-  const dedicated = workers.filter((w) => w.product_assignment_enabled && w.assigned_product
-    && w.assigned_product === order.product);
+  const dedicated = workers.filter((w) => w.product_assignment_enabled && workerProducts(w).includes(order.product));
   let worker = null, source = '';
   if (dedicated.length) {
     worker = nextRoundRobin(db, `assignCursorProduct:${order.product}`, dedicated);
     source = 'product';
   } else {
-    const general = workers.filter((w) => !(w.product_assignment_enabled && w.assigned_product));
+    const general = workers.filter((w) => !(w.product_assignment_enabled && workerProducts(w).length));
     worker = nextRoundRobin(db, 'assignCursorGeneral', general);
     source = 'round-robin';
   }

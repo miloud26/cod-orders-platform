@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { nowIso, addEvent, actorSnapshot, getSetting } from './db.js';
 import { assignOrder, refreshPhoneProfiles } from './workers.js';
 
-export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
+export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'خارج التغطية', 'مؤجلة', 'مرفوعة لشركة التوصيل', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 
 // حالة الطلب تأتي حرفيًا من عمود L «حالة الطلب» في الشيت وتُخزَّن كما هي،

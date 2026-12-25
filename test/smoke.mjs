@@ -2819,7 +2819,7 @@ try {
       && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
     workerBlocked.join(' '));
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
-    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'earnings', 'product', 'shipments', 'fees']")
+    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'search', 'earnings', 'product', 'shipments', 'fees']")
       && appJs.includes("label: 'التتبع والشحن'")
       && appJs.includes("label: 'أسعار الشحن'")
       && appJs.includes('confirmationKpis')
@@ -3016,7 +3016,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=73') && indexHtml.includes('/app.js?v=216') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=74') && indexHtml.includes('/app.js?v=217') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3073,11 +3073,11 @@ try {
       && adminBranch.indexOf("view: 'shipments'") > adminBranch.indexOf('html += productStatsNav;')
       && !adminBranch.includes("view: 'fees'") && appJs.includes("r.view === 'fees' && isAdmin()")
       && navSeg.includes("label: 'أسعار الشحن'"));
-  check('تابات الزبائن والمهام والتدقيق وأداء الفريق محذوفة واجهة وروابط وبياناتها باقية',
+  check('تابات الزبائن والمهام وأداء الفريق محذوفة والبحث والتدقيق الجديدان بأمر ميلود وبياناتها باقية',
     !appJs.includes("view: 'customers'") && !appJs.includes("view: 'tasks'")
-      && !appJs.includes("view: 'audit'") && !appJs.includes("view: 'team'")
-      && appJs.includes("const ROUTES = ['overview', 'orders', 'earnings'")
-      && serverJs.includes("'overview','orders','earnings','products'")
+      && appJs.includes("view: 'audit'") && appJs.includes("view: 'search'") && !appJs.includes("view: 'team'")
+      && appJs.includes("const ROUTES = ['overview', 'orders', 'search', 'audit', 'earnings'")
+      && serverJs.includes("'overview','orders','search','audit','earnings','products'")
       && appJs.includes('phone_profiles') === false && appJs.includes('phone-profile-btn'));
   check('منتجات بلا كتلة معلومات تفصيلية وتعديل بلا قلم وأيقونات تابات SVG موحدة',
     !appJs.includes('catalog-total') && !appJs.includes('سعر الشراء العام:')
@@ -3586,6 +3586,40 @@ try {
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
       && appJsFinal.includes("label: 'أرباحك'") && appJsFinal.includes('renderEarnings')
       && droviaStylesCss.includes('.nav-dropdown { margin: 0; }') && droviaStylesCss.includes('.nav-dropdown summary { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; color:#E5E7EB; padding:10px 12px;') && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
+
+  // حزمة CRM: حالات حرفية، إعادة اتصال، ثقة، بحث، تدقيق، أتمتة، فروقات
+  const crmBoot = await call('/api/bootstrap', { cookie: adminW });
+  check('حزمة CRM في bootstrap: تنبيهات وإعادة اتصال وفروقات للمدير',
+    crmBoot.status === 200 && Array.isArray(crmBoot.data.notifications)
+      && Array.isArray(crmBoot.data.callbacksDue) && Array.isArray(crmBoot.data.financeDiscrepancies)
+      && crmBoot.data.orders.every((o) => o.crm_risk && 'trustScore' in o.crm_risk
+        && 'deliveryProbability' in o.crm_risk && 'returnProbability' in o.crm_risk));
+  check('الحالات والفلاتر حرفية في الواجهة مع البحث والتدقيق',
+    ['الكل','مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة']
+      .every((st) => appJsFinal.includes(st))
+      && appJsFinal.includes("label: 'البحث'") && appJsFinal.includes("label: 'سجل التدقيق'")
+      && appJsFinal.includes('renderSearch') && appJsFinal.includes('renderCrmAudit')
+      && appJsFinal.includes('اختيار متعدد') && appJsFinal.includes('سقف يومي')
+      && appJsFinal.includes('ثقة ${'));
+  const crmSearch = await call('/api/crm/search?q=' + encodeURIComponent(crmBoot.data.orders[0]?.phone || '09'), { cookie: adminW });
+  check('بحث CRM بالهاتف/أي بيانات يعيد طلبية وتاريخها قابل للفتح',
+    crmSearch.status === 200 && Array.isArray(crmSearch.data.orders) && Array.isArray(crmSearch.data.companyShipments));
+  const crmAudit = await call('/api/crm/audit', { cookie: adminW });
+  const crmAuto = await call('/api/crm/automation', { cookie: adminW });
+  const crmFin = await call('/api/crm/finance-discrepancies', { cookie: adminW });
+  check('تدقيق شامل وأتمتة قابلة للضبط وفروقات مالية للمدير فقط',
+    crmAudit.status === 200 && Array.isArray(crmAudit.data.audit)
+      && crmAuto.status === 200 && crmAuto.data.rules.length >= 7
+      && crmAuto.data.rules.some((r) => r.key === 'no_answer_postpone')
+      && crmAuto.data.rules.some((r) => r.key === 'stuck_shipment_task')
+      && crmFin.status === 200 && Array.isArray(crmFin.data.discrepancies));
+  const crmRun = await call('/api/crm/automation/run', { method: 'POST', cookie: adminW, body: {} });
+  check('تشغيل الأتمتة يدويًا يعمل ويُسجل', crmRun.status === 200 && crmRun.data.result && typeof crmRun.data.result.count === 'number');
+  const crmNotif = await call('/api/crm/notifications', { cookie: adminW });
+  check('تنبيهات المنصة وحالة تلغرام بلا أسرار',
+    crmNotif.status === 200 && Array.isArray(crmNotif.data.notifications)
+      && typeof crmNotif.data.telegramConfigured === 'boolean'
+      && !JSON.stringify(crmNotif.data).includes('TELEGRAM_BOT_TOKEN='));
 
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
