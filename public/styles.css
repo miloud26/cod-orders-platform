@@ -622,22 +622,23 @@ body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;bo
 .drovia-current-page b{font-size:17px;color:var(--dorvilo-ink)}
 .drovia-current-page span{font-size:12.5px;color:var(--dorvilo-muted)}
 
-/* فلتر الفترة: grid مدمج بلا فراغ */
-.drovia-period-card{padding:10px 12px;margin-bottom:12px}
-.drovia-period-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px}
-.drovia-period-title{display:flex;align-items:center;gap:8px;white-space:nowrap}
-.drovia-period-title b{font-size:13.5px;color:var(--dorvilo-ink)}
-.drovia-home .period-strip{justify-content:flex-start;flex-wrap:wrap;gap:6px}
-.drovia-home .period-pill{background:var(--dorvilo-soft);color:var(--dorvilo-muted);border:1px solid var(--dorvilo-border);opacity:1;font-size:12.5px;font-weight:700;padding:7px 12px;min-height:34px;box-shadow:none}
+/* فلتر الفترة: مسافات موحدة على سلم 8px، بلا التصاق ولا فراغ ميت */
+.drovia-period-card{padding:14px 16px;margin-bottom:12px}
+.drovia-period-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:16px;row-gap:12px}
+.drovia-period-title{display:flex;align-items:center;gap:8px;white-space:nowrap;min-height:40px}
+.drovia-period-title b{font-size:14px;color:var(--dorvilo-ink)}
+.drovia-period-title .chip{padding:4px 10px;line-height:1.5}
+.drovia-home .period-strip{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.drovia-home .period-pill{background:var(--dorvilo-soft);color:var(--dorvilo-muted);border:1px solid var(--dorvilo-border);opacity:1;font-size:12.5px;font-weight:700;padding:8px 14px;min-height:40px;box-shadow:none}
 .drovia-home .period-pill:hover{color:var(--dorvilo-ink);border-color:#B9C6D6}
 .drovia-home .period-pill.active{background:var(--dorvilo-primary-dark);border-color:var(--dorvilo-primary-dark);color:#fff}
-.drovia-custom-range{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;border:1px solid var(--dorvilo-border);border-radius:999px;background:var(--dorvilo-soft);color:var(--dorvilo-muted)}
+.drovia-custom-range{display:grid;grid-template-columns:auto minmax(118px,1fr) auto minmax(118px,1fr) auto;align-items:center;gap:8px;padding:6px;border:1px solid var(--dorvilo-border);border-radius:999px;background:var(--dorvilo-soft);color:var(--dorvilo-muted)}
 .drovia-custom-range.active{border-color:var(--dorvilo-primary);background:var(--dorvilo-primary-soft)}
-.drovia-custom-range>svg{width:16px;height:16px;flex:none}
-.drovia-custom-range input{width:122px;height:30px;border:0;background:transparent;color:var(--dorvilo-ink);padding:0 2px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.drovia-custom-range>svg{width:16px;height:16px;margin-inline-start:6px}
+.drovia-custom-range input{width:100%;min-width:0;height:40px;border:0;background:transparent;color:var(--dorvilo-ink);padding:0 4px;font-size:12.5px;text-align:center;font-variant-numeric:tabular-nums}
 .drovia-custom-range input:focus-visible{outline-offset:0;border-radius:8px}
-.drovia-date-sep{color:var(--dorvilo-muted);font-size:13px}
-.drovia-date-apply{min-height:32px;display:inline-flex;align-items:center;gap:4px;border:0;border-radius:999px;background:var(--dorvilo-primary-dark);color:#fff;cursor:pointer;padding:0 11px;flex:none;font-size:12px;font-weight:800}
+.drovia-date-sep{color:var(--dorvilo-muted);font-size:13px;line-height:1}
+.drovia-date-apply{min-height:40px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;border-radius:999px;background:var(--dorvilo-primary-dark);color:#fff;cursor:pointer;padding:0 14px;font-size:12.5px;font-weight:800}
 .drovia-date-apply svg{width:16px;height:16px}
 .drovia-date-apply:hover{background:var(--dorvilo-primary-hover)}
 .drovia-date-apply:disabled{background:var(--dorvilo-border);color:var(--dorvilo-muted);cursor:not-allowed;opacity:.65}
@@ -721,9 +722,9 @@ body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rg
 .drovia-home[dir="ltr"] .drovia-date-sep{transform:scaleX(-1)}
 
 @media(max-width:1100px){
-  .drovia-period-row{grid-template-columns:auto minmax(0,1fr);grid-template-areas:'title range' 'pills pills'}
-  .drovia-period-title{grid-area:title}.drovia-custom-range{grid-area:range;justify-self:end}
-  .drovia-home .period-strip{grid-area:pills}
+  .drovia-period-row{grid-template-columns:auto minmax(0,1fr);grid-template-areas:'title range' 'pills pills';column-gap:16px;row-gap:12px}
+  .drovia-period-title{grid-area:title}.drovia-custom-range{grid-area:range;justify-self:end;width:min(100%,520px)}
+  .drovia-home .period-strip{grid-area:pills;justify-content:flex-start}
   .drovia-home .best-products-list{grid-auto-rows:auto}
 }
 @media(max-width:820px){
@@ -738,14 +739,12 @@ body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rg
   .drovia-lang button{padding:5px 8px;min-height:32px;font-size:11.5px}
   .drovia-theme-btn{width:34px;height:34px}
   .drovia-current-page{margin:12px 2px 8px}
-  .drovia-period-card{position:sticky;top:8px;z-index:29;padding:9px 10px;box-shadow:0 6px 18px rgba(15,23,42,.08)}
-  .drovia-period-row{gap:8px}
-  .drovia-home .period-strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-  .drovia-home .period-strip::-webkit-scrollbar{display:none}
-  .drovia-home .period-pill{flex:none;padding:7px 11px;min-height:36px;font-size:12px}
-  .drovia-custom-range{padding-inline-start:8px}
-  .drovia-custom-range input{width:104px;height:36px;font-size:11.5px}
-  .drovia-date-apply{min-height:36px}
+  .drovia-period-card{position:sticky;top:8px;z-index:29;padding:12px;box-shadow:0 6px 18px rgba(15,23,42,.08)}
+  .drovia-period-row{row-gap:10px;column-gap:12px}
+  .drovia-home .period-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .drovia-home .period-pill{width:100%;padding:8px 6px;min-height:40px;font-size:12px;white-space:nowrap}
+  .drovia-custom-range{width:100%}
+  .drovia-custom-range input{height:40px;font-size:12px}
   .drovia-home .dashboard-top .grid.kpi.kpi-masonry{grid-template-columns:1fr}
   .drovia-home .dashboard-top .grid.kpi.kpi-masonry>.kpi-card{grid-column:1/-1;width:100%}
   .drovia-home .dashboard-top .kpi-cost-row{grid-template-columns:1fr}
@@ -757,15 +756,18 @@ body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rg
   .drovia-tutorials-btn{width:100%}
   .drovia-footer-bottom{flex-direction:column;text-align:center;gap:6px}
 }
+@media(max-width:640px){
+  .drovia-period-row{grid-template-columns:minmax(0,1fr);grid-template-areas:'title' 'pills' 'range';row-gap:10px}
+  .drovia-period-title{grid-area:title;justify-content:space-between;width:100%;min-height:32px}
+  .drovia-home .period-strip{grid-area:pills}
+  .drovia-custom-range{grid-area:range;justify-self:stretch;width:100%;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:6px;padding:6px}
+  .drovia-custom-range>svg{display:none}
+  .drovia-custom-range input{font-size:12px;padding:0 2px}
+  .drovia-date-apply{padding:0 12px}
+}
 @media(max-width:430px){
   .dorvilo-logo-topbar{height:33px;max-width:128px}
   .drovia-icon-btn,.drovia-theme-btn{width:32px;height:32px}
-  .drovia-period-row{grid-template-columns:1fr;grid-template-areas:'title' 'pills' 'range'}
-  .drovia-period-title{flex-wrap:wrap;white-space:normal}
-  .drovia-custom-range{justify-self:stretch;justify-content:space-between;gap:3px;padding-inline:6px}
-  .drovia-custom-range>svg{display:none}
-  .drovia-custom-range input{flex:1;min-width:0;width:auto;font-size:11px;padding:0}
-  .drovia-date-apply{padding:0 9px}
   .drovia-home .donut,.drovia-home .donut svg{width:104px;height:104px}
   .drovia-home .donut-center{font-size:21px;padding:0 12px}
   .drovia-home .donut-wrap{gap:12px}

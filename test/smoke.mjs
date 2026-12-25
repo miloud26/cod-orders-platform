@@ -2776,7 +2776,11 @@ try {
       && appJs.includes("if (e.key !== 'Tab') return;")
       && appJs.includes('const adminEnHome = () => isAdmin()')
       && droviaStylesCss.includes('.drovia-home .dashboard-top .grid.kpi.kpi-masonry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))')
-      && droviaStylesCss.includes('.drovia-custom-range{display:flex') && !appJs.includes("t('مخصص', 'Custom')")
+      && droviaStylesCss.includes('.drovia-custom-range{display:grid')
+      && droviaStylesCss.includes('.drovia-period-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:16px;row-gap:12px}')
+      && droviaStylesCss.includes('.drovia-home .period-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}')
+      && droviaStylesCss.includes('.drovia-period-title{grid-area:title;justify-content:space-between;width:100%')
+      && !appJs.includes("t('مخصص', 'Custom')")
       && customAdminFuture.status === 400,
     `customAdminFuture=${customAdminFuture.status}`);
   const indexHtml = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
@@ -2794,7 +2798,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=53') && indexHtml.includes('/app.js?v=193') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=54') && indexHtml.includes('/app.js?v=194') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
