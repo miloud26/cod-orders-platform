@@ -3939,7 +3939,7 @@ async function renderMembers() {
           <option value="confirmed" ${u.earnings?.compensation.basis === 'confirmed' ? 'selected' : ''}>على المؤكدة</option></select></label>
         <label class="member-field"><span>المبلغ</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
         <label class="member-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
-        <button class="btn small primary comp-save" data-id="${u.id}">حفظ المفاهمة</button>
+        <button class="btn small primary comp-save" data-id="${u.id}">حفظ</button>
       </div>` : ''}
       <div class="member-name-row">
         <label class="member-field"><span>الاسم الكامل</span><input class="full-name-inp" data-id="${u.id}" value="${esc(u.full_name || u.fullName || '')}" maxlength="80" autocomplete="name" placeholder="الاسم الكامل"></label>
