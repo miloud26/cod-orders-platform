@@ -41,7 +41,11 @@ label input,label select,label textarea{margin-top:5px;font-weight:400}
 .nav-item{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;color:#E5E7EB;padding:10px 12px;border-radius:10px;cursor:pointer;text-align:right;font-size:14px}
 .nav-item:hover{background:#2c2c2c}
 .nav-item.active{background:var(--sidebar-active);color:#fff}
-.nav-item .ic{color:var(--red);width:20px;text-align:center;flex-shrink:0}
+.nav-item .ic,.nav-dropdown summary .ic{color:var(--red);width:22px;height:22px;display:grid;place-items:center;flex-shrink:0}
+.nav-item .ic svg,.nav-dropdown summary .ic svg{width:20px;height:20px;display:block}
+.nav-item.active .ic{color:#FF8A5C}
+#sidebar.collapsed .nav-item .ic,#sidebar.collapsed .nav-dropdown summary .ic{margin-inline:auto}
+#sidebar.collapsed .nav-dropdown summary{justify-content:center;padding:10px 0}
 .nav-count{margin-inline-start:auto;background:#374151;color:#fff;border-radius:99px;padding:1px 8px;font-size:11px}
 .nav-section{color:#9CA3AF;font-size:11px;font-weight:700;padding:14px 12px 5px}
 .sidebar-foot{padding:14px;border-top:1px solid #333}

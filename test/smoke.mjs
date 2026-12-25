@@ -391,7 +391,7 @@ try {
   check('الواجهة: جدول شحنات الشركة قيد التوصيل بلا فترة وبلا جدول مرفوعة من المنصة',
     !appJs.includes('شحنات مرفوعة من المنصة')
       && !appJs.includes('platformShipments')
-      && appJs.includes('const cs = allCompany.filter(isInTransitShipment);')
+      && appJs.includes('const cs = allCompany.filter((x) => towardCodes.has(x.status_code));')
       && !appJs.includes('const cs = [...new Map([...cUploaded, ...cDelivered, ...cReturned]')
       && appJs.includes('const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));')
       && appJs.includes("const cDelivered = allCompany.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.shipPeriod));")
@@ -440,7 +440,7 @@ try {
       && appJs.includes('const deliveryRate = uploadedCount ? Math.round(cDelivered.length / uploadedCount * 1000) / 10 : 0;')
       && appJs.includes('uploadedOrders.forEach((o) => { bestProductOf(o.product).uploaded++; });')
       && appJs.includes("uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة'")
-      && appJs.includes('const cs = allCompany.filter(isInTransitShipment);'),
+      && appJs.includes('const cs = allCompany.filter((x) => towardCodes.has(x.status_code));'),
     JSON.stringify({ uploadedCalcCase: uploadedCalcCase.uploadedCount,
       uploadedCalcMore: uploadedCalcMore.uploadedCount,
       uploadedCalcLess: uploadedCalcLess.uploadedCount }));
@@ -1324,11 +1324,11 @@ try {
   r = await call('/api/bootstrap', { cookie: admin });
   check('قسم المنتجات في البيانات واسم الشيت هو الظاهر',
     (r.data.productCatalog || []).some((pr) => pr.sheet_name === 'منتج A' && pr.variants.length === 4)
-      && appJs.includes("navItem({ view: 'products', icon: '🏷️', label: 'المنتجات'")
+      && appJs.includes("navItem({ view: 'products', icon: 'products', label: 'المنتجات'")
       && appJs.includes("'products'") && appJs.includes('function renderProducts()')
       && appJs.includes('اسم المنتج في الشيت') && appJs.includes('معرف SKU (productId)')
       && appJs.includes('+ إضافة متغير')
-      && appJs.includes('إجمالي ${esc(pr.sheet_name)}')
+      && !appJs.includes('catalog-total')
       && appJs.includes('اسم المتغير') && appJs.includes('cv-name')
       && appJs.includes('سعر الشراء') && appJs.includes('cv-purchase')
       && appJs.includes('data-edit-variant'));
@@ -1565,7 +1565,7 @@ try {
       && serverJs.includes('extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees)')
       && serverJs.includes('delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission)')
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
-      && appJs.includes('بنود رسوم الشركة عن المسلّمة'),
+      && !appJs.includes('بنود رسوم الشركة عن المسلّمة'),
     JSON.stringify(rackAgg[0].stats));
   // تصحيح ميلود: لا حساب من عندنا. أرقام API كما هي ولو اختلف مجموع
   // البنود (توصيل 25 + عمولة 10) عن فرق المحصّل 324 والمستحق 299،
@@ -2026,7 +2026,7 @@ try {
   check('التطبيقات في البيانات بلا توكن، وخانة التطبيقات والحملات في الواجهة',
     (r.data.settings.metaApps || []).length === 1
       && !JSON.stringify(r.data).includes('fake-token-for-test-only')
-      && appJs.includes("navItem({ view: 'apps', icon: '📣', label: 'الإعلانات'")
+      && appJs.includes("navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات'")
       && appJs.includes('function renderApps()')
       && appJs.includes('+ إنشاء اتصال Meta Ads')
       && appJs.includes('الحسابات الإعلانية لهذا التوكن')
@@ -2617,7 +2617,7 @@ try {
       && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
     workerBlocked.join(' '));
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
-    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'customers', 'tasks', 'earnings', 'product', 'shipments', 'fees']")
+    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'earnings', 'product', 'shipments', 'fees']")
       && appJs.includes("label: 'التتبع والشحن'")
       && appJs.includes("label: 'أسعار الشحن'")
       && appJs.includes('confirmationKpis')
@@ -2814,7 +2814,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=59') && indexHtml.includes('/app.js?v=199') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=60') && indexHtml.includes('/app.js?v=200') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -2871,6 +2871,18 @@ try {
       && adminBranch.indexOf("view: 'shipments'") > adminBranch.indexOf('html += productStatsNav;')
       && !adminBranch.includes("view: 'fees'") && appJs.includes("r.view === 'fees' && isAdmin()")
       && navSeg.includes("label: 'أسعار الشحن'"));
+  check('تابات الزبائن والمهام والتدقيق وأداء الفريق محذوفة واجهة وروابط وبياناتها باقية',
+    !appJs.includes("view: 'customers'") && !appJs.includes("view: 'tasks'")
+      && !appJs.includes("view: 'audit'") && !appJs.includes("view: 'team'")
+      && appJs.includes("const ROUTES = ['overview', 'orders', 'earnings'")
+      && serverJs.includes("'overview','orders','earnings','products'")
+      && appJs.includes('phone_profiles') === false && appJs.includes('phone-profile-btn'));
+  check('منتجات بلا كتلة معلومات تفصيلية وتعديل بلا قلم وأيقونات تابات SVG موحدة',
+    !appJs.includes('catalog-total') && !appJs.includes('سعر الشراء العام:')
+      && !appJs.includes('كلمات حملاته في Ads Manager:')
+      && !appJs.includes('✏') && appJs.includes('>تعديل</button>')
+      && appJs.includes('NAV_ICON_PATHS') && appJs.includes('navIcon(icon)')
+      && droviaStylesCss.includes('.nav-item .ic svg'));
   check('شريط DORVILO لكل الأدوار وبلا بحث علوي، وتحديد أحمر برمز وتاريخ وتحديد الكل',
     appJs.includes('function renderTopbar') && !appJs.includes('global-search')
       && appJs.includes('dorvilo-sel-box') && appJs.includes('dorvilo-sel-code')
@@ -2882,10 +2894,12 @@ try {
       && appJs.includes('const adminDash = adminHome || adminProduct')
       && appJs.includes('الطلبات (${orders.length} من أصل ${ordersVisibleTotal} ظاهرة)')
       && appJs.includes('حالات ما قبل الشحن</h3>'));
-  check('تتبع المدير فقاعات كل حالات الشركة بلا بحث ولا جلب ولا dropdown، وغير المدير على القديم',
-    shipSeg.includes('ALL_COMPANY_SHIP_STATUSES') && shipSeg.includes('data-admin-ship-status')
+  check('الطلبات والتتبع قيد التوصيل نحو الزبون حصرًا في الفقاعات والجدول',
+    !appJs.includes('ALL_COMPANY_SHIP_STATUSES') && shipSeg.includes('data-admin-ship-status')
       && shipSeg.includes("aBubble('in-transit', 'قيد التوصيل', cs.length")
-      && shipSeg.includes('allCounts.get(c) || 0')
+      && shipSeg.includes('csCounts.get(c) || 0')
+      && shipSeg.includes('towardCodes.has(x.status_code)')
+      && !shipSeg.includes("aBubble('all'")
       && shipSeg.includes('id="company-filter"') && shipSeg.includes('id="company-search"')
       && shipSeg.includes('id="refresh-company"')
       && shipSeg.indexOf('dorvilo-ship-card') < shipSeg.indexOf('id="company-filter"'));
@@ -3013,7 +3027,7 @@ try {
   const spaHtml = await spaRes.text();
   const spaProduct = await fetch(BASE + '/product/test');
   check('فتح مباشر /orders و/product على الخادم يخدم الهيكل', spaRes.status === 200 && spaHtml.includes('id="app"') && spaProduct.status === 200);
-  const gzRes = await fetch(BASE + '/app.js?v=199', { headers: { 'Accept-Encoding': 'gzip' } });
+  const gzRes = await fetch(BASE + '/app.js?v=200', { headers: { 'Accept-Encoding': 'gzip' } });
   check('كاش أصول مرقمة + gzip', gzRes.headers.get('cache-control')?.includes('immutable') && gzRes.headers.get('content-encoding') === 'gzip');
   const manifest = JSON.parse(readFileSync(join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
   const swJs = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');

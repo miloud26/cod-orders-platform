@@ -666,7 +666,7 @@ async function shipOrder(order, params, actor) {
   }
   const zoneName = params.zoneName || order.commune || '';
   const subzoneName = params.subzoneName || order.subzone_name || '';
-  if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بقلم التعديل ✏️ في جدول الطلبات`);
+  if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بزر تعديل في جدول الطلبات`);
   // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
   const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
@@ -1613,7 +1613,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['overview','orders','products','shipments','fees','inventory','payouts','channels','apps','members','settings','customers','tasks','audit','team'];
+      const SPA_ROUTES = ['overview','orders','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = path === '/' || SPA_ROUTES.includes(seg) || seg === 'product';
       const file = isSpa ? 'index.html' : path.slice(1);
