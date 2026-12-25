@@ -1098,8 +1098,14 @@ body.dark .dorvilo-courier-note{color:#FFB59D}
   .dorvilo-work-bubbles::-webkit-scrollbar{display:none}
   .dorvilo-call-actions .btn{flex:1 1 auto;justify-content:center;min-height:42px}
 }
-/* PWA: تثبيت وإشعارات */
-.dorvilo-pwa-actions{display:grid;gap:8px;margin-top:10px}
-.dorvilo-pwa-actions .btn{min-height:42px;justify-content:center}
-.dorvilo-pwa-actions{display:grid;gap:6px;margin:8px 0}
-.dorvilo-pwa-actions .muted{margin:0;line-height:1.7}
+/* PWA: تثبيت وإشعارات — صغيرة نظيفة بلا قص في الممدد والمقلص والهاتف */
+.dorvilo-pwa-actions{display:grid;gap:6px;margin:8px 0;min-width:0}
+.dorvilo-pwa-actions .pwa-btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 10px;font-size:13px;white-space:nowrap;overflow:hidden}
+.dorvilo-pwa-actions .pwa-ic{width:17px;height:17px;flex:none}
+.dorvilo-pwa-actions .pwa-label{overflow:hidden;text-overflow:ellipsis}
+.dorvilo-pwa-actions .pwa-note{margin:0;font-size:12px;line-height:1.7}
+#sidebar.collapsed .sidebar-foot{padding:10px 8px}
+#sidebar.collapsed .dorvilo-pwa-actions{justify-items:center}
+#sidebar.collapsed .dorvilo-pwa-actions .pwa-btn{width:42px;height:42px;min-height:42px;padding:0;border-radius:12px}
+#sidebar.collapsed .dorvilo-pwa-actions .pwa-label,#sidebar.collapsed .dorvilo-pwa-actions .pwa-note{display:none}
+@media(max-width:820px){#sidebar.collapsed .sidebar-foot{padding:14px}#sidebar.collapsed .dorvilo-pwa-actions{justify-items:stretch}#sidebar.collapsed .dorvilo-pwa-actions .pwa-btn{width:100%;height:auto;min-height:38px;padding:7px 10px}#sidebar.collapsed .dorvilo-pwa-actions .pwa-label,#sidebar.collapsed .dorvilo-pwa-actions .pwa-note{display:block}}

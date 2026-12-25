@@ -2369,12 +2369,18 @@ async function renderPwaActions() {
   const secure = location.protocol === 'https:' || location.hostname === 'localhost';
   let sub = null;
   if (pushSupported() && secure) { try { sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch { /* غير متاح */ } }
+  const pwaIcon = (paths) => `<svg class="pwa-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const pwaBtn = (id, icon, label, title) => `<button type="button" class="btn ghost-light full pwa-btn" id="${id}" title="${title}" aria-label="${title}">${pwaIcon(icon)}<span class="pwa-label">${label}</span></button>`;
+  const icInstall = '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>';
+  const icBell = '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
+  const icBellOff = '<path d="M8.7 3A6 6 0 0 1 18 8c0 2.4.4 4.3 1 5.7"/><path d="M6.3 6.3C6.1 7.1 6 8 6 8c0 7-3 9-3 9h14"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>';
+  const icTest = '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="m9.5 17 2 2 3.5-4"/>';
   box.innerHTML = `
-    ${deferredInstallPrompt ? '<button type="button" class="btn ghost-light full" id="pwa-install">تثبيت المنصة على الجهاز</button>' : ''}
-    ${!secure ? '<p class="muted" style="font-size:12px">الإشعارات والتثبيت يحتاجان HTTPS</p>'
-      : !pushSupported() ? '<p class="muted" style="font-size:12px">على iPhone: أضف المنصة للشاشة الرئيسية أولًا ثم فعّل الإشعارات من داخلها</p>'
-      : sub ? '<button type="button" class="btn ghost-light full" id="pwa-off">إيقاف الإشعارات على هذا الجهاز</button><button type="button" class="btn ghost-light full" id="pwa-test">إشعار تجريبي</button>'
-      : '<button type="button" class="btn ghost-light full" id="pwa-on">تفعيل إشعارات المنصة</button>'}`;
+    ${deferredInstallPrompt ? pwaBtn('pwa-install', icInstall, 'تثبيت المنصة', 'تثبيت المنصة على الجهاز') : ''}
+    ${!secure ? '<p class="muted pwa-note">الإشعارات والتثبيت يحتاجان HTTPS</p>'
+      : !pushSupported() ? '<p class="muted pwa-note">على iPhone: أضف المنصة للشاشة الرئيسية أولًا ثم فعّل الإشعارات من داخلها</p>'
+      : sub ? pwaBtn('pwa-off', icBellOff, 'إيقاف الإشعارات', 'إيقاف الإشعارات على هذا الجهاز') + pwaBtn('pwa-test', icTest, 'إشعار تجريبي', 'إرسال إشعار تجريبي')
+      : pwaBtn('pwa-on', icBell, 'تفعيل الإشعارات', 'تفعيل إشعارات المنصة')}`;
   $('#pwa-install')?.addEventListener('click', async () => { deferredInstallPrompt?.prompt(); await deferredInstallPrompt?.userChoice; deferredInstallPrompt = null; renderPwaActions(); });
   $('#pwa-on')?.addEventListener('click', async () => {
     try {
