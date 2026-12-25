@@ -253,7 +253,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), showHidden: false, setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '',
+  selected: new Set(), showHidden: false, setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '',
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -292,6 +292,8 @@ const canPrepareShipment = () => ['admin', 'shipping', 'confirmation'].includes(
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
 const adminEnHome = () => isAdmin() && state.view === 'overview' && state.adminLang === 'en';
+// علامة DORVILO الثابتة: طرد ومسار توصيل في رمز واحد بسيط، بلا حركة.
+const dorviloMark = (cls = '') => `<span class="dorvilo-mark ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.2 12 4l8 4.2v7.6L12 20l-8-4.2Z"/><path d="m4 8.2 8 4.2 8-4.2M12 12.4V20"/><path d="M17.8 3.2h2.4v2.4"/></svg></span>`;
 const isConfirmation = () => state.user?.role === 'confirmation';
 
 async function api(path, options = {}) {
@@ -508,13 +510,39 @@ $('#theme-btn').addEventListener('click', () => {
   if (isAdmin()) localStorage.setItem(`adminTheme:${state.user.id}`, mode);
   else localStorage.theme = mode;
 });
-$('#menu-btn').addEventListener('click', () => {
+const sidebarExpanded = () => innerWidth <= 820
+  ? $('#sidebar').classList.contains('open')
+  : !$('#sidebar').classList.contains('collapsed');
+// مزامنة حالة زر رمز DORVILO وحده في استقبال المدير؛ غيره لا يتغير.
+const syncAdminSidebarToggle = () => {
+  if (!document.body.classList.contains('drovia-admin-home')) return;
+  document.querySelectorAll('[data-dorvilo-sidebar-toggle]').forEach((el) =>
+    el.setAttribute('aria-expanded', String(sidebarExpanded())));
+};
+const toggleSidebar = () => {
   if (innerWidth <= 820) { $('#sidebar').classList.toggle('open'); $('#scrim').hidden = !$('#sidebar').classList.contains('open'); }
   else $('#sidebar').classList.toggle('collapsed');
+  syncAdminSidebarToggle();
+};
+$('#menu-btn').addEventListener('click', toggleSidebar);
+window.addEventListener('resize', syncAdminSidebarToggle);
+// للمدير في صفحة الاستقبال فقط: رمز DORVILO مكان COD هو زر الجانب نفسه.
+const brandMark = document.querySelector('.brand-mark');
+const brandToggle = () => { if (document.body.classList.contains('drovia-admin-home')) toggleSidebar(); };
+brandMark?.addEventListener('click', brandToggle);
+brandMark?.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && document.body.classList.contains('drovia-admin-home')) {
+    e.preventDefault(); toggleSidebar();
+  }
 });
-$('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; });
+$('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+  if (e.key === 'Escape' && document.body.classList.contains('drovia-admin-home')
+      && $('#sidebar').classList.contains('open') && !$('#modal-root').children.length) {
+    $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
+    syncAdminSidebarToggle(); $('#admin-brand-btn')?.focus(); return;
+  }
+  if (e.key === '/' && !document.body.classList.contains('drovia-admin-home') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
     e.preventDefault(); $('#global-search').focus();
   }
 });
@@ -547,6 +575,8 @@ async function loadApp() {
   const validCustom = isAdmin() && validAdminDate(state.adminCustomFrom)
     && validAdminDate(state.adminCustomTo) && state.adminCustomFrom <= state.adminCustomTo;
   if (isAdmin() && !validCustom) { state.adminCustomFrom = ''; state.adminCustomTo = ''; }
+  state.adminCustomDraftFrom = state.adminCustomFrom;
+  state.adminCustomDraftTo = state.adminCustomTo;
   state.period = PERIODS.some(([v]) => v === savedPeriod)
     || (savedPeriod === 'custom' && validCustom)
     ? savedPeriod : 'all';
@@ -694,7 +724,7 @@ function renderNav() {
   }
   $('#nav').innerHTML = html;
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
-    $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
+    $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle();
   }));
 }
 function navItem({ view, product = '', icon, label, count }) {
@@ -761,7 +791,7 @@ function inPeriod(dateStr, period) {
 }
 function periodBar(current, id) {
   const label = current === 'custom'
-    ? `مخصص: ${state.adminCustomFrom} ← ${state.adminCustomTo}`
+    ? `${state.adminCustomFrom} ← ${state.adminCustomTo}`
     : ((PERIODS.find(([v]) => v === current) || [])[1] || '');
   return `<div class="card period-card" style="margin-bottom:16px">
     <div class="period-head"><b>📅 الفترة</b><span class="chip">${label}</span></div>
@@ -811,7 +841,7 @@ function companyDeductionsLine(x, en = false) {
 // جديدًا لم يُسحب، ولا يعود المال المسحوب للظهور مع تدحرج الفلتر.
 // المستحق المعروض لا يصير سالبًا.
 const periodLabelOf = (period) => period === 'custom'
-  ? `مخصص: ${state.adminCustomFrom || '…'} ← ${state.adminCustomTo || '…'}`
+  ? `${state.adminCustomFrom || '…'} ← ${state.adminCustomTo || '…'}`
   : ((PERIODS.find(([v]) => v === period) || [])[1] || period);
 const PAYOUT_RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
 function payoutAllocation(period) {
@@ -1047,7 +1077,39 @@ function companyProductSelect(o, style = 'max-width:150px', en = false) {
 // ---------- العرض الرئيسي ----------
 function render() {
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
-  document.body.classList.toggle('drovia-admin-home', isAdmin() && state.view === 'overview');
+  const dorviloAdminHome = isAdmin() && state.view === 'overview';
+  document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
+  const sidebarMark = document.querySelector('.brand-mark');
+  const sidebarBrandText = document.querySelector('.brand-text');
+  if (sidebarBrandText) {
+    sidebarBrandText.textContent = dorviloAdminHome ? 'DORVILO' : 'لوحة تحكم البزنس';
+    sidebarBrandText.classList.toggle('dorvilo-brand-text', dorviloAdminHome);
+    if (dorviloAdminHome) { sidebarBrandText.setAttribute('dir', 'ltr'); sidebarBrandText.setAttribute('translate', 'no'); }
+    else { sidebarBrandText.removeAttribute('dir'); sidebarBrandText.removeAttribute('translate'); }
+  }
+  if (sidebarMark) {
+    if (dorviloAdminHome) {
+      sidebarMark.innerHTML = dorviloMark('dorvilo-mark-sidebar');
+      sidebarMark.classList.add('dorvilo-sidebar-toggle');
+      sidebarMark.setAttribute('role', 'button');
+      sidebarMark.setAttribute('tabindex', '0');
+      sidebarMark.setAttribute('data-dorvilo-sidebar-toggle', '');
+      sidebarMark.setAttribute('aria-controls', 'sidebar');
+      sidebarMark.setAttribute('aria-expanded', String(sidebarExpanded()));
+      sidebarMark.setAttribute('aria-label', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
+      sidebarMark.setAttribute('title', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
+    } else {
+      sidebarMark.textContent = 'COD';
+      sidebarMark.classList.remove('dorvilo-sidebar-toggle');
+      sidebarMark.removeAttribute('role');
+      sidebarMark.removeAttribute('tabindex');
+      sidebarMark.removeAttribute('data-dorvilo-sidebar-toggle');
+      sidebarMark.removeAttribute('aria-controls');
+      sidebarMark.removeAttribute('aria-expanded');
+      sidebarMark.removeAttribute('aria-label');
+      sidebarMark.removeAttribute('title');
+    }
+  }
   const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
   $('#page-title').textContent = titles[state.view] || '';
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
@@ -1063,13 +1125,16 @@ function render() {
   renderDashboard();
 }
 
-function donut(pct, color = '#16A34A') {
-  const r = 52, c = 2 * Math.PI * r, filled = c * Math.min(100, pct) / 100;
-  return `<div class="donut"><svg width="128" height="128">
-    <circle cx="64" cy="64" r="${r}" fill="none" stroke="#F43F5E" stroke-width="15" opacity=".85"/>
+function donut(pct, color = '#16A34A', track = '#F43F5E', label = '') {
+  const r = 52, c = 2 * Math.PI * r, filled = c * Math.min(100, Math.max(0, pct)) / 100;
+  // النسبة قد تتجاوز 100% (مسلّمة في الفترة رُفعت قبلها): الرقم الحقيقي
+  // يبقى كما هو، والقوس وحده يُحصر عند دائرة كاملة فلا يتجاوز بصريًا.
+  const a11y = label ? ` role="img" aria-label="${esc(label)}: ${pct}%"` : '';
+  return `<div class="donut"${a11y}><svg width="128" height="128"${label ? ' aria-hidden="true"' : ''}>
+    <circle cx="64" cy="64" r="${r}" fill="none" stroke="${track}" stroke-width="15" opacity=".85"/>
     <circle cx="64" cy="64" r="${r}" fill="none" stroke="${color}" stroke-width="15"
       stroke-dasharray="${filled} ${c}" stroke-linecap="round"/></svg>
-    <div class="donut-center">${pct}%</div></div>`;
+    <div class="donut-center"${label ? ' aria-hidden="true"' : ''}>${pct}%</div></div>`;
 }
 
 function renderDashboard() {
@@ -1144,11 +1209,10 @@ function renderDashboard() {
   const adminUploadedCount = adminUploaded.length;
   const adminInTransit = cInTransitNow.filter((x) =>
     TOWARD_CUSTOMER_SHIP_STATUSES.some(([code]) => code === x.status_code));
-  // نسبة توصيل المدير على دفعة المرفوعة نفسها (منها ما سُلّم فعلًا)
-  // فلا تتجاوز 100% بخلط مسلّمة الفترة بمرفوعة الفترة.
-  const adminCohortDelivered = adminUploaded.filter((x) => x.status_code === 'DTR').length;
+  // نسبة توصيل المدير حرفيًا: الطلبات المسلمة ÷ الطلبات المرفوعة
+  // إلى شركة التوصيل في الفترة، باتساق في الدونات وأفضل المنتجات.
   const adminDeliveryRate = adminUploadedCount
-    ? Math.round(adminCohortDelivered / adminUploadedCount * 1000) / 10 : 0;
+    ? Math.round(cDelivered.length / adminUploadedCount * 1000) / 10 : 0;
   const adminConfirmationRate = adminIncoming.length
     ? Math.round(adminConfirmed.length / adminIncoming.length * 1000) / 10 : 0;
   // نسبة التوصيل = المسلّمة ÷ المرفوعة المعروضة في الفترة
@@ -1339,8 +1403,8 @@ function renderDashboard() {
     deliveredCount: cDelivered.length, wholesaleCost, adSpendUsd: profitAdSpend });
   // ---------- تفاصيل الطلبيات داخل كل خانة KPI (نفس الفترة ونفس مصادر الحساب) ----------
   const periodLabel = state.period === 'custom'
-    ? t(`مخصص: ${state.adminCustomFrom} ← ${state.adminCustomTo}`,
-        `Custom: ${state.adminCustomFrom} → ${state.adminCustomTo}`)
+    ? t(`${state.adminCustomFrom} ← ${state.adminCustomTo}`,
+        `${state.adminCustomFrom} → ${state.adminCustomTo}`)
     : t((PERIODS.find(([v]) => v === state.period) || [])[1] || state.period,
         ({ today: 'Today', yesterday: 'Yesterday', '3d': 'Last 3 days', week: 'Last week', month: 'Last month', all: 'All time' })[state.period] || state.period);
   const orderByRef = new Map(state.orders.map((o) => [`ORD-${o.id}`, o]));
@@ -1438,7 +1502,7 @@ function renderDashboard() {
   const bestProductMap = new Map();
   const bestProductOf = (name) => {
     const key = String(name || '').trim() || 'غير مصنّف';
-    if (!bestProductMap.has(key)) bestProductMap.set(key, { name: key, incoming: 0, confirmed: 0, uploaded: 0, delivered: 0, cohortDelivered: 0, returned: 0 });
+    if (!bestProductMap.has(key)) bestProductMap.set(key, { name: key, incoming: 0, confirmed: 0, uploaded: 0, delivered: 0, returned: 0 });
     return bestProductMap.get(key);
   };
   (adminHome ? adminIncoming : scoped).forEach((o) => {
@@ -1461,8 +1525,7 @@ function renderDashboard() {
     const name = shipmentProductName(x);
     return adminHome ? (adminIncomingNames.get(normPurchaseName(name)) || name) : name;
   };
-  if (adminHome) adminUploaded.forEach((x) => { const row = bestProductOf(bestShipmentName(x));
-    row.uploaded++; if (x.status_code === 'DTR') row.cohortDelivered++; });
+  if (adminHome) adminUploaded.forEach((x) => { bestProductOf(bestShipmentName(x)).uploaded++; });
   else uploadedOrders.forEach((o) => { bestProductOf(o.product).uploaded++; });
   cDelivered.forEach((x) => { bestProductOf(bestShipmentName(x)).delivered++; });
   cReturned.forEach((x) => { bestProductOf(bestShipmentName(x)).returned++; });
@@ -1488,7 +1551,7 @@ function renderDashboard() {
       : row.incoming > 0)
     .map((row) => ({ ...row,
       confirmationRate: rate1(row.confirmed, row.incoming),
-      deliveryRate: rate1(adminHome ? row.cohortDelivered : row.delivered, row.uploaded),
+      deliveryRate: rate1(row.delivered, row.uploaded),
       finalCostUsd: attributedSpendByProduct.has(row.name) && row.delivered > 0
         ? attributedSpendByProduct.get(row.name) / row.delivered : null }))
     .sort((a, b) => b.incoming - a.incoming
@@ -1526,8 +1589,8 @@ function renderDashboard() {
           <span class="best-rank">${i + 1}</span>
           <span class="best-product-main">
             <span class="best-product-name">${esc(row.name)}${i === 0 ? ` <span class="best-flag">⭐ ${t('الأفضل', 'Best')}</span>` : ''}</span>
-            ${bestRateBar(t('نسبة التأكيد', 'Confirmation rate'), row.confirmationRate, '#00C853')}
-            ${bestRateBar(t('نسبة التوصيل', 'Delivery rate'), row.deliveryRate, '#7C3AED')}
+            ${bestRateBar(t('نسبة التأكيد', 'Confirmation rate'), row.confirmationRate, '#1E7A46')}
+            ${bestRateBar(t('نسبة التوصيل', 'Delivery rate'), row.deliveryRate, '#1E7A46')}
             <span class="best-final-cost"><span>${t('الكوست النهائي', 'Final cost')}</span><b>${row.finalCostUsd === null ? '—' : '$' + row.finalCostUsd.toFixed(2)}</b></span>
           </span>
         </button>`).join('')}</div>`
@@ -1682,96 +1745,95 @@ function renderDashboard() {
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المستلمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
-  const droviaLogo = `<span class="drovia-logo" aria-hidden="true">
-      <span class="drovia-orbit"></span><span class="drovia-orbit drovia-orbit-two"></span>
-      <svg viewBox="0 0 72 72" role="img" aria-label="DROVIA">
-        <defs><linearGradient id="drovia-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#FF1744"/><stop offset=".52" stop-color="#FF6D00"/><stop offset="1" stop-color="#00B0FF"/>
-        </linearGradient></defs>
-        <path class="drovia-route" d="M10 52 C24 20 42 58 62 18" fill="none" stroke="url(#drovia-grad)" stroke-width="5" stroke-linecap="round"/>
-        <path class="drovia-box" d="M25 25 L37 18 L49 25 L49 40 L37 47 L25 40 Z" fill="url(#drovia-grad)"/>
-        <path class="drovia-box-line" d="M25 25 L37 32 L49 25 M37 32 L37 47" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
-        <path class="drovia-arrow" d="M49 12 L63 12 L63 26 M63 12 L50 25" fill="none" stroke="#00C853" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle class="drovia-dot" cx="10" cy="52" r="5" fill="#00B0FF"/>
-      </svg></span>`;
-  const droviaWord = 'DROVIA'.split('').map((ch, i) =>
-    `<span style="--i:${i}">${ch}</span>`).join('');
   const adminHeader = adminHome ? `<header class="drovia-topbar">
-      <div class="drovia-brand" role="img" aria-label="DROVIA">${droviaLogo}<span class="drovia-word" dir="ltr" aria-hidden="true">${droviaWord}</span></div>
+      <button type="button" class="drovia-brand" id="admin-brand-btn" data-dorvilo-sidebar-toggle
+        aria-controls="sidebar" aria-expanded="${sidebarExpanded()}"
+        title="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}"
+        aria-label="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}">${dorviloMark('dorvilo-mark-brand')}<span class="drovia-word" dir="ltr" translate="no" aria-hidden="true">DORVILO</span></button>
       <nav class="drovia-center-actions" aria-label="${t('التعلم والدعم والإعلانات', 'Learning, support and announcements')}">
-        <button type="button" class="drovia-icon-btn youtube" data-admin-panel="youtube" title="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}" aria-label="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.6 7.2a2.8 2.8 0 0 0-2-2C17.9 4.8 12 4.8 12 4.8s-5.9 0-7.6.4a2.8 2.8 0 0 0-2 2A29 29 0 0 0 2 12a29 29 0 0 0 .4 4.8 2.8 2.8 0 0 0 2 2c1.7.4 7.6.4 7.6.4s5.9 0 7.6-.4a2.8 2.8 0 0 0 2-2A29 29 0 0 0 22 12a29 29 0 0 0-.4-4.8ZM10 15.2V8.8L15.5 12Z"/></svg>
-          <span class="drovia-icon-label">${t('يوتيوب', 'YouTube')}</span>
+        <button type="button" class="drovia-icon-btn" data-admin-panel="youtube" title="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}" aria-label="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg>
         </button>
-        <button type="button" class="drovia-icon-btn support" data-admin-panel="support" title="${t('الدعم', 'Support')}" aria-label="${t('الدعم', 'Support')}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-7 7v4a3 3 0 0 0 3 3h1v-7H7v-.5A5 5 0 0 1 17 9.5V10h-2v7h1a3 3 0 0 0 3-3v-4a7 7 0 0 0-7-7Zm-1 14h2a4 4 0 0 1-4 4H7v-2h2a2 2 0 0 0 2-2Z"/></svg>
-          <span class="drovia-icon-label">${t('الدعم', 'Support')}</span>
+        <button type="button" class="drovia-icon-btn" data-admin-panel="support" title="${t('الدعم', 'Support')}" aria-label="${t('الدعم', 'Support')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M3 16a2 2 0 0 1 2-2h1v6H5a2 2 0 0 1-2-2Zm18 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2Z"/><path d="M18 20a3 3 0 0 1-3 2h-3"/></svg>
         </button>
-        <button type="button" class="drovia-icon-btn announcements" data-admin-panel="announcements" title="${t('الإعلانات', 'Announcements')}" aria-label="${t('الإعلانات', 'Announcements')}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16Zm-6 5a2.4 2.4 0 0 1-2.3-2h4.6A2.4 2.4 0 0 1 12 21Z"/></svg>
-          <span class="drovia-icon-label">${t('الإعلانات', 'Announcements')}</span>
+        <button type="button" class="drovia-icon-btn" data-admin-panel="announcements" title="${t('الإعلانات', 'Announcements')}" aria-label="${t('الإعلانات', 'Announcements')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/></svg>
         </button>
       </nav>
       <div class="drovia-controls">
         <div class="drovia-lang" role="group" aria-label="${t('تغيير اللغة', 'Change language')}">
           <button type="button" data-admin-lang="ar" class="${adminEn ? '' : 'active'}" aria-pressed="${!adminEn}">عربي</button>
-          <button type="button" data-admin-lang="en" class="${adminEn ? 'active' : ''}" aria-pressed="${adminEn}">English</button>
+          <button type="button" data-admin-lang="en" class="${adminEn ? 'active' : ''}" aria-pressed="${adminEn}">EN</button>
         </div>
         <button type="button" class="drovia-theme-btn" id="admin-theme-btn"
           title="${t('الوضع الليلي / النهاري', 'Dark / light mode')}"
           aria-pressed="${document.body.classList.contains('dark')}"
-          aria-label="${t('الوضع الليلي / النهاري', 'Dark / light mode')}">${document.body.classList.contains('dark') ? '☀️' : '🌙'}</button>
+          aria-label="${t('الوضع الليلي / النهاري', 'Dark / light mode')}">${document.body.classList.contains('dark')
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>'}</button>
       </div>
     </header>
-    <div class="drovia-divider"></div>
-    <div class="drovia-current-page"><span class="drovia-current-icon">▦</span><b>${t('صفحة الاستقبال', 'Home')}</b><span>${t('نظرة عامة', 'Overview')}</span></div>` : '';
-  const adminPeriodBar = adminHome ? `<div class="card period-card drovia-period-card" style="margin-bottom:16px">
-      <div class="period-head"><b>📅 ${t('الفترة', 'Period')}</b><span class="chip">${esc(periodLabel)}</span></div>
+    <div class="drovia-current-page"><b>${t('صفحة الاستقبال', 'Home')}</b><span>${t('نظرة عامة', 'Overview')}</span></div>` : '';
+  const adminPeriodBar = adminHome ? `<div class="card period-card drovia-period-card">
       <div class="drovia-period-row">
+        <div class="drovia-period-title"><b>${t('الفترة', 'Period')}</b><span class="chip">${esc(periodLabel)}</span></div>
         <div class="pill-strip period-strip" id="period-bar" role="group" aria-label="${t('فلتر الفترة', 'Period filter')}">
           ${PERIODS.map(([v]) => `<button type="button" class="status-pill period-pill ${state.period === v ? 'active' : 'dim'}" data-period="${v}" aria-pressed="${state.period === v}">${t((PERIODS.find(([x]) => x === v) || [])[1], ({ today: 'Today', yesterday: 'Yesterday', '3d': 'Last 3 days', week: 'Last week', month: 'Last month', all: 'All time' })[v])}</button>`).join('')}
-          <button type="button" class="status-pill period-pill ${state.period === 'custom' ? 'active' : 'dim'}" data-period="custom" aria-pressed="${state.period === 'custom'}">${t('مخصص', 'Custom')}</button>
         </div>
-        <div class="drovia-custom-range">
-          <label>${t('تاريخ البداية', 'Start date')}<input type="date" id="admin-custom-from" value="${esc(state.adminCustomFrom)}" max="${localDateStr()}" aria-label="${t('تاريخ البداية', 'Start date')}"></label>
-          <label>${t('تاريخ النهاية', 'End date')}<input type="date" id="admin-custom-to" value="${esc(state.adminCustomTo)}" max="${localDateStr()}" aria-label="${t('تاريخ النهاية', 'End date')}"></label>
-          <button type="button" class="btn primary" id="admin-custom-apply">${t('بحث', 'Search')}</button>
+        <div class="drovia-custom-range${state.period === 'custom' ? ' active' : ''}" role="group" aria-label="${t('اختيار تاريخ البداية والنهاية', 'Choose start and end dates')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/></svg>
+          <label class="sr-only" for="admin-custom-from">${t('تاريخ البداية', 'Start date')}</label>
+          <input type="date" id="admin-custom-from" name="admin-custom-from" autocomplete="off" value="${esc(state.adminCustomDraftFrom || state.adminCustomFrom)}" max="${localDateStr()}" aria-label="${t('تاريخ البداية', 'Start date')}">
+          <span class="drovia-date-sep" aria-hidden="true">←</span>
+          <label class="sr-only" for="admin-custom-to">${t('تاريخ النهاية', 'End date')}</label>
+          <input type="date" id="admin-custom-to" name="admin-custom-to" autocomplete="off" value="${esc(state.adminCustomDraftTo || state.adminCustomTo)}" max="${localDateStr()}" aria-label="${t('تاريخ النهاية', 'End date')}">
+          <button type="button" class="drovia-date-apply" id="admin-custom-apply" title="${t('تطبيق التاريخ', 'Apply dates')}" aria-label="${t('تطبيق التاريخ', 'Apply dates')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>${t('تطبيق', 'Apply')}</span>
+          </button>
         </div>
       </div>
     </div>` : '';
   const adminMetaSpendKnown = metaFetched && !(state.metaErrors || []).length;
   const adminCards = adminHome ? `
-      ${kpi('🚚', 'rgba(124,58,237,.16)', adminUploadedCount, t('الطلبات المرفوعة', 'Uploaded orders'), '', 'uploaded', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminUploadedCount)}
-      ${kpi('📥', 'rgba(0,176,255,.16)', adminIncoming.length, t('الطلبات الواردة', 'Incoming orders'), '', 'incoming', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminIncoming.length)}
-      ${kpi('✅', 'rgba(0,200,83,.16)', adminConfirmed.length, t('الطلبات المؤكدة', 'Confirmed orders'), '', 'confirmed', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminConfirmed.length)}
-      ${kpi('📦', 'rgba(0,200,83,.14)', cDelivered.length, t('الطلبات المسلمة', 'Delivered orders'), '', 'delivered', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), cDelivered.length)}
-      ${kpi('🚛', 'rgba(255,109,0,.16)', adminInTransit.length, t('الطلبات قيد التوصيل', 'Orders in transit'), '', 'inTransit', '', t('اضغط لفتح الطلبات والتتبع', 'Open orders and tracking'), adminInTransit.length)}
-      ${kpi('🏦', 'rgba(0,191,165,.16)', fmt(dueAfterPayout), t('المبلغ المستحق', 'Amount due'),
+      ${kpi('🚚', 'rgba(16,36,62,.08)', adminUploadedCount, t('الطلبات المرفوعة', 'Uploaded orders'), '', 'uploaded', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminUploadedCount)}
+      ${kpi('📥', 'rgba(16,36,62,.06)', adminIncoming.length, t('الطلبات الواردة', 'Incoming orders'), '', 'incoming', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminIncoming.length)}
+      ${kpi('✅', 'rgba(30,122,70,.10)', adminConfirmed.length, t('الطلبات المؤكدة', 'Confirmed orders'), '', 'confirmed', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminConfirmed.length)}
+      ${kpi('📦', 'rgba(30,122,70,.10)', cDelivered.length, t('الطلبات المسلمة', 'Delivered orders'), '', 'delivered', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), cDelivered.length)}
+      ${kpi('🚛', 'rgba(217,119,6,.14)', adminInTransit.length, t('الطلبات قيد التوصيل', 'Orders in transit'), '', 'inTransit', '', t('اضغط لفتح الطلبات والتتبع', 'Open orders and tracking'), adminInTransit.length)}
+      ${kpi('🏦', 'rgba(16,36,62,.08)', fmt(dueAfterPayout), t('المبلغ المستحق', 'Amount due'),
         withdrawnInPeriod ? `<div class="kpi-sub">${t('قبل السحب', 'Before withdrawal')} ${fmt(fromCompany)} · ${t('سُحب', 'Withdrawn')} ${fmt(withdrawnInPeriod)}</div>` : '', 'due', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), fmt(dueAfterPayout))}
-      ${kpi('↩️', 'rgba(255,171,0,.18)', cReturned.length, t('الطلبات المرتجعة', 'Returned orders'), '', 'returned', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), cReturned.length)}
-      ${kpi('📣', 'rgba(41,98,255,.16)', adminMetaSpendKnown ? '$' + grossAdSpend.toFixed(2) : '—', t('إنفاق إعلانات ميتا', 'Meta ad spend'),
+      ${kpi('↩️', 'rgba(201,42,42,.10)', cReturned.length, t('الطلبات المرتجعة', 'Returned orders'), '', 'returned', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), cReturned.length)}
+      ${kpi('📣', 'rgba(194,65,12,.10)', adminMetaSpendKnown ? '$' + grossAdSpend.toFixed(2) : '—', t('إنفاق إعلانات ميتا', 'Meta ad spend'),
         adminMetaSpendKnown ? '' : `<div class="kpi-sub">${state.settings.metaConfigured
           ? (metaFetched ? t('سحب الإنفاق غير مكتمل', 'Spend fetch incomplete') : t('جارٍ تحديث الإنفاق…', 'Updating spend…'))
           : t('ميتا غير مربوط بعد', 'Meta not connected yet')}</div>`, '', 'kpi-meta-spend')}` : '';
   const adminFooter = adminHome ? `<footer class="drovia-footer">
       <div class="drovia-tutorials">
-        <span class="drovia-tutorials-icon">➤</span>
-        <span class="drovia-tutorials-text"><b>${t('فيديوهات تعليمية لمرافقتك', 'Video tutorials to guide you')}</b>
-        <small>${t('اكتشف خطوة بخطوة كيف ترفع طلباتك، وتتابع توصيلاتك، وتدير مرتجعاتك ومدفوعاتك وأكثر — كل شيء مشروح في دقائق.', 'Learn step by step how to upload orders, track deliveries, manage returns and payments, and more — explained in minutes.')}</small></span>
-        <button type="button" class="drovia-tutorials-btn" data-admin-panel="youtube">▶ ${t('شاهد الدروس', 'Watch tutorials')}</button>
+        <span class="drovia-tutorials-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg></span>
+        <span class="drovia-tutorials-text"><b>${t('فيديوهات تعليمية', 'Video tutorials')}</b>
+        <small>${t('دروس قصيرة لرفع الطلبات ومتابعة التوصيل والمرتجعات والمدفوعات.', 'Short lessons on uploading orders and tracking deliveries, returns and payments.')}</small></span>
+        <button type="button" class="drovia-tutorials-btn" data-admin-panel="youtube">${t('شاهد الدروس', 'Watch tutorials')}</button>
       </div>
-      <div class="drovia-socials">
-        <button type="button" data-admin-social="Facebook" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5h1.3V4.9c-.6-.1-1.4-.2-2.2-.2-2.2 0-3.7 1.3-3.7 3.8V11H8v3h2.5v7Z"/></svg></button>
-        <button type="button" data-admin-social="Instagram" aria-label="Instagram"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.8A3.2 3.2 0 1 0 12 15.2 3.2 3.2 0 0 0 12 8.8Zm0-2.1a5.3 5.3 0 1 1 0 10.6 5.3 5.3 0 0 1 0-10.6Zm6.9-.4a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 0 1 2.4 0ZM12 4.2c2.5 0 2.8 0 3.8.1 2.7.1 3.9 1.4 4 4 .1 1 .1 1.3.1 3.7s0 2.8-.1 3.8c-.1 2.6-1.3 3.9-4 4-1 .1-1.3.1-3.8.1s-2.8 0-3.8-.1c-2.7-.1-3.9-1.4-4-4C4.1 14.8 4.1 14.5 4.1 12s0-2.8.1-3.8c.1-2.6 1.3-3.9 4-4 1 0 1.3 0 3.8 0Z"/></svg></button>
-        <button type="button" data-admin-social="TikTok" aria-label="TikTok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 3c.4 2 1.8 3.4 3.9 3.6v3c-1.5 0-2.9-.5-3.9-1.3v6.2c0 3.4-2.4 5.5-5.4 5.5A5.3 5.3 0 0 1 6 14.7c0-3 2.3-5.3 5.4-5.2l1 .1v3.1a2.2 2.2 0 1 0 1.4 2.1V3Z"/></svg></button>
-      </div>
-      <div class="drovia-footer-line"></div>
       <div class="drovia-footer-bottom">
-        <span dir="ltr">MILOUD 26 44</span>
-        <span dir="ltr">DROVIA © 2022 - 2026</span>
-        <span dir="ltr">AÏN DEFLA — KHEMIS MILIANA&nbsp;&nbsp;-&nbsp;&nbsp;📞 COMMERCIAL : +213 770 31 26 56</span>
+        <span dir="ltr" translate="no">MILOUD 26 44</span>
+        <span dir="ltr" translate="no">DORVILO © 2022 - 2026</span>
+        <span dir="ltr">AÏN DEFLA — KHEMIS MILIANA · COMMERCIAL : +213 770 31 26 56</span>
       </div>
     </footer>` : '';
+  // تحديث صامت/تبديل لغة أو وضع لا يسرق تركيز لوحة المفاتيح من المدير:
+  // يُحفظ موضع العنصر داخل الاستقبال ويُعاد بعد إعادة الرسم.
+  const adminFocusKey = (() => {
+    if (!adminHome) return '';
+    const el = document.activeElement;
+    if (!el || !$('#content').contains(el)) return '';
+    if (el.id) return `#${el.id}`;
+    const attr = ['data-kpi', 'data-admin-lang', 'data-admin-panel', 'data-period', 'data-best-product']
+      .find((a) => el.hasAttribute(a));
+    if (!attr) return '';
+    const all = [...document.querySelectorAll(`[${attr}="${CSS.escape(el.getAttribute(attr))}"]`)];
+    return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]@${all.indexOf(el)}`;
+  })();
   $('#content').innerHTML = `${adminHome ? `<div class="drovia-home" dir="${adminEn ? 'ltr' : 'rtl'}" lang="${adminEn ? 'en' : 'ar'}">` : ''}
     ${adminHome ? adminHeader + adminPeriodBar : periodBar(state.period, 'period-bar')}
     ${confirmationView ? '' : payoutBanner}
@@ -1792,8 +1854,8 @@ function renderDashboard() {
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}`}
     </div>
     ${confirmationView ? '' : `<div class="kpi-cost-row">
-      ${kpi('📣', 'rgba(41,98,255,.16)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', adminHome ? t('كوست الإعلان', 'Ad cost') : 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
-      ${kpi('🎯', 'rgba(255,23,68,.14)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
+      ${kpi('📣', adminHome ? 'rgba(194,65,12,.10)' : 'rgba(41,98,255,.16)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', adminHome ? t('كوست الإعلان', 'Ad cost') : 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
+      ${kpi('🎯', adminHome ? 'rgba(194,65,12,.10)' : 'rgba(255,23,68,.14)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
     </div>
     ${kpi('💎', 'rgba(0,200,83,.18)', profitKnown ? fmt(Math.round(profit)) : '—', adminHome ? t('الفايدة الصافية', 'Net profit') : 'الفايدة الصافية',
       profitKnown ? (adminHome ? '' : `<div class="kpi-sub">سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة: ${fmt(wholesaleCost)}</div>`)
@@ -1808,20 +1870,20 @@ function renderDashboard() {
     ${adminHome ? '' : `<div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`}
     <div class="grid two">
-      <div class="card"><h3>${adminHome ? t('نسبة التأكيد', 'Confirmation rate') : 'نسبة التأكيد'}</h3><div class="donut-wrap">${donut(adminHome ? adminConfirmationRate : st.rate)}
+      <div class="card"><h3>${adminHome ? t('نسبة التأكيد', 'Confirmation rate') : 'نسبة التأكيد'}</h3><div class="donut-wrap">${adminHome ? donut(adminConfirmationRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التأكيد', 'Confirmation rate')) : donut(st.rate)}
         <div class="legend">
-          <div><span class="dot" style="background:#00C853"></span>${adminHome ? t('الطلبات المؤكدة', 'Confirmed orders') : 'الطلبات المؤكدة'} <b>${adminHome ? adminConfirmed.length : st.confirmed}</b></div>
-          ${confirmationView ? '' : `<div><span class="dot" style="background:#2962FF"></span>${adminHome ? t('كوست التأكيد', 'Confirmation cost') : 'كوست التأكيد'} <b>${confirmationCostUsd !== null ? '$' + confirmationCostUsd.toFixed(2) : '—'}</b></div>
+          <div><span class="dot" style="background:${adminHome ? '#1E7A46' : '#00C853'}"></span>${adminHome ? t('الطلبات المؤكدة', 'Confirmed orders') : 'الطلبات المؤكدة'} <b>${adminHome ? adminConfirmed.length : st.confirmed}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminHome ? '#94A3B8' : '#2962FF'}"></span>${adminHome ? t('كوست التأكيد', 'Confirmation cost') : 'كوست التأكيد'} <b>${confirmationCostUsd !== null ? '$' + confirmationCostUsd.toFixed(2) : '—'}</b></div>
           ${adminHome ? '' : `<div class="muted">كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})</div>`}`}
         </div></div></div>
-      <div class="card"><h3>${adminHome ? t('نسبة التوصيل', 'Delivery rate') : 'نسبة التوصيل — من بيانات شركة التوصيل'}</h3><div class="donut-wrap">${donut(adminHome ? adminDeliveryRate : deliveryRate, '#7C3AED')}
+      <div class="card"><h3>${adminHome ? t('نسبة التوصيل', 'Delivery rate') : 'نسبة التوصيل — من بيانات شركة التوصيل'}</h3><div class="donut-wrap">${adminHome ? donut(adminDeliveryRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التوصيل', 'Delivery rate')) : donut(deliveryRate, '#7C3AED')}
         <div class="legend">
-          <div><span class="dot" style="background:#00C853"></span>${adminHome ? t('الطلبات المسلمة', 'Delivered orders') : 'الطلبات المسلّمة'} <b>${adminHome ? adminCohortDelivered : cDelivered.length}</b></div>
-          ${confirmationView ? '' : `<div><span class="dot" style="background:#FF1744"></span>${adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي'} <b>${finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—'}</b></div>
+          <div><span class="dot" style="background:${adminHome ? '#1E7A46' : '#00C853'}"></span>${adminHome ? t('الطلبات المسلمة', 'Delivered orders') : 'الطلبات المسلّمة'} <b>${cDelivered.length}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminHome ? '#94A3B8' : '#FF1744'}"></span>${adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي'} <b>${finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—'}</b></div>
           ${adminHome ? '' : `<div class="muted">الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})</div>`}`}
         </div></div></div>
     </div>
-    ${ordersTable(orders, fst, adminEn)}${adminHome ? adminFooter + '</div>' : ''}`;
+    ${adminHome ? adminFooter + '</div>' : ordersTable(orders, fst, adminEn)}`;
 
   bindMetaSyncBtns();
   if (!confirmationView && state.settings.metaConfigured && state.metaPeriod !== metaPeriodKey() && !state.metaLoading) {
@@ -1843,17 +1905,23 @@ function renderDashboard() {
       const from = $('#admin-custom-from')?.value || state.adminCustomFrom;
       const to = $('#admin-custom-to')?.value || state.adminCustomTo;
       if (!from || !to || from > to || to > localDateStr()) {
-        toast(t('اختر تاريخ بداية ونهاية صحيحين للفترة المخصصة', 'Choose valid start and end dates for the custom period'), true, 'warn');
+        toast(t('اختر تاريخ بداية ونهاية صحيحين', 'Choose valid start and end dates'), true, 'warn');
         ($('#admin-custom-from') || el).focus();
         return;
       }
       state.adminCustomFrom = from; state.adminCustomTo = to;
+      state.adminCustomDraftFrom = from; state.adminCustomDraftTo = to;
       localStorage.setItem(`adminCustomFrom:${state.user.id}`, from);
       localStorage.setItem(`adminCustomTo:${state.user.id}`, to);
     }
     state.period = el.dataset.period; localStorage.setItem(`period:${state.user.id}`, state.period); render();
   }));
   if (adminHome) {
+    $('#admin-brand-btn')?.addEventListener('click', toggleSidebar);
+    // مسودة التاريخ تبقى كما كتبها المدير عند أي تحديث صامت، ولا تُطبق
+    // على الحسابات إلا بزر «تطبيق» وحده.
+    $('#admin-custom-from')?.addEventListener('input', (e) => { state.adminCustomDraftFrom = e.target.value; });
+    $('#admin-custom-to')?.addEventListener('input', (e) => { state.adminCustomDraftTo = e.target.value; });
     document.querySelectorAll('[data-admin-lang]').forEach((el) => el.addEventListener('click', () => {
       state.adminLang = el.dataset.adminLang === 'en' ? 'en' : 'ar';
       localStorage.setItem(`adminLang:${state.user.id}`, state.adminLang);
@@ -1869,10 +1937,12 @@ function renderDashboard() {
       const from = $('#admin-custom-from')?.value || '';
       const to = $('#admin-custom-to')?.value || '';
       if (!from || !to || from > to || to > localDateStr()) {
-        toast(t('اختر تاريخ بداية ونهاية صحيحين للفترة المخصصة', 'Choose valid start and end dates for the custom period'), true, 'warn');
+        toast(t('اختر تاريخ بداية ونهاية صحيحين', 'Choose valid start and end dates'), true, 'warn');
+        (!from || from > to ? $('#admin-custom-from') : $('#admin-custom-to'))?.focus();
         return;
       }
-      state.adminCustomFrom = from; state.adminCustomTo = to; state.period = 'custom';
+      state.adminCustomFrom = from; state.adminCustomTo = to;
+      state.adminCustomDraftFrom = from; state.adminCustomDraftTo = to; state.period = 'custom';
       localStorage.setItem(`adminCustomFrom:${state.user.id}`, from);
       localStorage.setItem(`adminCustomTo:${state.user.id}`, to);
       localStorage.setItem(`period:${state.user.id}`, 'custom');
@@ -1895,13 +1965,6 @@ function renderDashboard() {
     };
     document.querySelectorAll('[data-admin-panel]').forEach((el) =>
       el.addEventListener('click', () => openAdminPanel(el.dataset.adminPanel)));
-    document.querySelectorAll('[data-admin-social]').forEach((el) => el.addEventListener('click', () => {
-      openModal(`<h2>${esc(el.dataset.adminSocial)}</h2>
-        <p style="line-height:1.9;margin:12px 0">${t('لم يُضف رابط هذه الصفحة إلى المنصة بعد، لذلك لا نعرض رابطًا مخترعًا.', 'This page link has not been added to the platform yet, so no invented link is shown.')}</p>
-        <div class="modal-foot"><button class="btn primary" id="admin-panel-close">${t('إغلاق', 'Close')}</button></div>`);
-      $('#admin-panel-close').addEventListener('click', closeModal);
-      enhanceAdminModal(el.dataset.adminSocial);
-    }));
     document.querySelectorAll('[data-best-product]').forEach((el) => el.addEventListener('click', () => {
       location.hash = routeFor('product', el.dataset.bestProduct);
       window.scrollTo(0, 0);
@@ -1912,7 +1975,16 @@ function renderDashboard() {
     render();
   }));
   layoutKpiMasonry();
-  bindTable(orders);
+  if (adminHome && adminFocusKey && document.activeElement === document.body) {
+    const at = adminFocusKey.lastIndexOf('@');
+    const selector = at > 0 ? adminFocusKey.slice(0, at) : adminFocusKey;
+    const index = at > 0 ? adminFocusKey.slice(at + 1) : undefined;
+    const target = index === undefined
+      ? document.querySelector(selector)
+      : document.querySelectorAll(selector)[Number(index) || 0];
+    target?.focus({ preventScroll: true });
+  }
+  if (!adminHome) bindTable(orders); // جدول الطلبات محذوف من استقبال المدير فقط، ووظيفته باقية لباقي الصفحات
 }
 // خانات KPI متراصة بأسلوب masonry: كل خانة على قدر محتواها، والتالية
 // تلتصق تحتها في عمودها دون فراغ أبيض بجانب الخانة الطويلة. التوزيع
@@ -2235,6 +2307,11 @@ function enhanceAdminModal(label) {
   const modal = $('#modal-root .modal');
   if (!modal) return;
   const opener = document.activeElement;
+  modal.classList.add('dorvilo-admin-modal');
+  if (document.body.classList.contains('drovia-admin-home')) {
+    modal.setAttribute('dir', adminEnHome() ? 'ltr' : 'rtl');
+    modal.setAttribute('lang', adminEnHome() ? 'en' : 'ar');
+  }
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
   if (label) modal.setAttribute('aria-label', label);
@@ -2258,7 +2335,10 @@ function enhanceAdminModal(label) {
   };
   document.addEventListener('keydown', onKey);
   $('#modal-scrim')?.addEventListener('click', (e) => {
-    if (e.target.id === 'modal-scrim') cleanup();
+    if (e.target.id === 'modal-scrim') {
+      cleanup();
+      if (opener && document.contains(opener)) opener.focus();
+    }
   }, { once: true });
   closeBtn?.addEventListener('click', () => {
     cleanup();
@@ -3088,10 +3168,16 @@ async function openPayoutDetails(ids) {
     openModal(payoutDetailsHtml(detailsList), 'payout-modal');
     bindPayoutDetailTools(detailsList);
     $('#payout-details-close')?.addEventListener('click', closeModal);
+    if (document.body.classList.contains('drovia-admin-home')) {
+      enhanceAdminModal(state.adminLang === 'en' ? 'Withdrawal details' : 'تفاصيل السحب');
+    }
   } catch (e) {
     openModal(`<h2>🏧 تفاصيل السحب</h2><p class="error">${esc(e.message)}</p>
       <div class="modal-foot"><button class="btn" id="payout-details-close">إغلاق</button></div>`, 'payout-modal');
     $('#payout-details-close')?.addEventListener('click', closeModal);
+    if (document.body.classList.contains('drovia-admin-home')) {
+      enhanceAdminModal(state.adminLang === 'en' ? 'Withdrawal details' : 'تفاصيل السحب');
+    }
   }
 }
 function renderPayouts() {

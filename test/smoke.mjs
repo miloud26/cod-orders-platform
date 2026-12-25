@@ -361,7 +361,7 @@ try {
       && appJs.includes('|| (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)')
       && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
       && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
-      && appJs.includes('deliveryRate: rate1(adminHome ? row.cohortDelivered : row.delivered, row.uploaded)')
+      && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)')
       && appJs.includes('.slice(0, 3); // أفضل المنتجات: 3 الأولى فقط'));
   // خانة قيد التوصيل الآن: نحو الزبون فقط لحظيًا بلا فلتر فترة،
   // والمرتجع بأي صيغة والمسلّمة والمرفوضة لا تُحسب إطلاقًا
@@ -2713,7 +2713,7 @@ try {
   check('الخروج وتغيير كلمة المرور يبطلان التوكن المحفوظ والدخول الجديد يعمل',
     viewerAfterLogout.status === 401 && shipperAfterReset.status === 401 && r.status === 200,
     `logout=${viewerAfterLogout.status} reset=${shipperAfterReset.status} relogin=${r.status}`);
-  // إعادة تصميم DROVIA للمدير فقط: الواجهة الجديدة مشروطة adminHome،
+  // تصحيح DORVILO للمدير فقط: الواجهة الجديدة مشروطة adminHome،
   // والفترة المخصصة مرفوضة خادميًا لعامل التأكيد والشحن والمشاهد.
   const customPath = '/api/meta/spend?preset=custom&from=2026-12-01&to=2026-12-24';
   const customNonAdmin = [];
@@ -2725,9 +2725,9 @@ try {
   const customAdminImpossible = await call('/api/meta/spend?preset=custom&from=2026-02-31&to=2026-03-01',
     { cookie: admin });
   const droviaStylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
-  check('DROVIA للمدير فقط: شريط وشعار موشن ولغة ووضع ومخصص وبطاقات وفوتر، وغير المدير كما كان',
+  check('DORVILO للمدير فقط: شعار ثابت وبلا بحث علوي ولا جدول ولا تواصل، وغير المدير كما كان',
     appJs.includes("const adminHome = isAdmin() && state.view === 'overview'")
-      && appJs.includes('drovia-logo') && appJs.includes("const droviaWord = 'DROVIA'")
+      && appJs.includes('const dorviloMark =') && appJs.includes('>DORVILO</span>') && !appJs.includes('DROVIA') && !appJs.includes('drovia-orbit')
       && appJs.includes('data-admin-lang="ar"') && appJs.includes('data-admin-lang="en"')
       && appJs.includes('id="admin-theme-btn"')
       && appJs.includes('data-admin-panel="youtube"')
@@ -2739,29 +2739,29 @@ try {
       && appJs.includes('adminMetaSpendKnown ?')
       && appJs.includes('grossAdSpend.toFixed(2)')
       && appJs.includes('adminTheme:${state.user.id}')
-      && appJs.includes('ordersTable(orders, fst, adminEn)')
+      && appJs.includes("adminHome ? adminFooter + '</div>' : ordersTable(orders, fst, adminEn)") && appJs.includes('function ordersTable(orders, fst, en = false)') && appJs.includes('if (!adminHome) bindTable(orders)')
       && appJs.includes('enhanceAdminModal')
       && appJs.includes("total: fmt(rows.reduce((a, r) => a + (Number(r.valueNum) || 0), 0))")
       && appJs.includes("['sheet', 'channel'].includes(o.source)")
       && appJs.includes('adminSimple: true')
       && appJs.includes("label: isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'")
       && appJs.includes('data-best-product=')
-      && appJs.includes('MILOUD 26 44') && appJs.includes('DROVIA © 2022 - 2026')
+      && appJs.includes('MILOUD 26 44') && appJs.includes('DORVILO © 2022 - 2026') && !appJs.includes('data-admin-social')
       && appJs.includes('+213 770 31 26 56')
       && appJs.includes('confirmationKpis')
       && droviaStylesCss.includes('@media(prefers-reduced-motion:reduce)')
       && droviaStylesCss.includes('.drovia-period-card{position:sticky')
-      && droviaStylesCss.includes('body.dark .drovia-home .card')
-      && droviaStylesCss.includes('.drovia-period-card{top:48px')
+      && droviaStylesCss.includes('body.dark .drovia-home{')
+      && droviaStylesCss.includes('body.drovia-admin-home #topbar{display:none}') && droviaStylesCss.includes('.brand-mark.dorvilo-sidebar-toggle') && appJs.includes("sidebarMark.textContent = 'COD'") && appJs.includes('id="admin-brand-btn"') && !appJs.includes('admin-menu-btn')
       && customNonAdmin.every((x) => x === 403)
       && customAdminInvalid.status === 400
       && customAdminImpossible.status === 400,
     `customNonAdmin=${customNonAdmin.join(',')} customAdminInvalid=${customAdminInvalid.status} customAdminImpossible=${customAdminImpossible.status}`);
   const customAdminFuture = await call('/api/meta/spend?preset=custom&from=2999-01-01&to=2999-01-02',
     { cookie: admin });
-  check('DROVIA جولة ثانية: اتساق أرقام ووصولية وترتيب بطاقات وعزل وضع، للمدير فقط',
-    appJs.includes('const adminCohortDelivered = adminUploaded.filter')
-      && appJs.includes('${adminHome ? adminCohortDelivered : cDelivered.length}')
+  check('DORVILO جولة ثانية: نسبة توصيل مسلمة÷مرفوعة ووصولية وترتيب بطاقات، للمدير فقط',
+    appJs.includes('Math.round(cDelivered.length / adminUploadedCount * 1000) / 10')
+      && !appJs.includes('cohortDelivered')
       && appJs.includes('const bestShipmentName = (x) =>')
       && appJs.includes('row.incoming > 0 || row.uploaded > 0 || row.delivered > 0 || row.returned > 0')
       && appJs.includes('if (metaFetched && (!adminHome || !(state.metaErrors || []).length))')
@@ -2774,10 +2774,26 @@ try {
       && appJs.includes('ariaValue')
       && appJs.includes("if (e.key !== 'Tab') return;")
       && appJs.includes('const adminEnHome = () => isAdmin()')
-      && droviaStylesCss.includes('.drovia-home .dashboard-top .grid.kpi.kpi-masonry{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')
-      && droviaStylesCss.includes('.drovia-custom-range{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto')
+      && droviaStylesCss.includes('.drovia-home .dashboard-top .grid.kpi.kpi-masonry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))')
+      && droviaStylesCss.includes('.drovia-custom-range{display:flex') && !appJs.includes("t('مخصص', 'Custom')")
       && customAdminFuture.status === 400,
     `customAdminFuture=${customAdminFuture.status}`);
+  const indexHtml = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+  check('DORVILO نقد ثانٍ: الشعار نفسه زر الجانب ولوحة ألوان حرفية وبطاقات متوازنة، للمدير فقط',
+    appJs.includes('data-dorvilo-sidebar-toggle') && appJs.includes("aria-expanded=\"${sidebarExpanded()}\"")
+      && appJs.includes('syncAdminSidebarToggle') && !appJs.includes('drovia-menu-btn')
+      && droviaStylesCss.includes('grid-template-columns:repeat(6,minmax(0,1fr))')
+      && droviaStylesCss.includes('nth-child(7)') && droviaStylesCss.includes('nth-child(8)')
+      && !droviaStylesCss.includes('.kpi-meta-spend{grid-column:span 2}')
+      && droviaStylesCss.includes('--dorvilo-navy:#10243E') && droviaStylesCss.includes('--dorvilo-surface:#fff')
+      && droviaStylesCss.includes('--dorvilo-soft:#F3F5F7') && droviaStylesCss.includes('--dorvilo-primary:#D9480F')
+      && droviaStylesCss.includes('--dorvilo-primary-dark:#C2410C') && droviaStylesCss.includes('--dorvilo-green:#1E7A46')
+      && droviaStylesCss.includes('--dorvilo-amber:#D97706') && droviaStylesCss.includes('--dorvilo-red:#C92A2A')
+      && !droviaStylesCss.includes('--dorvilo-blue') && !appJs.includes('rgba(25,113,194')
+      && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
+      && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
+      && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
+      && indexHtml.includes('/styles.css?v=48') && indexHtml.includes('/app.js?v=188'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
