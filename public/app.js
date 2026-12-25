@@ -246,6 +246,7 @@ function purchaseCostForDeliveredShipment(x, { catalog = [], order = null, piece
 // أبعاد مثل 30x20x10 أو مقاس 2XL ليست كمية ولا تضخّم القطع.
 function deliveredPiecesOf(x, order = null) {
   if (order && Number(order.quantity) > 0) return Math.round(Number(order.quantity));
+  if (Number(x?.pieces_count) > 0) return Math.round(Number(x.pieces_count));
   let raw = x?.raw_json;
   if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
   const fromProducts = Array.isArray(raw?.shipmentProducts)
@@ -266,6 +267,263 @@ const state = {
   selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '', navStatsOpen: false,
 };
 
+// ---------- قاعدة عامة: تحديث في المكان نفسه بلا رفراش أو سكرول غريب ----------
+// أي زر أو تحديث داخل نفس الصفحة يعيد رسم المعلومات فقط؛ موضع المستخدم
+// وتمريره وتحديده وتركيزه وكتابته وفلتره تبقى كما هي. التنقل المقصود
+// لصفحة أخرى وحده يبدأ من الأعلى.
+let lastRenderedViewKey = null;
+let uiPreserveSuspended = 0;
+let lastUiPointerTarget = null;
+let lastUiPointerAt = 0;
+const uiDraftResetKeys = new Map();
+document.addEventListener('pointerdown', (e) => {
+  lastUiPointerTarget = e.target?.closest?.('button, a, input, select, textarea, summary, label, [tabindex]') || null;
+  lastUiPointerAt = Date.now();
+}, true);
+const uiRoots = () => ['#content', '#dorvilo-bar', '#nav', '.sidebar-foot']
+  .map((s) => $(s)).filter(Boolean);
+const uiStableClasses = (el) => [...el.classList]
+  .filter((c) => !['active', 'dim', 'loading', 'pressed', 'dorvilo-row-selected', 'just-opened'].includes(c))
+  .sort().join('.');
+function uiElementKey(el) {
+  if (!el) return '';
+  if (el.id) return `#${el.id}`;
+  const root = uiRoots().find((r) => r.contains(el));
+  const rootKey = root?.id ? `#${root.id}` : '.sidebar-foot';
+  const data = [...el.attributes]
+    .filter((a) => a.name.startsWith('data-') && a.name !== 'data-label')
+    .map((a) => `${a.name}=${a.value}`).sort().join('|');
+  const label = el.getAttribute('aria-label') || el.getAttribute('title') || '';
+  const href = el.getAttribute('href') || '';
+  const text = ['BUTTON', 'A', 'SUMMARY'].includes(el.tagName) && !data && !href
+    ? el.textContent.trim().replace(/\d+/g, '#').replace(/\s+/g, ' ').slice(0, 80) : '';
+  return [rootKey, el.tagName, uiStableClasses(el), data, href, label, text].join('::');
+}
+function uiElementsByKey(key) {
+  if (!key) return [];
+  if (key.startsWith('#') && !key.includes('::')) {
+    const el = document.getElementById(key.slice(1));
+    return el ? [el] : [];
+  }
+  return uiRoots().flatMap((root) => [...root.querySelectorAll('*')])
+    .filter((el) => uiElementKey(el) === key);
+}
+function uiKeyMap() {
+  const byKey = new Map(); const byEl = new Map();
+  for (const root of uiRoots()) {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      const key = uiElementKey(el);
+      const all = byKey.get(key) || [];
+      byEl.set(el, { key, index: all.length });
+      all.push(el); byKey.set(key, all);
+    }
+  }
+  return { byKey, byEl };
+}
+function uiKeyed(el, map = null) {
+  if (map?.byEl.has(el)) return map.byEl.get(el);
+  const key = uiElementKey(el);
+  const all = uiElementsByKey(key);
+  return { key, index: Math.max(0, all.indexOf(el)) };
+}
+function uiFind(keyed, map = null) {
+  if (!keyed?.key) return null;
+  const all = map ? (map.byKey.get(keyed.key) || []) : uiElementsByKey(keyed.key);
+  return all[keyed.index] || null;
+}
+const uiVisible = (el) => !!el?.getClientRects?.().length;
+function markUiDraftsReset(root) {
+  if (!root) return;
+  const controls = root.matches?.('input, textarea, select, [contenteditable="true"]')
+    ? [root] : [...root.querySelectorAll('input, textarea, select, [contenteditable="true"]')];
+  const until = Date.now() + 2000;
+  controls.forEach((el) => uiDraftResetKeys.set(uiElementKey(el), until));
+}
+function captureUiState() {
+  const active = document.activeElement;
+  const pointer = Date.now() - lastUiPointerAt < 30000 ? lastUiPointerTarget : null;
+  const anchorEl = [active, pointer].find((el) => uiVisible(el)
+    && ($('#content')?.contains(el) || $('#dorvilo-bar')?.contains(el)));
+  const drafts = [];
+  const scrollers = [];
+  const details = [];
+  const keyMap = uiKeyMap();
+  for (const root of uiRoots()) {
+    root.querySelectorAll('input, textarea, select, [contenteditable="true"]').forEach((el) => {
+      if (el.type === 'file' || el.type === 'hidden') return;
+      const keyed = uiKeyed(el, keyMap);
+      if ((uiDraftResetKeys.get(keyed.key) || 0) > Date.now()) return;
+      let dirty = false; let value; let checked; let indeterminate;
+      if (el.tagName === 'SELECT') {
+        const def = [...el.options].find((o) => o.defaultSelected) || el.options[0];
+        dirty = !!def && el.value !== def.value; value = el.value;
+      } else if (el.type === 'checkbox' || el.type === 'radio') {
+        dirty = el.checked !== el.defaultChecked || el.indeterminate;
+        checked = el.checked; indeterminate = el.indeterminate;
+      } else if (el.isContentEditable) {
+        dirty = el.textContent !== (el.dataset.uiDefault || '');
+        value = el.textContent;
+      } else {
+        dirty = el.value !== el.defaultValue; value = el.value;
+      }
+      if (dirty || el === active) drafts.push({ ...keyed, value, checked, indeterminate });
+    });
+    [root, ...root.querySelectorAll('*')].forEach((el) => {
+      if ((el.scrollTop || el.scrollLeft)
+        && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)) {
+        scrollers.push({ ...uiKeyed(el, keyMap), top: el.scrollTop, left: el.scrollLeft });
+      }
+      if (el.tagName === 'DETAILS') details.push({ ...uiKeyed(el, keyMap), open: el.open });
+    });
+  }
+  for (const [k, until] of uiDraftResetKeys) if (until <= Date.now()) uiDraftResetKeys.delete(k);
+  return {
+    x: window.scrollX, y: window.scrollY,
+    anchor: anchorEl ? { ...uiKeyed(anchorEl, keyMap),
+      top: anchorEl.getBoundingClientRect().top,
+      left: anchorEl.getBoundingClientRect().left } : null,
+    focus: active && active !== document.body && uiRoots().some((r) => r.contains(active))
+      ? { ...uiKeyed(active, keyMap),
+          start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+          end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
+          direction: active.selectionDirection || 'none' } : null,
+    drafts, scrollers, details,
+    selected: new Set(state.selected),
+    filters: { ...state.filters },
+    work: { product: state.workProduct, region: state.workRegion,
+      search: state.workSearch, status: state.workStatus },
+    period: state.period, shipPeriod: state.shipPeriod,
+    custom: { from: state.adminCustomFrom, to: state.adminCustomTo,
+      draftFrom: state.adminCustomDraftFrom, draftTo: state.adminCustomDraftTo },
+    company: { filter: state.companyFilter, search: state.companySearch,
+      adminFilter: state.adminShipFilter, adminLimit: state.adminShipLimit },
+    earnings: { from: state.earnFrom, to: state.earnTo },
+    crm: { search: state.crmSearch, customer: state.crmCustomer,
+      teamDays: state.teamDays, auditSearch: state.auditSearch },
+    payoutMonth: typeof payoutMonthFilter !== 'undefined' ? payoutMonthFilter : undefined,
+  };
+}
+function restoreUiState(snap, opts = {}) {
+  if (!snap) return;
+  state.filters = { ...snap.filters };
+  state.workProduct = snap.work.product; state.workRegion = snap.work.region;
+  state.workSearch = snap.work.search; state.workStatus = snap.work.status;
+  state.period = snap.period; state.shipPeriod = snap.shipPeriod;
+  state.adminCustomFrom = snap.custom.from; state.adminCustomTo = snap.custom.to;
+  state.adminCustomDraftFrom = snap.custom.draftFrom;
+  state.adminCustomDraftTo = snap.custom.draftTo;
+  state.companyFilter = snap.company.filter; state.companySearch = snap.company.search;
+  state.adminShipFilter = snap.company.adminFilter;
+  state.adminShipLimit = snap.company.adminLimit;
+  state.earnFrom = snap.earnings.from; state.earnTo = snap.earnings.to;
+  state.crmSearch = snap.crm.search; state.crmCustomer = snap.crm.customer;
+  state.teamDays = snap.crm.teamDays; state.auditSearch = snap.crm.auditSearch;
+  if (snap.payoutMonth !== undefined && typeof payoutMonthFilter !== 'undefined') {
+    payoutMonthFilter = snap.payoutMonth;
+  }
+  const existing = new Set((state.orders || []).map((o) => o.id));
+  state.selected = new Set([...snap.selected].filter((id) => existing.has(id)));
+  document.querySelectorAll('.orders-table-card .sel').forEach((box) => {
+    const on = state.selected.has(Number(box.dataset.id));
+    box.checked = on;
+    const row = box.closest('tr, .order-card');
+    row?.classList.toggle('dorvilo-row-selected', on);
+  });
+  const chip = $('#selected-chip');
+  if (chip) {
+    chip.textContent = `${state.adminLang === 'en' && isAdmin() ? 'Selected' : 'محددة'}: ${state.selected.size}`;
+    chip.classList.toggle('is-empty', !state.selected.size);
+    chip.setAttribute('aria-hidden', String(!state.selected.size));
+  }
+  document.querySelectorAll('.bulk-inline-actions').forEach((el) => {
+    el.classList.toggle('is-visible', !!state.selected.size);
+    el.setAttribute('aria-hidden', String(!state.selected.size));
+    el.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+  });
+  document.querySelectorAll('.bulk-selected-count').forEach((el) => {
+    el.textContent = state.selected.size;
+  });
+  const bulk = $('#bulk-actions');
+  if (bulk) {
+    bulk.classList.toggle('is-visible', !!state.selected.size);
+    bulk.setAttribute('aria-hidden', String(!state.selected.size));
+    bulk.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+  }
+  const statusBar = $('#order-status-bar');
+  if (statusBar) {
+    const ids = [...state.selected];
+    const one = ids.length === 1 ? (state.orders || []).find((o) => o.id === ids[0]) : null;
+    const enBar = isAdmin() && state.adminLang === 'en';
+    statusBar.classList.toggle('is-active', !!ids.length);
+    statusBar.classList.toggle('is-single', ids.length === 1);
+    const context = $('#order-status-context');
+    if (context) context.textContent = !ids.length
+      ? (enBar ? 'Select one order to change its status' : 'حدد طلبية واحدة لتغيير حالتها')
+      : ids.length === 1 ? `#${ids[0]}${one?.customer_name ? ' · ' + one.customer_name : ''}`
+      : (enBar ? `${ids.length} selected · choose one for status` : `محددة ${ids.length} · اختر واحدة للحالة`);
+    const current = one ? (canonicalStatus(one.status) || '') : null;
+    statusBar.querySelectorAll('.quick-status').forEach((btn) => {
+      const active = current !== null && btn.dataset.status === current;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.disabled = ids.length !== 1 || !canConfirm();
+    });
+  }
+  const keyMap = uiKeyMap();
+  for (const d of snap.drafts) {
+    const el = uiFind(d, keyMap); if (!el) continue;
+    if (el.tagName === 'SELECT') {
+      if ([...el.options].some((o) => o.value === d.value)) el.value = d.value;
+    } else if (el.type === 'checkbox' || el.type === 'radio') {
+      el.checked = !!d.checked; el.indeterminate = !!d.indeterminate;
+    } else if (el.isContentEditable) el.textContent = d.value ?? '';
+    else if ('value' in el) el.value = d.value ?? '';
+  }
+  for (const d of snap.details) {
+    const el = uiFind(d, keyMap); if (el) el.open = d.open;
+  }
+  const restoreScroll = () => {
+    for (const s of snap.scrollers) {
+      const el = uiFind(s, keyMap);
+      if (el) { el.scrollTop = s.top; el.scrollLeft = s.left; }
+    }
+    const custom = opts.anchor;
+    const anchorNode = custom?.find ? custom.find(custom.anchorId) : uiFind(snap.anchor, keyMap);
+    const anchorTop = custom?.top ?? snap.anchor?.top;
+    const anchorLeft = custom?.left ?? snap.anchor?.left;
+    if (uiVisible(anchorNode) && anchorTop !== undefined) {
+      const rect = anchorNode.getBoundingClientRect();
+      const dy = rect.top - anchorTop;
+      const dx = anchorLeft === undefined ? 0 : rect.left - anchorLeft;
+      if (dx || dy) window.scrollBy(dx, dy);
+    } else window.scrollTo(snap.x, snap.y);
+  };
+  restoreScroll();
+  if (snap.focus) {
+    let el = uiFind(snap.focus, keyMap);
+    if (!el && opts.anchor?.find) {
+      const anchorNode = opts.anchor.find(opts.anchor.anchorId);
+      el = anchorNode?.querySelector?.('button, input, select, textarea, [tabindex]');
+    }
+    if (el && !el.disabled) {
+      el.focus({ preventScroll: true });
+      if (snap.focus.start !== null && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(snap.focus.start, snap.focus.end, snap.focus.direction); } catch { /* نوع خانة لا يقبل مؤشرًا */ }
+      }
+    }
+  }
+  restoreScroll();
+  requestAnimationFrame(restoreScroll);
+}
+function preserveUi(fn, opts = {}) {
+  if (uiPreserveSuspended || !$('#content')?.children.length) return fn();
+  const snap = captureUiState();
+  const out = fn();
+  if (out?.then) return out.finally(() => restoreUiState(snap, opts));
+  restoreUiState(snap, opts);
+  return out;
+}
+
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
 const ROUTES = ['overview', 'orders', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
 function routeFor(view, product) {
@@ -273,8 +531,12 @@ function routeFor(view, product) {
 }
 function navigate(view, product) {
   const url = routeFor(view, product);
-  if (location.pathname !== url) history.pushState({}, '', url);
-  if (state.user && !$('#app').hidden) { applyRoute(); renderNav(); render(); window.scrollTo(0, 0); }
+  const changed = location.pathname !== url;
+  if (changed) history.pushState({}, '', url);
+  if (state.user && !$('#app').hidden) {
+    applyRoute(); renderNav(); render();
+    if (changed) window.scrollTo(0, 0);
+  }
 }
 function parseRoute() {
   // رابط قديم بـ# يُحوَّل تلقائيًا للنظيف دون كسر الرابط المفتوح
@@ -291,17 +553,22 @@ function parseRoute() {
 // أسعار الشحن. أي قسم آخر يُعاد لنظرة عامة ولو كُتب رابطه يدويًا.
 const CONFIRMATION_VIEWS = ['overview', 'orders', 'earnings', 'product', 'shipments', 'fees'];
 function applyRoute() {
+  const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
   else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
-  state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+  if (prevView !== state.view || prevProduct !== state.product) {
+    state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+  }
   if (typeof pendingAvatar !== 'undefined') pendingAvatar = undefined;
 }
 window.addEventListener('popstate', () => {
   if (!state.user || $('#app').hidden) return;
-  applyRoute(); renderNav(); render(); window.scrollTo(0,0);
+  const prev = `${state.view}|${state.product || ''}`;
+  applyRoute(); renderNav(); render();
+  if (prev !== `${state.view}|${state.product || ''}`) window.scrollTo(0, 0);
 });
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href^="/"]');
@@ -309,8 +576,13 @@ document.addEventListener('click', (e) => {
   const seg = a.getAttribute('href').split('/')[1];
   if (!ROUTES.includes(seg) && seg !== 'product') return;
   e.preventDefault();
-  history.pushState({}, '', a.getAttribute('href'));
-  if (state.user && !$('#app').hidden) { applyRoute(); renderNav(); render(); window.scrollTo(0, 0); $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; }
+  const changed = location.pathname !== a.getAttribute('href');
+  if (changed) history.pushState({}, '', a.getAttribute('href'));
+  if (state.user && !$('#app').hidden) {
+    applyRoute(); renderNav(); render();
+    if (changed) window.scrollTo(0, 0);
+    $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
+  }
 });
 const canConfirm = () => ['admin', 'confirmation'].includes(state.user?.role);
 const canShip = () => ['admin', 'confirmation'].includes(state.user?.role);
@@ -446,9 +718,7 @@ function renderMetaUpdateInPlace() {
   const busy = $('#modal-root')?.children.length
     || ['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || '');
   if (busy) { pendingSilentRefresh = true; return; }
-  const y = window.scrollY;
   render();
-  window.scrollTo(0, y);
 }
 async function syncMetaSpend({ silent = false, background = false, connectionId = null, appName = '', button = null } = {}) {
   const manualMeta = !silent && !background;
@@ -526,16 +796,72 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
   .forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation();
     syncMetaSpend({ connectionId: Number(b.dataset.metaSyncApp), appName: b.dataset.metaSyncName, button: b }); }));
 
+// عنوان وهيكل الصفحة من الرابط نفسه قبل وصول البيانات: /orders يظهر
+// «الطلبيات» وعدّادات هيكلية «—» من أول لحظة، لا نظرة عامة ولا صفر مضلل.
+let bootstrapDataReady = false;
+function pageHeading() {
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings' };
+  const en = state.adminLang === 'en';
+  const adminHome = isAdmin() && state.view === 'overview';
+  return {
+    title: adminHome ? (en ? 'Home' : 'صفحة الاستقبال') : (en ? (titlesEn[state.view] || '') : (titles[state.view] || '')),
+    subtitle: adminHome ? (en ? 'Overview' : 'نظرة عامة')
+      : state.view === 'product' ? (en ? 'Product statistics' : 'إحصائيات المنتجات') : '',
+    documentTitle: `${titles[state.view] || 'DORVILO'} — لوحة تحكم البزنس`,
+  };
+}
+function setPageHeading() {
+  const h = pageHeading();
+  const title = $('#page-title'); if (title) title.textContent = h.title;
+  const subtitle = $('#page-subtitle'); if (subtitle) subtitle.textContent = h.subtitle;
+  document.title = h.documentTitle;
+  document.documentElement.dataset.route = state.view || 'overview';
+  return h;
+}
+function routeSkeletonHtml(view = state.view) {
+  if (view === 'orders') {
+    const counters = ['كل المتاحة للعمل', 'واردة اليوم', 'مؤكدة اليوم', 'بانتظار الاتصال', 'لا يرد/مغلق', 'مؤكدة بانتظار الرفع'];
+    return `<div class="route-skeleton orders-skeleton" aria-label="جارٍ تحميل الطلبيات" aria-busy="true">
+      <div class="skl-counters">${counters.map((label) =>
+        `<div class="skl-counter"><b>—</b><span>${label}</span></div>`).join('')}</div>
+      <div class="skl skl-filters"></div>
+      <div class="skl skl-status"></div>
+      <div class="skl skl-table"></div>
+    </div>`;
+  }
+  return `<div class="route-skeleton" aria-label="جارٍ تحميل الصفحة" aria-busy="true">
+    <div class="skl-cards"><div class="skl skl-card"></div><div class="skl skl-card"></div><div class="skl skl-card"></div></div>
+    <div class="skl skl-wide"></div>
+    <div class="skl skl-table"></div>
+  </div>`;
+}
+function renderRouteSkeleton() {
+  setPageHeading();
+  $('#content').innerHTML = routeSkeletonHtml(state.view);
+}
+
 // ---------- المصادقة ----------
 // هيكل التحميل في index.html يظهر فورًا مع أول رسم؛ يُخفى عند ظهور
 // شاشة الدخول أو هيكل اللوحة، فلا صفحة بيضاء أثناء انتظار البيانات.
 function hideBoot() { const b = $('#boot'); if (b) b.remove(); }
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
-  const me = await apiRetry('/api/me');
-  state.setupRequired = me.setupRequired; state.user = me.user;
-  if (!state.user) return showAuth();
-  await loadApp();
+  applyRoute(); setPageHeading();
+  // bootstrap وحده أولًا: يحمل المستخدم والبيانات معًا، فلا رحلة /api/me
+  // متسلسلة قبلها. عند 401 فقط نتحقق من الإعداد الأول/الدخول.
+  try {
+    const data = prefetchedBootstrap || await apiRetry('/api/bootstrap');
+    state.user = data.user;
+    if (!state.user) throw Object.assign(new Error('سجّل الدخول أولًا'), { status: 401 });
+    await loadApp(data);
+  } catch (e) {
+    if (e.status !== 401) throw e;
+    const me = await apiRetry('/api/me');
+    state.setupRequired = me.setupRequired; state.user = me.user;
+    if (!state.user) return showAuth();
+    await loadApp();
+  }
 }
 function showAuth() {
   hideBoot();
@@ -581,8 +907,7 @@ const toggleTheme = () => {
   const mode = document.body.classList.contains('dark') ? 'dark' : 'light';
   if (isAdmin()) localStorage.setItem(`adminTheme:${state.user.id}`, mode);
   else localStorage.theme = mode;
-  renderTopbar(true);
-  render();
+  preserveUi(() => { renderTopbar(true); render(); });
 };
 const sidebarExpanded = () => innerWidth <= 820
   ? $('#sidebar').classList.contains('open')
@@ -608,7 +933,7 @@ $('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('op
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#sidebar').classList.contains('open') && !$('#modal-root').children.length) {
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
-    syncAdminSidebarToggle(); $('#admin-brand-btn')?.focus();
+    syncAdminSidebarToggle(); $('#admin-brand-btn')?.focus({ preventScroll: true });
   }
 });
 // ---------- الشريط الجديد DORVILO لكل الأدوار وكل الواجهات ----------
@@ -647,6 +972,7 @@ function renderTopbar(force = false) {
     return;
   }
   dorviloBarSignature = signature;
+  const barSnap = $('#content')?.children.length ? captureUiState() : null;
   const t = (ar, enText) => en ? enText : ar;
   bar.innerHTML = `<header class="drovia-topbar">
       <button type="button" class="drovia-brand" id="admin-brand-btn" data-dorvilo-sidebar-toggle
@@ -683,14 +1009,14 @@ function renderTopbar(force = false) {
     el.addEventListener('click', () => {
       state.adminLang = el.dataset.adminLang === 'en' ? 'en' : 'ar';
       localStorage.setItem(`adminLang:${state.user.id}`, state.adminLang);
-      renderTopbar(true);
-      render();
+      preserveUi(() => { renderTopbar(true); render(); });
     }));
   $('#admin-theme-btn')?.addEventListener('click', toggleTheme);
   document.querySelectorAll('#dorvilo-bar [data-admin-panel]').forEach((el) =>
     el.addEventListener('click', () => openBarPanel(el.dataset.adminPanel)));
+  if (barSnap) restoreUiState(barSnap);
 }
-async function loadApp() {
+async function loadApp(prefetchedBootstrap = null) {
   // الفترة اختيار كل حساب وحده: مدير وعامل على نفس المتصفح لا يرث
   // أحدهما فترة الآخر، فتتطابق الأرقام عند اختيار الفترة نفسها.
   const savedPeriod = localStorage.getItem(`period:${state.user.id}`) || localStorage.getItem('period') || 'all';
@@ -721,19 +1047,17 @@ async function loadApp() {
   // المناطق تُجلب بعد أول عرض عند خمول المتصفح، لا تنافس التحميل
   const loadZones = () => fetch('/zones.json').then((r) => r.json()).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   if ('requestIdleCallback' in window) requestIdleCallback(loadZones, { timeout: 4000 }); else setTimeout(loadZones, 1500);
-  applyRoute();
-  // هيكل اللوحة يظهر فورًا بمؤشر تحميل، ثم تملؤه البيانات عند وصولها:
-  // لا انتظار أبيض حتى ينتهي bootstrap كما كان.
+  applyRoute(); setPageHeading();
+  // هيكل الصفحة المطلوبة نفسها يظهر فورًا بعنوانها وعدّادات «—»، ثم
+  // تملؤه البيانات في مكانه؛ لا نظرة عامة ولا صفر أثناء التحميل.
   $('#auth').hidden = true; $('#app').hidden = false;
   renderUserBox();
   renderTopbar(true);
   renderNav(); renderPwaActions();
-  // هيكل أولي قبل وصول البيانات: اللوغو الكامل لكل الأدوار (الاستثناء
-  // الوحيد)، ثابتًا، مع مؤشر تحميل منفصل؛ يُستبدل فور وصول البيانات.
-  $('#content').innerHTML = `<div class="initial-loading">${dorviloLogo('dorvilo-logo-loading')}<div class="initial-loading-spin" aria-hidden="true"></div><div>جارٍ تحميل البيانات…</div></div>`;
+  renderRouteSkeleton();
   hideBoot();
   startPresenceHeartbeat();
-  await refresh();
+  await refresh(false, prefetchedBootstrap);
   // دورة مصادر مستحقة فور الدخول: الشيت وشركة التوصيل وAds Manager
   // تُجلب وحدها دون رفراش، وتحديث الصفحة لا يصفّر عدّاد الدقائق.
   void syncSourcesAutomatic(true);
@@ -787,14 +1111,15 @@ const presenceCell = (u) => `<span class="presence ${u.online ? 'on' : 'off'}">
 let pendingSilentRefresh = false;
 let lastBootstrapSignature = '';
 let bootstrapRendered = false;
-async function refresh(silent = false) {
+async function refresh(silent = false, prefetchedBootstrap = null) {
   // منتجات الشركة تُطلب بالتوازي مع bootstrap لا بعده، فلا رحلة شبكة
   // إضافية متسلسلة تؤخر أول عرض للبيانات.
   // أول عرض لا ينتظر منتجات الشركة: bootstrap وحده، والباقي يصل بعده
-  const data = await apiRetry('/api/bootstrap');
+  const data = prefetchedBootstrap || await apiRetry('/api/bootstrap');
   api('/api/delivery/products').then((r) => { if (r?.products) state.companyProducts = r.products; }).catch(() => {});
   if (data.user) { state.user = data.user; renderUserBox(); maybeForcePasswordChange(); }
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [], workers: data.workers || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  bootstrapDataReady = true;
   // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
   // إطلاقًا، فلا ينتبه صاحب الشغل أن الواجهة تحدثت. وقت آخر سحب
   // قناة وحده ليس تغييرًا يستحق إعادة الرسم.
@@ -808,17 +1133,16 @@ async function refresh(silent = false) {
   const unchanged = silent && bootstrapRendered && signature === lastBootstrapSignature;
   lastBootstrapSignature = signature;
   if (unchanged) return;
-  if (!silent) state.selected.clear();
-  else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
-  // تحديث صامت: لا رفراش واضح ولا فقدان تحديد/تمرير/بوب أب/كتابة جارية
+  // التحديد يبقى كما هو في كل تحديث؛ يخرج منه فقط ما حُذف فعلًا من القاعدة
+  state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
+  // تحديث صامت أثناء بوب أب/كتابة يُؤجَّل عرضه حتى الإغلاق/ترك الخانة،
+  // وكل تحديث آخر يُعرض في مكانه بلا رفراش ولا سكرول ولا فقدان شيء
   const busy = silent && ($('#modal-root')?.children.length
     || ['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || ''));
   if (busy) { pendingSilentRefresh = true; renderNav(); }
   else {
-    const y = window.scrollY;
     renderNav(); render();
     bootstrapRendered = true;
-    if (silent) window.scrollTo(0, y);
   }
   // جلب شحنات الشركة كل 5 دقائق: الخادم يجلبها بمؤقّته، وعند فتح
   // المنصة إن مرّت 5 دقائق على آخر جلب يُطلب الجلب المستحق فورًا
@@ -827,7 +1151,7 @@ async function refresh(silent = false) {
       && Date.now() - (state.autoFetchedCompanyAt || 0) > 60 * 1000) {
     state.autoFetchedCompanyAt = Date.now();
     api('/api/shipments/refresh', { method: 'POST', body: { dueOnly: true } })
-      .then((r) => { if (!r.skipped) return refresh(); }).catch(() => {});
+      .then((r) => { if (!r.skipped) return refresh(true); }).catch(() => {});
   }
 }
 
@@ -928,6 +1252,7 @@ function renderNav() {
     html += navItem({ view: 'fees', icon: 'fees', label: 'أسعار الشحن' });
     html += navItem({ view: 'inventory', icon: 'inventory', label: 'المخزون' });
   }
+  const navSnap = $('#content')?.children.length ? captureUiState() : null;
   $('#nav').innerHTML = html;
   const dropdown = document.querySelector('.nav-dropdown');
   dropdown?.addEventListener('toggle', () => {
@@ -938,6 +1263,7 @@ function renderNav() {
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle();
   }));
+  if (navSnap) restoreUiState(navSnap);
 }
 function navItem({ view, product = '', icon, label, count }) {
   const active = state.view === view && (view !== 'product' || state.product === product);
@@ -1119,7 +1445,14 @@ function statsOf(orders) {
     pendingUpload: confirmed.filter((o) => !state.shipments.some((s) => s.order_id === o.id)).length,
   };
 }
-const shipmentOf = (orderId) => state.shipments.find((s) => s.order_id === orderId);
+let shipmentMapCache = { rows: null, map: new Map() };
+const shipmentOf = (orderId) => {
+  if (shipmentMapCache.rows !== state.shipments) {
+    shipmentMapCache = { rows: state.shipments,
+      map: new Map((state.shipments || []).map((x) => [x.order_id, x])) };
+  }
+  return shipmentMapCache.map.get(orderId);
+};
 // تفكيك سعر الطلبية: total في المنصة = سعر المنتج + سعر الشحن.
 // الشحن من رسم المنطقة الفرعية في deliveryZones.json (عبر ذاكرة المناطق)،
 // وسعر المنتج = total − الشحن. إن غاب الرسم لا نخترع رقمًا: الشحن والمنتج null.
@@ -1181,9 +1514,19 @@ function variantOptions(o) {
 }
 // المتغير التفصيلي المختار صراحة في خانة «المنتج» (variant:… أو
 // «SKU …» أو اسم متغير مسجل حرفيًا)، مقروءًا من قاعدة بياناتنا.
+const chosenVariantCache = new WeakMap();
 function chosenCatalogVariant(o) {
   const chosen = String(o.notes || '').trim();
   if (!chosen) return null;
+  let byKey = chosenVariantCache.get(state.catalog);
+  if (!byKey) { byKey = new Map(); chosenVariantCache.set(state.catalog, byKey); }
+  const cacheKey = `${o.product || ''}\u0000${chosen}`;
+  if (byKey.has(cacheKey)) return byKey.get(cacheKey);
+  const found = chosenCatalogVariantUncached(o, chosen);
+  byKey.set(cacheKey, found);
+  return found;
+}
+function chosenCatalogVariantUncached(o, chosen) {
   const idMatch = chosen.match(/^variant:(\d+)$/i);
   const legacySku = chosen.match(/^(?:SKU\s*)?(\d+)$/i)?.[1];
   const products = [...(state.catalog || [])].sort((a, b) =>
@@ -1264,34 +1607,53 @@ function sheetProductNameOf(x) {
 // أسود - 1، فيست غولف رصاصي - M…) حتى يُختار معرفه SKU الصحيح، وقيمة
 // الخيار الداخلية variant:… ومنها يُحفظ المعرف عند الرفع ويُقرأ الاسم
 // التفصيلي وسعر الشراء من قاعدتنا. بلا اسم متغير يظهر اسم الشيت وحده.
+const companyProductOptionsCache = new WeakMap();
 function companyProductSelect(o, style = 'max-width:150px', en = false) {
   // خانة «المنتج»: متغيرات قاعدة بياناتنا بمعرفات SKU وحدها، كل متغير
   // باسمه التفصيلي (عباية أسود - 1، فيست غولف رصاصي - M…) حتى يُختار
   // معرفه الصحيح فيُحفظ عند الرفع مع كود التتبع. لا أوصاف شركة قديمة
   // ولا اسم شيت وحده، فالمتغير يُحدَّد بمعرفه لا بالتخمين.
-  const options = [];
-  const seen = new Set();
-  (state.catalog || []).forEach((pr) => {
-    (pr.variants || []).forEach((v) => {
-      const value = `variant:${v.id}`;
-      if (seen.has(value)) return;
-      seen.add(value);
-      options.push({ value, label: v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name });
+  let byKey = companyProductOptionsCache.get(state.catalog);
+  if (!byKey) { byKey = new Map(); companyProductOptionsCache.set(state.catalog, byKey); }
+  if (!byKey.has('options')) {
+    const options = [];
+    const seen = new Set();
+    (state.catalog || []).forEach((pr) => {
+      (pr.variants || []).forEach((v) => {
+        const value = `variant:${v.id}`;
+        if (seen.has(value)) return;
+        seen.add(value);
+        options.push({ value, label: v.variant_name ? `${pr.sheet_name} — ${v.variant_name}` : pr.sheet_name });
+      });
     });
-  });
+    byKey.set('options', options);
+  }
+  const options = byKey.get('options');
   const chosenVariant = chosenCatalogVariant(o)?.variant;
   const currentValue = chosenVariant ? `variant:${chosenVariant.id}` : '';
   if (!canPrepareShipment()) {
     const current = options.find((x) => x.value === currentValue);
     return current ? esc(current.label) : '—';
   }
-  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="${en ? 'Product by SKU' : 'المنتج بمعرف SKU'}">
-    <option value="">${en ? 'Choose variant by SKU' : 'اختر المتغير بمعرف SKU'}</option>
-    ${options.map((pr) => `<option value="${esc(pr.value)}" ${pr.value === currentValue ? 'selected' : ''}>${esc(pr.label)}</option>`).join('')}</select>`;
+  const htmlKey = `html:${en ? 'en' : 'ar'}:${currentValue}`;
+  if (!byKey.has(htmlKey)) {
+    byKey.set(htmlKey, `<option value="">${en ? 'Choose variant by SKU' : 'اختر المتغير بمعرف SKU'}</option>`
+      + options.map((pr) => `<option value="${esc(pr.value)}" ${pr.value === currentValue ? 'selected' : ''}>${esc(pr.label)}</option>`).join(''));
+  }
+  return `<select class="notes-inp" style="${style}" data-id="${o.id}" title="${en ? 'Product by SKU' : 'المنتج بمعرف SKU'}">${byKey.get(htmlKey)}</select>`;
 }
 
 // ---------- العرض الرئيسي ----------
-function render() {
+// إعادة رسم نفس الصفحة تحديث في المكان نفسه دائمًا؛ الصفحة الجديدة وحدها
+// تبدأ من الأعلى بقرار التنقل المقصود.
+function render(opts = {}) {
+  const key = `${state.view}|${state.product || ''}`;
+  const samePage = key === lastRenderedViewKey;
+  lastRenderedViewKey = key;
+  if (!samePage || opts.preserve === false) return renderNow();
+  return preserveUi(() => renderNow(), opts);
+}
+function renderNow() {
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
   const dorviloAdminHome = isAdmin() && state.view === 'overview';
   document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
@@ -1329,32 +1691,19 @@ function render() {
     sidebarMark.setAttribute('title', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
   }
   renderTopbar();
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings' };
-  const en = state.adminLang === 'en';
-  const pageTitle = dorviloAdminHome
-    ? (en ? 'Home' : 'صفحة الاستقبال')
-    : (en ? (titlesEn[state.view] || '') : (titles[state.view] || ''));
-  const pageSubtitle = dorviloAdminHome
-    ? (en ? 'Overview' : 'نظرة عامة')
-    : state.view === 'product'
-      ? (en ? 'Product statistics' : 'إحصائيات المنتجات')
-      : '';
-  $('#page-title').textContent = pageTitle;
-  const subtitleEl = $('#page-subtitle');
-  if (subtitleEl) subtitleEl.textContent = pageSubtitle;
-  document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
-  if (state.view === 'orders') return renderWorkOrders();
-  if (state.view === 'earnings') return renderEarnings();
-  if (state.view === 'products') return renderProducts();
-  if (state.view === 'shipments') return renderShipments();
+  setPageHeading();
+  if (!bootstrapDataReady) { renderRouteSkeleton(); return; }
+  if (state.view === 'orders') return preserveUi(renderWorkOrders);
+  if (state.view === 'earnings') return preserveUi(renderEarnings);
+  if (state.view === 'products') return preserveUi(renderProducts);
+  if (state.view === 'shipments') return preserveUi(renderShipments);
   if (state.view === 'fees') return renderFees();
   if (state.view === 'inventory') return renderInventory();
-  if (state.view === 'payouts') return renderPayouts();
-  if (state.view === 'channels') return renderChannels();
-  if (state.view === 'apps') return renderApps();
-  if (state.view === 'members') return renderMembers();
-  if (state.view === 'settings') return renderSettings();
+  if (state.view === 'payouts') return preserveUi(renderPayouts);
+  if (state.view === 'channels') return preserveUi(renderChannels);
+  if (state.view === 'apps') return preserveUi(renderApps);
+  if (state.view === 'members') return preserveUi(renderMembers);
+  if (state.view === 'settings') return preserveUi(renderSettings);
   renderDashboard();
 }
 
@@ -1398,17 +1747,9 @@ function renderDashboard() {
   stripBase.forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; stripByStatus[k] = (stripByStatus[k] || 0) + 1; });
   const ordersVisibleTotal = isAdmin() ? stripBase.length
     : scopedAll.filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden)).length;
-  // فلتر حالة لم يبقَ لها طلب ظاهر في الشريط يُلغى حتى لا يبقى الجدول
-  // مفلترًا بحالة لا زر لها في الشريط لإلغائها
-  if (state.filters.status && !stripByStatus[canonicalStatus(state.filters.status) || 'بدون حالة']) state.filters.status = '';
+  // فلتر المستخدم وتحديده يبقيان كما هما عند أي تحديث أو زر؛ لا يُلغى
+  // فلتر ولا يُنقص تحديد إلا بفعل صريح من المستخدم نفسه
   const orders = filteredOrders();
-  // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
-  state.selected.forEach((id) => {
-    const o = state.orders.find((x) => x.id === id);
-    if (!o || isUploadedOrder(o) || (o.hidden_from_table && !state.showHidden)
-      || (isAdmin() && state.view === 'product' && o.product !== state.product)
-      || (isAdmin() && !inPeriod(incomingDate(o), state.period))) state.selected.delete(id);
-  });
   const st = statsOf(scoped);
   const fst = statsOf(orders);
   // المرفوعة المعروضة = المؤكدة في الفترة − طلبيتا كرسي الصلاة
@@ -2080,7 +2421,7 @@ function renderDashboard() {
     </div>
     ${confirmationView || adminProduct ? '' : bestProductsPanel}
     </div>
-    ${adminHome ? '' : adminProduct ? `<div class="card dorvilo-strip-card"><div class="dorvilo-strip-head"><h3>حالات ما قبل الشحن</h3><span class="chip">الطلبات (${orders.length} من أصل ${ordersVisibleTotal} ظاهرة)</span></div>
+    ${adminHome ? '' : adminProduct ? `<div class="card dorvilo-strip-card"><div class="dorvilo-strip-head"><h3>حالات ما قبل الشحن</h3></div>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`
     : `<div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`}
@@ -2121,7 +2462,7 @@ function renderDashboard() {
       const to = $('#admin-custom-to')?.value || localDateStr();
       if (!from || !validAdminDate(from) || !validAdminDate(to) || from > to || to > localDateStr()) {
         toast(t('اختر تاريخ بداية صحيحًا', 'Choose a valid start date'), true, 'warn');
-        ($('#admin-custom-from') || el).focus();
+        ($('#admin-custom-from') || el).focus({ preventScroll: true });
         return;
       }
       state.adminCustomFrom = from; state.adminCustomTo = to;
@@ -2148,7 +2489,7 @@ function renderDashboard() {
       const to = $('#admin-custom-to')?.value || localDateStr();
       if (!from || !validAdminDate(from) || !validAdminDate(to) || from > to || to > localDateStr()) {
         toast(t('اختر تاريخ بداية صحيحًا', 'Choose a valid start date'), true, 'warn');
-        (!from || from > to ? $('#admin-custom-from') : $('#admin-custom-to'))?.focus();
+        (!from || from > to ? $('#admin-custom-from') : $('#admin-custom-to'))?.focus({ preventScroll: true });
         return;
       }
       state.adminCustomFrom = from; state.adminCustomTo = to;
@@ -2224,15 +2565,16 @@ function kpi(icon, bg, num, label, extra = '', key = '', className = '', hint = 
 // حذف افتراضي فردي: يختفي من الجدول فقط، بلا حذف من القاعدة وبلا تغيير حالة
 const hideBtn = (o, en = false) => canConfirm()
   ? `<button class="icon-btn hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? (en ? 'Show in table' : 'إظهار في الجدول') : (en ? 'Hide from table only (not deleted)' : 'حذف افتراضي من الجدول فقط (دون حذف فعلي)')}">${o.hidden_from_table ? '👁' : '🙈'}</button>` : '';
-// حذف نهائي فردي من قاعدة البيانات (للمدير فقط، كما في الخادم): يزيل
-// الطلبية نهائيًا مع شاهد حذف فلا تعود عند سحب الشيت/قنوات البيع
-const deleteBtn = (o, en = false) => isAdmin()
-  ? `<button class="icon-btn delete-btn" data-id="${o.id}" title="${en ? 'Delete permanently from database' : 'حذف نهائي من قاعدة البيانات'}">🗑</button>` : '';
 
 // ---------- تاب الطلبيات: طابور عمل عمال التأكيد ----------
 
 // ---------- CRM: زبائن، مهام، تدقيق، أداء فريق ----------
-const crmLoading = (label) => { $('#content').innerHTML = `<div class="card dorvilo-page"><p class="muted">جارٍ تحميل ${label}…</p></div>`; };
+const crmLoading = (label, marker = '') => {
+  // تحديث نفس الصفحة: تبقى المعلومات الحالية ظاهرة حتى تصل الجديدة،
+  // فلا وميض تحميل ولا قفزة تمرير
+  if (marker && document.querySelector(marker)) return;
+  $('#content').innerHTML = `<div class="card dorvilo-page"><p class="muted">جارٍ تحميل ${label}…</p></div>`;
+};
 async function renderCustomers() {
   crmLoading('الزبائن');
   let customers = [];
@@ -2263,8 +2605,8 @@ async function renderCustomers() {
       <div class="table-wrap"><table><thead><tr><th>#</th><th>المنتج</th><th>الحالة</th><th>الشحنة</th><th>المنطقة</th><th>التاريخ</th></tr></thead>
       <tbody>${selected.orders.map((o) => `<tr><td>${o.id}</td><td>${esc(o.product)}</td><td>${esc(o.status || '—')}</td><td>${esc(o.code || o.shipStatus || '—')}</td><td>${esc(o.wilaya)} ${esc(o.commune)}</td><td>${esc(String(o.day || '').slice(0, 10))}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   </div>`;
-  $('#crm-search').addEventListener('input', (e) => { state.crmSearch = e.target.value; const v = e.target.value; renderCustomers().then(() => { const el = $('#crm-search'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }); });
-  document.querySelectorAll('[data-customer]').forEach((el) => el.addEventListener('click', () => { state.crmCustomer = el.dataset.customer; renderCustomers(); }));
+  $('#crm-search').addEventListener('input', (e) => { state.crmSearch = e.target.value; const v = e.target.value; preserveUi(renderCustomers).then(() => { const el = $('#crm-search'); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length); } }); });
+  document.querySelectorAll('[data-customer]').forEach((el) => el.addEventListener('click', () => { state.crmCustomer = el.dataset.customer; preserveUi(renderCustomers); }));
 }
 async function renderTasks() {
   crmLoading('المهام');
@@ -2303,11 +2645,11 @@ async function renderTasks() {
       await api('/api/crm/tasks', { method: 'POST', body: { title: $('#task-title').value, type: $('#task-type').value,
         dueAt: $('#task-due').value, assigneeId: Number($('#task-assignee').value), phone: $('#task-phone').value,
         orderId: $('#task-order').value ? Number($('#task-order').value) : null } });
-      toast('أُضيفت المهمة'); renderTasks();
+      toast('أُضيفت المهمة'); markUiDraftsReset($('#task-form')); preserveUi(renderTasks);
     } catch (err) { toast(err.message, true); }
   });
   document.querySelectorAll('[data-task-status]').forEach((el) => el.addEventListener('change', async () => {
-    try { await api(`/api/crm/tasks/${el.dataset.taskStatus}`, { method: 'PATCH', body: { status: el.value } }); toast('تحدّثت المهمة'); renderTasks(); }
+    try { await api(`/api/crm/tasks/${el.dataset.taskStatus}`, { method: 'PATCH', body: { status: el.value } }); toast('تحدّثت المهمة'); preserveUi(renderTasks); }
     catch (err) { toast(err.message, true); }
   }));
 }
@@ -2322,7 +2664,7 @@ async function renderAudit() {
     <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>متى</th><th>من</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead>
     <tbody>${audit.map((a) => `<tr><td>${esc(String(a.created_at || '').replace('T', ' ').slice(0, 16))}</td><td><b>${esc(a.actor_name || a.actor || '—')}</b>${a.actor_code ? ` <span class="chip" dir="ltr">${esc(a.actor_code)}</span>` : ''}${a.role ? `<div class="cell-sub">${esc(ROLE_AR[a.role] || a.role)}</div>` : ''}</td>
       <td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.entity_id)}</td><td>${esc(a.details || '')}</td></tr>`).join('') || '<tr><td colspan="5">لا سجلات بعد</td></tr>'}</tbody></table></div></div></div>`;
-  $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; renderAudit(); });
+  $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; preserveUi(renderAudit); });
 }
 async function renderTeam() {
   crmLoading('أداء الفريق');
@@ -2336,12 +2678,12 @@ async function renderTeam() {
     <tbody>${data.team.map((u) => `<tr><td><b>${esc(personDisplayName(u))}</b> <span class="chip" dir="ltr">${esc(personCode(u))}</span>${u.active ? '' : ' <span class="chip">موقوف</span>'}</td><td>${esc(ROLE_AR[u.role] || u.role)}</td>
       <td>${u.confirmed}</td><td>${u.statusChanges}</td><td>${u.calls}</td><td>${u.uploads}</td><td>${u.exports}</td><td>${u.tasksDone}</td></tr>`).join('')}</tbody></table></div>
     <p class="muted">الأرقام من أحداث الطلبات وسجل التدقيق الفعلية في الفترة، لا تقديرات.</p></div></div>`;
-  document.querySelectorAll('[data-team-days]').forEach((el) => el.addEventListener('click', () => { state.teamDays = Number(el.dataset.teamDays); renderTeam(); }));
+  document.querySelectorAll('[data-team-days]').forEach((el) => el.addEventListener('click', () => { state.teamDays = Number(el.dataset.teamDays); preserveUi(renderTeam); }));
 }
 
 
 async function renderEarnings() {
-  crmLoading('أرباحك');
+  crmLoading('أرباحك', '#earn-apply');
   const from = state.earnFrom || '', to = state.earnTo || '';
   let e;
   try { e = (await api(`/api/workers/me/earnings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).earnings; }
@@ -2374,7 +2716,7 @@ async function renderEarnings() {
       <p class="muted">المستحق المعروض كبيرًا حسب قاعدة مفاهمتك فقط (${c.basis === 'confirmed' ? 'المؤكدة' : 'المستلمة'})، ولا يُحسب عمل غيرك لك.</p></div>` : ''}
   </div>`;
   $('#earn-apply').addEventListener('click', () => {
-    state.earnFrom = $('#earn-from').value; state.earnTo = $('#earn-to').value; renderEarnings();
+    state.earnFrom = $('#earn-from').value; state.earnTo = $('#earn-to').value; preserveUi(renderEarnings);
   });
 }
 
@@ -2394,6 +2736,7 @@ async function renderPwaActions() {
   const icBell = '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
   const icBellOff = '<path d="M8.7 3A6 6 0 0 1 18 8c0 2.4.4 4.3 1 5.7"/><path d="M6.3 6.3C6.1 7.1 6 8 6 8c0 7-3 9-3 9h14"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>';
   const icTest = '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="m9.5 17 2 2 3.5-4"/>';
+  const pwaSnap = $('#content')?.children.length ? captureUiState() : null;
   box.innerHTML = `
     ${deferredInstallPrompt ? pwaBtn('pwa-install', icInstall, 'تثبيت المنصة', 'تثبيت المنصة على الجهاز') : ''}
     ${!secure ? '<p class="muted pwa-note">الإشعارات والتثبيت يحتاجان HTTPS</p>'
@@ -2424,6 +2767,7 @@ async function renderPwaActions() {
     try { const r = await api('/api/push/test', { method: 'POST', body: {} }); toast(r.sent ? 'أُرسل الإشعار التجريبي' : 'لا اشتراك نشط على هذا الجهاز', !r.sent); }
     catch (e) { toast(e.message, true); }
   });
+  if (pwaSnap) restoreUiState(pwaSnap);
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -2488,13 +2832,13 @@ function renderWorkOrders() {
     ${ordersTable(queue, statsOf(queue), false, { workQueue: true })}
   </div>`;
   document.querySelectorAll('[data-work-status]').forEach((el) => el.addEventListener('click', () => {
-    state.workStatus = state.workStatus === el.dataset.workStatus ? '' : el.dataset.workStatus; renderWorkOrders();
+    state.workStatus = state.workStatus === el.dataset.workStatus ? '' : el.dataset.workStatus; preserveUi(renderWorkOrders);
   }));
-  $('#work-product')?.addEventListener('change', (e) => { state.workProduct = e.target.value; renderWorkOrders(); });
-  $('#work-region')?.addEventListener('change', (e) => { state.workRegion = e.target.value; renderWorkOrders(); });
+  $('#work-product')?.addEventListener('change', (e) => { state.workProduct = e.target.value; preserveUi(renderWorkOrders); });
+  $('#work-region')?.addEventListener('change', (e) => { state.workRegion = e.target.value; preserveUi(renderWorkOrders); });
   $('#work-search')?.addEventListener('input', (e) => {
-    state.workSearch = e.target.value; const v = e.target.value; renderWorkOrders();
-    const el = $('#work-search'); el.focus(); el.setSelectionRange(v.length, v.length);
+    state.workSearch = e.target.value; const v = e.target.value; preserveUi(renderWorkOrders);
+    const el = $('#work-search'); el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length);
   });
   bindTable(queue);
 }
@@ -2518,35 +2862,48 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     if (workQueue) return `<button type="button" class="work-zone-btn zone-edit-btn" data-id="${o.id}" data-kind="${kind}" title="${kind === 'zone' ? L('تعديل المنطقة', 'Edit region') : L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${shown}</button>`;
     return `<div class="cell-main">${kind === 'zone' ? `<span class="chip">${shown}</span>` : shown} <button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="${kind}" title="${kind === 'zone' ? L('تعديل المنطقة', 'Edit region') : L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${L('تعديل', 'Edit')}</button></div>`;
   };
-  // شريط حالة الطلب فوق سطرها مباشرة: كل الخيارات ظاهرة بلا dropdown،
-  // وفيه التأكيد والتأجيل والإلغاء وإلغاء التأكيد والحذف الافتراضي.
-  // صاحب العملية يعرفه الخادم من JWT فلا يُعرض معرف العامل في السطر.
-  const workStatusStrip = (o, ship) => {
-    if (!workQueue) return '';
-    const current = canonicalStatus(o.status) || '';
-    const values = [...new Set(['', ...state.statuses, current])];
-    const labelOf = (v) => v === '' ? L('بدون حالة', 'No status')
-      : v === 'مؤكدة' ? L('تأكيد', 'Confirm')
-      : v === 'مؤجلة' ? L('تأجيل', 'Postpone')
-      : v === 'ملغاة' ? L('إلغاء', 'Cancel') : v;
-    return `<div class="work-status-strip" role="group" aria-label="${L('حالة الطلب', 'Order status')}">
-      <span class="work-status-title">${L('الحالة', 'Status')}</span>
-      ${values.map((v) => `<button type="button" class="work-status-chip quick-status${v === current ? ' active' : ''}" data-id="${o.id}" data-status="${esc(v)}" aria-pressed="${v === current}" title="${v === '' ? L('إلغاء التأكيد', 'Undo confirmation') : esc(v)}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${canConfirm() ? '' : 'disabled'}>${esc(labelOf(v))}</button>`).join('')}
-      ${canConfirm() ? `<button type="button" class="work-status-chip work-hide-chip hide-btn" data-id="${o.id}" data-hidden="${o.hidden_from_table ? 1 : 0}" title="${o.hidden_from_table ? L('إظهار في الجدول', 'Show in table') : L('حذف افتراضي من الجدول فقط', 'Virtual delete from table only')}">${o.hidden_from_table ? L('إظهار', 'Show') : L('حذف افتراضي', 'Virtual delete')}</button>` : ''}
-      <label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${canConfirm()
+  // الحالات مرة واحدة فقط فوق الجدول كله، في موضع محجوز ثابت الارتفاع:
+  // بلا تحديد تبقى باهتة، وعند تحديد طلبية واحدة تتفعّل بسلاسة في مكانها
+  // نفسه بلا قفزة ولا إزاحة للجدول ولا سكرول. التحديد المتعدد للرفع/الحذف
+  // الجماعي والتصدير، وتغيير الحالة لطلبية واحدة محددة حرفيًا.
+  const selectedIds = [...state.selected];
+  const oneSelected = selectedIds.length === 1
+    ? state.orders.find((o) => o.id === selectedIds[0]) : null;
+  const selectedStatus = oneSelected ? (canonicalStatus(oneSelected.status) || '') : null;
+  const statusValues = [...new Set(['', ...state.statuses, selectedStatus].filter((v) => v !== null))];
+  const statusLabel = (v) => v === '' ? L('بدون حالة', 'No status')
+    : v === 'مؤكدة' ? L('تأكيد', 'Confirm')
+    : v === 'مؤجلة' ? L('تأجيل', 'Postpone')
+    : v === 'ملغاة' ? L('إلغاء', 'Cancel') : v;
+  const statusContext = !selectedIds.length
+    ? L('حدد طلبية واحدة لتغيير حالتها', 'Select one order to change its status')
+    : selectedIds.length === 1
+      ? `#${selectedIds[0]}${oneSelected?.customer_name ? ' · ' + oneSelected.customer_name : ''}`
+      : L(`محددة ${selectedIds.length} · اختر واحدة للحالة`, `${selectedIds.length} selected · choose one for status`);
+  const orderStatusBar = workQueue ? `<div class="order-status-bar${selectedIds.length ? ' is-active' : ''}${selectedIds.length === 1 ? ' is-single' : ''}" id="order-status-bar" role="group" aria-label="${L('تغيير حالة الطلبية المحددة', 'Change selected order status')}">
+      <span class="order-status-context" id="order-status-context" aria-live="polite">${esc(statusContext)}</span>
+      <div class="order-status-actions">
+        ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${v === '' ? L('إلغاء التأكيد', 'Undo confirmation') : esc(v)}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length === 1 && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
+        <span class="bulk-inline-actions${selectedIds.length ? ' is-visible' : ''}" aria-hidden="${!selectedIds.length}" aria-label="${L('إجراءات الطلبات المحددة', 'Selected order actions')}">
+          ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}">${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
+          ${admin ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}">${L('حذف المحددة', 'Delete selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
+        </span>
+      </div>
+    </div>` : '';
+  const currentStatusPill = (o) => `<span class="work-current-status" style="--status-color:${statusColorAdmin(canonicalStatus(o.status) || 'بدون حالة')}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`;
+  const rowActions = (o, ship) => `<div class="work-row-actions">
+      <button type="button" class="work-icon-btn detail-btn" data-id="${o.id}" title="${L('هيستوري الطلبية كاملًا', 'Full order history')}" aria-label="${L('هيستوري الطلبية كاملًا', 'Full order history')}">◷</button>
+      ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button type="button" class="work-action-chip work-upload-chip ship-btn" data-id="${o.id}">${L('رفع للشركة', 'Upload')}</button>` : ''}
+      ${hideBtn(o, en)}
+      ${workQueue ? `<label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${canConfirm()
         ? `<select class="calls-sel" data-id="${o.id}" aria-label="${L('عدد الاتصالات', 'Call attempts')}">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>`
-        : `<b>${esc(o.calls || '—')}</b>`}</label>
-      <span class="work-strip-spacer"></span>
-      ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button type="button" class="work-status-chip work-upload-chip ship-btn" data-id="${o.id}">${L('رفع للشركة', 'Upload')}</button>` : ''}
-      <button type="button" class="work-icon-btn detail-btn" data-id="${o.id}" title="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}" aria-label="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}">◷</button>
-      ${admin ? `<button type="button" class="work-icon-btn work-delete-btn delete-btn" data-id="${o.id}" title="${L('حذف نهائي من قاعدة البيانات', 'Delete permanently from database')}" aria-label="${L('حذف نهائي من قاعدة البيانات', 'Delete permanently from database')}">⌫</button>` : ''}
+        : `<b>${esc(o.calls || '—')}</b>`}</label>` : ''}
     </div>`;
-  };
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    return `${workQueue ? `<tr class="work-status-row${state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}"><td colspan="11">${workStatusStrip(o, ship)}</td></tr>` : ''}<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
+    return `<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
-      <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
+      <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div>${workQueue ? currentStatusPill(o) : ''}</td>
       <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</td>
       <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
       <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
@@ -2564,19 +2921,15 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <td>${companyProductSelect(o, workQueue ? 'width:100%;min-width:170px' : 'max-width:150px', en)}</td>
       <td>${freeNotesInput(o, workQueue ? 'width:100%;min-width:150px' : 'max-width:170px', en)}</td>
       <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 44 : 48}px">` : o.quantity}</td>
-      ${workQueue ? '' : `<td><div class="row-actions">
-        <button class="icon-btn detail-btn" data-id="${o.id}" title="${L('التفاصيل ودورة الحياة', 'Details and lifecycle')}">🕘</button>
-        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}
-      </div></td>`}
+      <td>${rowActions(o, ship)}</td>
     </tr>`;
   }).join('');
   const cards = orders.map((o) => {
     const ship = shipmentOf(o.id);
     return `<div class="order-card${workQueue ? ' work-order-card' : ''}${(admin || workQueue) && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
-      ${workQueue ? workStatusStrip(o, ship) : ''}
       <div class="work-card-head">
         ${(admin || workQueue) ? selCell(o, ship) : ''}
-        <div class="work-card-title"><div class="cell-main work-name">${esc(o.customer_name)}</div><div class="cell-sub work-name">${esc(o.product)} ×${o.quantity}</div>
+        <div class="work-card-title"><div class="cell-main work-name">${esc(o.customer_name)}</div><div class="cell-sub work-name">${esc(o.product)} ×${o.quantity}</div>${workQueue ? currentStatusPill(o) : ''}
         ${workQueue ? `<div class="work-card-zones">${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}<span aria-hidden="true">·</span>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</div>`
           : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
         ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
@@ -2589,29 +2942,28 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
-        ${workQueue ? '' : `<button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
-        ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}`}
+        ${rowActions(o, ship)}
       </div></div>`;
   }).join('');
 
   return `<div class="card table-card orders-table-card${workQueue ? ' dorvilo-work-table-card' : ' '}">
     <div class="toolbar">
-      <h3>${L('الطلبات', 'Orders')} <span class="count">(${orders.length} ${L('من أصل', 'of')} ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden) && (!admin || inPeriod(o.day || o.created_at, state.period))).length} ${L('ظاهرة', 'shown')})</span></h3>
       <div class="spacer"></div>
-      <div class="orders-toolbar-actions">
-      ${canSync() ? `<label class="btn orders-action-btn orders-import-btn" title="${L('استيراد طلبات من ملف CSV', 'Import orders from a CSV file')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><span>${L('استيراد CSV', 'Import CSV')}</span><input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
-      ${(admin || workQueue) ? `<button type="button" class="btn orders-action-btn orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط', 'Export selected orders only')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg></span><span>${L('تصدير المختارة CSV', 'Export selected CSV')}</span><span class="orders-action-count" id="export-count" ${state.selected.size ? '' : 'hidden'}>${state.selected.size}</span></button>` : ''}
-      <button type="button" class="btn orders-action-btn orders-filter-btn" id="filter-btn" title="${L('فلاتر الطلبات', 'Order filters')}"><span class="orders-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg></span><span>${L('الفلاتر', 'Filters')}</span></button>
+      <div class="orders-toolbar-actions" role="group" aria-label="${L('أدوات الطلبات', 'Order tools')}">
+      ${canSync() ? `<label class="orders-tool orders-import-btn" title="${L('استيراد طلبات من ملف CSV', 'Import orders from a CSV file')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg><span>${L('استيراد', 'Import')}</span><small>CSV</small><input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
+      ${(admin || workQueue) ? `<button type="button" class="orders-tool orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط CSV', 'Export selected orders only as CSV')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>${L('تصدير', 'Export')}</span><small>CSV</small></button>` : ''}
+      <span class="orders-selected-chip${state.selected.size ? '' : ' is-empty'}" id="selected-chip" aria-hidden="${!state.selected.size}">${L('محددة', 'Selected')}: ${state.selected.size}</span>
+      <button type="button" class="orders-tool orders-filter-btn" id="filter-btn" title="${L('فلاتر الطلبات', 'Order filters')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg><span>${L('الفلاتر', 'Filters')}</span></button>
       </div>
-      <span class="bulk-actions" id="bulk-actions" ${state.selected.size ? '' : 'hidden'}><span class="chip" id="selected-chip">${L('محددة', 'Selected')}: ${state.selected.size}</span>
-      ${canUploadOrders() ? `<button class="btn primary" id="bulk-ship">${L('رفع المحددة', 'Upload selected')} 🚚</button>` : ''}
-      ${canConfirm() ? `<button class="btn outline" id="bulk-hide">${[...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table) ? L('إظهار المحددة في الجدول 👁', 'Show selected in table 👁') : L('إخفاء المحددة من الجدول 🙈', 'Hide selected from table 🙈')}</button>` : ''}
-      ${isAdmin() ? `<button class="btn outline danger" id="bulk-delete">🗑 ${L('حذف المحددة', 'Delete selected')}</button>` : ''}</span>
+      ${workQueue ? '' : `<span class="bulk-actions${state.selected.size ? ' is-visible' : ''}" id="bulk-actions" aria-hidden="${!state.selected.size}">
+      ${canUploadOrders() ? `<button class="btn primary bulk-ship-btn" tabindex="${state.selected.size ? 0 : -1}">${L('رفع المحددة', 'Upload selected')}</button>` : ''}
+      ${isAdmin() ? `<button class="btn outline danger bulk-delete-btn" tabindex="${state.selected.size ? 0 : -1}">${L('حذف المحددة', 'Delete selected')}</button>` : ''}</span>`}
     </div>
+    ${orderStatusBar}
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}><thead><tr>
       <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('المنطقة الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>
-      ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th>${workQueue ? '' : '<th></th>'}</tr></thead>
+      ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر', 'Uploaded orders do not appear in the table; sync Google Sheet, import CSV, or adjust filters')}</div></div>`}
   </div>`;
@@ -2620,24 +2972,64 @@ function ordersTable(orders, fst, en = false, opts = {}) {
 function bindTable() {
   const en = isAdmin() && state.adminLang === 'en';
   const L = (ar, enText) => en ? enText : ar;
-  const patch = async (id, body) => {
+  // تغيير الحالة بلا سكرول غير مفهوم: نثبّت سطرًا مجاورًا ظاهرًا قبل
+  // الحفظ، وبعد إعادة الرسم نعيده لموضعه نفسه في الشاشة. الطلبية
+  // المعدّلة قد تنتقل بأولويتها أو تختفي إن أُلغيت، فلا نطاردها.
+  const visibleNode = (selector) => [...document.querySelectorAll(selector)]
+    .find((el) => el.getClientRects().length) || null;
+  const statusAnchorFor = (id, el) => {
+    const ids = [...new Set([...document.querySelectorAll('.orders-table-card .sel')]
+      .map((box) => Number(box.dataset.id)))];
+    const at = ids.indexOf(id);
+    const anchorId = ids[at + 1] ?? ids[at - 1] ?? null;
+    const find = (oid) => {
+      if (oid === null || oid === undefined) return null;
+      const box = visibleNode(`.orders-table-card .sel[data-id="${oid}"]`);
+      return box?.closest('tr, .order-card') || null;
+    };
+    const node = find(anchorId) || find(id) || el?.closest('tr, .order-card');
+    return { anchorId, top: node?.getBoundingClientRect().top, find,
+      x: window.scrollX, y: window.scrollY };
+  };
+  const patch = async (id, body, opts = {}) => {
+    const statusChange = Object.prototype.hasOwnProperty.call(body, 'status');
+    const anchor = statusChange ? (opts.anchor || statusAnchorFor(id, opts.el)) : null;
+    if (opts.el) { opts.el.disabled = true; opts.el.setAttribute('aria-busy', 'true'); }
     try {
       const r = await api(`/api/orders/${id}`, { method: 'PATCH', body });
       const idx = state.orders.findIndex((o) => o.id === id);
       if (idx >= 0) state.orders[idx] = r.order;
-      if (r.sheetWarning) toast(r.sheetWarning, false, 'warn'); else toast(L('تم حفظ التغيير بنجاح', 'Change saved'));
-      renderNav(); render();
-    } catch (e) { toast(e.message, true); }
+      // فور نجاح التحديث في قاعدة البيانات يُلغى تحديد هذه الطلبية وحدها
+      if (statusChange) state.selected.delete(id);
+      if (opts.el && !statusChange) markUiDraftsReset(opts.el);
+      if (r.sheetWarning) toast(r.sheetWarning, false, 'warn');
+      else if (statusChange) toast(L(`تم تحديث حالة الطلبية #${id} في قاعدة البيانات`, `Order #${id} status updated in the database`));
+      else toast(L('تم حفظ التغيير بنجاح', 'Change saved'));
+      renderNav(); render(anchor ? { anchor } : {});
+    } catch (e) {
+      if (opts.el?.isConnected) { opts.el.disabled = false; opts.el.removeAttribute('aria-busy'); }
+      toast(e.message, true);
+    }
   };
-  document.querySelectorAll('.status-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { status: el.value })));
+  document.querySelectorAll('.status-sel').forEach((el) => el.addEventListener('change', () => {
+    const id = Number(el.dataset.id);
+    patch(id, { status: el.value }, { el, anchor: statusAnchorFor(id, el) });
+  }));
   document.querySelectorAll('.copy-phone').forEach((el) => el.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(el.dataset.phone || ''); toast('نُسخ رقم الهاتف'); }
     catch { toast('تعذّر النسخ من المتصفح', true, 'warn'); }
   }));
-  document.querySelectorAll('.phone-profile-btn').forEach((el) => el.addEventListener('click', () => {
-    const o = state.orders.find((x) => x.id === Number(el.dataset.id)); const c = o?.phone_profile; if (!c) return;
-    openModal(`<h2>ملف الهاتف <span dir="ltr">${esc(c.phone)}</span></h2>
-      <p><b>${esc(c.name || '—')}</b>${c.flag ? ` · <span class="chip">${esc(c.flag)}</span>` : ''}</p>
+  document.querySelectorAll('.phone-profile-btn').forEach((el) => el.addEventListener('click', async () => {
+    const o = state.orders.find((x) => x.id === Number(el.dataset.id)); const summary = o?.phone_profile; if (!summary) return;
+    // النافذة تظهر فورًا بالملخص، وتاريخ الهاتف الكامل يصل في مكانه.
+    openModal(`<h2>ملف الهاتف <span dir="ltr">${esc(summary.phone)}</span></h2>
+      <div id="phone-profile-body"><div class="history-skeleton"><div class="skl"></div><div class="skl"></div></div></div>
+      <div class="modal-foot"><button class="btn" id="phone-profile-close">إغلاق</button></div>`);
+    $('#phone-profile-close')?.addEventListener('click', closeModal);
+    try {
+      const { profile: c } = await api(`/api/orders/${o.id}/phone-profile`);
+      const body = $('#phone-profile-body'); if (!body || !c) return;
+      body.innerHTML = `<p><b>${esc(c.name || '—')}</b>${c.flag ? ` · <span class="chip">${esc(c.flag)}</span>` : ''}</p>
       <div class="work-counters">
         <div class="work-counter"><b>${c.total}</b><span>طلبات</span></div>
         <div class="work-counter"><b>${c.delivered}</b><span>توصيل/مستلمة</span></div>
@@ -2647,37 +3039,42 @@ function bindTable() {
       </div>
       ${c.duplicates?.length ? `<p class="muted">مكرر: ${c.duplicates.map((d)=>esc(d.product)+' ×'+d.n).join('، ')}</p>` : ''}
       <div class="table-wrap"><table><thead><tr><th>#</th><th>المنتج</th><th>الحالة</th><th>الشحنة</th><th>التاريخ</th></tr></thead>
-      <tbody>${(c.orders||[]).map((x)=>`<tr><td>${x.id ?? '—'}</td><td>${esc(x.product)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.code||x.shipStatus||'—')}</td><td>${esc(String(x.day||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>
-      <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إغلاق</button></div>`);
+      <tbody>${(c.orders||[]).map((x)=>`<tr><td>${x.id ?? '—'}</td><td>${esc(x.product)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.code||x.shipStatus||'—')}</td><td>${esc(String(x.day||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>`;
+    } catch (e) {
+      const body = $('#phone-profile-body');
+      if (body) body.innerHTML = `<div class="history-empty">تعذر تحميل ملف الهاتف: ${esc(e.message)}</div>`;
+    }
   }));
   document.querySelectorAll('.quick-status').forEach((el) => el.addEventListener('click', async () => {
-    const order = state.orders.find((o) => o.id === Number(el.dataset.id));
-    if ((canonicalStatus(order?.status) || '') === el.dataset.status) return;
+    if (state.selected.size !== 1) return;
+    const id = [...state.selected][0];
+    const order = state.orders.find((o) => o.id === id);
+    if (!order || (canonicalStatus(order.status) || '') === el.dataset.status) return;
     if (el.dataset.status === 'ملغاة' && !await confirmPopup('إلغاء هذه الطلبية؟')) return;
-    patch(Number(el.dataset.id), { status: el.dataset.status });
+    patch(id, { status: el.dataset.status }, { el, anchor: statusAnchorFor(id, el) });
   }));
-  document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value })));
+  document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value }, { el })));
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => {
     const order = state.orders.find((o) => o.id === Number(el.dataset.id));
     // variant القديم قد يكون مشتقًا من الملاحظات: يُحفظ في عموده قبل استبدالها بمنتج الشركة
-    patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) });
+    patch(Number(el.dataset.id), { notes: el.value, ...(order && !order.variant && orderVariant(order) ? { variant: orderVariant(order) } : {}) }, { el });
   }));
   document.querySelectorAll('.order-free-notes').forEach((el) => el.addEventListener('change', () => {
     const order = state.orders.find((o) => o.id === Number(el.dataset.id));
     if (order && (order.order_notes || '') === el.value) return;
-    patch(Number(el.dataset.id), { order_notes: el.value });
+    patch(Number(el.dataset.id), { order_notes: el.value }, { el });
   }));
-  document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 })));
+  document.querySelectorAll('.qty-inp').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { quantity: Number(el.value) || 1 }, { el })));
   // خانة price هي سعر المنتج وحده؛ total المحفوظ = price + delevery
   document.querySelectorAll('.price-inp').forEach((el) => el.addEventListener('change', () => {
     const shipping = el.dataset.shipping === '' ? null : Number(el.dataset.shipping);
     const product = Math.max(0, Number(el.value) || 0);
-    patch(Number(el.dataset.id), { price: product, delevery: shipping, total: shipping === null ? product : product + shipping });
+    patch(Number(el.dataset.id), { price: product, delevery: shipping, total: shipping === null ? product : product + shipping }, { el });
   }));
   document.querySelectorAll('.zone-edit-btn').forEach((el) => el.addEventListener('click', () => openZoneEditModal(Number(el.dataset.id), patch, el.dataset.kind)));
   // التحديد يُحدَّث في المكان نفسه بلا إعادة رسم: إعادة الرسم كانت تعيد
   // بناء الجدول وتغيّر ارتفاع الشريط فتقفز الصفحة ويضيع موضع المستخدم.
-  // شريط الإجراءات الجماعية موجود دائمًا في DOM مخفيًا، وعند ظهوره/اختفائه
+  // إجراءات المحددة داخل أول شريط حالة موجودة دائمًا في DOM مخفية، وعند ظهورها/اختفائها
   // نعوّض فرق موضع مربع التحديد نفسه مرة واحدة فلا يتحرك من مكانه.
   const updateSelectionUI = (anchor) => {
     const beforeTop = anchor?.getBoundingClientRect().top;
@@ -2686,20 +3083,49 @@ function bindTable() {
       box.checked = on;
       const row = box.closest('tr, .order-card');
       row?.classList.toggle('dorvilo-row-selected', on);
-      const strip = row?.previousElementSibling;
-      if (strip?.classList.contains('work-status-row')) strip.classList.toggle('dorvilo-row-selected', on);
     });
     const visibleIds = [...new Set([...document.querySelectorAll('.orders-table-card .sel')].map((el) => Number(el.dataset.id)))];
     document.querySelectorAll('.sel-all').forEach((box) => {
       box.checked = visibleIds.length > 0 && visibleIds.every((id) => state.selected.has(id));
       box.indeterminate = !box.checked && visibleIds.some((id) => state.selected.has(id));
     });
-    const bulk = $('#bulk-actions'); if (bulk) bulk.hidden = !state.selected.size;
-    const chip = $('#selected-chip'); if (chip) chip.textContent = `${L('محددة', 'Selected')}: ${state.selected.size}`;
-    const count = $('#export-count'); if (count) { count.textContent = state.selected.size; count.hidden = !state.selected.size; }
-    const hideBtnEl = $('#bulk-hide');
-    if (hideBtnEl) hideBtnEl.textContent = [...state.selected].every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table)
-      ? L('إظهار المحددة في الجدول 👁', 'Show selected in table 👁') : L('إخفاء المحددة من الجدول 🙈', 'Hide selected from table 🙈');
+    const bulk = $('#bulk-actions');
+    if (bulk) {
+      bulk.classList.toggle('is-visible', !!state.selected.size);
+      bulk.setAttribute('aria-hidden', String(!state.selected.size));
+      bulk.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+    }
+    const chip = $('#selected-chip');
+    if (chip) {
+      chip.textContent = `${L('محددة', 'Selected')}: ${state.selected.size}`;
+      chip.classList.toggle('is-empty', !state.selected.size);
+      chip.setAttribute('aria-hidden', String(!state.selected.size));
+    }
+    document.querySelectorAll('.bulk-inline-actions').forEach((el) => {
+      el.classList.toggle('is-visible', !!state.selected.size);
+      el.setAttribute('aria-hidden', String(!state.selected.size));
+      el.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+    });
+    document.querySelectorAll('.bulk-selected-count').forEach((el) => { el.textContent = state.selected.size; });
+    const statusBar = $('#order-status-bar');
+    if (statusBar) {
+      const ids = [...state.selected];
+      const one = ids.length === 1 ? state.orders.find((o) => o.id === ids[0]) : null;
+      statusBar.classList.toggle('is-active', !!ids.length);
+      statusBar.classList.toggle('is-single', ids.length === 1);
+      const context = $('#order-status-context');
+      if (context) context.textContent = !ids.length
+        ? L('حدد طلبية واحدة لتغيير حالتها', 'Select one order to change its status')
+        : ids.length === 1 ? `#${ids[0]}${one?.customer_name ? ' · ' + one.customer_name : ''}`
+        : L(`محددة ${ids.length} · اختر واحدة للحالة`, `${ids.length} selected · choose one for status`);
+      const current = one ? (canonicalStatus(one.status) || '') : null;
+      statusBar.querySelectorAll('.quick-status').forEach((btn) => {
+        const active = current !== null && btn.dataset.status === current;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+        btn.disabled = ids.length !== 1 || !canConfirm();
+      });
+    }
     if (anchor && beforeTop !== undefined) {
       const delta = anchor.getBoundingClientRect().top - beforeTop;
       if (delta) window.scrollBy(0, delta);
@@ -2710,7 +3136,7 @@ function bindTable() {
     el.checked ? state.selected.add(id) : state.selected.delete(id);
     updateSelectionUI(el);
   }));
-  document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
+  document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id), el)));
   document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
   const uniqueVisible = [...new Set([...document.querySelectorAll('.orders-table-card .sel')].map((el) => Number(el.dataset.id)))];
   document.querySelectorAll('.sel-all').forEach((box) => {
@@ -2721,21 +3147,9 @@ function bindTable() {
       updateSelectionUI(e.target);
     });
   });
-  $('#bulk-ship')?.addEventListener('click', async () => {
+  document.querySelectorAll('.bulk-ship-btn').forEach((btn) => btn.addEventListener('click', async () => {
     if (await confirmPopup(L(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`, `Upload ${state.selected.size} orders to the delivery company?`), en)) openShipModal([...state.selected]);
-  });
-  $('#bulk-hide')?.addEventListener('click', async () => {
-    const ids = [...state.selected];
-    const unhide = ids.every((id) => state.orders.find((o) => o.id === id)?.hidden_from_table);
-    if (!await confirmPopup(unhide
-      ? L(`إظهار ${ids.length} طلبية في جدول الطلبات من جديد؟`, `Show ${ids.length} orders in the orders table again?`)
-      : L(`إخفاء ${ids.length} طلبية من جدول الطلبات فقط؟ لن تُحذف من قاعدة البيانات وستبقى محسوبة في الإحصائيات.`, `Hide ${ids.length} orders from the orders table only? They will not be deleted from the database and will stay in statistics.`), en)) return;
-    try { const r = await api('/api/orders/bulk-hide', { method: 'POST', body: { orderIds: ids, hidden: !unhide } });
-      state.selected.clear();
-      toast(unhide ? L(`تم إظهار ${r.count} طلبية في الجدول`, `${r.count} orders shown in the table`) : L(`تم إخفاء ${r.count} طلبية من الجدول دون حذفها`, `${r.count} orders hidden from the table without deletion`));
-      await refresh();
-    } catch (e) { toast(e.message, true); }
-  });
+  }));
   document.querySelectorAll('.hide-btn').forEach((el) => el.addEventListener('click', async () => {
     const id = Number(el.dataset.id);
     const unhide = el.dataset.hidden === '1';
@@ -2748,18 +3162,8 @@ function bindTable() {
       await refresh();
     } catch (e) { toast(e.message, true); }
   }));
-  // حذف نهائي من قاعدة البيانات: فردي بأيقونة 🗑 وجماعي بزر «حذف المحددة»،
-  // بتأكيد «هل أنت متأكد؟» وتوست، ولا تعود الطلبية عند سحب الشيت
-  document.querySelectorAll('.delete-btn').forEach((el) => el.addEventListener('click', async () => {
-    const id = Number(el.dataset.id);
-    if (!await confirmPopup(L('حذف هذه الطلبية نهائيًا من قاعدة البيانات؟ لن تعود عند سحب الشيت، ولا يمكن التراجع.', 'Delete this order permanently from the database? It will not return on sheet sync, and this cannot be undone.'), en)) return;
-    try { const r = await api(`/api/orders/${id}`, { method: 'DELETE' });
-      state.selected.delete(id);
-      toast(r.count ? L('تم حذف الطلبية نهائيًا من قاعدة البيانات', 'Order permanently deleted from the database') : L('الطلبية غير موجودة أصلًا', 'Order does not exist'), !r.count, r.count ? '' : 'warn');
-      await refresh();
-    } catch (e) { toast(e.message, true); }
-  }));
-  $('#bulk-delete')?.addEventListener('click', async () => {
+  // الحذف النهائي جماعي فقط من شريط المحددة؛ لا أيقونة حذف عند كل طلبية.
+  document.querySelectorAll('.bulk-delete-btn').forEach((btn) => btn.addEventListener('click', async () => {
     const ids = [...state.selected];
     if (!ids.length) return;
     if (!await confirmPopup(L(`حذف ${ids.length} طلبية نهائيًا من قاعدة البيانات؟ لن تعود عند سحب الشيت، ولا يمكن التراجع.`, `Delete ${ids.length} orders permanently from the database? They will not return on sheet sync, and this cannot be undone.`), en)) return;
@@ -2768,7 +3172,7 @@ function bindTable() {
       toast(L(`تم حذف ${r.count} طلبية نهائيًا من قاعدة البيانات`, `${r.count} orders permanently deleted from the database`));
       await refresh();
     } catch (e) { toast(e.message, true); }
-  });
+  }));
   $('#filter-btn')?.addEventListener('click', openFilterModal);
   $('#export-selected')?.addEventListener('click', async () => {
     // تصدير المدير للمحددة فقط: بلا تحديد رسالة واضحة ولا تنزيل كلي صامت
@@ -2855,50 +3259,238 @@ function openFilterModal() {
 }
 
 // ---------- تفاصيل الطلب ودورة الحياة ----------
-async function openOrderDetail(id) {
-  const o = state.orders.find((x) => x.id === id);
-  const { events, shipment } = await api(`/api/orders/${id}/events`);
+async function openOrderDetail(id, opener = document.activeElement) {
+  const localOrder = state.orders.find((x) => x.id === id) || { id };
   const root = $('#modal-root');
-  root.innerHTML = `<div class="drawer-scrim" id="drawer-scrim"></div><aside class="drawer">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <h2>طلب #${o.id}</h2><button class="icon-btn" id="drawer-close">✕</button></div>
-    <dl class="kv">
-      <dt>الزبون</dt><dd>${esc(o.customer_name)}</dd>
-      <dt>الهاتف</dt><dd dir="ltr" style="text-align:right">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</dd>
-      <dt>المنتج</dt><dd>${esc(o.product)} × ${o.quantity}</dd>
-      <dt>المنطقة / الفرعية</dt><dd>${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</dd>
-      <dt>التاريخ</dt><dd>${esc(o.date_raw)} (${esc(o.day)})</dd>
-      ${(() => { const pp = orderPriceParts(o); return `<dt>سعر المنتج</dt><dd>${pp.product === null ? '—' : fmt(pp.product)}</dd>
-      <dt>سعر الشحن</dt><dd>${pp.shipping === null ? '—' : fmt(pp.shipping)}</dd>
-      <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
-      <dt>حالة الطلب (الشيت L)</dt><dd><span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.sheet_status || o.status) || 'بدون حالة')}</span></dd>
-      <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
-      ${isAdmin() ? (() => { const w = (state.workers || []).find((x) => Number(x.id) === Number(o.assigned_to_id));
-        const src = { 'round-robin': 'توزيع دوري', product: 'منتج مخصص', manual: 'يدوي',
-          'redistributed-round-robin': 'إعادة قسمة دورية بعد تعطيل عامل',
-          'redistributed-product': 'إعادة قسمة لعامل المنتج بعد تعطيل عامل',
-          'conf-004-attribution': 'نسبة CONF-004' }[o.assignment_source] || o.assignment_source || '';
-        return `<dt>العامل المسندة إليه</dt><dd>${w ? `${esc(personDisplayName(w))} <span class="chip" dir="ltr">${esc(personCode(w))}</span>${w.active ? '' : ' <span class="chip red">معطّل</span>'}` : 'غير مسندة — لا عامل تأكيد نشط'}${src ? `<div class="cell-sub">${esc(src)}${o.assigned_at ? ' · ' + esc(String(o.assigned_at).replace('T', ' ').slice(0, 16)) : ''}</div>` : ''}</dd>`; })() : ''}
-      <dt>المنتج</dt><dd>${esc(o.notes) || '—'}</dd>
-      ${o.sheet_notes ? `<dt>ملاحظات الشيت</dt><dd>${esc(o.sheet_notes)}</dd>` : ''}
-      ${o.order_notes ? `<dt>ملاحظات</dt><dd>${esc(o.order_notes)}</dd>` : ''}
-      ${shipment ? `<dt>الشحنة</dt><dd>${esc(shipment.code)} — ${esc(shipment.status_name)}
-        ${shipment.shipping_fee !== null && shipment.shipping_fee !== undefined ? `<br>شحن الشركة: ${fmt(shipment.shipping_fee)} · محصّل متوقع: ${fmt(o.total)}` : ''}
-        ${shipment.tracking_url ? `<br><a href="${esc(shipment.tracking_url)}" target="_blank" rel="noopener">رابط التتبع</a>` : ''}</dd>` : ''}
-    </dl>
-    <h3>دورة حياة الطلب</h3>
-    <div class="timeline">${events.map((e) => `<div class="timeline-item">
-      <div><b>${esc(eventLabel(e))}</b></div>
-      <div class="cell-sub">${esc(e.from_value)} ${e.from_value && e.to_value ? '←' : ''} ${esc(e.to_value)} ${e.note ? '· ' + esc(e.note) : ''}</div>
-      <div class="when">${new Date(e.created_at).toLocaleString('ar-LY-u-nu-latn')} · المصدر: ${esc(sourceLabel(e.source))}${e.actor ? ' · ' + esc(e.actor) : ''}</div>
-    </div>`).join('') || '<span class="muted">لا أحداث بعد</span>'}</div>
-  </aside>`;
-  const close = () => { root.innerHTML = ''; };
+  // يظهر الدرج فورًا فوق الصفحة بهيكل محجوز، ثم تُملأ بياناته في مكانه:
+  // لا انتظار صامت ولا إزاحة للجدول ولا سكرول غريب.
+  root.innerHTML = `<div class="drawer-scrim" id="drawer-scrim"></div>
+    <aside class="drawer order-history-drawer" role="dialog" aria-modal="true" aria-label="هيستوري الطلبية ${id}">
+      <div class="history-head"><div><h2>هيستوري الطلبية #${id}</h2>
+        <div class="cell-sub">${esc(localOrder.customer_name || '')}${localOrder.product ? ' · ' + esc(localOrder.product) : ''}</div></div>
+        <button type="button" class="icon-btn" id="drawer-close" aria-label="إغلاق">✕</button></div>
+      <div id="order-history-body" aria-live="polite">
+        <div class="history-skeleton" aria-label="جارٍ تحميل الهيستوري">
+          <div class="skl"></div><div class="skl"></div><div class="skl"></div><div class="skl"></div>
+        </div>
+      </div>
+    </aside>`;
+  let closed = false;
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => {
+    if (closed) return; closed = true;
+    document.removeEventListener('keydown', onKey);
+    root.innerHTML = '';
+    if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
+    if (pendingSilentRefresh) { pendingSilentRefresh = false; renderNav(); render(); }
+  };
+  document.addEventListener('keydown', onKey);
   $('#drawer-close').addEventListener('click', close);
   $('#drawer-scrim').addEventListener('click', close);
+  $('#drawer-close').focus({ preventScroll: true });
+
+  const fmtDate = (v) => {
+    if (!v) return '—';
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('ar-LY-u-nu-latn');
+  };
+  const textOf = (v) => {
+    if (v === null || v === undefined || v === '') return '';
+    if (typeof v === 'object') return v.name || v.code || JSON.stringify(v);
+    return String(v);
+  };
+  const item = (label, value) => value === null || value === undefined || value === ''
+    ? '' : `<div class="history-item"><span>${esc(label)}</span><b>${esc(textOf(value))}</b></div>`;
+  const section = (title, body) => body
+    ? `<section class="history-section"><h3>${esc(title)}</h3>${body}</section>` : '';
+  const grid = (items) => {
+    const body = items.filter(Boolean).join('');
+    return body ? `<div class="history-grid">${body}</div>` : '';
+  };
+  const eventCard = ({ title, source, change, note, meta }) => `<div class="history-event">
+      <div class="history-event-title"><b>${esc(title)}</b><span class="history-source">${esc(source)}</span></div>
+      ${change ? `<div class="history-change">${esc(change)}</div>` : ''}
+      ${note ? `<div class="history-change">${esc(note)}</div>` : ''}
+      ${meta ? `<div class="history-meta">${esc(meta)}</div>` : ''}
+    </div>`;
+
+  try {
+    const data = await api(`/api/orders/${id}/events`);
+    if (closed) return;
+    const o = data.order || localOrder;
+    const events = data.events || [];
+    const audit = data.audit || [];
+    const tasks = data.tasks || [];
+    const shipment = data.shipment || null;
+    const company = data.companyShipment || null;
+    const detail = data.companyDetail || data.shipmentRaw || {};
+    const companyHistory = data.companyHistory || [];
+    const webhook = data.webhookNotes || null;
+    const payouts = data.payoutShipments || [];
+    const pp = orderPriceParts(o);
+    const chosen = chosenCatalogVariant(o);
+    const phone = String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
+    let sheetCells = [];
+    try { const parsed = JSON.parse(o.sheet_data || '[]'); if (Array.isArray(parsed)) sheetCells = parsed.map((x) => String(x ?? '').trim()).filter(Boolean); } catch { /* صف شيت غير صالح */ }
+    const assignment = isAdmin() ? (() => {
+      const w = (state.workers || []).find((x) => Number(x.id) === Number(o.assigned_to_id));
+      const src = { 'round-robin': 'توزيع دوري', product: 'منتج مخصص', manual: 'يدوي',
+        'redistributed-round-robin': 'إعادة قسمة دورية بعد تعطيل عامل',
+        'redistributed-product': 'إعادة قسمة لعامل المنتج بعد تعطيل عامل',
+        'conf-004-attribution': 'نسبة CONF-004' }[o.assignment_source] || o.assignment_source || '';
+      return item('العامل المسندة إليه', w
+        ? `${personDisplayName(w)} (${personCode(w)})${w.active ? '' : ' · معطّل'}${src ? ' · ' + src : ''}${o.assigned_at ? ' · ' + fmtDate(o.assigned_at) : ''}`
+        : 'غير مسندة — لا عامل تأكيد نشط');
+    })() : '';
+
+    const summary = grid([
+      item('الزبون', o.customer_name), item('الهاتف', phone),
+      item('المنتج', o.product), item('الكمية', o.quantity),
+      item('المتغير في الشيت', o.variant), item('المتغير المختار', chosen?.variant?.variant_name || ''),
+      item('SKU المختار/المرفوع', chosen?.variant?.sku || shipment?.sku || company?.sku || ''),
+      item('المنطقة', o.wilaya || o.commune), item('المنطقة الفرعية', o.subzone_name || (o.wilaya ? o.commune : '')),
+      item('تاريخ الطلبية', [o.date_raw, o.day].filter(Boolean).join(' · ')),
+      item('حالة التأكيد الحالية', canonicalStatus(o.status) || 'بدون حالة'),
+      item('حالة الشيت L', o.sheet_status || '—'),
+      item('عدد الاتصالات الحالي', o.calls || '—'),
+      item('سعر المنتج', pp.product === null ? '—' : fmt(pp.product)),
+      item('سعر الشحن', pp.shipping === null ? '—' : fmt(pp.shipping)),
+      item('المجموع للعميل', fmt(pp.total)),
+      item('المصدر', ({ sheet: 'Google Sheet', channel: 'قناة بيع', csv: 'استيراد CSV', manual: 'إدخال يدوي' }[o.source] || o.source || '')),
+      item('قناة البيع', o.channel_name), item('صف الشيت', o.sheet_row),
+      item('مخفية من الجدول', o.hidden_from_table ? 'نعم — حذف افتراضي فقط' : 'لا'),
+      item('أُلغيت في', o.cancelled_at ? fmtDate(o.cancelled_at) : ''),
+      item('أُنشئت في قاعدة البيانات', fmtDate(o.created_at)),
+      item('آخر تحديث في قاعدة البيانات', fmtDate(o.updated_at)),
+      assignment,
+      isAdmin() && o.worked_at ? item('آخر عمل عليها', fmtDate(o.worked_at)) : '',
+      isAdmin() && o.confirmed_at ? item('وقت التأكيد المسجل', fmtDate(o.confirmed_at)) : '',
+    ]);
+    const notes = [
+      o.order_notes ? `<div class="history-note"><b>ملاحظة مكتوبة:</b> ${esc(o.order_notes)}</div>` : '',
+      o.sheet_notes ? `<div class="history-note"><b>ملاحظات الشيت:</b> ${esc(o.sheet_notes)}</div>` : '',
+      o.notes ? `<div class="history-note"><b>اختيار المنتج/المتغير:</b> ${esc(o.notes)}</div>` : '',
+      sheetCells.length ? `<div class="history-note"><b>خلايا صف الشيت المحفوظة:</b> ${esc(sheetCells.join(' · '))}</div>` : '',
+    ].filter(Boolean).join('<div style="height:8px"></div>');
+
+    const dbTimeline = events.length ? `<div class="history-timeline">${events.map((e) => eventCard({
+      title: eventLabel(e),
+      source: sourceLabel(e.source),
+      change: [e.from_value, e.to_value].filter(Boolean).join(' ← '),
+      note: e.note || '',
+      meta: [fmtDate(e.created_at), e.actor_name || e.actor, e.actor_code].filter(Boolean).join(' · '),
+    })).join('')}</div>` : '<div class="history-empty">لا أحداث محفوظة لهذه الطلبية في قاعدة البيانات بعد.</div>';
+
+    const auditTimeline = audit.length ? `<div class="history-timeline">${audit.map((a) => eventCard({
+      title: a.action,
+      source: 'سجل التدقيق',
+      change: a.details || '',
+      meta: [fmtDate(a.created_at), a.actor_name || a.actor, a.actor_code, a.role].filter(Boolean).join(' · '),
+    })).join('')}</div>` : '';
+
+    const taskTimeline = tasks.length ? `<div class="history-timeline">${tasks.map((t) => eventCard({
+      title: t.title || t.type || 'مهمة متابعة',
+      source: t.status || 'مهمة',
+      change: t.note || '',
+      meta: [t.type, t.due_at ? 'الاستحقاق: ' + fmtDate(t.due_at) : '',
+        t.assignee_name, t.created_by ? 'أنشأها: ' + t.created_by : '',
+        'أُنشئت: ' + fmtDate(t.created_at), t.done_at ? 'أُنجزت: ' + fmtDate(t.done_at) : ''].filter(Boolean).join(' · '),
+    })).join('')}</div>` : '';
+
+    const branch = textOf(detail.branch);
+    const originBranch = textOf(detail.originBranch);
+    const shipmentGrid = (shipment || company) ? grid([
+      item('كود التتبع', shipment?.code || company?.code),
+      item('مرجع المنصة', shipment?.ref_number || company?.ref_number || `ORD-${id}`),
+      item('حالة الشركة الحالية', company?.status_name || shipment?.status_name || textOf(detail.status)),
+      item('كود حالة الشركة', company?.status_code || shipment?.status_code || detail.status?.code),
+      item('الفرع الحالي', branch), item('فرع المنشأ', originBranch),
+      item('الخدمة', company?.service_name || textOf(detail.service)),
+      item('المنطقة عند الشركة', company?.recipient_zone || textOf(detail.recipientZone)),
+      item('الفرعية عند الشركة', company?.recipient_subzone || textOf(detail.recipientSubzone)),
+      item('عنوان المستلم', company?.recipient_address || detail.recipientAddress),
+      item('الوصف عند الشركة', company?.description || detail.description),
+      item('اسم المنتج المرتبط', company?.sheet_product_name || shipment?.sheet_product_name),
+      item('SKU عند الرفع', shipment?.sku || company?.sku),
+      item('محاولات التوصيل', company?.attempts ?? detail.attempts),
+      item('القطع', detail.piecesCount), item('قطع الإرجاع', detail.returnPiecesCount),
+      item('الوزن', detail.weight), item('داخل المخزن', detail.inWarehouse === undefined ? '' : (detail.inWarehouse ? 'نعم' : 'لا')),
+      item('حالة الإرجاع', textOf(detail.returnStatus)),
+      item('أُنشئت عند الشركة', fmtDate(company?.company_created_at || detail.createdAt || shipment?.created_at)),
+      item('آخر تحديث عند الشركة', fmtDate(company?.company_updated_at || detail.updatedAt || company?.updated_at)),
+      item('تاريخ التسليم/الإرجاع', fmtDate(company?.delivered_or_returned_date || detail.deliveredOrReturnedDate || detail.deliveryDate)),
+      item('ملاحظة المندوب/الشركة', company?.company_notes || detail.notes),
+      item('ملاحظات إدارة الشركة', company?.company_admin_notes || detail.adminNotes),
+      item('سبب الإرجاع/الإلغاء عند الشركة', (company?.cancellation_reason_id ?? detail.cancellationReasonId) != null
+        ? `رقم ${company?.cancellation_reason_id ?? detail.cancellationReasonId}` : ''),
+      isAdmin() ? item('سعر الشحنة', company?.price ?? shipment?.price) : '',
+      isAdmin() ? item('المحصّل', company?.collected_amount ?? shipment?.collected_amount) : '',
+      isAdmin() ? item('المستحق customerDue', company?.customer_due) : '',
+      isAdmin() ? item('كل رسوم الشركة المستحقة', company?.all_due_fees) : '',
+      isAdmin() ? item('رسوم التوصيل', company?.delivery_fees ?? shipment?.shipping_fee) : '',
+      isAdmin() ? item('رسوم الإرجاع', company?.return_fees) : '',
+      isAdmin() ? item('مدفوعة للعميل', company?.paid_to_customer === undefined ? '' : (company.paid_to_customer ? 'نعم' : 'لا')) : '',
+    ]) + ((shipment?.tracking_url || company?.tracking_url || detail.trackingUrl)
+      ? `<p style="margin:10px 0 0"><a href="${esc(shipment?.tracking_url || company?.tracking_url || detail.trackingUrl)}" target="_blank" rel="noopener">فتح رابط التتبع عند شركة التوصيل</a></p>` : '')
+      : '<div class="history-empty">لم تُرفع هذه الطلبية لشركة التوصيل بعد، فلا شحنة ولا هيستوري شركة لها حتى الآن.</div>';
+
+    const historyHasBranch = companyHistory.some((h) => textOf(h.raw?.branch) || textOf(h.raw?.originBranch));
+    const companyTimeline = companyHistory.length ? `<div class="history-timeline">${companyHistory.map((h) => {
+      const raw = h.raw || {};
+      const hBranch = textOf(raw.branch);
+      const hOrigin = textOf(raw.originBranch);
+      return eventCard({
+        title: h.status_name || textOf(raw.status) || h.status_code || 'حالة شركة توصيل',
+        source: h.status_code || raw.status?.code || 'شركة التوصيل',
+        change: [hBranch ? 'الفرع: ' + hBranch : '', hOrigin ? 'فرع المنشأ: ' + hOrigin : '',
+          h.notes || raw.notes || '', h.admin_notes || raw.adminNotes || '',
+          (h.cancellation_reason_id ?? raw.cancellationReasonId) != null
+            ? 'سبب الإرجاع/الإلغاء: رقم ' + (h.cancellation_reason_id ?? raw.cancellationReasonId) : ''].filter(Boolean).join(' · '),
+        meta: [h.company_created_at || raw.createdAt ? 'عند الشركة: ' + fmtDate(h.company_created_at || raw.createdAt) : '',
+          h.company_updated_at || raw.updatedAt ? 'آخر تحديث: ' + fmtDate(h.company_updated_at || raw.updatedAt) : '',
+          h.fetched_at ? 'حُفظ عندنا: ' + fmtDate(h.fetched_at) : ''].filter(Boolean).join(' · '),
+      });
+    }).join('')}</div>${historyHasBranch ? '' : '<div class="history-empty" style="margin-top:10px">هيستوري الشركة المحفوظ لا يحمل اسم الفرع لكل حركة؛ المعروض أعلاه هو الفرع الحالي وفرع المنشأ إن أرسلتهما الشركة في تفاصيل الشحنة، دون اختراع حركة فروع.</div>'}`
+      : (shipment || company
+        ? '<div class="history-empty">لا هيستوري شركة محفوظ لهذه الشحنة بعد في قاعدة البيانات.</div>' : '');
+
+    const webhookBody = webhook ? grid([
+      item('حالة Webhook', webhook.status_code),
+      item('ملاحظة Webhook', webhook.company_notes),
+      item('سبب الإرجاع/الإلغاء', webhook.cancellation_reason_id != null ? `رقم ${webhook.cancellation_reason_id}` : ''),
+      item('وصل في', fmtDate(webhook.received_at)),
+    ]) : '';
+
+    const payoutTimeline = payouts.length ? `<div class="history-timeline">${payouts.map((x) => eventCard({
+      title: `سحب مالي #${x.payout_id}`,
+      source: x.link_source || 'سحب',
+      change: [`المخصص لهذه الشحنة: ${fmt(x.amount)}`,
+        x.shipment_amount != null ? `مستحق الشحنة: ${fmt(x.shipment_amount)}` : '',
+        x.payout_amount != null ? `مبلغ السحب الكلي: ${fmt(x.payout_amount)}` : '',
+        x.payout_reference ? 'المرجع: ' + x.payout_reference : ''].filter(Boolean).join(' · '),
+      meta: [x.payout_date ? 'تاريخ السحب: ' + x.payout_date : '',
+        x.linked_at ? 'رُبط في: ' + fmtDate(x.linked_at) : '',
+        x.status_name || x.status_code].filter(Boolean).join(' · '),
+    })).join('')}</div>` : '';
+
+    $('#order-history-body').innerHTML = [
+      section('الطلبية الآن', summary),
+      section('الملاحظات والمصدر', notes),
+      section('كل ما مرت به في قاعدة البيانات', dbTimeline),
+      section('عمليات مسجلة في التدقيق', auditTimeline),
+      section('مهام المتابعة المرتبطة', taskTimeline),
+      section('الشحن ورفعه وحالته الحالية', shipmentGrid),
+      section('هيستوري شركة التوصيل المحفوظ', companyTimeline),
+      section('إشعار شركة التوصيل Webhook', webhookBody),
+      section('السحبات المالية المرتبطة', payoutTimeline),
+    ].join('');
+  } catch (e) {
+    if (!closed) $('#order-history-body').innerHTML =
+      `<div class="history-empty">تعذر تحميل هيستوري الطلبية: ${esc(e.message)}</div>`;
+  }
 }
-const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'المنتج', order_notes: 'ملاحظات الطلبية', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول', dedupe: 'حذف نسخ مكررة' }[e.type] || e.type);
-const sourceLabel = (s) => ({ sheet: 'Google Sheet', csv: 'استيراد CSV', manual: 'يدوي', bulk: 'تحديد جماعي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة' }[s] || s);
+const eventLabel = (e) => ({ created: 'إنشاء الطلب', status: 'تغيير حالة التأكيد', calls: 'عدد الاتصالات', notes: 'اختيار المنتج/المتغير', order_notes: 'ملاحظة مكتوبة', quantity: 'تغيير الكمية', variant: 'تغيير المتغير', price: 'تغيير السعر', zone: 'تغيير المنطقة/الفرعية', assignment: 'إسناد/إعادة إسناد', shipment: 'رفع لشركة التوصيل', delivery_status: 'حالة التوصيل', hide: 'إخفاء من الجدول (حذف افتراضي)', unhide: 'إظهار في الجدول', dedupe: 'حذف نسخ مكررة' }[e.type] || e.type);
+const sourceLabel = (s) => ({ sheet: 'Google Sheet', channel: 'قناة بيع', csv: 'استيراد CSV', manual: 'يدوي', bulk: 'تحديد جماعي', delivery: 'شركة التوصيل', webhook: 'Webhook الشركة', system: 'النظام', auto: 'تلقائي' }[s] || s || 'قاعدة البيانات');
 
 // ---------- مودال عام ----------
 function openModal(html, className = '') {
@@ -2907,7 +3499,7 @@ function openModal(html, className = '') {
 }
 function closeModal() {
   $('#modal-root').innerHTML = '';
-  if (pendingSilentRefresh) { pendingSilentRefresh = false; const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y); }
+  if (pendingSilentRefresh) { pendingSilentRefresh = false; renderNav(); render(); }
 }
 // وصولية نوافذ صفحة استقبال المدير فقط: دور حوار، تركيز على الإغلاق،
 // Esc للإغلاق، وإرجاع التركيز للعنصر الذي فتح النافذة.
@@ -2930,7 +3522,7 @@ function enhanceAdminModal(label) {
     if (e.key === 'Escape') {
       cleanup();
       closeModal();
-      if (opener && document.contains(opener)) opener.focus();
+      if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
       return;
     }
     if (e.key !== 'Tab') return;
@@ -2938,21 +3530,21 @@ function enhanceAdminModal(label) {
       .filter((el) => !el.disabled && el.offsetParent !== null);
     if (!focusable.length) return;
     const first = focusable[0], last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
   };
   document.addEventListener('keydown', onKey);
   $('#modal-scrim')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-scrim') {
       cleanup();
-      if (opener && document.contains(opener)) opener.focus();
+      if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
     }
   }, { once: true });
   closeBtn?.addEventListener('click', () => {
     cleanup();
-    if (opener && document.contains(opener)) opener.focus();
+    if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
   }, { once: true });
-  closeBtn?.focus();
+  closeBtn?.focus({ preventScroll: true });
 }
 
 // ---------- اختيار خدمة/منطقة/فرعية (مشترك) ----------
@@ -3094,10 +3686,12 @@ async function openShipModal(orderIds) {
     try {
       if (orderIds.length === 1) {
         const r = await api(`/api/orders/${orderIds[0]}/ship`, { method: 'POST', body: { productName: orders[0]?.notes } });
+        state.selected.delete(orderIds[0]);
         toast(`رُفع الطلب، كود الشحنة: ${r.shipment.code}`);
       } else {
         const r = await api('/api/orders/ship-bulk', { method: 'POST', body: { orderIds } });
         const ok = r.results.filter((x) => x.ok).length;
+        r.results.filter((x) => x.ok).forEach((x) => state.selected.delete(x.orderId));
         toast(`رُفع ${ok} من ${r.results.length}` + (ok < r.results.length ? ' — راجع الأخطاء في الشحنات' : ''), ok < r.results.length);
         r.results.filter((x) => !x.ok).forEach((x) => toast(`طلب ${x.orderId}: ${x.error}`, true));
       }
@@ -3113,6 +3707,13 @@ async function openShipModal(orderIds) {
 // قاعدة البيانات. الاسم والمعرف يظهران هنا وفي المخزون بطلب ميلود.
 let editingCatalogId = null;
 let focusCatalogVariantId = null;
+let catalogDraftVariantCount = null;
+let catalogDraftCampaignCount = null;
+const catalogDeletedVariantIds = new Set();
+function resetCatalogDraftRows() {
+  catalogDraftVariantCount = null; catalogDraftCampaignCount = null;
+  catalogDeletedVariantIds.clear();
+}
 function catalogVariantRow(v = {}) {
   return `<div class="catalog-variant-row" data-variant-id="${v.id || ''}">
     <label>اسم المتغير<input class="cv-name" value="${esc(v.variant_name || '')}" placeholder="مثال: أسود / XL"></label>
@@ -3130,6 +3731,15 @@ function catalogCampaignRow(name = '') {
 function renderProducts() {
   const catalog = state.catalog || [];
   const editing = catalog.find((pr) => pr.id === editingCatalogId);
+  const baseVariantRows = editing?.variants?.length
+    ? editing.variants.filter((v) => !catalogDeletedVariantIds.has(Number(v.id))) : [{}];
+  if (catalogDraftVariantCount === null) catalogDraftVariantCount = baseVariantRows.length;
+  const variantRows = [...baseVariantRows];
+  while (variantRows.length < catalogDraftVariantCount) variantRows.push({});
+  const baseCampaignRows = editing?.campaign_names?.length ? editing.campaign_names : [''];
+  if (catalogDraftCampaignCount === null) catalogDraftCampaignCount = baseCampaignRows.length;
+  const campaignRows = [...baseCampaignRows];
+  while (campaignRows.length < catalogDraftCampaignCount) campaignRows.push('');
   $('#content').innerHTML = `<div class="grid two${isAdmin() ? ' dorvilo-page dorvilo-products' : ''}" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
@@ -3146,9 +3756,9 @@ function renderProducts() {
         <label>سعر الشراء<input id="cat-purchase-price" type="number" min="0" step="0.01" value="${editing?.purchase_price ?? ''}" placeholder="—" title="سعر ثابت لكل متغير يُدخل مرة واحدة"></label>
       </div>
       <datalist id="cat-sheet-names">${(state.products || []).map((pn) => `<option value="${esc(pn)}">`).join('')}</datalist>
-      <div id="cat-variants">${(editing?.variants?.length ? editing.variants : [{}]).map(catalogVariantRow).join('')}</div>
+      <div id="cat-variants">${variantRows.map(catalogVariantRow).join('')}</div>
       <button type="button" class="btn outline full" id="cat-add-variant">+ إضافة متغير</button>
-      <div id="cat-campaigns">${(editing?.campaign_names?.length ? editing.campaign_names : ['']).map(catalogCampaignRow).join('')}</div>
+      <div id="cat-campaigns">${campaignRows.map(catalogCampaignRow).join('')}</div>
       <button type="button" class="btn outline full" id="cat-add-campaign">+ إضافة كلمة مفتاحية</button>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="submit" style="flex:1">${editing ? 'حفظ التعديل' : '+ حفظ المنتج ومعرفاته'}</button>
@@ -3184,6 +3794,8 @@ function renderProducts() {
       const row = el.closest('.catalog-variant-row');
       const label = row?.querySelector('.cv-name')?.value.trim() || row?.querySelector('.cv-sku')?.value.trim();
       if (label && !await confirmPopup(`حذف المتغير «${label}» من النموذج؟ يُحذف نهائيًا عند حفظ المنتج.`)) return;
+      if (row?.dataset.variantId) catalogDeletedVariantIds.add(Number(row.dataset.variantId));
+      catalogDraftVariantCount = Math.max(0, document.querySelectorAll('.catalog-variant-row').length - 1);
       row?.remove(); toast('حُذف المتغير من النموذج');
     }));
   bindVariantDeletes();
@@ -3192,20 +3804,23 @@ function renderProducts() {
       const row = el.closest('.catalog-campaign-row');
       const label = row?.querySelector('.cc-name')?.value.trim();
       if (label && !await confirmPopup(`حذف الكلمة المفتاحية «${label}»؟ حملاتها لن تُنسب لهذا المنتج بعد الحفظ.`)) return;
+      catalogDraftCampaignCount = Math.max(0, document.querySelectorAll('.catalog-campaign-row').length - 1);
       row?.remove(); toast('حُذفت الكلمة المفتاحية من النموذج');
     }));
   bindCampaignDeletes();
   $('#cat-add-campaign')?.addEventListener('click', () => {
     $('#cat-campaigns').insertAdjacentHTML('beforeend', catalogCampaignRow());
+    catalogDraftCampaignCount = document.querySelectorAll('.catalog-campaign-row').length;
     bindCampaignDeletes();
-    $('#cat-campaigns .catalog-campaign-row:last-child .cc-name')?.focus();
+    $('#cat-campaigns .catalog-campaign-row:last-child .cc-name')?.focus({ preventScroll: true });
   });
   $('#cat-add-variant')?.addEventListener('click', () => {
     $('#cat-variants').insertAdjacentHTML('beforeend', catalogVariantRow());
+    catalogDraftVariantCount = document.querySelectorAll('.catalog-variant-row').length;
     bindVariantDeletes();
-    $('#cat-variants .catalog-variant-row:last-child .cv-name')?.focus();
+    $('#cat-variants .catalog-variant-row:last-child .cv-name')?.focus({ preventScroll: true });
   });
-  $('#cat-cancel-edit')?.addEventListener('click', () => { editingCatalogId = null; renderProducts(); });
+  $('#cat-cancel-edit')?.addEventListener('click', () => { editingCatalogId = null; resetCatalogDraftRows(); markUiDraftsReset($('#catalog-form')); preserveUi(renderProducts); });
   $('#catalog-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const variants = [...document.querySelectorAll('.catalog-variant-row')].map((row) => ({
@@ -3225,24 +3840,23 @@ function renderProducts() {
         : await api('/api/products', { method: 'POST', body });
       state.catalog = r.productCatalog || state.catalog;
       state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
-      editingCatalogId = null;
+      editingCatalogId = null; resetCatalogDraftRows();
+      markUiDraftsReset($('#catalog-form'));
       toast('حُفظ المنتج في قاعدة البيانات بنجاح');
-      renderNav(); renderProducts();
+      renderNav(); preserveUi(renderProducts);
     } catch (err) { toast(err.message, true); }
   });
   document.querySelectorAll('[data-edit-catalog]').forEach((el) => el.addEventListener('click', () => {
     editingCatalogId = Number(el.dataset.editCatalog);
-    focusCatalogVariantId = null;
-    renderProducts();
-    window.scrollTo(0, 0);
+    focusCatalogVariantId = null; resetCatalogDraftRows();
+    preserveUi(renderProducts);
   }));
   document.querySelectorAll('[data-edit-variant]').forEach((el) => el.addEventListener('click', () => {
     const [productId, variantId] = el.dataset.editVariant.split(':');
     editingCatalogId = Number(productId);
-    focusCatalogVariantId = Number(variantId);
-    renderProducts();
-    window.scrollTo(0, 0);
-    document.querySelector(`.catalog-variant-row[data-variant-id="${focusCatalogVariantId}"] .cv-name`)?.focus();
+    focusCatalogVariantId = Number(variantId); resetCatalogDraftRows();
+    preserveUi(renderProducts);
+    document.querySelector(`.catalog-variant-row[data-variant-id="${focusCatalogVariantId}"] .cv-name`)?.focus({ preventScroll: true });
   }));
   document.querySelectorAll('[data-del-variant]').forEach((el) => el.addEventListener('click', async () => {
     const [productId, variantId] = el.dataset.delVariant.split(':').map(Number);
@@ -3256,7 +3870,7 @@ function renderProducts() {
           .map((x) => ({ variant_name: x.variant_name, sku: x.sku, purchase_price: x.purchase_price })),
         campaignNames: pr.campaign_names || [] } });
       state.catalog = r.productCatalog || state.catalog;
-      toast('حُذف المتغير بنجاح'); renderNav(); renderProducts();
+      toast('حُذف المتغير بنجاح'); renderNav(); preserveUi(renderProducts);
     } catch (err) { toast(err.message, true); }
   }));
   document.querySelectorAll('[data-del-catalog]').forEach((el) => el.addEventListener('click', async () => {
@@ -3267,7 +3881,7 @@ function renderProducts() {
       state.catalog = r.productCatalog || [];
       if (editingCatalogId === Number(el.dataset.delCatalog)) editingCatalogId = null;
       toast('حُذف المنتج من قسم المنتجات بنجاح');
-      renderNav(); renderProducts();
+      renderNav(); preserveUi(renderProducts);
     } catch (err) { toast(err.message, true); }
   }));
 }
@@ -3364,7 +3978,7 @@ function renderInventory() {
     try {
       const r = await api(`/api/products/variants/${el.dataset.variantId}/stock`, { method: 'PATCH',
         body: { initial: el.value === '' ? null : Number(el.value) } });
-      state.catalog = r.productCatalog || state.catalog; toast('حُفظت كمية المتغير'); render();
+      state.catalog = r.productCatalog || state.catalog; markUiDraftsReset(el); toast('حُفظت كمية المتغير'); render();
     } catch (e) { toast(e.message, true); el.disabled = false; }
   }));
   document.querySelectorAll('.stock-inp').forEach((el) => el.addEventListener('change', async () => {
@@ -3374,7 +3988,7 @@ function renderInventory() {
     st.stock = Number(el.value) || 0; st.stockBaselineAt = new Date().toISOString();
     try {
       const r = await api('/api/settings', { method: 'PUT', body: { studies } });
-      state.settings = r.settings; toast('حُفظ المخزون'); render();
+      state.settings = r.settings; markUiDraftsReset(el); toast('حُفظ المخزون'); render();
     } catch (e) { toast(e.message, true); }
   }));
   $('#inv-refresh')?.addEventListener('click', async () => {
@@ -3513,7 +4127,7 @@ function renderShipments() {
     `}
     `;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
-    state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
+    state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); preserveUi(renderShipments);
   }));
   const doRefresh = async (e) => busyButton(e.currentTarget, '⏳ جارٍ جلب بيانات الشركة…', async () => {
     const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
@@ -3551,17 +4165,17 @@ function renderShipments() {
     });
   });
   $('#refresh-company')?.addEventListener('click', doRefresh);
-  $('#company-filter')?.addEventListener('change', (e) => { state.companyFilter = e.target.value; renderShipments(); });
+  $('#company-filter')?.addEventListener('change', (e) => { state.companyFilter = e.target.value; preserveUi(renderShipments); });
   document.querySelectorAll('[data-ship-status]').forEach((el) => el.addEventListener('click', () => {
-    state.companyFilter = el.dataset.shipStatus; renderShipments();
+    state.companyFilter = el.dataset.shipStatus; preserveUi(renderShipments);
   }));
   document.querySelectorAll('[data-admin-ship-status]').forEach((el) => el.addEventListener('click', () => {
-    state.adminShipFilter = el.dataset.adminShipStatus; state.adminShipLimit = 200; renderShipments();
+    state.adminShipFilter = el.dataset.adminShipStatus; state.adminShipLimit = 200; preserveUi(renderShipments);
   }));
   $('#admin-ship-more')?.addEventListener('click', () => {
-    state.adminShipLimit = (state.adminShipLimit || 200) + 200; renderShipments();
+    state.adminShipLimit = (state.adminShipLimit || 200) + 200; preserveUi(renderShipments);
   });
-  $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; renderShipments(); const el = $('#company-search'); el.focus(); el.setSelectionRange(v.length, v.length); });
+  $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; preserveUi(renderShipments); const el = $('#company-search'); el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length); });
   document.querySelectorAll('.company-detail').forEach((a) => a.addEventListener('click', async (e) => {
     e.preventDefault();
     try {
@@ -3938,7 +4552,7 @@ function renderPayouts() {
     </div>`
     : `<div class="empty"><div class="big">🏧</div><b>${list.length ? 'لا سحبات في هذا الشهر' : 'لا سحبات مسجّلة بعد'}</b></div>`}
     </div>`;
-  $('#payout-month')?.addEventListener('change', (e) => { payoutMonthFilter = e.target.value; renderPayouts(); });
+  $('#payout-month')?.addEventListener('change', (e) => { payoutMonthFilter = e.target.value; preserveUi(renderPayouts); });
   $('#payout-add-page')?.addEventListener('click', () => openPayoutModal(state.period));
   document.querySelectorAll('.payout-date-btn').forEach((el) => el.addEventListener('click', () => {
     el.classList.add('pressed'); el.setAttribute('aria-busy', 'true');
@@ -3952,7 +4566,7 @@ function renderPayouts() {
 
 // ---------- الأعضاء ----------
 async function renderMembers() {
-  if (!state.usersCache) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الأعضاء…</div>';
+  if (!state.usersCache && !document.querySelector('.dorvilo-members')) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الأعضاء…</div>';
   const first = state.usersCache ? { users: state.usersCache, products: state.usersProducts || [] } : await api('/api/users');
   const users = first.users; state.usersCache = users; state.usersProducts = first.products || state.usersProducts || [];
   api('/api/users').then((r) => { state.usersCache = r.users; state.usersProducts = r.products || []; }).catch(() => {});
@@ -4030,14 +4644,14 @@ async function renderMembers() {
     e.preventDefault();
     try {
       await api('/api/users', { method: 'POST', body: { fullName: $('#nu-full-name').value.trim(), username: $('#nu-username').value, password: $('#nu-password').value, role: $('#nu-role').value } });
-      toast('أُضيف العضو'); state.usersCache=null; renderMembers();
+      toast('أُضيف العضو'); markUiDraftsReset($('#add-user')); state.usersCache=null; preserveUi(renderMembers);
     } catch (err) { toast(err.message, true); }
   });
   const patchUser = async (id, body, successMsg = '') => {
     try { const r = await api(`/api/users/${id}`, { method: 'PATCH', body });
       toast(typeof successMsg === 'function' ? successMsg(r) : successMsg || 'حُفظ');
-      state.usersCache=null; renderMembers(); return r; }
-    catch (e) { toast(e.message, true); renderMembers(); return null; }
+      state.usersCache=null; preserveUi(renderMembers); return r; }
+    catch (e) { toast(e.message, true); preserveUi(renderMembers); return null; }
   };
   document.querySelectorAll('.full-name-save').forEach((el) => el.addEventListener('click', () => {
     const input = document.querySelector(`.full-name-inp[data-id="${el.dataset.id}"]`);
@@ -4093,7 +4707,7 @@ async function renderMembers() {
     try {
       await api(`/api/workers/${el.dataset.id}/reset-account`, { method: 'POST', body: {} });
       toast('أُعيد تعيين الحساب — الحساب من جديد من الآن');
-      state.usersCache = null; renderMembers();
+      state.usersCache = null; preserveUi(renderMembers);
     } catch (e) { toast(e.message, true); el.disabled = false; }
   }));
   document.querySelectorAll('.worker-details').forEach((el) => el.addEventListener('click', async () => {
@@ -4117,7 +4731,7 @@ async function renderMembers() {
   }));
   document.querySelectorAll('.del-user').forEach((el) => el.addEventListener('click', async () => {
     if (!await confirmPopup('حذف هذا العضو نهائيًا؟')) return;
-    try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); state.usersCache=null; renderMembers(); }
+    try { await api(`/api/users/${el.dataset.id}`, { method: 'DELETE' }); toast('حُذف العضو'); state.usersCache=null; preserveUi(renderMembers); }
     catch (e) { toast(e.message, true); }
   }));
 }
@@ -4159,7 +4773,7 @@ function renderChannels() {
         || `<p class="muted">${admin ? 'لا قنوات بعد' : 'لا قنوات بعد — اربط أول Google Sheet من النموذج'}</p>`}
       ${list.length ? '<button class="btn primary full" id="channels-sync-all">↻ سحب كل القنوات الآن</button>' : ''}
     </div></div>`;
-  $('#ch-cancel-edit')?.addEventListener('click', () => { editingChannelId = null; renderChannels(); });
+  $('#ch-cancel-edit')?.addEventListener('click', () => { editingChannelId = null; markUiDraftsReset($('#channel-form')); preserveUi(renderChannels); });
   document.querySelectorAll('[data-edit-channel]').forEach((el) => el.addEventListener('click', async () => {
     editingChannelId = Number(el.dataset.editChannel);
     // رابط الشيت لا يصل في bootstrap؛ يُجلب للمدير وحده عند فتح التعديل
@@ -4168,8 +4782,8 @@ function renderChannels() {
       const full = (r.channels || []).find((c) => c.id === editingChannelId);
       if (full) state.channels = state.channels.map((c) => c.id === full.id ? { ...c, fetch_url: full.fetch_url } : c);
     } catch (err) { toast(err.message, true); }
-    renderChannels(); window.scrollTo(0, 0);
-    $('#ch-name')?.focus();
+    preserveUi(renderChannels);
+    $('#ch-name')?.focus({ preventScroll: true });
   }));
   $('#channel-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -4183,6 +4797,7 @@ function renderChannels() {
         const r = await api('/api/channels', { method: 'POST', body });
         toast(r.sync?.message || (r.sync?.error ? 'رُبطت القناة، خطأ سحب: ' + r.sync.error : 'رُبطت القناة'), !!r.sync?.error);
       }
+      markUiDraftsReset($('#channel-form'));
       await refresh();
     } catch (err) { toast(err.message, true); }
   });
@@ -4295,15 +4910,15 @@ function renderApps() {
   }
   bindMetaSyncBtns();
   $('#meta-app-create')?.addEventListener('click', () => {
-    editingMetaAppId = null; metaAppFormOpen = true; renderApps();
-    $('#meta-app-token')?.focus();
+    editingMetaAppId = null; metaAppFormOpen = true; preserveUi(renderApps);
+    $('#meta-app-token')?.focus({ preventScroll: true });
   });
   $('#meta-app-cancel')?.addEventListener('click', () => {
-    editingMetaAppId = null; metaAppFormOpen = false; renderApps();
+    editingMetaAppId = null; metaAppFormOpen = false; markUiDraftsReset($('#meta-app-form')); preserveUi(renderApps);
   });
   document.querySelectorAll('[data-edit-meta-app]').forEach((el) => el.addEventListener('click', () => {
     editingMetaAppId = Number(el.dataset.editMetaApp); metaAppFormOpen = true;
-    renderApps(); window.scrollTo(0, 0);
+    preserveUi(renderApps);
   }));
   document.querySelectorAll('[data-del-meta-app]').forEach((el) => el.addEventListener('click', async () => {
     const app = apps.find((a) => a.id === Number(el.dataset.delMetaApp));
@@ -4313,7 +4928,7 @@ function renderApps() {
       state.settings = r.settings;
       state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
       if (editingMetaAppId === Number(el.dataset.delMetaApp)) { editingMetaAppId = null; metaAppFormOpen = false; }
-      toast('حُذف اتصال Meta Ads'); renderNav(); renderApps();
+      toast('حُذف اتصال Meta Ads'); renderNav(); preserveUi(renderApps);
     } catch (err) { toast(err.message, true); }
   }));
   $('#meta-app-form')?.addEventListener('submit', async (e) => {
@@ -4333,8 +4948,9 @@ function renderApps() {
       state.settings = r.settings;
       state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
       editingMetaAppId = null; metaAppFormOpen = false;
+      markUiDraftsReset($('#meta-app-form'));
       toast('حُفظ اتصال Meta Ads في قاعدة البيانات');
-      renderNav(); renderApps();
+      renderNav(); preserveUi(renderApps);
     } catch (err) { toast(err.message, true); }
   });
 }
@@ -4414,7 +5030,7 @@ function renderAccountSettings() {
     if (r.sessionToken) localStorage.sessionToken = r.sessionToken;
     if (r.user) state.user = r.user;
     pendingAvatar = undefined; pendingProfileDraft = null;
-    renderUserBox(); renderAccountSettings();
+    renderUserBox(); preserveUi(renderAccountSettings);
   };
   const captureProfileDraft = () => {
     pendingProfileDraft = {
@@ -4429,7 +5045,7 @@ function renderAccountSettings() {
     captureProfileDraft();
     try {
       pendingAvatar = await compressAvatar(file);
-      renderAccountSettings();
+      preserveUi(renderAccountSettings);
       toast('الصورة جاهزة — اضغط «حفظ البيانات» لحفظها في قاعدة البيانات');
     } catch (err) { toast(err.message, true); }
   });
@@ -4437,7 +5053,7 @@ function renderAccountSettings() {
     captureProfileDraft();
     if (!avatarSrc) { $('#account-avatar-file')?.click(); return; }
     if (!await confirmPopup('حذف الصورة الشخصية؟ ستُحذف نهائيًا من حسابك عند ضغط «حفظ البيانات».')) return;
-    pendingAvatar = ''; renderAccountSettings();
+    pendingAvatar = ''; preserveUi(renderAccountSettings);
     toast('ستُحذف الصورة عند ضغط «حفظ البيانات»');
   }));
   $('#account-profile-form').addEventListener('submit', async (e) => {
@@ -4452,6 +5068,7 @@ function renderAccountSettings() {
       };
       if (pendingAvatar !== undefined) body.avatar = pendingAvatar;
       const r = await api('/api/account', { method: 'PATCH', body });
+      markUiDraftsReset(e.target);
       applyUser(r);
       toast('حُفظت بيانات الحساب في قاعدة البيانات');
     });
@@ -4468,6 +5085,7 @@ function renderAccountSettings() {
       await busyButton(btn, 'جارٍ التغيير…', async () => {
         const r = await api('/api/account/password', { method: 'POST',
           body: { scope, currentPassword, newPassword, confirmPassword } });
+        markUiDraftsReset(e.target);
         applyUser(r);
         toast(r.message || 'تغيّرت كلمة المرور وأُبطلت كل الجلسات القديمة');
       });
@@ -4503,7 +5121,7 @@ async function compressAvatar(file) {
 
 let editingAccIndex = -1;
 function renderSettings() {
-  if (isAdmin()) return renderAccountSettings();
+  if (isAdmin()) return preserveUi(renderAccountSettings);
 
   const s = state.settings;
   const channels = state.channels || [];
@@ -4614,18 +5232,18 @@ function renderSettings() {
   $('#settings-sync').addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'جارٍ المزامنة…';
     try { const r = await api('/api/sync/sheet', { method: 'POST' }); toast(r.message); await refresh(); }
-    catch (err) { toast(err.message, true); renderSettings(); }
+    catch (err) { toast(err.message, true); preserveUi(renderSettings); }
   });
   $('#weights-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const productWeights = {};
     document.querySelectorAll('.weight-inp').forEach((el) => { productWeights[el.dataset.product] = Number(el.value) || 1; });
-    try { const r = await api('/api/settings', { method: 'PUT', body: { productWeights } }); state.settings = r.settings; toast('حُفظت الأوزان'); }
+    try { const r = await api('/api/settings', { method: 'PUT', body: { productWeights } }); state.settings = r.settings; markUiDraftsReset(e.target); toast('حُفظت الأوزان'); }
     catch (err) { toast(err.message, true); }
   });
   const saveSettings = async (patch) => {
     const r = await api('/api/settings', { method: 'PUT', body: patch });
-    state.settings = r.settings; state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null; renderSettings(); toast('تحدّثت المعلومات فورًا');
+    state.settings = r.settings; state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null; preserveUi(renderSettings); toast('تحدّثت المعلومات فورًا');
   };
   let editingStudy = -1;
   $('#add-study').addEventListener('click', () => { editingStudy = -1;
@@ -4654,7 +5272,7 @@ function renderSettings() {
     if (!study.name) return toast('أدخل اسم الدراسة', true);
     const studies = [...(s.studies || [])];
     if (editingStudy >= 0) studies[editingStudy] = study; else studies.push(study);
-    try { await saveSettings({ studies }); toast('حُفظت الدراسة'); }
+    try { markUiDraftsReset($('#study-modal')); await saveSettings({ studies }); toast('حُفظت الدراسة'); }
     catch (err) { toast(err.message, true); }
   });
   document.querySelectorAll('[data-del-study]').forEach((el) => el.addEventListener('click', async () => {
@@ -4669,7 +5287,7 @@ function renderSettings() {
     const legacy = s.legacyAdAccounts ?? s.adAccounts ?? [];
     const next = editingAccIndex >= 0
       ? legacy.map((a, i) => (i === editingAccIndex ? id : a)) : [...legacy, id];
-    try { await saveSettings({ adAccounts: [...new Set(next)] });
+    try { markUiDraftsReset($('#acc-id')); await saveSettings({ adAccounts: [...new Set(next)] });
       toast(editingAccIndex >= 0 ? 'حُفظ تعديل الحساب' : 'أُضيف الحساب'); editingAccIndex = -1; }
     catch (err) { toast(err.message, true); }
   });
@@ -4677,7 +5295,7 @@ function renderSettings() {
     editingAccIndex = Number(el.dataset.editAcc);
     $('#acc-id').value = (s.legacyAdAccounts ?? s.adAccounts ?? [])[editingAccIndex] || '';
     $('#add-acc').textContent = '💾 حفظ تعديل الحساب';
-    $('#acc-id').focus();
+    $('#acc-id').focus({ preventScroll: true });
   }));
   document.querySelectorAll('[data-del-acc]').forEach((el) => el.addEventListener('click', async () => {
     const legacy = s.legacyAdAccounts ?? s.adAccounts ?? [];
@@ -4768,6 +5386,6 @@ document.addEventListener('focusout', () => {
     if (!pendingSilentRefresh || $('#modal-root')?.children.length) return;
     if (['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || '')) return;
     pendingSilentRefresh = false;
-    const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y);
+    renderNav(); render();
   }, 350);
 });

@@ -8,24 +8,86 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="/brand.css?v=1">
-<link rel="stylesheet" href="/styles.css?v=70">
+<script>
+/* المسار والعنوان قبل أول رسم: /orders طلبيات فورًا، لا نظرة عامة. */
+(function(){try{
+  if(/^#\//.test(location.hash))history.replaceState({},'',location.hash.slice(1));
+  var parts=location.pathname.replace(/^\//,'').split('/');
+  var routes=['overview','orders','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
+  var view=parts[0]==='product'&&parts[1]?'product':routes.indexOf(parts[0])>=0?parts[0]:'overview';
+  var titles={overview:'نظرة عامة',orders:'الطلبيات',earnings:'أرباحك',product:decodeURIComponent(parts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',settings:'الإعدادات'};
+  document.documentElement.dataset.route=view;
+  document.documentElement.dataset.routeTitle=titles[view]||'DORVILO';
+  document.title=(titles[view]||'DORVILO')+' — لوحة تحكم البزنس';
+  if(localStorage.theme==='dark')document.documentElement.classList.add('boot-dark');
+}catch(e){document.documentElement.dataset.route='overview';}})();
+</script>
+<link rel="preload" href="/app.js?v=214" as="script">
+<link rel="preload" href="/styles.css?v=72" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/brand.css?v=1" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="/styles.css?v=72"><link rel="stylesheet" href="/brand.css?v=1"></noscript>
 <style>
-/* هيكل تحميل فوري: يظهر مع أول رسم قبل وصول البيانات، فلا صفحة بيضاء */
-#boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#f4f6f8;color:#1c2733;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;z-index:999}
-/* اللوغو الرسمي الكامل ثابت بلا حركة لكل الأدوار؛ الدوّار وحده يتحرك */
-#boot .boot-logo{width:min(340px,78vw);aspect-ratio:864/234;display:block}
-body.dark #boot{background:#0E1B2C;color:#F4F7FA}
-body.dark #boot .boot-logo{background:#fff;border-radius:14px;padding:10px 14px;box-sizing:border-box}
-#boot .boot-spin{width:34px;height:34px;border-radius:50%;border:4px solid #d7dee5;border-top-color:#D9480F;animation:bootspin .8s linear infinite}
-#boot .boot-text{font-size:16px;font-weight:600}
+/* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
+*{box-sizing:border-box}
+html{scrollbar-gutter:stable}
+body{margin:0;background:#F3F5F7;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
+html.boot-dark body{background:#0E1B2C;color:#F4F7FA}
+#boot{position:fixed;inset:0;z-index:999;overflow:auto;background:#F3F5F7;padding:18px}
+html.boot-dark #boot{background:#0E1B2C;color:#F4F7FA}
+.boot-inner{max-width:1440px;margin:0 auto}
+.boot-head{display:flex;align-items:center;gap:16px;min-height:58px;padding:8px 12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
+html.boot-dark .boot-head{background:#16283F;border-color:#2A3D57}
+#boot .boot-logo{width:min(220px,52vw);aspect-ratio:864/234;display:block;flex:none}
+html.boot-dark #boot .boot-logo{background:#fff;border-radius:10px;padding:6px 10px}
+.boot-title{font-size:19px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.boot-spin{width:24px;height:24px;flex:none;margin-inline-start:auto;border-radius:50%;border:3px solid #D7DEE5;border-top-color:#D9480F;animation:bootspin .8s linear infinite}
 @keyframes bootspin{to{transform:rotate(360deg)}}
+.boot-skeleton{display:grid;gap:12px;margin-top:16px}
+.boot-counters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.boot-counter{min-height:82px;padding:14px;text-align:center;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
+html.boot-dark .boot-counter{background:#16283F;border-color:#2A3D57}
+.boot-counter b{display:block;font-size:24px;color:#94A3B8}
+.boot-counter span{display:block;margin-top:4px;font-size:12px;font-weight:750;color:#5B6B7F}
+html.boot-dark .boot-counter span{color:#B8C4D4}
+.boot-block{position:relative;overflow:hidden;background:#E8EEF4;border:1px solid #E2E8F0;border-radius:14px}
+html.boot-dark .boot-block{background:#16283F;border-color:#2A3D57}
+.boot-block:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.58),transparent);transform:translateX(100%);animation:bootskl 1.35s ease-in-out infinite}
+html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.09),transparent)}
+@keyframes bootskl{to{transform:translateX(-100%)}}
+.boot-filters{min-height:118px}.boot-status{min-height:58px}.boot-table{min-height:420px}
+.boot-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.boot-card{min-height:132px}.boot-wide{min-height:260px}
+@media(max-width:1100px){.boot-counters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:820px){#boot{padding:10px}.boot-counters{grid-template-columns:repeat(2,minmax(0,1fr))}.boot-cards{grid-template-columns:1fr}.boot-table{min-height:360px}.boot-title{font-size:17px}}
+@media(prefers-reduced-motion:reduce){.boot-spin,.boot-block:after{animation:none}}
 </style>
 </head>
 <body>
-<div id="boot"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-spin" aria-hidden="true"></div><div class="boot-text">جارٍ تحميل لوحة التحكم…</div></div>
+<div id="boot" aria-busy="true"><div class="boot-inner">
+  <div class="boot-head"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-title" id="boot-title"></div><div class="boot-spin" aria-hidden="true"></div></div>
+  <div class="boot-skeleton" id="boot-skeleton"></div>
+</div></div>
+<script>
+/* يملأ هيكل المسار أثناء تحليل الصفحة، قبل أول رسم وقبل app.js. */
+(function(){try{
+  var view=document.documentElement.dataset.route||'overview';
+  var title=document.documentElement.dataset.routeTitle||'DORVILO';
+  document.getElementById('boot-title').textContent=title;
+  document.getElementById('boot').setAttribute('aria-label','جارٍ تحميل '+title);
+  var skeleton=document.getElementById('boot-skeleton');
+  if(view==='orders'){
+    var labels=['كل المتاحة للعمل','واردة اليوم','مؤكدة اليوم','بانتظار الاتصال','لا يرد/مغلق','مؤكدة بانتظار الرفع'];
+    skeleton.className='boot-skeleton orders-skeleton';
+    skeleton.innerHTML='<div class="boot-counters">'+labels.map(function(label){return '<div class="boot-counter"><b>—</b><span>'+label+'</span></div>'}).join('')+'</div><div class="boot-block boot-filters"></div><div class="boot-block boot-status"></div><div class="boot-block boot-table"></div>';
+  }else{
+    skeleton.innerHTML='<div class="boot-cards"><div class="boot-block boot-card"></div><div class="boot-block boot-card"></div><div class="boot-block boot-card"></div></div><div class="boot-block boot-wide"></div><div class="boot-block boot-table"></div>';
+  }
+  var pageTitle=document.getElementById('page-title');
+  if(pageTitle)pageTitle.textContent=title;
+}catch(e){}})();
+</script>
 <div id="auth" class="auth-wrap" hidden>
   <form id="auth-form" class="auth-card">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
@@ -55,13 +117,14 @@ body.dark #boot .boot-logo{background:#fff;border-radius:14px;padding:10px 14px;
          الصريح): بلا شريط بحث قديم. يُرسم محتواه من app.js حتى
          تتطابق اللغة والوضع واسم الصفحة الحالية. -->
     <div id="dorvilo-bar"></div>
-    <div class="drovia-current-page" id="current-page"><b id="page-title">نظرة عامة</b><span id="page-subtitle"></span></div>
+    <div class="drovia-current-page" id="current-page"><b id="page-title"></b><span id="page-subtitle"></span></div>
     <section id="content"></section>
   </main>
 </div>
 
+<script>try{document.getElementById('page-title').textContent=document.documentElement.dataset.routeTitle||''}catch(e){}</script>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
-<script src="/app.js?v=212"></script>
+<script src="/app.js?v=214"></script>
 </body>
 </html>

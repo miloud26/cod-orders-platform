@@ -530,8 +530,8 @@ function finishStats(stats) {
 // و12 مرتجعًا، وتفصيل كل متغير تحتها. الشحنة تُحسب مرة واحدة فقط:
 // المطابقة بمعرف SKU إن وُجد في بياناتها، ثم بمرجع طلبية المنصة
 // (منتج الشيت + متغيرها)، ثم بوصف الشركة مطابقًا لاسم متغير، ثم لاسم الشيت.
-export function aggregateCatalogStats(catalog, companyShipments = [], orders = []) {
-  companyShipments = enrichCompanyShipments(catalog, companyShipments, orders);
+export function aggregateCatalogStats(catalog, companyShipments = [], orders = [], opts = {}) {
+  if (!opts.enriched) companyShipments = enrichCompanyShipments(catalog, companyShipments, orders);
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
   const result = (catalog || []).map((p) => ({
     ...p,
@@ -720,8 +720,8 @@ function finishInventory(inv) {
 // حركة كل معرف وحده، ومجموع المنتج باسمه من الشيت فوقها. الشحنة تُحسب
 // مرة واحدة: بمعرفها المسجل لمتغيرها، وإن عُرف منتجها بلا معرف بعينه
 // دخلت مجموع المنتج «غير مصنّف» ولم تُنسب لمتغير اختراعًا.
-export function computeCatalogInventory(catalog, companyShipments = [], orders = []) {
-  const enriched = enrichCompanyShipments(catalog, companyShipments, orders);
+export function computeCatalogInventory(catalog, companyShipments = [], orders = [], opts = {}) {
+  const enriched = opts.enriched ? companyShipments : enrichCompanyShipments(catalog, companyShipments, orders);
   const orderByRef = new Map((orders || []).map((o) => [`ORD-${o.id}`, o]));
   return (catalog || []).map((product) => {
     const variants = (product.variants || []).map((v) => ({

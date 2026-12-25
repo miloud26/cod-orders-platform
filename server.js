@@ -466,7 +466,7 @@ const CONFIRMATION_SHIPMENT_FIELDS = [
   'status_name', 'tracking_url', 'sku', 'sheet_product_name', 'variant_name',
   'variant_sku', 'variant_partial', 'description', 'recipient_name',
   'recipient_mobile', 'recipient_address', 'recipient_zone',
-  'recipient_subzone', 'attempts', 'company_notes', 'company_admin_notes', 'cancellation_reason_id',
+  'recipient_subzone', 'attempts', 'pieces_count', 'company_notes', 'company_admin_notes', 'cancellation_reason_id',
   'delivered_or_returned_date', 'company_created_at', 'created_at', 'updated_at',
 ];
 const confirmationShipment = (row) => (row ? pickFields(row, CONFIRMATION_SHIPMENT_FIELDS) : row);
@@ -502,11 +502,22 @@ function confirmationSettings() {
 }
 const settingsForUser = (user) => (isConfirmation(user) ? confirmationSettings() : publicSettings());
 const catalogForUser = (user, catalog) => (isConfirmation(user) ? confirmationCatalog(catalog) : catalog);
-const shipmentsForUser = (user, rows) => (isConfirmation(user)
-  ? (rows || []).map(confirmationShipment)
-  // التفاصيل والهيستوري الخامان محفوظان في قاعدة البيانات فقط؛ لا
-  // يضخّمان bootstrap ولا يخرجان مع كل تحديث صامت.
-  : (rows || []).map(({ detail_raw_json, history_raw_json, ...row }) => row));
+const shipmentPiecesCount = (row) => {
+  if (Number(row?.pieces_count) > 0) return Math.round(Number(row.pieces_count));
+  let raw = row?.raw_json;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+  const fromProducts = Array.isArray(raw?.shipmentProducts)
+    ? raw.shipmentProducts.reduce((a, it) => a + (Number(it?.quantity) || 0), 0) : 0;
+  if (fromProducts > 0) return Math.round(fromProducts);
+  return Number(raw?.piecesCount) > 0 ? Math.round(Number(raw.piecesCount)) : null;
+};
+const shipmentsForUser = (user, rows) => (rows || []).map((row) => {
+  // الخام والتفاصيل والهيستوري في قاعدة البيانات فقط؛ bootstrap يحمل
+  // عدد القطع المستخرج وحده، فلا ميغابايتات raw مع كل تحميل/تحديث صامت.
+  const { raw_json, detail_raw_json, history_raw_json, ...clean } = row || {};
+  clean.pieces_count = shipmentPiecesCount(row);
+  return isConfirmation(user) ? confirmationShipment(clean) : clean;
+});
 // تفاصيل شحنة الشركة لعامل التأكيد: التتبع والحالة والزبون والمنتج فقط،
 // بلا سعر ولا محصّل ولا مستحق ولا رسوم ولا دفع.
 function confirmationShipmentDetail(detail) {
@@ -514,12 +525,13 @@ function confirmationShipmentDetail(detail) {
   const out = pickFields(detail, [
     'code', 'refNumber', 'description', 'status', 'recipientName',
     'recipientMobile', 'recipientAddress', 'recipientZone', 'recipientSubzone',
-    'service', 'branch', 'attempts', 'notes', 'adminNotes', 'cancellationReasonId',
-    'deliveredOrReturnedDate', 'trackingUrl', 'sku', 'variant_name',
+    'service', 'branch', 'originBranch', 'returnStatus', 'inWarehouse',
+    'piecesCount', 'returnPiecesCount', 'weight', 'attempts', 'notes', 'adminNotes', 'cancellationReasonId',
+    'createdAt', 'updatedAt', 'deliveryDate', 'deliveredOrReturnedDate', 'trackingUrl', 'sku', 'variant_name',
     'variant_sku', 'variant_partial', 'sheet_product_name',
   ]);
   if (Array.isArray(detail.history)) {
-    out.history = detail.history.map((h) => pickFields(h, ['status', 'createdAt', 'notes', 'adminNotes']));
+    out.history = detail.history.map((h) => pickFields(h, ['status', 'branch', 'originBranch', 'createdAt', 'updatedAt', 'notes', 'adminNotes', 'cancellationReasonId']));
   }
   return out;
 }
@@ -635,25 +647,57 @@ const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConf
   const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
   return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code)); };
 const attachPhoneProfiles = (orders) => { const profiles = refreshPhoneProfiles(db);
-  return orders.map((o) => ({ ...o, phone_profile: profiles.get(normalizePhone(o.phone)) || null })); };
+  // bootstrap يحمل ملخص الشارة فقط؛ تاريخ الهاتف الكامل يُجلب عند الضغط،
+  // فلا يتكرر تاريخ كل هاتف داخل كل طلبية عند كل تحميل.
+  return orders.map((o) => {
+    const c = profiles.get(normalizePhone(o.phone));
+    return { ...o, phone_profile: c ? pickFields(c, [
+      'phone', 'name', 'total', 'delivered', 'returned', 'cancelled',
+      'confirmed', 'rate', 'flag', 'duplicates', 'lastAt',
+    ]) : null };
+  }); };
+const stripNulls = (row) => Object.fromEntries(
+  Object.entries(row || {}).filter(([, v]) => v !== null));
 // طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
 // لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
 // لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
-const ordersForLink = () => db.prepare(`SELECT o.*, s.sku AS shipment_sku, s.code AS shipment_code,
-  s.sheet_product_name AS shipment_sheet_product_name
+const ordersForLink = () => db.prepare(`SELECT o.id, o.product, o.quantity, o.variant, o.notes,
+    o.sheet_notes, o.status, o.day, o.created_at,
+    CASE WHEN COALESCE(o.variant,'')='' THEN o.sheet_data ELSE '' END AS sheet_data,
+    s.sku AS shipment_sku, s.code AS shipment_code,
+    s.sheet_product_name AS shipment_sheet_product_name
   FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
   ORDER BY o.day DESC, o.hour DESC, o.id DESC`).all();
-const allShipments = () => db.prepare('SELECT * FROM shipments ORDER BY id DESC').all();
+const lightTableCache = new WeakMap();
+function lightTableRows(table, orderBy = '') {
+  let byTable = lightTableCache.get(db);
+  if (!byTable) { byTable = new Map(); lightTableCache.set(db, byTable); }
+  if (!byTable.has(table)) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)
+      .filter((c) => !['raw_json', 'detail_raw_json', 'history_raw_json'].includes(c));
+    byTable.set(table, cols);
+  }
+  const cols = byTable.get(table);
+  // raw_json يُقرأ فقط إن غاب SKU المحفوظ، لاستخراج معرف حقيقي إن وُجد؛
+  // غير ذلك لا يغادر قاعدة البيانات ولا يبطئ bootstrap.
+  return db.prepare(`SELECT ${cols.join(', ')},
+      CASE WHEN COALESCE(sku,'')='' THEN raw_json ELSE '' END AS raw_json
+    FROM ${table} ${orderBy}`).all();
+}
+const allShipments = () => lightTableRows('shipments', 'ORDER BY id DESC');
+const allCompanyShipmentsLight = () => lightTableRows('company_shipments', 'ORDER BY company_created_at DESC');
 // قسم «المنتجات»: منتج الشيت ومتغيراته بمعرفات SKU عند شركة التوصيل،
 // وإحصائيات الشركة مجمعة على مستوى المنتج عبر كل متغيراته
-const catalogWithStats = (orders, companyShipments) => {
-  const catalog = listCatalog(db);
-  const linkedOrders = ordersForLink();
-  const aggregated = aggregateCatalogStats(catalog, enrichCompanyShipments(catalog, companyShipments, linkedOrders), linkedOrders);
+const catalogWithStats = (orders, companyShipments, opts = {}) => {
+  const catalog = opts.catalog || listCatalog(db);
+  const linkedOrders = opts.linkedOrders || ordersForLink();
+  const enriched = opts.enrichedCompanyShipments
+    || enrichCompanyShipments(catalog, companyShipments, linkedOrders);
+  const aggregated = aggregateCatalogStats(catalog, enriched, linkedOrders, { enriched: true });
   // لقطات الإحصائيات المجمّعة تُحفظ في قاعدة البيانات (تُكتب عند التغيّر فقط)
   saveCatalogStatsSnapshots(db, aggregated);
   // المخزون لكل معرف وحده (كميته الخاصة) مع مجموع المنتج باسمه من الشيت
-  const inventory = computeCatalogInventory(catalog, companyShipments, linkedOrders);
+  const inventory = computeCatalogInventory(catalog, enriched, linkedOrders, { enriched: true });
   aggregated.forEach((pr, i) => {
     pr.inventory = inventory[i]?.inventory || null;
     pr.unassignedInventory = inventory[i]?.unassignedInventory || null;
@@ -816,8 +860,12 @@ async function shipOrder(order, params, actor) {
       JSON.stringify(created || {}), nowIso());
   db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
-    type: 'shipment', to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
-    source: 'delivery', actor, note: 'رُفع لشركة التوصيل',
+    type: 'shipment', from: order.status || 'بدون حالة',
+    to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
+    source: 'delivery', actor,
+    note: ['رُفع لشركة التوصيل', resolvedVariant?.variant?.variant_name || '',
+      resolvedVariant?.variant?.sku ? `SKU ${resolvedVariant.variant.sku}` : '',
+      `${zoneName} / ${subzoneName}`].filter(Boolean).join(' · '),
   });
   // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
   const cfg = sheetConfig();
@@ -829,7 +877,7 @@ async function shipOrder(order, params, actor) {
   return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
 }
 
-function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmount, collectedAmount, paidToCustomer, trackingUrl }, source, actor = '') {
+function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmount, collectedAmount, paidToCustomer, trackingUrl, branchName = '', originBranchName = '', attempts = null, notes = '', cancellationReasonId = null }, source, actor = '') {
   const name = statusName || SHIPMENT_STATUS_AR[statusCode] || statusCode;
   // التحديث التلقائي كل دقيقة: لا كتابة إن لم يتغير شيء فعليًا،
   // وإلا بدت القاعدة "معدَّلة" كل دقيقة وأُعيد نسخها كاملة إلى Turso.
@@ -848,6 +896,13 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
     addEvent(db, shipment.order_id, {
       type: 'delivery_status', from: shipment.status_name || shipment.status_code,
       to: name, source, actor,
+      note: [shipment.code ? `كود ${shipment.code}` : '',
+        originBranchName && branchName ? `من فرع ${originBranchName} إلى فرع ${branchName}`
+          : branchName ? `الفرع: ${branchName}` : '',
+        attempts !== null && attempts !== undefined ? `المحاولات: ${attempts}` : '',
+        notes || '',
+        cancellationReasonId !== null && cancellationReasonId !== undefined
+          ? `سبب الإرجاع/الإلغاء عند الشركة: رقم ${cancellationReasonId}` : ''].filter(Boolean).join(' · '),
     });
   }
 }
@@ -1298,6 +1353,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
               statusCode: r.status.code, statusName: r.status.name,
               deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
               paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
+              branchName: r.branch?.name || '', originBranchName: r.originBranch?.name || '',
+              attempts: r.attempts ?? null, notes: r.notes || '',
             }, 'delivery', actor);
           }
           continue;
@@ -1324,6 +1381,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             statusCode: r.status.code, statusName: r.status.name,
             deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
             paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
+            branchName: r.branch?.name || '', originBranchName: r.originBranch?.name || '',
+            attempts: r.attempts ?? null, notes: r.notes || '',
           }, 'delivery', actor);
         }
       }
@@ -2062,6 +2121,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=u
 
 let lastSyncCheckAt = 0;
 const staticCache = new Map();
+let lastBootstrapMaintenanceAt = 0;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
@@ -2295,6 +2355,7 @@ const server = createServer(async (req, res) => {
         updateShipmentStatus(shipment, {
           statusCode: body.shipmentStatusCode,
           deliveredAmount: body.deliveredAmount, collectedAmount: body.deliveredAmount,
+          notes: body.notes || '', cancellationReasonId: body.cancellationReasonId ?? null,
         }, 'webhook');
       }
       // ملاحظة رجل التوصيل عند قرار الحالة (ومنها الرجوع النهائي) وسبب
@@ -2360,6 +2421,16 @@ const server = createServer(async (req, res) => {
     // --- CRM: زبائن بالهاتف، مهام متابعة، سجل تدقيق، أداء فريق ---
     // كلها من بيانات حقيقية موجودة (طلبات/شحنات/أحداث)، بلا اختراع،
     // والمال لا يخرج لعامل التأكيد: لا أسعار شراء ولا محصّل ولا ربح.
+    const phoneProfileMatch = path.match(/^\/api\/orders\/(\d+)\/phone-profile$/);
+    if (phoneProfileMatch && req.method === 'GET') {
+      if (!need('read')) return;
+      if (!['admin', 'confirmation'].includes(user.role)) return fail(res, 403, 'ملف الهاتف للمدير وعامل التأكيد');
+      const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(phoneProfileMatch[1]));
+      if (!order) return fail(res, 404, 'الطلب غير موجود');
+      if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
+      const profile = refreshPhoneProfiles(db).get(normalizePhone(order.phone)) || null;
+      return sendJson(res, 200, { profile });
+    }
     if (path === '/api/crm/customers' && req.method === 'GET') {
       if (!need('read')) return;
       if (!['admin', 'confirmation'].includes(user.role)) return fail(res, 403, 'الزبائن للمدير وعامل التأكيد');
@@ -2458,26 +2529,29 @@ const server = createServer(async (req, res) => {
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
       if (!need('read')) return;
-      // الملغاة بعد 24 ساعة من إلغائها تختفي من الواجهة وحدها عند أول
-      // جلب بعدها (التحديث التلقائي كل 5 دقائق)، بلا تدخل بشري
-      autoHideCancelledOrders(db);
-      backfillPayoutShipmentDetails();
+      // صيانة دورية لا مع كل تحميل: الإخفاء التلقائي له مؤقّته أيضًا،
+      // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
+      if (Date.now() - lastBootstrapMaintenanceAt > 15 * 60 * 1000) {
+        lastBootstrapMaintenanceAt = Date.now();
+        autoHideCancelledOrders(db);
+        backfillPayoutShipmentDetails();
+      }
       detectStoredCompanyPayoutOnce();
       const ordersRaw = visibleOrders(user);
-      const orders = attachPhoneProfiles(ordersRaw);
+      const orders = attachPhoneProfiles(ordersRaw).map(({ sheet_data, dedupe_key, ...o }) => stripNulls(o));
       const catalog = listCatalog(db);
-      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), ordersForLink());
+      const linkedOrders = ordersForLink();
+      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
       const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
-      const companyAll = enrichCompanyShipments(catalog,
-        db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), ordersForLink());
+      const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
       const companyShipments = visibleCompanyShipments(user, companyAll, ordersRaw, shipments);
       const stats = computeStats(ordersRaw, shipments);
       return sendJson(res, 200, {
         user: ownAccount(user), orders,
-        shipments: shipmentsForUser(user, shipments),
-        companyShipments: shipmentsForUser(user, companyShipments),
+        shipments: shipmentsForUser(user, shipments).map(stripNulls),
+        companyShipments: shipmentsForUser(user, companyShipments).map(stripNulls),
         settings: settingsForUser(user),
-        productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments)),
+        productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments, { catalog, linkedOrders, enrichedCompanyShipments: companyShipments })),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: isConfirmation(user) ? confirmationStats(stats) : stats,
         statuses: PRE_SHIPMENT_STATUSES,
@@ -2644,16 +2718,81 @@ const server = createServer(async (req, res) => {
     const eventsMatch = path.match(/^\/api\/orders\/(\d+)\/events$/);
     if (eventsMatch && req.method === 'GET') {
       if (!need('read')) return;
-      const evOrder = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(eventsMatch[1]));
-      if (isConfirmation(user) && (!evOrder || !orderBelongsToWorker(evOrder, user.id))) return fail(res, 403, 'هذه الطلبية ليست من عملك');
-      let events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(Number(eventsMatch[1]));
-      const shipmentRow = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
-      if (isConfirmation(user)) {
-        // أحداث السعر تحمل مبالغ: لا تصل لعامل التأكيد
-        events = events.filter((e) => e.type !== 'price');
+      const orderId = Number(eventsMatch[1]);
+      const evOrder = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+      if (!evOrder) return fail(res, 404, 'الطلب غير موجود');
+      if (isConfirmation(user) && !orderBelongsToWorker(evOrder, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
+      const parseSavedJson = (raw) => {
+        try { const v = JSON.parse(raw || 'null'); return v && typeof v === 'object' ? v : null; }
+        catch { return null; }
+      };
+      let events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(orderId);
+      const shipmentRow = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(orderId) || null;
+      const companyRow = shipmentRow?.code
+        ? db.prepare('SELECT * FROM company_shipments WHERE code=?').get(shipmentRow.code)
+        : db.prepare('SELECT * FROM company_shipments WHERE ref_number=? ORDER BY updated_at DESC LIMIT 1').get(`ORD-${orderId}`);
+      const shipmentCode = shipmentRow?.code || companyRow?.code || '';
+      let companyHistory = shipmentCode
+        ? db.prepare(`SELECT * FROM company_shipment_history WHERE code=?
+            ORDER BY COALESCE(company_created_at, fetched_at) ASC, id ASC`).all(shipmentCode)
+        : [];
+      if (!companyHistory.length && companyRow?.history_raw_json) {
+        const saved = parseSavedJson(companyRow.history_raw_json);
+        if (Array.isArray(saved)) companyHistory = saved.map((h, i) => ({
+          id: `saved-${i}`, code: shipmentCode,
+          status_code: h?.status?.code || '', status_name: h?.status?.name || '',
+          notes: h?.notes || '', admin_notes: h?.adminNotes || '',
+          cancellation_reason_id: h?.cancellationReasonId ?? null,
+          company_created_at: h?.createdAt || null, company_updated_at: h?.updatedAt || null,
+          raw_json: JSON.stringify(h || {}), fetched_at: companyRow.company_full_synced_at || companyRow.updated_at || '',
+        }));
       }
-      return sendJson(res, 200, { events,
-        shipment: isConfirmation(user) ? confirmationShipment(shipmentRow) : shipmentRow });
+      companyHistory = companyHistory.map((h) => {
+        const raw = parseSavedJson(h.raw_json) || {};
+        const out = { ...h, raw: isConfirmation(user)
+          ? pickFields(raw, ['status', 'branch', 'originBranch', 'createdAt', 'updatedAt', 'notes', 'adminNotes', 'cancellationReasonId'])
+          : raw };
+        delete out.raw_json; delete out.history_key;
+        return out;
+      });
+      const webhookNotes = shipmentCode
+        ? db.prepare('SELECT * FROM company_webhook_notes WHERE code=?').get(shipmentCode) || null : null;
+      let audit = db.prepare(`SELECT * FROM audit_log
+        WHERE entity IN ('order','orders') AND (entity_id=? OR entity_id LIKE ?)
+        ORDER BY id ASC`).all(String(orderId), `%${orderId}%`)
+        .filter((a) => String(a.entity_id).split(',').map((x) => x.trim()).includes(String(orderId)));
+      let tasks = db.prepare('SELECT * FROM crm_tasks WHERE order_id=? ORDER BY created_at ASC, id ASC').all(orderId);
+      const payoutShipments = user.role === 'admin'
+        ? db.prepare(`SELECT ps.*, p.payout_date, p.amount AS payout_amount, p.reference AS payout_reference
+            FROM payout_shipments ps JOIN payouts p ON p.id=ps.payout_id
+            WHERE ps.order_id=? OR (? <> '' AND ps.code=?)
+            ORDER BY p.payout_date ASC, ps.id ASC`).all(orderId, shipmentCode, shipmentCode)
+        : [];
+      const companyDetailRaw = parseSavedJson(companyRow?.detail_raw_json);
+      const shipmentRaw = parseSavedJson(shipmentRow?.raw_json);
+      const orderOut = { ...evOrder };
+      delete orderOut.dedupe_key;
+      if (isConfirmation(user)) {
+        // أحداث السعر والإسناد تحمل مالًا/هوية عامل آخر: لا تصل لعامل التأكيد
+        events = events.filter((e) => e.type !== 'price' && e.type !== 'assignment');
+        audit = audit.filter((a) => !/سعر|مبلغ|سحب|مستحق|محص/.test(`${a.action} ${a.details}`));
+        tasks = tasks.map((t) => pickFields(t, ['id','title','type','status','due_at','note','created_at','updated_at','done_at']));
+        for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at']) delete orderOut[f];
+      }
+      const companyOut = companyRow ? { ...companyRow } : null;
+      if (companyOut) {
+        delete companyOut.detail_raw_json; delete companyOut.history_raw_json; delete companyOut.raw_json;
+      }
+      const shipmentOut = shipmentRow ? { ...shipmentRow } : null;
+      if (shipmentOut) delete shipmentOut.raw_json;
+      return sendJson(res, 200, {
+        order: orderOut, events, audit, tasks, payoutShipments,
+        shipment: isConfirmation(user) ? confirmationShipment(shipmentOut) : shipmentOut,
+        shipmentRaw: isConfirmation(user) ? confirmationShipmentDetail(shipmentRaw) : shipmentRaw,
+        companyShipment: isConfirmation(user) ? confirmationShipment(companyOut) : companyOut,
+        companyDetail: isConfirmation(user) ? confirmationShipmentDetail(companyDetailRaw) : companyDetailRaw,
+        companyHistory, webhookNotes,
+      });
     }
 
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
@@ -2666,7 +2805,12 @@ const server = createServer(async (req, res) => {
       if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
       const upd = db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?');
       db.exec('BEGIN');
-      try { for (const id of ids) { upd.run(status, nowIso(), id); markWorked(db,id,user,status); addEvent(db, id, { type: 'status', from: '', to: status, source: 'bulk', actor: user }); } db.exec('COMMIT'); }
+      try { for (const id of ids) {
+        const before = db.prepare('SELECT status FROM orders WHERE id=?').get(id);
+        if (!before || before.status === status) continue;
+        upd.run(status, nowIso(), id); markWorked(db,id,user,status);
+        addEvent(db, id, { type: 'status', from: before.status || '', to: status, source: 'bulk', actor: user });
+      } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${ids.length})`);
       return sendJson(res, 200, { ok: true, count: ids.length });
@@ -2743,8 +2887,19 @@ const server = createServer(async (req, res) => {
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
       db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
         .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
-      if (total !== order.total) addEvent(db, order.id, { type: 'price', from: String(order.total), to: String(total), source: 'manual', actor: user });
-      if (commune !== order.commune || subzoneName !== (order.subzone_name || '')) addEvent(db, order.id, { type: 'zone', from: `${order.commune} / ${order.subzone_name || ''}`, to: `${commune} / ${subzoneName}`, source: 'manual', actor: user });
+      if (price !== (order.price ?? null) || delevery !== (order.delevery ?? null) || total !== order.total) {
+        const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;
+        addEvent(db, order.id, { type: 'price', from: money(order.price, order.delevery, order.total),
+          to: money(price, delevery, total), source: 'manual', actor: user });
+      }
+      if (wilaya !== order.wilaya || commune !== order.commune || subzoneName !== (order.subzone_name || '')
+        || zoneId !== order.zone_id || subzoneId !== order.subzone_id) {
+        addEvent(db, order.id, { type: 'zone',
+          from: `${order.wilaya || ''} / ${order.commune || ''} / ${order.subzone_name || ''}`,
+          to: `${wilaya || ''} / ${commune || ''} / ${subzoneName || ''}`, source: 'manual', actor: user });
+      }
+      if (quantity !== order.quantity) addEvent(db, order.id, { type: 'quantity', from: String(order.quantity), to: String(quantity), source: 'manual', actor: user });
+      if (variant !== (order.variant || '')) addEvent(db, order.id, { type: 'variant', from: order.variant || '', to: variant, source: 'manual', actor: user });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user });
       if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user });
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user });

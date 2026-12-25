@@ -1,4 +1,4 @@
-import { nowIso, getSetting, setSetting } from './db.js';
+import { nowIso, getSetting, setSetting, addEvent } from './db.js';
 const isConfirmedStatus = (st) => { const x=String(st||''); return !x.includes('غير') && !x.includes('ملغ') && (x.includes('مؤكد')||x.includes('تأكيد')||x.includes('مرفوعة لشركة التوصيل')); };
 
 export const normalizePhone = (v) => {
@@ -43,7 +43,7 @@ function nextRoundRobin(db, key, workers) {
   setSetting(db, key, String(cursor + 1));
   return worker;
 }
-export function assignOrder(db, order, { sourcePrefix = '' } = {}) {
+export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null } = {}) {
   if (!order || order.assigned_to_id) return order?.assigned_to_id || null;
   const workers = activeWorkers(db);
   if (!workers.length) return null;
@@ -59,11 +59,23 @@ export function assignOrder(db, order, { sourcePrefix = '' } = {}) {
     source = 'round-robin';
   }
   if (!worker) return null;
-  db.prepare('UPDATE orders SET assigned_to_id=?, assigned_at=?, assignment_source=? WHERE id=? AND assigned_to_id IS NULL')
+  const info = db.prepare('UPDATE orders SET assigned_to_id=?, assigned_at=?, assignment_source=? WHERE id=? AND assigned_to_id IS NULL')
     .run(worker.id, nowIso(), sourcePrefix + source, order.id);
+  if (info.changes) {
+    try { addEvent(db, order.id, { type: 'assignment',
+      from: fromWorker ? `${displayName(fromWorker)} (${personCodeFor(fromWorker)})` : 'غير مسندة',
+      to: `${displayName(worker)} (${personCodeFor(worker)})`, source: 'system', actor: 'النظام',
+      note: sourcePrefix + source }); } catch { /* الإسناد لا يكسره سجل الهيستوري */ }
+  }
   return worker.id;
 }
 export function assignUnassignedOrders(db) {
+  // فحص رخيص أولًا: bootstrap المتكرر لا يعيد مسح الإسناد بلا حاجة.
+  const needsWork = db.prepare(`SELECT EXISTS(
+      SELECT 1 FROM orders o LEFT JOIN users u ON u.id=o.assigned_to_id
+      WHERE o.assigned_to_id IS NULL
+         OR (u.id IS NULL OR u.active <> 1 OR u.role <> 'confirmation')) AS n`).get()?.n;
+  if (!needsWork) return 0;
   // أي إسناد قديم لعامل معطّل/محذوف/لم يعد عامل تأكيد يُعاد توجيهه
   // وحده أولًا، فلا تبقى طلبية قابلة للعمل عالقة عند من لا يعمل.
   redistributeInactiveWorkerOrders(db);
@@ -91,9 +103,10 @@ export function redistributeWorkerOrders(db, workerId) {
   db.exec('BEGIN');
   try {
     const clear = db.prepare('UPDATE orders SET assigned_to_id=NULL, assigned_at=NULL, assignment_source=? WHERE id=? AND assigned_to_id=?');
+    const fromWorker = db.prepare('SELECT id, username, full_name, person_code, worker_code, role FROM users WHERE id=?').get(workerId);
     for (const o of rows) {
       clear.run('', o.id, workerId);
-      const to = assignOrder(db, { ...o, assigned_to_id: null }, { sourcePrefix: 'redistributed-' });
+      const to = assignOrder(db, { ...o, assigned_to_id: null }, { sourcePrefix: 'redistributed-', fromWorker });
       if (to) { reassigned++; byWorker[to] = (byWorker[to] || 0) + 1; }
     }
     db.exec('COMMIT');
@@ -179,8 +192,31 @@ export function attributeReceivedOrdersToConf004(db) {
 // كلما ظهر الرقم نفسه أو تغيرت حالة شحنته. القاعدة المعلنة للتنبيه:
 // غير موثوق إن مرتجعات>=2 ونسبة الاستلام<50% أو ملغاة>=3؛
 // وفي إن مستلمة>=3 ونسبة الاستلام>=80%.
+const phoneProfileCache = new WeakMap();
+function phoneProfileSignature(db) {
+  try {
+    const o = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(id),0) ids, COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(LENGTH(COALESCE(status,''))+LENGTH(COALESCE(phone,''))+LENGTH(COALESCE(product,''))
+        +LENGTH(COALESCE(customer_name,''))+LENGTH(COALESCE(day,''))+LENGTH(COALESCE(wilaya,''))
+        +LENGTH(COALESCE(commune,''))),0) lens FROM orders`).get();
+    const sh = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(LENGTH(COALESCE(status_code,''))+LENGTH(COALESCE(code,''))),0) lens FROM shipments`).get();
+    const cs = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(LENGTH(COALESCE(status_code,''))+LENGTH(COALESCE(recipient_mobile,''))
+        +LENGTH(COALESCE(recipient_name,''))+LENGTH(COALESCE(sheet_product_name,''))
+        +LENGTH(COALESCE(description,''))+LENGTH(COALESCE(company_created_at,''))),0) lens
+      FROM company_shipments`).get();
+    return [o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens].join('|');
+  } catch { return ''; }
+}
 export function refreshPhoneProfiles(db) {
-  const orders = db.prepare('SELECT * FROM orders ORDER BY id ASC').all();
+  // bootstrap قراءة متكررة: بلا تغير حقيقي لا إعادة حساب ولا كتابة،
+  // فلا تُفعَّل نسخة Turso كاملة قبل كل رد تحميل.
+  const signature = phoneProfileSignature(db);
+  const cached = phoneProfileCache.get(db);
+  if (signature && cached?.signature === signature) return cached.profiles;
+  const orders = db.prepare(`SELECT id, phone, customer_name, product, status, day, created_at, wilaya, commune
+    FROM orders ORDER BY id ASC`).all();
   const ships = db.prepare('SELECT order_id, status_code, code FROM shipments').all();
   const shipByOrder = new Map(ships.map((x) => [x.order_id, x]));
   const shipCodes = new Set(ships.map((x) => x.code).filter(Boolean));
@@ -228,6 +264,7 @@ export function refreshPhoneProfiles(db) {
     delivered=excluded.delivered,returned=excluded.returned,cancelled=excluded.cancelled,confirmed=excluded.confirmed,
     delivery_rate=excluded.delivery_rate,flag=excluded.flag,duplicates=excluded.duplicates,history=excluded.history,
     last_order_at=excluded.last_order_at,updated_at=excluded.updated_at`);
+  const existing = new Map(db.prepare('SELECT * FROM phone_profiles').all().map((r) => [r.phone, r]));
   const out = new Map();
   for (const c of by.values()) {
     const decided = c.delivered + c.returned;
@@ -236,12 +273,20 @@ export function refreshPhoneProfiles(db) {
     const flag = (c.returned >= 2 && rate !== null && rate < 50) || c.cancelled >= 3 ? 'غير موثوق'
       : c.delivered >= 3 && rate !== null && rate >= 80 ? 'وفي' : '';
     const history = c.history.sort((a, b) => String(b.day).localeCompare(String(a.day)) || (b.id || 0) - (a.id || 0)).slice(0, 100);
-    up.run(c.phone, JSON.stringify([...c.names]), c.total, c.delivered, c.returned, c.cancelled, c.confirmed,
-      rate, flag, JSON.stringify(duplicates), JSON.stringify(history), c.lastAt, nowIso());
+    const row = { phone: c.phone, names: JSON.stringify([...c.names]), total_orders: c.total,
+      delivered: c.delivered, returned: c.returned, cancelled: c.cancelled, confirmed: c.confirmed,
+      delivery_rate: rate, flag, duplicates: JSON.stringify(duplicates),
+      history: JSON.stringify(history), last_order_at: c.lastAt };
+    const oldRow = existing.get(c.phone);
+    const unchanged = oldRow && Object.keys(row).every((k) => String(oldRow[k] ?? '') === String(row[k] ?? ''));
+    if (!unchanged) up.run(row.phone, row.names, row.total_orders, row.delivered, row.returned,
+      row.cancelled, row.confirmed, row.delivery_rate, row.flag, row.duplicates, row.history,
+      row.last_order_at, nowIso());
     out.set(c.phone, { phone: c.phone, name: [...c.names][0] || '', names: [...c.names], total: c.total,
       delivered: c.delivered, returned: c.returned, cancelled: c.cancelled, confirmed: c.confirmed,
       rate, flag, duplicates, lastAt: c.lastAt, orders: history });
   }
+  if (signature) phoneProfileCache.set(db, { signature, profiles: out });
   return out;
 }
 export function workerStats(db, workerId, from = '', to = '') {
