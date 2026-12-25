@@ -446,7 +446,7 @@ function renderMetaUpdateInPlace() {
   render();
   window.scrollTo(0, y);
 }
-async function syncMetaSpend({ silent = false, background = false } = {}) {
+async function syncMetaSpend({ silent = false, background = false, connectionId = null, appName = '', button = null } = {}) {
   const manualMeta = !silent && !background;
   // السحب اليدوي من قسم التطبيقات: الخادم يرجع لعامل التأكيد تأكيد
   // التحديث فقط بلا إنفاق ولا حملات إن وصل إليه.
@@ -461,11 +461,12 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
   } else {
     if (state.metaLoading) return;
     state.metaLoading = true; state.metaError = '';
-    document.querySelectorAll('.meta-sync-btn').forEach((b) => {
-      b.disabled = true; b.classList.add('loading');
-      b.dataset.label = b.innerHTML;
-      b.innerHTML = '⏳ جارٍ سحب البيانات من Ads Manager…';
-    });
+    // التحميل على زر التطبيق المضغوط وحده، لا كل الأزرار
+    if (button) {
+      button.disabled = true; button.classList.add('loading');
+      button.dataset.label = button.innerHTML;
+      button.innerHTML = '⏳ جارٍ سحب بيانات هذا التطبيق…';
+    }
   }
   const period = state.period;
   const periodKey = metaPeriodKey();
@@ -475,14 +476,19 @@ async function syncMetaSpend({ silent = false, background = false } = {}) {
     const force = !silent && !background;
     const range = period === 'custom'
       ? `&from=${encodeURIComponent(state.adminCustomFrom)}&to=${encodeURIComponent(state.adminCustomTo)}` : '';
-    const r = await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}${range}${force ? '&force=1' : ''}`,
-      { timeoutMs: 120000 });
+    const r = connectionId
+      ? await api(`/api/apps/meta-ads/${connectionId}/sync`, { method: 'POST', timeoutMs: 120000,
+          body: { preset, from: state.adminCustomFrom || '', to: state.adminCustomTo || '' } })
+      : await api(`/api/meta/spend?preset=${encodeURIComponent(preset)}${range}${force ? '&force=1' : ''}`,
+          { timeoutMs: 120000 });
     if (seq !== metaRequestSeq || period !== state.period || periodKey !== metaPeriodKey()) return;
     if (r.refreshedOnly) { toast('تم تحديث بيانات Ads Manager فورًا'); return; }
     const changed = applyMetaSpendResponse(r, periodKey);
     if (!silent && !background) {
-      const total = (r.campaigns || []).reduce((a, c) => a + (Number(c.spend) || 0), 0);
-      toast(`سُحبت بيانات Ads Manager: ${(r.campaigns || []).length} حملة، الإنفاق $${total.toFixed(2)}`
+      const appRows = connectionId ? (r.appCampaigns || []) : (r.campaigns || []);
+      const total = connectionId ? Number(r.appSpend || 0)
+        : appRows.reduce((a, c) => a + (Number(c.spend) || 0), 0);
+      toast(`سُحبت بيانات ${appName || r.connectionName || 'Ads Manager'}: ${appRows.length} حملة، الإنفاق $${total.toFixed(2)}`
         + (state.metaErrors.length ? ` — تنبيه: ${state.metaErrors[0]}` : ''),
         false, state.metaErrors.length ? 'warn' : '');
     } else if (changed) {
@@ -507,9 +513,14 @@ async function pollMetaSpendAutomatic() {
   if (document.visibilityState === 'hidden') return;
   await syncMetaSpend({ silent: true, background: true });
 }
-const metaSyncBtn = (cls = '') => `<button type="button" class="btn primary meta-sync-btn ${cls}" ${state.metaLoading ? 'disabled' : ''}>${state.metaLoading ? '⏳ جارٍ سحب البيانات من Ads Manager…' : '📣 سحب البيانات من Ads Manager'}</button>`;
-const bindMetaSyncBtns = () => document.querySelectorAll('.meta-sync-btn')
-  .forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); syncMetaSpend(); }));
+// زر سحب عند كل تطبيق/اتصال وحده، يسحب بيانات ذلك التطبيق فقط
+const metaSyncBtn = (app, cls = '') => `<button type="button" class="btn primary meta-sync-btn ${cls}"
+  data-meta-sync-app="${app.id}" data-meta-sync-name="${esc(app.name)}"
+  ${state.metaLoading || !app.active || !app.tokenSaved ? 'disabled' : ''}
+  title="${!app.active ? 'التطبيق موقوف' : !app.tokenSaved ? 'لا توكن محفوظ لهذا التطبيق' : 'سحب بيانات هذا التطبيق فقط'}">📣 سحب البيانات من Ads Manager</button>`;
+const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
+  .forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation();
+    syncMetaSpend({ connectionId: Number(b.dataset.metaSyncApp), appName: b.dataset.metaSyncName, button: b }); }));
 
 // ---------- المصادقة ----------
 // هيكل التحميل في index.html يظهر فورًا مع أول رسم؛ يُخفى عند ظهور
@@ -904,7 +915,6 @@ function renderNav() {
     html += navItem({ view: 'shipments', icon: 'shipments', label: 'الشحنات والتتبع', count: state.shipments.length });
     html += navItem({ view: 'fees', icon: 'fees', label: 'أسعار الشحن' });
     html += navItem({ view: 'inventory', icon: 'inventory', label: 'المخزون' });
-    html += navItem({ view: 'payouts', icon: 'payouts', label: 'معاملات مالية', count: (state.payouts || []).length });
   }
   $('#nav').innerHTML = html;
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
@@ -3564,7 +3574,7 @@ function payoutDetailsHtml(detailsList) {
   const sum = (rows, fn) => rows.reduce((a, x) => a + (Number(fn(x)) || 0), 0);
   const collectedOf = (r) => r.collected_amount ?? r.delivered_amount;
   const money = (v) => (v === null || v === undefined || v === '' ? '—' : fmt(v));
-  const sections = detailsList.map(({ payout: x, shipments }) => {
+  const sections = detailsList.map(({ payout: x, shipments, linkSummary }) => {
     const rows = shipments || [];
     const delivered = rows.filter((r) => payoutShipmentKind(r) === 'delivered');
     const returned = rows.filter((r) => payoutShipmentKind(r) === 'returned');
@@ -3577,8 +3587,11 @@ function payoutDetailsHtml(detailsList) {
     const shipmentRow = (r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r)].filter(Boolean).join(' ').toLowerCase())}">
         <td><div class="cell-main">${esc(r.code)}</div>
           ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}
+          ${r.order_id ? `<div class="cell-sub">طلبية #${esc(r.order_id)}</div>` : ''}
           <div class="cell-sub"><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>${r.status_name && r.status_name !== kindLabel(r) ? ` ${esc(r.status_name)}` : ''}</div></td>
-        <td><b class="payout-amount ${Number(r.amount) < 0 ? 'neg' : ''}">${fmt(r.amount)}</b></td>
+        <td><b class="payout-amount ${Number(r.amount) < 0 ? 'neg' : ''}">${fmt(r.amount)}</b>
+          ${r.shipment_amount !== null && r.shipment_amount !== undefined && Math.abs(Number(r.shipment_amount) - Number(r.amount)) > 0.005
+            ? `<div class="cell-sub">من مستحق شحنة ${fmt(r.shipment_amount)}</div>` : ''}</td>
         <td>${money(collectedOf(r))}</td>
         <td>${money(r.return_fees)}</td>
         <td>${esc(String(r.delivered_or_returned_date || '').slice(0, 10)) || '—'}</td>
@@ -3631,6 +3644,7 @@ function payoutDetailsHtml(detailsList) {
         <div><span>تاريخ التسجيل</span><b>${esc(String(x.created_at || '').replace('T', ' ').slice(0, 16)) || '—'}</b></div>
         ${x.note ? `<div><span>ملاحظة</span><b>${esc(x.note)}</b></div>` : ''}
       </div>
+      ${linkSummary?.sourceLabels?.length ? `<p class="muted payout-detail-note">${linkSummary.reconstructed ? '⚠️ ' : ''}${esc(linkSummary.sourceLabels.join(' · '))}${linkSummary.complete ? '' : ` — الفرق عن مبلغ السحب: ${fmt(linkSummary.difference)}`}</p>` : ''}
       ${rows.length ? `<div class="payout-kind-summary">
           <div class="delivered"><span>✅ طرود مسلّمة</span><b>${delivered.length}</b><small>مستحقها ${fmt(sum(delivered, (r) => r.amount))} · محصّلها ${fmt(sum(delivered, collectedOf))}</small></div>
           <div class="returned"><span>↩️ طرود مرتجعة</span><b>${returned.length}</b><small>مستحقها ${fmt(sum(returned, (r) => r.amount))} · رسوم إرجاعها ${fmt(sum(returned, (r) => r.return_fees))}</small></div>
@@ -3660,7 +3674,7 @@ function payoutDetailsHtml(detailsList) {
         ${groupHtml('returned', '↩️', 'الطرود المرتجعة', returned, 'لا طرود مرتجعة في هذا السحب.')}
         ${other.length ? groupHtml('other', '📦', 'طرود بحالات أخرى', other, '') : ''}
         <p class="empty payout-no-results" hidden>لا طرود مطابقة للبحث.</p>`
-      : '<p class="muted payout-detail-note">تفاصيل الطرود غير مخزنة لهذا السحب؛ المعروض أعلاه هو المتاح في قاعدة البيانات.</p>'}
+      : '<p class="muted payout-detail-note">لم نجد في سجلات الشحنات المدفوعة المحفوظة ربطًا يطابق مبلغ هذا السحب أو عدد شحناته، فلم نخترع طلبيات له؛ المعروض أعلاه هو المتاح في قاعدة البيانات.</p>'}
       <p class="muted payout-detail-note">🔒 هذا السحب محفوظ في قاعدة البيانات ولا يُحذف.</p>
     </section>`;
   }).join('');
@@ -3711,7 +3725,7 @@ function bindPayoutDetailTools(detailsList) {
     section.querySelector('.payout-csv')?.addEventListener('click', (e) => {
       const btn = e.currentTarget; const old = btn.textContent; btn.textContent = 'جارٍ التصدير…';
       const head = ['كود الطرد','المرجع','الحالة','المستحق','المحصّل','تاريخ التسليم/الرجوع','الزبون','المنطقة','المنطقة الفرعية','الهاتف','المنتج','السعر','الإجمالي','رسوم التوصيل','رسوم الإرجاع'];
-      const lines = [head, ...(shipments || []).map((r) => [r.code, r.ref_number, payoutShipmentKind(r) === 'delivered' ? 'مسلّمة' : payoutShipmentKind(r) === 'returned' ? 'مرتجعة' : (r.status_name || r.status_code || ''), r.amount, r.collected_amount ?? r.delivered_amount ?? '', String(r.delivered_or_returned_date || '').slice(0, 10), r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r), r.price ?? '', r.total_amount ?? '', r.delivery_fees ?? '', r.return_fees ?? ''])]
+      const lines = [head, ...(shipments || []).map((r) => [r.code, r.ref_number, r.order_id || '', payoutShipmentKind(r) === 'delivered' ? 'مسلّمة' : payoutShipmentKind(r) === 'returned' ? 'مرتجعة' : (r.status_name || r.status_code || ''), r.amount, r.shipment_amount ?? '', r.link_source || '', r.collected_amount ?? r.delivered_amount ?? '', String(r.delivered_or_returned_date || '').slice(0, 10), r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r), r.price ?? '', r.total_amount ?? '', r.delivery_fees ?? '', r.return_fees ?? ''])]
         .map((line) => line.map(csvCell).join(',')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines], { type: 'text/csv;charset=utf-8' }));
@@ -3744,6 +3758,7 @@ async function openPayoutDetails(ids) {
   }
 }
 function renderPayouts() {
+  if (!isAdmin()) { $('#content').innerHTML = '<div class="empty">المعاملات المالية للمدير فقط</div>'; return; }
   const list = [...(state.payouts || [])].sort((a, b) =>
     String(b.payout_date).localeCompare(String(a.payout_date)) || (b.id - a.id));
   const months = [...new Set(list.map((x) => String(x.payout_date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))];
@@ -4077,13 +4092,13 @@ function renderApps() {
         <button class="btn primary" type="submit" style="flex:1">💾 حفظ</button>
         ${editing ? '<button type="button" class="btn" id="meta-app-cancel">إلغاء</button>' : ''}
       </div>
-      <div style="margin-top:10px">${metaSyncBtn('full')}</div>
       ${state.metaError ? `<p class="muted">⚠️ ${esc(state.metaError)}</p>` : ''}
     </form>
     <div class="card"><h3>الإعلانات</h3>
       ${apps.map((a) => `<div class="order-card study-card dorvilo-app-card">
         <div class="study-head"><b>${esc(a.name)}</b></div>
         <div class="study-actions">
+          ${metaSyncBtn(a, 'small')}
           <button class="btn small" data-edit-meta-app="${a.id}">تعديل</button>
           <button class="btn danger small" data-del-meta-app="${a.id}">حذف</button></div></div>`).join('')
         || '<p class="muted">لا اتصالات بعد</p>'}
@@ -4098,7 +4113,6 @@ function renderApps() {
         <p class="muted">توكن واحد وحسابات إعلانية متعددة لنفس التوكن، ويمكنك إنشاء
         أكثر من اتصال. عند سحب البيانات تُنسب كل حملة لمنتجها بأسماء حملاته
         في قسم «المنتجات»، وتُجمع حملات المنتج المتعددة عبر حساباته.</p>
-        ${metaSyncBtn('full')}
         <button class="btn outline full" id="meta-app-create" style="margin-top:8px">+ إنشاء اتصال Meta Ads</button>
         ${state.metaError ? `<p class="muted">⚠️ ${esc(state.metaError)}</p>` : ''}
         ${state.metaErrors.length ? `<p class="muted">⚠️ ${esc(state.metaErrors[0])}</p>` : ''}
@@ -4110,6 +4124,7 @@ function renderApps() {
         <div class="study-keys"><span>الحسابات الإعلانية (${a.adAccounts.length}):
           <span dir="ltr">${a.adAccounts.map((x) => esc(x)).join('، ') || '—'}</span></span></div>
         <div class="study-actions">
+          ${metaSyncBtn(a, 'small')}
           <button class="btn small" data-edit-meta-app="${a.id}">فتح / تعديل</button>
           <button class="btn danger small" data-del-meta-app="${a.id}">حذف</button></div></div>`).join('')
         || '<p class="muted">لا اتصالات بعد — اضغط إنشاء وضع التوكن وحساباته</p>'}

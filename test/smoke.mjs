@@ -1106,15 +1106,19 @@ try {
   check('المستحق يصفر بعد سحب مستحق الشهر كاملًا', dueOf(r.data, 'month').remaining === 0,
     JSON.stringify(dueOf(r.data, 'month')));
   r = await call(`/api/payouts/${payout1}`, { cookie: admin });
-  check('تفاصيل سحب يدوي بلا طرود مخزنة', r.status === 200
+  check('تفاصيل سحب يدوي مرتبطة بطلبياته المخصصة أقدم المستحقات أولًا', r.status === 200
     && r.data.payout.reference === 'REF-1' && Array.isArray(r.data.shipments)
-    && r.data.shipments.length === 0, JSON.stringify(r.data));
+    && r.data.shipments.length === 1 && r.data.shipments[0].code === 'PAY-DTR-1'
+    && r.data.shipments[0].amount === 400 && r.data.shipments[0].shipment_amount === 1000
+    && r.data.shipments[0].link_source === 'manual_allocation'
+    && r.data.linkSummary.complete === true && r.data.linkSummary.reconstructed === true,
+    JSON.stringify(r.data));
   r = await call('/api/payouts', { cookie: admin });
   const payoutsPageSeg = appJs.slice(appJs.indexOf('function renderPayouts()'),
     appJs.indexOf('// ---------- الأعضاء ----------', appJs.indexOf('function renderPayouts()')));
-  check('صفحة المعاملات للمدير صف لكل دفعة وتفاصيلها في بوب اب، وغير المدير قائمة تواريخ', r.status === 200 && r.data.payouts.length === 2
+  check('صفحة المعاملات للمدير فقط صف لكل دفعة وتفاصيلها في بوب اب', r.status === 200 && r.data.payouts.length === 2
     && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
-    && r.data.payouts.every((x) => x.summary === null)
+    && r.data.payouts.every((x) => x.summary && x.summary.parcel_count === 1 && x.summary.parcels_due === x.amount)
     && appJs.includes("label: 'معاملات مالية'")
     && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
     && appJs.indexOf('${adminDash ? adminPeriodBar : periodBar(state.period, \'period-bar\')}') < appJs.indexOf("${confirmationView ? '' : payoutBanner}")
@@ -1124,7 +1128,7 @@ try {
     && payoutsPageSeg.includes('>تفاصيل</button>') && !payoutsPageSeg.includes('<table')
     && !payoutsPageSeg.includes('إجمالي المسحوب')
     && appJs.includes('function openPayoutDetails(ids)')
-    && appJs.includes('تفاصيل الطرود غير مخزنة لهذا السحب')
+    && appJs.includes('لم نجد في سجلات الشحنات المدفوعة المحفوظة ربطًا يطابق') && appJs.includes('linkSummary')
     && appJs.includes('payoutAllocation(state.period)')
     && appJs.includes('function payoutAllocation(period)'));
   check('تحسين المعاملات: فلتر شهر وتمييز اليوم وبوب اب بحث وفرز ونسخ وCSV',
@@ -1201,6 +1205,39 @@ try {
     && r.data.shipments[0].recipient_name === 'زبون مسحوب'
     && r.data.shipments[0].recipient_zone === 'بنغازى'
     && r.data.shipments[0].description === 'منتج مسحوب', JSON.stringify(r.data));
+  // سحب قديم 34 شحنة بلا ربط أصلي: يُعاد بناؤه من شحنات مدفوعة محفوظة
+  // بتاريخ كشفه ومجموعه بالضبط، ويُصرَّح أنه إعادة بناء لا ربط أصلي
+  const old34Db = openDb(join(tmp, 'test.db'));
+  const insOld34 = old34Db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
+      delivered_or_returned_date, company_created_at, customer_due, return_fees, paid_to_customer,
+      recipient_name, recipient_mobile, recipient_zone, recipient_subzone, description, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  for (let i = 1; i <= 34; i++) {
+    const returned = i === 34;
+    insOld34.run(`OLD34-${i}`, '', returned ? 'RTRN' : 'DTR', returned ? 'مرتجعة' : 'مسلّمة',
+      '2026-12-19T10:00:00.000Z', '2026-12-18T10:00:00.000Z', returned ? 399 : 250,
+      returned ? 25 : null, 1, `زبون ${i}`, '0910000000', 'طرابلس', 'طرابلس',
+      'منتج قديم', '2026-12-20T11:00:00.000Z');
+  }
+  const old34Info = old34Db.prepare(`INSERT INTO payouts(amount, payout_date, period, reference, note,
+      created_by, source, created_at) VALUES(?,?,?,?,?,?,?,?)`)
+    .run(8649, '2026-12-20', 'all', '34 شحنة مدفوعة',
+      'كُشف تلقائيًا من paidToCustomer في بيانات شركة التوصيل',
+      'شركة التوصيل', 'company', '2026-12-20T11:34:00.000Z');
+  const old34Id = Number(old34Info.lastInsertRowid);
+  old34Db.close();
+  r = await call(`/api/payouts/${old34Id}`, { cookie: admin });
+  check('سحب قديم 34 شحنة أُعيد بناء ربطه بالتفصيل وبصدق', r.status === 200
+    && r.data.shipments.length === 34
+    && r.data.shipments.filter((x) => x.status_code === 'DTR').length === 33
+    && r.data.shipments.filter((x) => x.status_code === 'RTRN').length === 1
+    && r.data.linkSummary.allocatedTotal === 8649 && r.data.linkSummary.difference === 0
+    && r.data.linkSummary.reconstructed === true
+    && r.data.shipments.every((x) => x.link_source === 'reconstructed' && x.recipient_name && x.recipient_mobile),
+    JSON.stringify({ n: r.data.shipments?.length, linkSummary: r.data.linkSummary }));
+  r = await call('/api/payouts', { cookie: admin });
+  check('ملخص السحب القديم المعاد بناؤه في القائمة', r.data.payouts.find((x) => x.id === old34Id)?.summary?.parcel_count === 34
+    && r.data.payouts.find((x) => x.id === old34Id)?.summary?.parcels_due === 8649);
   const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const profitKnown', appJs.indexOf('const todayPayouts')));
   check('اللافتة خانة ما تم سحبه فقط والضغط يفتح التفاصيل',
     bannerSeg.includes('x.payout_date === localDateStr()')
@@ -2074,10 +2111,27 @@ try {
     tokenErrorRequests >= 1
       && metaRequests.filter((u) => u.includes('act_333/')).length === tokenErrorRequests,
     `قبل=${tokenErrorRequests} بعد=${metaRequests.filter((u) => u.includes('act_333/')).length}`);
-  check('زر سحب Ads Manager محذوف من الرئيسية وباقٍ في الإعلانات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
+  r = await call('/api/apps/meta-ads', { method: 'POST', cookie: admin, body: {
+    name: 'تطبيق ثانٍ', token: 'fake-token-second-app', adAccounts: ['222'], active: true } });
+  const secondMetaApp = r.data.app;
+  const act222Before = metaRequests.filter((u) => u.includes('act_222/')).length;
+  r = await call(`/api/apps/meta-ads/${secondMetaApp.id}/sync`, { method: 'POST', cookie: admin,
+    body: { preset: 'last_30d' } });
+  check('زر كل تطبيق يسحب بيانات ذلك التطبيق وحده', r.status === 200
+    && r.data.connectionId === secondMetaApp.id && r.data.connectionName === 'تطبيق ثانٍ'
+    && (r.data.appCampaigns || []).length > 0
+    && r.data.appCampaigns.every((c) => String(c.accountId) === '222')
+    && metaRequests.filter((u) => u.includes('act_222/')).length > act222Before
+    && !JSON.stringify(r.data).includes('fake-token-second-app'),
+    JSON.stringify({ status: r.status, appCampaigns: r.data.appCampaigns }));
+  r = await call(`/api/apps/meta-ads/${secondMetaApp.id}/sync`, { method: 'POST', cookie: viewer,
+    body: { preset: 'last_30d' } });
+  check('سحب تطبيق الإعلانات للمدير فقط', r.status === 403);
+  check('زر سحب Ads Manager عند كل تطبيق وحده لا زرًا عامًا، مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
     appJs.includes('سحب البيانات من Ads Manager') && appJs.includes('meta-sync-btn')
-      && (appJs.match(/metaSyncBtn\('full'\)/g) || []).length === 2
-      && appJs.includes("metaSyncBtn('full')")
+      && !appJs.includes("metaSyncBtn('full')")
+      && (appJs.match(/metaSyncBtn\(a, 'small'\)/g) || []).length === 2
+      && appJs.includes('data-meta-sync-app') && appJs.includes('/sync`')
       && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
       && appJs.includes('pollMetaSpendAutomatic')
       && appJs.includes('setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000)')
@@ -2814,7 +2868,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=60') && indexHtml.includes('/app.js?v=200') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=60') && indexHtml.includes('/app.js?v=201') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -2918,7 +2972,7 @@ try {
     { method: 'DELETE', cookie: admin });
   const payoutPatch = await call(`/api/payouts/${payoutsAdmin.data.payouts[0].id}`,
     { method: 'PATCH', cookie: admin, body: { amount: 1 } });
-  check('مدفوعات المدير ملخص من لقطات الدفعة واليدوية بلا أرقام مخترعة ولا حذف ولا تعديل',
+  check('مدفوعات المدير ملخص من طلبيات كل دفعة المرتبطة ولا حذف ولا تعديل',
     payoutsAdmin.data.payouts.every((x) => 'summary' in x)
       && payoutsViewer.status === 403
       && payoutDelete.status === 403 && payoutPatch.status === 403,
@@ -3027,7 +3081,7 @@ try {
   const spaHtml = await spaRes.text();
   const spaProduct = await fetch(BASE + '/product/test');
   check('فتح مباشر /orders و/product على الخادم يخدم الهيكل', spaRes.status === 200 && spaHtml.includes('id="app"') && spaProduct.status === 200);
-  const gzRes = await fetch(BASE + '/app.js?v=200', { headers: { 'Accept-Encoding': 'gzip' } });
+  const gzRes = await fetch(BASE + '/app.js?v=201', { headers: { 'Accept-Encoding': 'gzip' } });
   check('كاش أصول مرقمة + gzip', gzRes.headers.get('cache-control')?.includes('immutable') && gzRes.headers.get('content-encoding') === 'gzip');
   const manifest = JSON.parse(readFileSync(join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
   const swJs = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');

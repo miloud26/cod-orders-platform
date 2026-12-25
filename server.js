@@ -884,15 +884,190 @@ function backfillPayoutShipmentDetails(payoutId = null) {
     }
   }
 }
+
+const roundMoney = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const PAYOUT_LINK_SOURCES = {
+  original_company: 'ربط أصلي وقت كشف السحب من شركة التوصيل',
+  stored_link: 'ربط مخزن أصلًا في قاعدة البيانات',
+  reconstructed: 'أُعيد بناء الربط من سجلات شحنات مدفوعة محفوظة، وليس ربطًا أصليًا من الشركة',
+  manual_allocation: 'خُصّصت الطلبيات لهذا السحب اليدوي بأقدم المستحقات أولًا، وليست دفعة أصلية من الشركة',
+};
+function payoutOrderId(row) {
+  if (row.order_id) return Number(row.order_id);
+  const byCode = row.code ? db.prepare('SELECT order_id FROM shipments WHERE code = ?').get(row.code) : null;
+  if (byCode?.order_id) return Number(byCode.order_id);
+  const m = String(row.ref_number || '').match(/^ORD-(\d+)$/);
+  if (m && db.prepare('SELECT id FROM orders WHERE id = ?').get(Number(m[1]))) return Number(m[1]);
+  return null;
+}
+function insertPayoutShipment(payoutId, row, allocatedAmount, linkSource) {
+  const cols = ['payout_id', 'code', 'order_id', 'amount', 'shipment_amount', 'link_source', 'linked_at', ...PAYOUT_SHIPMENT_FIELDS];
+  const shipmentAmount = row.shipment_amount ?? row.amount ?? row.customer_due ?? null;
+  const info = db.prepare(`INSERT OR IGNORE INTO payout_shipments(${cols.join(', ')})
+    VALUES(${cols.map(() => '?').join(',')})`).run(
+    payoutId, row.code, payoutOrderId(row), roundMoney(allocatedAmount),
+    shipmentAmount === null ? null : roundMoney(shipmentAmount), linkSource, nowIso(),
+    ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(row, f)));
+  return info.changes > 0;
+}
+function syncStoredPayoutLinks() {
+  const rows = db.prepare(`SELECT * FROM company_paid_shipments
+    WHERE payout_id IS NOT NULL AND code NOT IN
+      (SELECT code FROM payout_shipments WHERE payout_id = company_paid_shipments.payout_id)`).all();
+  let added = 0;
+  for (const row of rows) if (insertPayoutShipment(row.payout_id, row, row.amount, 'stored_link')) added++;
+  return added;
+}
+function payoutLinkedTotal(payoutId) {
+  const row = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM payout_shipments WHERE payout_id = ?').get(payoutId);
+  return { count: row.n, total: roundMoney(row.total) };
+}
+// مرشحو إعادة البناء: سجلات مدفوعة محفوظة غير مرتبطة بسحب، أو شحنات
+// شركة مدفوعة لم تدخل سجل المدفوعة أصلًا. لا يُربط شيء بالتخمين: يلزم
+// تطابق مبلغ السحب، أو تطابق عدد الشحنات المكتوب في مرجعه وتاريخ الكشف.
+function payoutReconstructionCandidates() {
+  const byCode = new Map();
+  const stored = db.prepare(`SELECT *, amount AS shipment_amount FROM company_paid_shipments
+    WHERE payout_id IS NULL AND code NOT IN (SELECT code FROM payout_shipments)`).all();
+  for (const row of stored) byCode.set(row.code, { ...row, candidate_source: 'company_paid_shipments' });
+  const company = db.prepare(`SELECT cs.*, cs.customer_due AS amount, cs.customer_due AS shipment_amount,
+      date(cs.updated_at, '+1 hour') AS detected_date, cs.updated_at AS created_at
+    FROM company_shipments cs
+    WHERE cs.paid_to_customer = 1 AND cs.customer_due IS NOT NULL
+      AND cs.code NOT IN (SELECT code FROM company_paid_shipments)
+      AND cs.code NOT IN (SELECT code FROM payout_shipments)`).all();
+  for (const row of company) if (!byCode.has(row.code)) byCode.set(row.code, { ...row, candidate_source: 'company_shipments' });
+  return [...byCode.values()].sort((a, b) =>
+    String(a.detected_date || '').localeCompare(String(b.detected_date || ''))
+    || String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    || String(a.code).localeCompare(String(b.code)));
+}
+let payoutReconstructionSignature = '';
+function reconstructPayoutLinks() {
+  syncStoredPayoutLinks();
+  const payouts = db.prepare('SELECT * FROM payouts ORDER BY payout_date, id').all()
+    .map((x) => ({ ...x, linked: payoutLinkedTotal(x.id) }))
+    .filter((x) => Math.abs(roundMoney(x.amount - x.linked.total)) > 0.005);
+  if (!payouts.length) return 0;
+  const candidates = payoutReconstructionCandidates();
+  const signature = [payouts.map((x) => `${x.id}:${x.linked.count}:${x.linked.total}`).join(','),
+    candidates.length, candidates.at(-1)?.code || '', candidates.at(-1)?.created_at || ''].join('|');
+  if (signature === payoutReconstructionSignature) return 0;
+  payoutReconstructionSignature = signature;
+  const pool = [...candidates];
+  let linked = 0;
+  for (const payout of payouts) {
+    const remaining = roundMoney(payout.amount - payout.linked.total);
+    if (remaining <= 0) continue;
+    const refCount = Number(String(payout.reference || '').match(/(\d+)\s*شحنة/)?.[1] || 0);
+    const wantedCount = refCount > payout.linked.count ? refCount - payout.linked.count : 0;
+    let chosen = null;
+    // نافذة متصلة بتاريخ كشف لا يتجاوز تاريخ السحب، مجموعها مبلغه بالضبط
+    for (let start = 0; start < pool.length && !chosen; start++) {
+      let total = 0;
+      for (let end = start; end < pool.length; end++) {
+        const row = pool[end];
+        if (String(row.detected_date || '') > payout.payout_date) break;
+        total = roundMoney(total + (Number(row.amount) || 0));
+        const count = end - start + 1;
+        if (Math.abs(total - remaining) <= 0.005 && (!wantedCount || count === wantedCount)) {
+          chosen = pool.slice(start, end + 1); break;
+        }
+        if (wantedCount && count >= wantedCount) break;
+        if (!wantedCount && count >= 500) break;
+      }
+    }
+    // أو كل مكشوفات تاريخ السحب نفسه إن طابقت عدد مرجعه (34 شحنة مثلًا)،
+    // ويُعرض فرق المبلغ بصدق إن تغيّر مستحق شحنة بعد السحب
+    if (!chosen && wantedCount) {
+      const sameDay = pool.filter((r) => r.detected_date === payout.payout_date);
+      if (sameDay.length === wantedCount) chosen = sameDay;
+    }
+    if (!chosen?.length) continue;
+    for (const row of chosen) {
+      if (insertPayoutShipment(payout.id, row, row.amount, 'reconstructed')) linked++;
+      if (row.candidate_source === 'company_paid_shipments') {
+        db.prepare('UPDATE company_paid_shipments SET payout_id = ? WHERE code = ? AND payout_id IS NULL')
+          .run(payout.id, row.code);
+      } else {
+        const cols = ['code', 'amount', 'payout_id', 'detected_date', 'created_at', ...PAYOUT_SHIPMENT_FIELDS];
+        db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(${cols.join(', ')})
+          VALUES(${cols.map(() => '?').join(',')})`).run(row.code, roundMoney(row.amount), payout.id,
+          row.detected_date || payout.payout_date, nowIso(),
+          ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(row, f)));
+      }
+      pool.splice(pool.indexOf(row), 1);
+    }
+  }
+  if (linked) payoutReconstructionSignature = '';
+  return linked;
+}
+// سحب يدوي مستقبلي: تُخصّص أقدم طلبيات مسلّمة/مرتجعة غير مخصصة أولًا
+// حتى مبلغه، والشحنة الأخيرة قد تُقسّم بين سحبين بمبلغ مخصص صريح.
+function allocateManualPayoutShipments(payout) {
+  if (!payout || payout.source === 'company') return 0;
+  let remaining = roundMoney(payout.amount - payoutLinkedTotal(payout.id).total);
+  if (remaining <= 0) return 0;
+  const until = payout.period_to || payout.payout_date;
+  const rows = db.prepare(`SELECT cs.*, cs.customer_due AS shipment_amount,
+      COALESCE((SELECT SUM(ps.amount) FROM payout_shipments ps WHERE ps.code = cs.code), 0) AS allocated
+    FROM company_shipments cs
+    WHERE cs.status_code IN ('DTR','RTRN','RTS','RCV','OTR') AND cs.customer_due IS NOT NULL
+      AND date(COALESCE(cs.delivered_or_returned_date, cs.company_created_at)) <= date(?)
+      AND cs.code NOT IN (SELECT code FROM company_paid_shipments WHERE payout_id IS NOT NULL AND payout_id <> ?)
+    ORDER BY date(COALESCE(cs.delivered_or_returned_date, cs.company_created_at)), cs.code`).all(until, payout.id);
+  let added = 0;
+  for (const row of rows) {
+    if (remaining <= 0.005) break;
+    const unallocated = roundMoney((Number(row.customer_due) || 0) - (Number(row.allocated) || 0));
+    if (Math.abs(unallocated) <= 0.005) continue;
+    let take = 0;
+    if (unallocated > 0) take = Math.min(unallocated, remaining);
+    else if (remaining + unallocated >= 0) take = unallocated;
+    else continue;
+    if (insertPayoutShipment(payout.id, row, take, 'manual_allocation')) added++;
+    else {
+      // نفس الشحنة خُصّص جزء منها لهذا السحب من قبل: زد الجزء لا صفًا مكررًا
+      const upd = db.prepare('UPDATE payout_shipments SET amount = ROUND(amount + ?, 2) WHERE payout_id = ? AND code = ?')
+        .run(take, payout.id, row.code);
+      if (upd.changes) added++;
+    }
+    remaining = roundMoney(remaining - take);
+  }
+  return added;
+}
+function ensurePayoutLinks() {
+  backfillPayoutShipmentDetails();
+  reconstructPayoutLinks();
+}
 function payoutDetails(id) {
-  backfillPayoutShipmentDetails(id);
+  ensurePayoutLinks();
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(id);
   if (!payout) return null;
-  const stored = db.prepare(`SELECT * FROM company_paid_shipments WHERE payout_id = ?
+  const stored = db.prepare(`SELECT * FROM payout_shipments WHERE payout_id = ?
     ORDER BY CASE WHEN status_code = 'DTR' THEN 0
       WHEN status_code IN ('RTRN','RTS','RCV','OTR') THEN 1 ELSE 2 END, code`).all(id);
-  const shipments = enrichCompanyShipments(listCatalog(db), stored, ordersForLink());
-  return { payout, shipments };
+  const linkedOrders = ordersForLink();
+  const orderById = new Map(linkedOrders.map((o) => [o.id, o]));
+  const shipments = enrichCompanyShipments(listCatalog(db), stored, linkedOrders).map((row) => {
+    const order = orderById.get(row.order_id) || null;
+    return { ...row,
+      recipient_name: row.recipient_name || order?.customer_name || '',
+      recipient_mobile: row.recipient_mobile || order?.phone || '',
+      recipient_zone: row.recipient_zone || order?.wilaya || '',
+      recipient_subzone: row.recipient_subzone || order?.commune || '',
+      sheet_product_name: row.sheet_product_name || order?.product || '',
+      order_product: order?.product || '',
+    };
+  });
+  const sources = [...new Set(shipments.map((x) => x.link_source).filter(Boolean))];
+  const allocatedTotal = roundMoney(shipments.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  return { payout, shipments, linkSummary: {
+    sources, sourceLabels: sources.map((x) => PAYOUT_LINK_SOURCES[x] || x),
+    reconstructed: sources.includes('reconstructed') || sources.includes('manual_allocation'),
+    allocatedTotal, difference: roundMoney(payout.amount - allocatedTotal),
+    complete: Math.abs(roundMoney(payout.amount - allocatedTotal)) <= 0.005,
+  } };
 }
 function recordDetectedCompanyPayout(candidates) {
   const fresh = (candidates || []).filter((c) => c.code
@@ -915,6 +1090,7 @@ function recordDetectedCompanyPayout(candidates) {
     ins.run(c.code, Number(c.amount) || 0, payoutId, today, nowIso(),
       ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(c, f)));
   }
+  if (payoutId) for (const c of fresh) insertPayoutShipment(payoutId, c, c.amount, 'original_company');
   const payout = payoutId ? db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId) : null;
   if (payout) notifyPushLater({ title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, roles: ['admin'] });
   return payout;
@@ -1238,6 +1414,7 @@ const publicChannels = () => allChannels().map(publicChannel);
 // التي جُمع فيها المال، فيُخصم من «المستحق لك» في تلك الفترة وفي «الكل».
 const PAYOUT_PERIODS = ['today', 'yesterday', '3d', 'week', 'month', 'all'];
 const allPayouts = (withSummary = false) => {
+  if (withSummary) ensurePayoutLinks();
   const rows = db.prepare('SELECT * FROM payouts ORDER BY payout_date DESC, id DESC').all();
   if (!withSummary) return rows;
   // ملخص كل دفعة من لقطات طرودها المرتبطة بها بعينها فقط؛ الدفعة
@@ -1253,7 +1430,7 @@ const allPayouts = (withSummary = false) => {
       SUM(return_fees) AS return_fees_total, COUNT(return_fees) AS return_fees_known,
       SUM(all_due_fees) AS all_due_fees_total, COUNT(all_due_fees) AS all_due_fees_known,
       SUM(delivery_fees) AS delivery_fees_total, COUNT(delivery_fees) AS delivery_fees_known
-    FROM company_paid_shipments WHERE payout_id IS NOT NULL GROUP BY payout_id`).all();
+    FROM payout_shipments GROUP BY payout_id`).all();
   const byId = new Map(sums.map((x) => [x.payout_id, x]));
   return rows.map((r) => ({ ...r, summary: byId.get(r.id) || null }));
 };
@@ -1441,12 +1618,24 @@ function metaErrorInfo(id, err) {
 // سحب فترة واحدة وحفظ لقطتها. لا يُستدعى إلا داخل طابور metaSyncQueue
 // (سحب واحد في المرة)، ولا يمسك قفل قاعدة البيانات أثناء طلبات Meta حتى
 // لا تتجمد الواجهة؛ القفل لقراءة المصادر/اللقطة قبلًا وللحفظ بعدًا فقط.
-async function performMetaSpendSync(preset, { force = false, automatic = false, from = '', to = '' } = {}) {
+async function performMetaSpendSync(preset, { force = false, automatic = false, from = '', to = '', connectionId = null } = {}) {
   let sources = [], previous = null, cooldowns = {};
   let release = await acquireDbLock();
   try {
     await syncDbFromTurso();
     sources = collectMetaSources();
+    if (connectionId !== null && connectionId !== undefined) {
+      const allSources = sources;
+      sources = allSources.filter((x) => Number(x.connectionId) === Number(connectionId));
+      if (!sources.length) {
+        const conn = listMetaConnections(db).find((x) => Number(x.id) === Number(connectionId));
+        throw Object.assign(new Error(conn
+          ? `تطبيق «${publicMetaConnection(conn).name}» موقوف أو بلا توكن/حسابات إعلانية`
+          : 'تطبيق الإعلانات غير موجود'), { status: conn ? 400 : 404 });
+      }
+      // حسابات اللقطة كل المصادر، حتى لا تُحذف حملات التطبيقات الأخرى
+      sources.allAccounts = metaSourceAccounts(allSources);
+    }
     previous = readMetaSnapshot(preset);
     cooldowns = readMetaCooldowns();
   } finally { release(); }
@@ -1454,7 +1643,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     return { configured: false, success: false, snapshot: previous,
       errors: ['Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات'] };
   }
-  const accounts = metaSourceAccounts(sources);
+  const accounts = sources.allAccounts || metaSourceAccounts(sources);
   const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
   const attempted = new Set();
   const successful = new Set();
@@ -1522,8 +1711,10 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
   const success = successful.size > 0;
   // حساب فشل/مهدّأ تبقى حملاته من اللقطة السابقة كما هي مع تنبيه بالخطأ،
   // فلا يهبط الإنفاق فجأة لصفر بسبب توكن حساب واحد
+  const selectedAccounts = new Set(metaSourceAccounts(sources));
   const keptCampaigns = (previous?.campaigns || [])
-    .filter((c) => failedOrSkipped.has(String(c.accountId)) && accounts.includes(String(c.accountId)));
+    .filter((c) => accounts.includes(String(c.accountId))
+      && (!selectedAccounts.has(String(c.accountId)) || failedOrSkipped.has(String(c.accountId))));
   const campaigns = success ? [...freshCampaigns, ...keptCampaigns] : (previous?.campaigns || []);
   const uniqueErrors = [...new Set(errors)];
   const attemptAt = nowIso();
@@ -1559,6 +1750,13 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     if (success) setSetting(db, 'metaAdsLastSuccessAt', attemptAt);
     setSetting(db, 'metaAdsLastError', uniqueErrors[0] || '');
     response = metaSnapshotResponse(snapshot, preset, { cached: false, stale: !success });
+    if (connectionId !== null && connectionId !== undefined) {
+      const appCampaigns = campaigns.filter((c) => Number(c.connectionId) === Number(connectionId)
+        || (!c.connectionId && selectedAccounts.has(String(c.accountId))));
+      response = { ...response, connectionId: Number(connectionId),
+        connectionName: sources[0]?.connectionName || '', appCampaigns,
+        appSpend: appCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0) };
+    }
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
       await backupDb();
@@ -2015,7 +2213,7 @@ const server = createServer(async (req, res) => {
         stats: isConfirmation(user) ? confirmationStats(stats) : stats,
         statuses: PRE_SHIPMENT_STATUSES,
         channels: isConfirmation(user) ? [] : publicChannels(),
-        payouts: isConfirmation(user) ? [] : allPayouts(user.role === 'admin'),
+        payouts: user.role === 'admin' ? allPayouts(true) : [],
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
         workers: user.role === 'admin' ? db.prepare("SELECT id,username,worker_code,product_assignment_enabled,assigned_product FROM users WHERE role='confirmation' AND active=1 ORDER BY id").all() : [],
       });
@@ -2081,6 +2279,31 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 201, { app, apps: listMetaConnections(db).map(publicMetaConnection),
         settings: publicSettings() });
     }
+
+    const metaAppSyncMatch = path.match(/^\/api\/apps\/meta-ads\/(\d+)\/sync$/);
+    if (metaAppSyncMatch && req.method === 'POST') {
+      if (!need('admin')) return;
+      const presetRaw = String(body.preset || url.searchParams.get('preset') || 'last_30d');
+      const from = String(body.from || url.searchParams.get('from') || '');
+      const to = String(body.to || url.searchParams.get('to') || '');
+      const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
+        && !isNaN(new Date(`${v}T00:00:00Z`))
+        && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+      if (presetRaw === 'custom' && (!validDate(from) || !validDate(to) || from > to || to > algiersToday())) {
+        return fail(res, 400, 'تاريخا الفترة المخصصة غير صالحين');
+      }
+      const preset = presetRaw === 'custom' ? `custom:${from}:${to}`
+        : (META_SPEND_PRESETS.includes(presetRaw) ? presetRaw : 'last_30d');
+      let result = null, syncError = null;
+      releaseDbLockTemporarily();
+      try {
+        result = await syncMetaSpendPreset(preset, { force: true, from, to,
+          connectionId: Number(metaAppSyncMatch[1]) });
+      } catch (e) { syncError = e; }
+      await reacquireDbLock();
+      if (syncError) return fail(res, syncError.status || 502, syncError.message);
+      return sendJson(res, 200, result.response);
+    }
     const metaAppMatch = path.match(/^\/api\/apps\/meta-ads\/(\d+)$/);
     if (metaAppMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
@@ -2103,10 +2326,8 @@ const server = createServer(async (req, res) => {
     }
     // --- معاملات مالية: سحبات payout من شركة التوصيل ---
     if (path === '/api/payouts' && req.method === 'GET') {
-      if (!need('read')) return;
-      if (isConfirmation(user)) return fail(res, 403, 'المعاملات المالية غير متاحة لعامل التأكيد');
-      backfillPayoutShipmentDetails();
-      return sendJson(res, 200, { payouts: allPayouts(user.role === 'admin') });
+      if (!need('admin')) return;
+      return sendJson(res, 200, { payouts: allPayouts(true) });
     }
     if (path === '/api/payouts' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -2126,12 +2347,13 @@ const server = createServer(async (req, res) => {
         String(body.reference || '').trim().slice(0, 200),
         String(body.note || '').trim().slice(0, 500),
         user.username, nowIso());
-      return sendJson(res, 201, payoutDetails(Number(info.lastInsertRowid)));
+      const createdPayout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(Number(info.lastInsertRowid));
+      allocateManualPayoutShipments(createdPayout);
+      return sendJson(res, 201, payoutDetails(createdPayout.id));
     }
     const payoutMatch = path.match(/^\/api\/payouts\/(\d+)$/);
     if (payoutMatch && req.method === 'GET') {
-      if (!need('read')) return;
-      if (isConfirmation(user)) return fail(res, 403, 'المعاملات المالية غير متاحة لعامل التأكيد');
+      if (!need('admin')) return;
       const details = payoutDetails(Number(payoutMatch[1]));
       if (!details) return fail(res, 404, 'السحب غير موجود');
       return sendJson(res, 200, details);
@@ -2139,7 +2361,7 @@ const server = createServer(async (req, res) => {
     // السحبات مهمة وتُخزّن فقط: لا حذف ولا تعديل لأي سحب من الـAPI أبدًا،
     // لا للمدير ولا لغيره، حتى لا تضيع معاملات مالية مسجلة في قاعدة البيانات.
     if (payoutMatch && req.method !== 'GET') {
-      if (!need('read')) return;
+      if (!need('admin')) return;
       return fail(res, 403, 'حذف أو تعديل السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُحذف');
     }
     if (path === '/api/stats' && req.method === 'GET') {

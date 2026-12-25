@@ -251,6 +251,34 @@ export function openDb(dbPath) {
       sku TEXT NOT NULL DEFAULT '', sheet_product_name TEXT NOT NULL DEFAULT '',
       company_created_at TEXT
     );
+    -- ربط دائم بين كل سحب وطلبياته/شحناته بعينها. amount هو الجزء
+    -- المخصص من مستحق الشحنة لهذا السحب (قد تُقسّم الشحنة بين سحبين)،
+    -- وshipment_amount مستحقها الكامل كما أرسلته شركة التوصيل.
+    CREATE TABLE IF NOT EXISTS payout_shipments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payout_id INTEGER NOT NULL REFERENCES payouts(id),
+      code TEXT NOT NULL,
+      order_id INTEGER REFERENCES orders(id),
+      amount REAL NOT NULL DEFAULT 0,
+      shipment_amount REAL,
+      link_source TEXT NOT NULL DEFAULT 'stored_link',
+      linked_at TEXT NOT NULL,
+      status_code TEXT NOT NULL DEFAULT '', status_name TEXT NOT NULL DEFAULT '',
+      ref_number TEXT NOT NULL DEFAULT '', price REAL, total_amount REAL,
+      delivery_fees REAL, delivered_amount REAL, collected_amount REAL,
+      return_fees REAL, attempts INTEGER, delivered_or_returned_date TEXT,
+      recipient_name TEXT NOT NULL DEFAULT '', recipient_mobile TEXT NOT NULL DEFAULT '',
+      recipient_zone TEXT NOT NULL DEFAULT '', recipient_subzone TEXT NOT NULL DEFAULT '',
+      service_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '', sheet_product_name TEXT NOT NULL DEFAULT '',
+      company_created_at TEXT, company_notes TEXT NOT NULL DEFAULT '',
+      cancellation_reason_id INTEGER, extra_weight_fees REAL, collection_fees REAL,
+      collected_fees REAL, all_due_fees REAL, returning_due_fees REAL,
+      returned_value REAL, post_fees REAL, tax REAL, delivery_commission REAL,
+      UNIQUE(payout_id, code)
+    );
+    CREATE INDEX IF NOT EXISTS idx_payout_shipments_payout ON payout_shipments(payout_id);
+    CREATE INDEX IF NOT EXISTS idx_payout_shipments_code ON payout_shipments(code);
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
 for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
