@@ -43,7 +43,7 @@ function nextRoundRobin(db, key, workers) {
   setSetting(db, key, String(cursor + 1));
   return worker;
 }
-export function assignOrder(db, order) {
+export function assignOrder(db, order, { sourcePrefix = '' } = {}) {
   if (!order || order.assigned_to_id) return order?.assigned_to_id || null;
   const workers = activeWorkers(db);
   if (!workers.length) return null;
@@ -60,14 +60,58 @@ export function assignOrder(db, order) {
   }
   if (!worker) return null;
   db.prepare('UPDATE orders SET assigned_to_id=?, assigned_at=?, assignment_source=? WHERE id=? AND assigned_to_id IS NULL')
-    .run(worker.id, nowIso(), source, order.id);
+    .run(worker.id, nowIso(), sourcePrefix + source, order.id);
   return worker.id;
 }
 export function assignUnassignedOrders(db) {
+  // أي إسناد قديم لعامل معطّل/محذوف/لم يعد عامل تأكيد يُعاد توجيهه
+  // وحده أولًا، فلا تبقى طلبية قابلة للعمل عالقة عند من لا يعمل.
+  redistributeInactiveWorkerOrders(db);
   const rows = db.prepare('SELECT * FROM orders WHERE assigned_to_id IS NULL ORDER BY id ASC').all();
   let n = 0;
   for (const o of rows) if (assignOrder(db, o)) n++;
   return n;
+}
+// تعطيل عامل التأكيد (مرض/إيقاف عن العمل): طلبياته غير المنجزة القابلة
+// للعمل وحدها تُعاد قسمتها على العمال النشطين الآخرين بنفس القواعد
+// (منتج واحد فقط أولًا، ثم الدوري العام). لا تُمسّ الحالات ولا عمله
+// السابق worked/confirmed ولا أرباحه، والمرفوعة/الملغاة/المخفية تبقى
+// باسمه. بلا عامل نشط آخر تبقى الطلبية بلا إسناد حتى يفعَّل عامل.
+export function redistributeWorkerOrders(db, workerId) {
+  const rows = db.prepare(`SELECT o.* FROM orders o
+    WHERE o.assigned_to_id = ?
+      AND COALESCE(o.hidden_from_table, 0) = 0
+      AND COALESCE(o.status, '') NOT LIKE '%ملغ%'
+      AND COALESCE(o.status, '') <> 'مرفوعة لشركة التوصيل'
+      AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM company_shipments cs WHERE cs.ref_number = 'ORD-' || o.id)
+    ORDER BY o.id ASC`).all(workerId);
+  let reassigned = 0;
+  const byWorker = {};
+  db.exec('BEGIN');
+  try {
+    const clear = db.prepare('UPDATE orders SET assigned_to_id=NULL, assigned_at=NULL, assignment_source=? WHERE id=? AND assigned_to_id=?');
+    for (const o of rows) {
+      clear.run('', o.id, workerId);
+      const to = assignOrder(db, { ...o, assigned_to_id: null }, { sourcePrefix: 'redistributed-' });
+      if (to) { reassigned++; byWorker[to] = (byWorker[to] || 0) + 1; }
+    }
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
+  return { total: rows.length, reassigned, unassigned: rows.length - reassigned, byWorker };
+}
+export function redistributeInactiveWorkerOrders(db) {
+  const stale = db.prepare(`SELECT DISTINCT o.assigned_to_id AS id FROM orders o
+    LEFT JOIN users u ON u.id = o.assigned_to_id
+    WHERE o.assigned_to_id IS NOT NULL
+      AND (u.id IS NULL OR u.active <> 1 OR u.role <> 'confirmation')`).all();
+  const out = { total: 0, reassigned: 0, unassigned: 0, byWorker: {} };
+  for (const { id } of stale) {
+    const r = redistributeWorkerOrders(db, id);
+    out.total += r.total; out.reassigned += r.reassigned; out.unassigned += r.unassigned;
+    for (const [to, n] of Object.entries(r.byWorker)) out.byWorker[to] = (out.byWorker[to] || 0) + n;
+  }
+  return out;
 }
 export const orderBelongsToWorker = (o, userId) =>
   [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((x) => Number(x) === Number(userId));

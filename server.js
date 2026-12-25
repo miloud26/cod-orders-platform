@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004 } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004 } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
@@ -2484,7 +2484,7 @@ const server = createServer(async (req, res) => {
         channels: isConfirmation(user) ? [] : publicChannels(),
         payouts: user.role === 'admin' ? allPayouts(true) : [],
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
-        workers: user.role === 'admin' ? db.prepare("SELECT id,username,full_name,person_code,worker_code,product_assignment_enabled,assigned_product FROM users WHERE role='confirmation' AND active=1 ORDER BY id").all().map(publicPerson) : [],
+        workers: user.role === 'admin' ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product FROM users WHERE role='confirmation' ORDER BY id").all().map(publicPerson) : [],
       });
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
@@ -3195,13 +3195,22 @@ const server = createServer(async (req, res) => {
           ON CONFLICT(user_id) DO UPDATE SET type=excluded.type,basis=excluded.basis,amount=excluded.amount,currency=excluded.currency,updated_at=excluded.updated_at,updated_by=excluded.updated_by,updated_by_id=excluded.updated_by_id,updated_by_code=excluded.updated_by_code,updated_by_name=excluded.updated_by_name`)
           .run(target.id, type, basis, amount, String(c.currency || 'LYD').slice(0,10), nowIso(), compActor.name, compActor.id, compActor.code, compActor.name);
       }
+      // تعطيل عامل التأكيد أو خروجه من الدور: طلبياته القابلة للعمل
+      // تتقسم فورًا على النشطين الآخرين بنفس القواعد، وعمله السابق
+      // وأرباحه باقيان. التفعيل يلتقط بلا إسناد عبر assignUnassignedOrders.
+      let redistribution = null;
+      if (target.role === 'confirmation' && target.active && (role !== 'confirmation' || !active)) {
+        redistribution = redistributeWorkerOrders(db, target.id);
+        logAudit(user, 'تعطيل عامل تأكيد وإعادة قسمة طلبياته', 'user', target.id,
+          `${displayName(target)}: ${redistribution.reassigned} طلبية أُعيدت قسمتها، ${redistribution.unassigned} بلا إسناد لعدم وجود عامل نشط آخر`);
+      }
       assignUnassignedOrders(db);
       if (body.password) {
         db.prepare('UPDATE users SET password_hash=?, password_must_change=1 WHERE id=?').run(hashPassword(body.password), target.id);
         // حذف صفوف الجلسات وحده لا يبطل التوكن الموقّع المحفوظ عند العامل
         revokeUserSessions(db, target.id);
       }
-      return sendJson(res, 200, { user: publicPerson(db.prepare('SELECT id, username, full_name, person_code, role, active, created_at, worker_code, product_assignment_enabled, assigned_product FROM users WHERE id=?').get(target.id)), earnings: role==='confirmation' ? workerEarnings(db,target.id) : null });
+      return sendJson(res, 200, { user: publicPerson(db.prepare('SELECT id, username, full_name, person_code, role, active, created_at, worker_code, product_assignment_enabled, assigned_product FROM users WHERE id=?').get(target.id)), earnings: role==='confirmation' ? workerEarnings(db,target.id) : null, redistribution });
     }
 
     // --- إنفاق Meta Ads: لقطات محفوظة تُسحب أوتوماتيكيًا كل 5 دقائق ---

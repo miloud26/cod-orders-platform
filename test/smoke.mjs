@@ -3005,7 +3005,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=69') && indexHtml.includes('/app.js?v=211') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=70') && indexHtml.includes('/app.js?v=212') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3360,6 +3360,37 @@ try {
       && earnNewWork.stats.confirmed === 1 && earnNewWork.due === 3
       && appJsFinal.includes('worker-reset') && appJsFinal.includes('إعادة تعيين الحساب'),
     JSON.stringify({ reset: resetRes.data.reset, after: earnAfterReset.stats, fresh: earnNewWork.stats }));
+  // تعطيل عامل التأكيد: القابلة للعمل تتقسم بنفس القواعد، المنجزة
+  // وعمله السابق وأرباحه باقية، ولا جديد حتى يُفعَّل
+  const disableD = await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW, body: { active: false } });
+  const bootDisabledD = await call('/api/bootstrap', { cookie: adminW });
+  const dedAfterDisable = [dedicatedOrders[0], dedicatedOrders[1]].map((x) => bootDisabledD.data.orders.find((o) => o.id === x.id));
+  const earnDisabledD = (await call(`/api/workers/${wIds.distD}/earnings`, { cookie: adminW })).data.earnings;
+  const loginDisabledD = await call('/api/login', { method: 'POST', body: { username: 'distD', password: 'distD-pass-1' } });
+  await call('/api/import/csv', { method: 'POST', cookie: adminW, body: { csv: [distHeader,
+    '25/12 - 13H : 01M,منتج مخصص وحده,زبون أثناء التعطيل,0911000099,طرابلس,طرابلس,1,,100,10,110,,,'].join('\n') } });
+  const bootWhileDisabled = await call('/api/bootstrap', { cookie: adminW });
+  const whileDisabled = bootWhileDisabled.data.orders.find((o) => o.phone === '0911000099');
+  await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW, body: { active: true } });
+  await call('/api/import/csv', { method: 'POST', cookie: adminW, body: { csv: [distHeader,
+    '25/12 - 13H : 02M,منتج مخصص وحده,زبون بعد التفعيل,0911000098,طرابلس,طرابلس,1,,100,10,110,,,'].join('\n') } });
+  const bootReactivatedD = await call('/api/bootstrap', { cookie: adminW });
+  const afterReactivation = bootReactivatedD.data.orders.find((o) => o.phone === '0911000098');
+  const ded2StillGeneral = bootReactivatedD.data.orders.find((o) => o.id === dedicatedOrders[1].id);
+  check('تعطيل العامل يعيد قسمة القابلة للعمل فقط ويحفظ عمله وأرباحه، والتفعيل يستقبل الجديد دون سرقة القديم',
+    disableD.data.redistribution?.reassigned === 1 && disableD.data.redistribution?.unassigned === 0
+      && dedAfterDisable[0].assigned_to_id === wIds.distD
+      && [wIds.distA, wIds.distB, wIds.distC].includes(dedAfterDisable[1].assigned_to_id)
+      && dedAfterDisable[1].status === 'مؤكدة' && dedAfterDisable[1].confirmed_by_id === wIds.distD
+      && earnDisabledD.stats.confirmed === 1 && earnDisabledD.due === 3
+      && loginDisabledD.status === 401
+      && whileDisabled && whileDisabled.assigned_to_id !== wIds.distD
+      && afterReactivation?.assigned_to_id === wIds.distD
+      && ded2StillGeneral.assigned_to_id === dedAfterDisable[1].assigned_to_id
+      && !appJsFinal.includes('assign-sel') && !appJsFinal.includes('work-assign')
+      && appJsFinal.includes('العامل المسندة إليه') && appJsFinal.includes('تعطيل العامل')
+      && appJsFinal.includes('تفعيل العامل'),
+    JSON.stringify({ redistribution: disableD.data.redistribution, ded: dedAfterDisable.map((o)=>[o.id,o.assigned_to_id,o.status]), earn: earnDisabledD.stats, whileDisabled: whileDisabled?.assigned_to_id, after: afterReactivation?.assigned_to_id }));
   // نسبة الطلبات المستلمة/المؤكدة الحالية إلى CONF-004 مرة واحدة
   { const { openDb } = await import('../src/db.js');
     const { attributeReceivedOrdersToConf004 } = await import('../src/workers.js');
@@ -3383,6 +3414,48 @@ try {
         && rows[1].assigned_to_id === wid && rows[1].total === 220
         && rows[2].assigned_to_id === null && rows[2].status === 'ملغاة',
       JSON.stringify({ missing, first, rows }));
+    d.close(); }
+  // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
+  { const { openDb } = await import('../src/db.js');
+    const { redistributeWorkerOrders, assignUnassignedOrders } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'redistribute.db'));
+    const now = new Date().toISOString();
+    const insU = d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,product_assignment_enabled,assigned_product) VALUES(?,?,?,'confirmation',1,?,?,?)");
+    const sick = Number(insU.run('sick','عامل مريض','x',now,1,'منتج المريض').lastInsertRowid);
+    const g1 = Number(insU.run('g1','عام أول','x',now,0,'').lastInsertRowid);
+    const g2 = Number(insU.run('g2','عام ثان','x',now,0,'').lastInsertRowid);
+    const otherDed = Number(insU.run('od','مخصص آخر','x',now,1,'منتج آخر').lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,hidden_from_table,assigned_to_id,worked_by_id,confirmed_by_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+    const mk = (key, product, status = '', hidden = 0, worked = null) =>
+      Number(insO.run(key, product, 'زبون', '0911', 110, status, hidden, sick, worked, worked, now, now).lastInsertRowid);
+    const oDed = mk('r-ded','منتج المريض','مؤكدة',0,sick);
+    const oGen1 = mk('r-gen1','منتج عام');
+    const oGen2 = mk('r-gen2','منتج عام','مؤجلة');
+    const oCancel = mk('r-cancel','منتج عام','ملغاة');
+    const oHidden = mk('r-hidden','منتج عام','',1);
+    const oUploaded = mk('r-up','منتج عام','مرفوعة لشركة التوصيل');
+    const oDelivered = mk('r-del','منتج عام','مؤكدة',0,sick);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(oDelivered,'R-DTR','DTR','تم التسليم',now,now);
+    d.prepare('UPDATE users SET active=0 WHERE id=?').run(sick);
+    const r1 = redistributeWorkerOrders(d, sick);
+    const rows1 = Object.fromEntries(d.prepare('SELECT id,assigned_to_id,worked_by_id,confirmed_by_id,status FROM orders').all().map((o)=>[o.id,o]));
+    const workableTo = [oDed,oGen1,oGen2].map((id)=>rows1[id].assigned_to_id);
+    // بلا أي عامل نشط آخر: تبقى بلا إسناد، والتفعيل يلتقطها
+    d.prepare('UPDATE users SET active=0 WHERE id IN (?,?,?)').run(g1,g2,otherDed);
+    const oAlone = mk('r-alone','منتج عام');
+    const r2 = redistributeWorkerOrders(d, sick);
+    const aloneBefore = d.prepare('SELECT assigned_to_id FROM orders WHERE id=?').get(oAlone).assigned_to_id;
+    d.prepare('UPDATE users SET active=1 WHERE id=?').run(g2);
+    assignUnassignedOrders(d);
+    const aloneAfter = d.prepare('SELECT assigned_to_id FROM orders WHERE id=?').get(oAlone).assigned_to_id;
+    check('إعادة قسمة المعطّل: مخصصه وعامه للنشطين دوريًا، المنجزة والملغاة والمخفية والمرفوعة تبقى، وبلا نشط بلا إسناد حتى التفعيل',
+      r1.total === 3 && r1.reassigned === 3 && r1.unassigned === 0
+        && workableTo.every((id)=>[g1,g2].includes(id)) && new Set(workableTo).size === 2
+        && rows1[oDed].worked_by_id === sick && rows1[oDed].confirmed_by_id === sick && rows1[oDed].status === 'مؤكدة'
+        && [oCancel,oHidden,oUploaded,oDelivered].every((id)=>rows1[id].assigned_to_id === sick)
+        && r2.unassigned === 1 && aloneBefore === null && aloneAfter === g2,
+      JSON.stringify({ r1, workableTo, r2, aloneBefore, aloneAfter }));
     d.close(); }
   // ملف هاتف يتحدث: نفس الرقم منتجات مختلفة + توصيل وروتور
   const phoneRows = [distHeader,

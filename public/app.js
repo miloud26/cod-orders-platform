@@ -2547,7 +2547,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     return `${workQueue ? `<tr class="work-status-row${state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}"><td colspan="11">${workStatusStrip(o, ship)}</td></tr>` : ''}<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
       <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${admin ? `<div class="cell-sub work-assign"><span>${L('العامل', 'Worker')}</span><select class="assign-sel" data-id="${o.id}" aria-label="${L('إسناد الطلبية لعامل تأكيد', 'Assign order to confirmation worker')}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))}</option>`).join('')}</select></div>` : ''}</td>
+      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</td>
       <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
       <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
@@ -2581,7 +2581,6 @@ function ordersTable(orders, fst, en = false, opts = {}) {
           : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
         ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
       <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</div>
-      ${workQueue && admin ? `<label class="work-card-assign"><span>${L('العامل', 'Worker')}</span><select class="assign-sel" data-id="${o.id}" aria-label="${L('إسناد الطلبية لعامل تأكيد', 'Assign order to confirmation worker')}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))}</option>`).join('')}</select></label>` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
@@ -2650,10 +2649,6 @@ function bindTable() {
       <div class="table-wrap"><table><thead><tr><th>#</th><th>المنتج</th><th>الحالة</th><th>الشحنة</th><th>التاريخ</th></tr></thead>
       <tbody>${(c.orders||[]).map((x)=>`<tr><td>${x.id ?? '—'}</td><td>${esc(x.product)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.code||x.shipStatus||'—')}</td><td>${esc(String(x.day||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>
       <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إغلاق</button></div>`);
-  }));
-  document.querySelectorAll('.assign-sel').forEach((el) => el.addEventListener('change', async () => {
-    try { await api(`/api/orders/${el.dataset.id}/assign`, { method:'POST', body:{ workerId: el.value ? Number(el.value) : null } });
-      toast('حُفظ الإسناد'); await refresh(); } catch (e) { toast(e.message, true); }
   }));
   document.querySelectorAll('.quick-status').forEach((el) => el.addEventListener('click', async () => {
     const order = state.orders.find((o) => o.id === Number(el.dataset.id));
@@ -2878,6 +2873,12 @@ async function openOrderDetail(id) {
       <dt>المجموع للعميل</dt><dd>${fmt(pp.total)}</dd>`; })()}
       <dt>حالة الطلب (الشيت L)</dt><dd><span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.sheet_status || o.status) || 'بدون حالة')}</span></dd>
       <dt>الاتصالات</dt><dd>${esc(o.calls || '—')}</dd>
+      ${isAdmin() ? (() => { const w = (state.workers || []).find((x) => Number(x.id) === Number(o.assigned_to_id));
+        const src = { 'round-robin': 'توزيع دوري', product: 'منتج مخصص', manual: 'يدوي',
+          'redistributed-round-robin': 'إعادة قسمة دورية بعد تعطيل عامل',
+          'redistributed-product': 'إعادة قسمة لعامل المنتج بعد تعطيل عامل',
+          'conf-004-attribution': 'نسبة CONF-004' }[o.assignment_source] || o.assignment_source || '';
+        return `<dt>العامل المسندة إليه</dt><dd>${w ? `${esc(personDisplayName(w))} <span class="chip" dir="ltr">${esc(personCode(w))}</span>${w.active ? '' : ' <span class="chip red">معطّل</span>'}` : 'غير مسندة — لا عامل تأكيد نشط'}${src ? `<div class="cell-sub">${esc(src)}${o.assigned_at ? ' · ' + esc(String(o.assigned_at).replace('T', ' ').slice(0, 16)) : ''}</div>` : ''}</dd>`; })() : ''}
       <dt>المنتج</dt><dd>${esc(o.notes) || '—'}</dd>
       ${o.sheet_notes ? `<dt>ملاحظات الشيت</dt><dd>${esc(o.sheet_notes)}</dd>` : ''}
       ${o.order_notes ? `<dt>ملاحظات</dt><dd>${esc(o.order_notes)}</dd>` : ''}
@@ -4004,7 +4005,7 @@ async function renderMembers() {
       <div class="row-actions member-actions">
         ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>
         <button class="btn outline worker-reset" data-id="${u.id}" data-name="${esc(personDisplayName(u))}">إعادة تعيين الحساب</button>` : ''}
-        <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
+        <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}" data-role="${u.role}" data-name="${esc(personDisplayName(u))}">${u.role === 'confirmation' ? (u.active ? 'تعطيل العامل' : 'تفعيل العامل') : (u.active ? 'إيقاف' : 'تفعيل')}</button>
         <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
         <button class="btn danger del-user" data-id="${u.id}">حذف</button>
       </div>
@@ -4032,9 +4033,11 @@ async function renderMembers() {
       toast('أُضيف العضو'); state.usersCache=null; renderMembers();
     } catch (err) { toast(err.message, true); }
   });
-  const patchUser = async (id, body) => {
-    try { await api(`/api/users/${id}`, { method: 'PATCH', body }); toast('حُفظ'); state.usersCache=null; renderMembers(); }
-    catch (e) { toast(e.message, true); renderMembers(); }
+  const patchUser = async (id, body, successMsg = '') => {
+    try { const r = await api(`/api/users/${id}`, { method: 'PATCH', body });
+      toast(typeof successMsg === 'function' ? successMsg(r) : successMsg || 'حُفظ');
+      state.usersCache=null; renderMembers(); return r; }
+    catch (e) { toast(e.message, true); renderMembers(); return null; }
   };
   document.querySelectorAll('.full-name-save').forEach((el) => el.addEventListener('click', () => {
     const input = document.querySelector(`.full-name-inp[data-id="${el.dataset.id}"]`);
@@ -4042,7 +4045,17 @@ async function renderMembers() {
     patchUser(el.dataset.id, { fullName: input.value.trim() });
   }));
   document.querySelectorAll('.role-sel').forEach((el) => el.addEventListener('change', () => patchUser(el.dataset.id, { role: el.value })));
-  document.querySelectorAll('.toggle-user').forEach((el) => el.addEventListener('click', () => patchUser(el.dataset.id, { active: el.dataset.active !== '1' })));
+  document.querySelectorAll('.toggle-user').forEach((el) => el.addEventListener('click', async () => {
+    const activating = el.dataset.active !== '1';
+    if (!activating && el.dataset.role === 'confirmation'
+      && !await confirmPopup(`تعطيل العامل ${el.dataset.name}؟ لن يستقبل طلبيات جديدة، وطلبياته غير المنجزة القابلة للعمل تتقسم على العمال النشطين الآخرين بنفس القواعد، وعمله السابق وأرباحه باقيان.`)) return;
+    patchUser(el.dataset.id, { active: activating }, (r) => {
+      if (el.dataset.role !== 'confirmation') return activating ? 'فُعّل' : 'أُوقف';
+      if (activating) return 'فُعّل العامل — يستقبل الطلبيات من جديد';
+      const d = r.redistribution || { reassigned: 0, unassigned: 0 };
+      return `عُطّل العامل — أُعيدت قسمة ${d.reassigned} طلبية${d.unassigned ? ` و${d.unassigned} بلا إسناد لعدم وجود عامل نشط آخر` : ''}`;
+    });
+  }));
   document.querySelectorAll('.pass-user').forEach((el) => el.addEventListener('click', () => {
     openModal(`<h2>كلمة مرور جديدة</h2><label>كلمة المرور<input type="password" id="np" minlength="10" autocomplete="new-password"></label>
       <label>تأكيد كلمة المرور<input type="password" id="np2" minlength="10" autocomplete="new-password"></label>
