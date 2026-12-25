@@ -541,8 +541,9 @@ try {
       && appJsHide.includes('href="#/members"'));
   check('الواجهة: هيكل تحميل فوري ولا صفحة بيضاء عند أول فتح',
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('جارٍ تحميل لوحة التحكم')
-      && appJsHide.includes('function hideBoot()')
-      && appJsHide.indexOf("$('#content').innerHTML = '<div class=\"empty\"")
+      && indexHtmlBoot.includes('class="boot-logo dorvilo-logo-img"') && indexHtmlBoot.includes('/brand.css?v=1') && !indexHtmlBoot.includes('dorvilo-logo.png')
+      && appJsHide.includes('function hideBoot()') && appJsHide.includes('initial-loading')
+      && appJsHide.indexOf("$('#content').innerHTML = `<div class=\"initial-loading\"")
         < appJsHide.indexOf('await refresh();', appJsHide.indexOf('async function loadApp()')));
   // جدول الطلبات وشريط حالات ما قبل الشحن يعرضان كل الطلبات/المنتجات
   // بغض النظر عن الفترة المحددة (scopedAll/filteredOrders بلا inPeriod)،
@@ -2727,7 +2728,7 @@ try {
   const droviaStylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
   check('DORVILO للمدير فقط: شعار ثابت وبلا بحث علوي ولا جدول ولا تواصل، وغير المدير كما كان',
     appJs.includes("const adminHome = isAdmin() && state.view === 'overview'")
-      && appJs.includes('const dorviloMark =') && appJs.includes('>DORVILO</span>') && !appJs.includes('DROVIA') && !appJs.includes('drovia-orbit')
+      && appJs.includes('const dorviloMark =') && appJs.includes('dorvilo-logo-img') && appJs.includes('dorvilo-mark-img') && appJs.includes('DORVILO_FAVICON') && appJs.includes('data:image/png;base64,') && !appJs.includes('dorvilo-logo.png') && !appJs.includes('dorvilo-mark.png') && !appJs.includes('dorvilo-favicon.ico') && appJs.includes('dorvilo-logo-topbar') && appJs.includes('dorvilo-logo-footer') && !appJs.includes('DROVIA') && !appJs.includes('drovia-orbit')
       && appJs.includes('data-admin-lang="ar"') && appJs.includes('data-admin-lang="en"')
       && appJs.includes('id="admin-theme-btn"')
       && appJs.includes('data-admin-panel="youtube"')
@@ -2793,7 +2794,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/styles.css?v=48') && indexHtml.includes('/app.js?v=188'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=51') && indexHtml.includes('/app.js?v=191') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

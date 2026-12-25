@@ -292,8 +292,13 @@ const canPrepareShipment = () => ['admin', 'shipping', 'confirmation'].includes(
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
 const adminEnHome = () => isAdmin() && state.view === 'overview' && state.adminLang === 'en';
-// علامة DORVILO الثابتة: طرد ومسار توصيل في رمز واحد بسيط، بلا حركة.
-const dorviloMark = (cls = '') => `<span class="dorvilo-mark ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.2 12 4l8 4.2v7.6L12 20l-8-4.2Z"/><path d="m4 8.2 8 4.2 8-4.2M12 12.4V20"/><path d="M17.8 3.2h2.4v2.4"/></svg></span>`;
+// شعار DORVILO الرسمي كما سلّمه ميلود (الاسم مع اللوغو)، بلا تغيير
+// تصميمه أو ألوانه أو نصه: نسخة شفافة خفيفة ورمز وحده للأماكن الضيقة.
+// الصور نفسها مضمّنة data URI في brand.css المُرقّمة الإصدار (النشر
+// UTF-8 فقط)، فهذه عناصر خلفية لا طلبات صور منفصلة.
+const dorviloMark = (cls = '') => `<span class="dorvilo-mark-img ${cls}" aria-hidden="true"></span>`;
+const dorviloLogo = (cls = '') => `<span class="dorvilo-logo-img ${cls}" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>`;
+const DORVILO_FAVICON = 'data:image/png;base64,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';
 const isConfirmation = () => state.user?.role === 'confirmation';
 
 async function api(path, options = {}) {
@@ -590,7 +595,9 @@ async function loadApp() {
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
   renderNav();
-  $('#content').innerHTML = '<div class="empty" style="padding:64px 16px;text-align:center">⏳ جارٍ تحميل البيانات…</div>';
+  // هيكل أولي قبل وصول البيانات: اللوغو الكامل لكل الأدوار (الاستثناء
+  // الوحيد)، ثابتًا، مع مؤشر تحميل منفصل؛ يُستبدل فور وصول البيانات.
+  $('#content').innerHTML = `<div class="initial-loading">${dorviloLogo('dorvilo-logo-loading')}<div class="initial-loading-spin" aria-hidden="true"></div><div>جارٍ تحميل البيانات…</div></div>`;
   hideBoot();
   startPresenceHeartbeat();
   await refresh();
@@ -1079,6 +1086,14 @@ function render() {
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
   const dorviloAdminHome = isAdmin() && state.view === 'overview';
   document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
+  // favicon الشعار الرسمي لاستقبال المدير وحده؛ غيره بلا أي تغيير.
+  const dorviloFavicon = document.getElementById('dorvilo-favicon');
+  if (dorviloAdminHome && !dorviloFavicon) {
+    const link = document.createElement('link');
+    link.id = 'dorvilo-favicon'; link.rel = 'icon'; link.type = 'image/png';
+    link.href = DORVILO_FAVICON;
+    document.head.appendChild(link);
+  } else if (!dorviloAdminHome && dorviloFavicon) dorviloFavicon.remove();
   const sidebarMark = document.querySelector('.brand-mark');
   const sidebarBrandText = document.querySelector('.brand-text');
   if (sidebarBrandText) {
@@ -1130,7 +1145,7 @@ function donut(pct, color = '#16A34A', track = '#F43F5E', label = '') {
   // النسبة قد تتجاوز 100% (مسلّمة في الفترة رُفعت قبلها): الرقم الحقيقي
   // يبقى كما هو، والقوس وحده يُحصر عند دائرة كاملة فلا يتجاوز بصريًا.
   const a11y = label ? ` role="img" aria-label="${esc(label)}: ${pct}%"` : '';
-  return `<div class="donut"${a11y}><svg width="128" height="128"${label ? ' aria-hidden="true"' : ''}>
+  return `<div class="donut"${a11y}><svg width="128" height="128" viewBox="0 0 128 128"${label ? ' aria-hidden="true"' : ''}>
     <circle cx="64" cy="64" r="${r}" fill="none" stroke="${track}" stroke-width="15" opacity=".85"/>
     <circle cx="64" cy="64" r="${r}" fill="none" stroke="${color}" stroke-width="15"
       stroke-dasharray="${filled} ${c}" stroke-linecap="round"/></svg>
@@ -1749,7 +1764,7 @@ function renderDashboard() {
       <button type="button" class="drovia-brand" id="admin-brand-btn" data-dorvilo-sidebar-toggle
         aria-controls="sidebar" aria-expanded="${sidebarExpanded()}"
         title="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}"
-        aria-label="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}">${dorviloMark('dorvilo-mark-brand')}<span class="drovia-word" dir="ltr" translate="no" aria-hidden="true">DORVILO</span></button>
+        aria-label="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}">${dorviloLogo('dorvilo-logo-topbar')}</button>
       <nav class="drovia-center-actions" aria-label="${t('التعلم والدعم والإعلانات', 'Learning, support and announcements')}">
         <button type="button" class="drovia-icon-btn" data-admin-panel="youtube" title="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}" aria-label="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg>
@@ -1815,6 +1830,7 @@ function renderDashboard() {
         <small>${t('دروس قصيرة لرفع الطلبات ومتابعة التوصيل والمرتجعات والمدفوعات.', 'Short lessons on uploading orders and tracking deliveries, returns and payments.')}</small></span>
         <button type="button" class="drovia-tutorials-btn" data-admin-panel="youtube">${t('شاهد الدروس', 'Watch tutorials')}</button>
       </div>
+      <div class="drovia-footer-brand">${dorviloLogo('dorvilo-logo-footer')}</div>
       <div class="drovia-footer-bottom">
         <span dir="ltr" translate="no">MILOUD 26 44</span>
         <span dir="ltr" translate="no">DORVILO © 2022 - 2026</span>

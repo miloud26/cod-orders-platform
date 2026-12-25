@@ -79,8 +79,8 @@ label input,label select,label textarea{margin-top:5px;font-weight:400}
 /* donut + bars */
 .donut-wrap{display:flex;align-items:center;gap:18px}
 .donut{position:relative;width:128px;height:128px;flex-shrink:0}
-.donut svg{transform:rotate(-90deg)}
-.donut-center{position:absolute;inset:0;display:grid;place-items:center;font-size:24px;font-weight:800;color:var(--ink)}
+.donut svg{display:block;transform:rotate(-90deg)}
+.donut-center{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;display:grid;place-items:center;text-align:center;line-height:1;font-size:24px;font-weight:800;color:var(--ink)}
 .legend{font-size:13px;display:grid;gap:7px}
 .legend b{color:var(--ink)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline-end:7px}
@@ -571,13 +571,14 @@ body.drovia-admin-home .nav-section{color:#A9BCD3}
 body.drovia-admin-home .sidebar-foot{border-top-color:rgba(255,255,255,.14)}
 body.drovia-admin-home #user-box{color:#D7E2EF}
 body.drovia-admin-home .btn.ghost-light{border-color:rgba(255,255,255,.28)}
-.brand-mark.dorvilo-sidebar-toggle{display:grid;place-items:center;width:38px;height:38px;padding:0;background:#fff;color:#10243E;border-radius:10px;cursor:pointer;flex:none}
+.brand-mark.dorvilo-sidebar-toggle{display:grid;place-items:center;width:40px;height:40px;padding:3px;background:#fff;border-radius:10px;cursor:pointer;flex:none;box-sizing:border-box}
 .brand-mark.dorvilo-sidebar-toggle:focus-visible{outline:3px solid #FF8A5C;outline-offset:2px}
-.dorvilo-mark{display:inline-grid;place-items:center;color:#10243E;flex:none}
-.dorvilo-mark svg{width:22px;height:22px;display:block}
-.dorvilo-mark svg path:last-child{stroke:#D9480F}
-.dorvilo-mark-sidebar{color:#10243E}
-.dorvilo-mark-sidebar svg{width:24px;height:24px}
+.dorvilo-mark-img{display:block;width:100%;height:100%;user-select:none}
+.dorvilo-logo-img{display:block;aspect-ratio:864/234;user-select:none}
+.initial-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:64px 16px;text-align:center;color:var(--muted);font-weight:650}
+.dorvilo-logo-loading{width:min(320px,76vw)}
+body.dark .dorvilo-logo-loading{background:#fff;border-radius:14px;padding:10px 14px;box-sizing:border-box}
+.initial-loading-spin{width:32px;height:32px;border-radius:50%;border:4px solid #d7dee5;border-top-color:#D9480F;animation:bootspin .8s linear infinite}
 .drovia-home{
   --dorvilo-primary:#D9480F;--dorvilo-primary-dark:#C2410C;--dorvilo-primary-hover:#9A3412;--dorvilo-primary-soft:#FDECE4;
   --dorvilo-navy:#10243E;--dorvilo-ink:#10243E;--dorvilo-muted:#5B6B7F;--dorvilo-border:#E2E8F0;
@@ -600,11 +601,12 @@ body.dark .drovia-home .chip{color:#FFB59D}
 
 /* شريط علوي رفيع نظيف */
 .drovia-topbar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;min-height:54px;padding:8px 12px;background:var(--dorvilo-surface);border:1px solid var(--dorvilo-border);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
-.drovia-brand{display:flex;align-items:center;gap:8px;min-width:0;min-height:40px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--dorvilo-ink);cursor:pointer;padding:3px 6px}
+.drovia-brand{display:flex;align-items:center;min-width:0;min-height:40px;border:1px solid transparent;border-radius:12px;background:transparent;cursor:pointer;padding:2px 4px}
 .drovia-brand:hover{background:var(--dorvilo-soft);border-color:var(--dorvilo-border)}
-.dorvilo-mark-brand{width:34px;height:34px;border-radius:10px;background:var(--dorvilo-navy);color:#fff}
-body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
-.drovia-word{font-size:19px;line-height:1;font-weight:850;letter-spacing:1.6px;color:var(--dorvilo-ink)}
+/* الشعار الرسمي كاملًا بالاسم، بحجم لا يضخم الشريط؛ في الليلي على
+   سطح أبيض مستدير حتى يبقى الكحلي مقروءًا بلا تغيير ألوانه. */
+.dorvilo-logo-topbar{height:42px;max-width:196px}
+body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;box-sizing:border-box}
 .drovia-center-actions{display:flex;align-items:center;justify-content:center;gap:6px}
 .drovia-icon-btn{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--dorvilo-border);border-radius:10px;background:var(--dorvilo-soft);color:var(--dorvilo-muted);cursor:pointer;padding:0;transition:color .15s,border-color .15s,background .15s}
 .drovia-icon-btn svg{width:18px;height:18px}
@@ -685,7 +687,7 @@ body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
 .drovia-home .grid.two>.card:first-child .legend>div:nth-child(1) .dot{background:var(--dorvilo-green)!important}
 .drovia-home .grid.two>.card:last-child .legend>div:nth-child(1) .dot{background:var(--dorvilo-green)!important}
 .drovia-home .grid.two>.card .legend>div:nth-child(2) .dot{background:#94A3B8!important}
-.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width:104px;overflow-wrap:anywhere;text-align:center;line-height:1.1}
+.drovia-home .donut-center{font-variant-numeric:tabular-nums;padding:0 16px;overflow-wrap:anywhere}
 .drovia-simple-table{min-width:820px}
 .drovia-simple-table thead th{position:sticky;top:0;z-index:2}
 .drovia-simple-table th:first-child,.drovia-simple-table td:first-child{position:sticky;inset-inline-start:0;background:var(--card);z-index:1}
@@ -703,6 +705,8 @@ body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
 .drovia-tutorials-text small{font-size:12.5px;color:var(--dorvilo-muted);line-height:1.7}
 .drovia-tutorials-btn{flex:none;border:0;border-radius:10px;padding:10px 16px;min-height:40px;background:var(--dorvilo-primary-dark);color:#fff;font-weight:800;font-size:13px;cursor:pointer}
 .drovia-tutorials-btn:hover{background:var(--dorvilo-primary-hover)}
+.drovia-footer-brand{display:flex;justify-content:center;margin-top:14px}
+.dorvilo-logo-footer{height:58px;max-width:min(260px,78vw)}
 .drovia-footer-bottom{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:12px;padding:12px 2px 2px;border-top:1px solid var(--dorvilo-border);color:var(--dorvilo-muted);font-size:12px;font-weight:650}
 .drovia-footer-bottom span:nth-child(2){color:var(--dorvilo-ink);font-weight:850;letter-spacing:1px}
 
@@ -722,9 +726,9 @@ body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
 @media(max-width:820px){
   body.drovia-admin-home #content{padding-top:10px}
   .drovia-topbar{gap:6px;padding:7px 8px;min-height:50px}
-  .drovia-brand{gap:6px;min-height:38px;padding:3px 5px}
-  .dorvilo-mark-brand{width:30px;height:30px;border-radius:9px}
-  .drovia-word{font-size:16px;letter-spacing:1px}
+  .drovia-brand{min-height:38px;padding:2px 3px}
+  .dorvilo-logo-topbar{height:36px;max-width:150px}
+  .dorvilo-logo-footer{height:50px}
   .drovia-center-actions{gap:4px}
   .drovia-icon-btn{width:34px;height:34px;border-radius:9px}
   .drovia-icon-btn svg{width:16px;height:16px}
@@ -750,7 +754,7 @@ body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
   .drovia-footer-bottom{flex-direction:column;text-align:center;gap:6px}
 }
 @media(max-width:430px){
-  .drovia-word{font-size:15px;letter-spacing:.8px}
+  .dorvilo-logo-topbar{height:33px;max-width:128px}
   .drovia-icon-btn,.drovia-theme-btn{width:32px;height:32px}
   .drovia-period-row{grid-template-columns:1fr;grid-template-areas:'title' 'pills' 'range'}
   .drovia-period-title{flex-wrap:wrap;white-space:normal}
@@ -759,14 +763,14 @@ body.dark .dorvilo-mark-brand{background:#fff;color:var(--dorvilo-navy)}
   .drovia-custom-range input{flex:1;min-width:0;width:auto;font-size:11px;padding:0}
   .drovia-date-apply{padding:0 9px}
   .drovia-home .donut,.drovia-home .donut svg{width:104px;height:104px}
-  .drovia-home .donut-center{font-size:21px;max-width:88px}
+  .drovia-home .donut-center{font-size:21px;padding:0 12px}
   .drovia-home .donut-wrap{gap:12px}
   .drovia-home .legend{flex:1}
   .drovia-home .best-rate{grid-template-columns:78px minmax(46px,auto) minmax(0,1fr);gap:6px}
   .drovia-footer-bottom span{overflow-wrap:anywhere}
 }
 @media(max-width:380px){
-  .drovia-word{display:none}
+  .dorvilo-logo-topbar{height:29px;max-width:94px}
   .drovia-topbar{gap:4px;padding:6px}
   .drovia-center-actions{gap:2px}
   .drovia-controls{gap:4px}
