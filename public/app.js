@@ -851,7 +851,7 @@ async function init() {
   // bootstrap وحده أولًا: يحمل المستخدم والبيانات معًا، فلا رحلة /api/me
   // متسلسلة قبلها. عند 401 فقط نتحقق من الإعداد الأول/الدخول.
   try {
-    const data = prefetchedBootstrap || await apiRetry('/api/bootstrap');
+    const data = await apiRetry('/api/bootstrap');
     state.user = data.user;
     if (!state.user) throw Object.assign(new Error('سجّل الدخول أولًا'), { status: 401 });
     await loadApp(data);
