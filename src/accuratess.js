@@ -142,6 +142,36 @@ export class Accuratess {
     const d = await this.gql('query Notes($code: String) { shipment(code: $code) { code notes } }', { code });
     return { ...d.shipment, extended: false };
   }
+  // تفاصيل الشحنة وهيستوريها وملاحظاتها في طلب واحد لكل الحالات،
+  // مسلمة ومرتجعة وقيد توصيل ومرفوضة. إن رفض الحساب adminNotes/history
+  // نرجع للتفاصيل الأساسية + notes حتى لا يضيع باقي السحب الكامل.
+  async shipmentFullDetail(code) {
+    if (!this.notesExtendedDenied) {
+      try {
+        const d = await this.gql(`query FullDetail($code: String) { shipment(code: $code) {
+          id code refNumber status { code name } returnStatus { code name } type { code name } openable { code name }
+          paymentType { code name } priceType { code name } deliveryType { code name } returnType { code name }
+          customerType { code name } service { id name days } branch { name } originBranch { name }
+          date createdAt updatedAt deliveryDate deliveredOrReturnedDate description notes adminNotes
+          history { status { code name } notes adminNotes createdAt updatedAt }
+          weight piecesCount returnPiecesCount attempts editable deletable cancellable cancelled inWarehouse unpacked hasProducts
+          price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount collectedFees
+          customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax deliveryCommission
+          collected paidToCustomer paidToDeliveryAgent trackingUrl hasDeliveryOtp
+          recipientName recipientPhone recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
+          senderName senderPhone senderMobile senderAddress senderZone { id name } senderSubzone { id name }
+        } }`, { code });
+        return { ...d.shipment, extended: true };
+      } catch (e) {
+        if (/unauthor|غير مصرح|لا تملك/i.test(e.message)) this.notesExtendedDenied = true;
+        else throw e;
+      }
+    }
+    const detail = await this.shipmentDetail(code);
+    const notes = await this.shipmentNotes(code).catch(() => ({}));
+    return { ...detail, notes: notes.notes ?? detail?.notes ?? '',
+      adminNotes: notes.adminNotes || '', history: notes.history || [], extended: false };
+  }
   async track(code) {
     const d = await this.gql(
       `query Track($code: String) { shipment(code: $code) {
@@ -161,12 +191,12 @@ export class Accuratess {
       `query MyShipments($page: Int, $first: Int) { listShipments(first: $first, page: $page) {
          paginatorInfo { currentPage lastPage total hasMorePages }
          data { id code refNumber status { code name } type { code name } paymentType { code name } priceType { code name }
-         deliveryType { code name } returnType { code name } service { id name } branch { name }
+         returnStatus { code name } openable { code name } deliveryType { code name } returnType { code name } customerType { code name } service { id name days } branch { name } originBranch { name }
          price amount deliveryFees extraWeightFees collectionFees totalAmount deliveredAmount collectedAmount
          collectedFees customerDue pendingCollectionAmount returnFees returningDueFees returnedValue allDueFees postFees tax deliveryCommission
-         collected paidToCustomer attempts description notes weight piecesCount hasProducts
-         recipientName recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
-         senderName senderMobile deliveredOrReturnedDate deliveryDate trackingUrl createdAt updatedAt } } }`,
+         collected paidToCustomer paidToDeliveryAgent attempts description notes weight piecesCount returnPiecesCount editable deletable cancellable cancelled inWarehouse unpacked hasProducts hasDeliveryOtp date
+         recipientName recipientPhone recipientMobile recipientAddress recipientZone { id name } recipientSubzone { id name }
+         senderName senderPhone senderMobile senderAddress senderZone { id name } senderSubzone { id name } deliveredOrReturnedDate deliveryDate trackingUrl createdAt updatedAt } } }`,
       { page, first });
     return d.listShipments;
   }

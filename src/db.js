@@ -412,6 +412,48 @@ db.exec(`CREATE TABLE IF NOT EXISTS audit_log (
   entity_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)');
+// سحب شركة التوصيل الكامل: تفاصيل كل شحنة وهيستوريها كما وصلا من
+// Accuratess، إضافة فقط. raw_json للقائمة، وdetail/history الخام
+// منفصلان حتى لا يمسح جلب قائمة لاحق الهيستوري المحفوظ أبدًا.
+for (const [col,type] of [['detail_raw_json',"TEXT NOT NULL DEFAULT ''"],
+  ['history_raw_json',"TEXT NOT NULL DEFAULT ''"],['company_updated_at','TEXT'],
+  ['delivery_date','TEXT'],['company_full_synced_at','TEXT'],
+  ['company_full_sync_error',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE company_shipments ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+}
+db.exec(`CREATE TABLE IF NOT EXISTS company_shipment_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL,
+  history_key TEXT NOT NULL,
+  status_code TEXT NOT NULL DEFAULT '', status_name TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', admin_notes TEXT NOT NULL DEFAULT '',
+  cancellation_reason_id INTEGER,
+  company_created_at TEXT, company_updated_at TEXT,
+  raw_json TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL,
+  UNIQUE(code, history_key)
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_company_history_code ON company_shipment_history(code, company_created_at)');
+db.exec(`CREATE TABLE IF NOT EXISTS company_full_sync_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL DEFAULT 'running',
+  actor_id INTEGER, actor_code TEXT NOT NULL DEFAULT '', actor_name TEXT NOT NULL DEFAULT '',
+  pages INTEGER NOT NULL DEFAULT 0, remote_total INTEGER NOT NULL DEFAULT 0,
+  listed INTEGER NOT NULL DEFAULT 0, stored INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0, history_entries INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS company_full_sync_items (
+  run_id INTEGER NOT NULL REFERENCES company_full_sync_runs(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  history_count INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+  PRIMARY KEY(run_id, code)
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_company_full_items ON company_full_sync_items(run_id, status)');
+
 db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_due ON crm_tasks(status, due_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS revoked_sessions (
   token_hash TEXT PRIMARY KEY,

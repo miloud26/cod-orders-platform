@@ -263,7 +263,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '',
+  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '', navStatsOpen: false,
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -444,7 +444,7 @@ function applyMetaSpendResponse(r, period) {
 }
 function renderMetaUpdateInPlace() {
   const busy = $('#modal-root')?.children.length
-    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '');
+    || ['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || '');
   if (busy) { pendingSilentRefresh = true; return; }
   const y = window.scrollY;
   render();
@@ -812,7 +812,7 @@ async function refresh(silent = false) {
   else state.selected = new Set([...state.selected].filter((id) => state.orders.some((o) => o.id === id)));
   // تحديث صامت: لا رفراش واضح ولا فقدان تحديد/تمرير/بوب أب/كتابة جارية
   const busy = silent && ($('#modal-root')?.children.length
-    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || ''));
+    || ['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || ''));
   if (busy) { pendingSilentRefresh = true; renderNav(); }
   else {
     const y = window.scrollY;
@@ -885,12 +885,16 @@ function navIcon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${NAV_ICON_PATHS[name] || NAV_ICON_PATHS.overview}</svg>`;
 }
 function renderNav() {
-  const productStatsNav = `<details class="nav-dropdown" ${state.view === 'product' ? 'open' : ''}>
-    <summary><span class="ic">${navIcon('stats')}</span><span class="nav-label">إحصائيات المنتجات</span><span class="nav-count">${state.products.length}</span></summary>
-    ${state.products.map((p) => navItem({
+  // حالة القائمة المنسدلة محفوظة: إعادة رسم الجانب عند التحديث الصامت
+  // لا تغلقها ولا تعيد تشغيل حركتها، فلا تعكير ولا قفزة في الواجهة
+  const prevDropdown = document.querySelector('.nav-dropdown');
+  if (prevDropdown) state.navStatsOpen = prevDropdown.open;
+  const productStatsNav = `<details class="nav-dropdown" ${state.view === 'product' || state.navStatsOpen ? 'open' : ''}>
+    <summary><span class="ic">${navIcon('stats')}</span><span class="nav-label">إحصائيات المنتجات</span><span class="nav-count">${state.products.length}</span><span class="nav-chevron" aria-hidden="true"></span></summary>
+    <div class="nav-dropdown-items"><div class="nav-dropdown-inner">${state.products.map((p) => navItem({
       view: 'product', product: p, icon: 'product', label: p,
       count: state.orders.filter((o) => o.product === p).length,
-    })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}
+    })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}</div></div>
   </details>`;
   let html = navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
   if (isConfirmation()) {
@@ -925,6 +929,12 @@ function renderNav() {
     html += navItem({ view: 'inventory', icon: 'inventory', label: 'المخزون' });
   }
   $('#nav').innerHTML = html;
+  const dropdown = document.querySelector('.nav-dropdown');
+  dropdown?.addEventListener('toggle', () => {
+    state.navStatsOpen = dropdown.open;
+    // الحركة عند فتح المستخدم فقط، لا عند كل إعادة رسم
+    if (dropdown.open) { dropdown.classList.add('just-opened'); setTimeout(() => dropdown.classList.remove('just-opened'), 260); }
+  });
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle();
   }));
@@ -3461,7 +3471,10 @@ function renderShipments() {
         cWithdrawn ? `<div class="kpi-sub">قبل السحب ${fmt(cDue)} · سُحب ${fmt(cWithdrawn)}</div>` : '')}`}
     </div>
     ${admin ? `<div class="card table-card dorvilo-ship-card"><div class="toolbar">
-      <h3>الطلبات والتتبع — قيد التوصيل <span class="count">(${aShownAll.length} من أصل ${cs.length} قيد التوصيل)</span></h3></div>
+      <h3>الطلبات والتتبع — قيد التوصيل <span class="count">(${aShownAll.length} من أصل ${cs.length} قيد التوصيل)</span></h3>
+      <div class="spacer"></div>
+      <button type="button" class="btn primary" id="company-full-sync">سحب كل بيانات شركة التوصيل الآن</button></div>
+      <div id="company-full-sync-progress" class="muted" role="status" aria-live="polite"></div>
       ${aBubbles}
       ${aShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود / التاريخ</th><th>الزبون</th><th>المنتج</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${aRows}</tbody></table></div>
       ${aShownAll.length > aShown.length ? `<div class="dorvilo-more"><span>المعروض في الجدول ${aShown.length} من ${aShownAll.length}</span><button type="button" class="btn outline" id="admin-ship-more">عرض المزيد</button></div>` : ''}`
@@ -3493,6 +3506,34 @@ function renderShipments() {
     toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
       : `تم جلب بيانات الشركة: ${r.checked || 0} شحنة من حسابك عند الشركة`);
     await refresh();
+  });
+  $('#company-full-sync')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const progress = $('#company-full-sync-progress');
+    const show = (run) => {
+      if (!progress || !run) return;
+      progress.textContent = `سحب شركة التوصيل: ${run.percent || 0}% — عولج ${run.processed || 0} من ${run.total || 0} شحنة، تفاصيل محفوظة ${run.done || 0}، هيستوري ${run.history_entries || 0} سجل، أخطاء ${run.errors || 0}`;
+    };
+    await busyButton(btn, '⏳ جارٍ سحب كل بيانات شركة التوصيل…', async () => {
+      let restart = true;
+      let run = null;
+      for (let guard = 0; guard < 10000; guard++) {
+        const r = await api('/api/company/full-sync', { method: 'POST',
+          body: { restart, batchSize: 25 } });
+        restart = false;
+        run = r.run;
+        show(run);
+        if (r.skipped && r.reason === 'running') {
+          await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
+          continue;
+        }
+        if (!run || run.complete) break;
+      }
+      if (!run) throw new Error('لم يبدأ سحب شركة التوصيل');
+      if (run.status === 'failed') throw new Error(run.error || 'فشل سحب شركة التوصيل');
+      toast(`اكتمل سحب شركة التوصيل: ${run.listed || run.total || 0} شحنة من ${run.pages || 0} صفحة، خُزنت تفاصيل ${run.done || 0} وهيستوري ${run.history_entries || 0} سجل${run.errors ? `، أخطاء ${run.errors}` : ''}`);
+      await refresh();
+    });
   });
   $('#refresh-company')?.addEventListener('click', doRefresh);
   $('#company-filter')?.addEventListener('change', (e) => { state.companyFilter = e.target.value; renderShipments(); });
@@ -4698,7 +4739,7 @@ document.addEventListener('focusout', () => {
   // العرض المؤجَّل النموذج قبل أن يقرأ الزر قيمه
   setTimeout(() => {
     if (!pendingSilentRefresh || $('#modal-root')?.children.length) return;
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(document.activeElement?.tagName || '')) return;
     pendingSilentRefresh = false;
     const y = window.scrollY; renderNav(); render(); window.scrollTo(0, y);
   }, 350);

@@ -44,6 +44,8 @@ await new Promise((resolveMock) => metaMock.listen(3218, resolveMock));
 const deliveryCreateInputs = [];
 const deliveryCreateAttempts = [];
 let feeSyncEnabled = false;
+let fullSyncEnabled = false;
+const fullSyncListPages = [];
 const feeDetailCodes = [];
 let deliveryCodeSeq = 0;
 const deliveryMock = createMockServer((req, res) => {
@@ -97,6 +99,46 @@ const deliveryMock = createMockServer((req, res) => {
         { amount: 15, delivery: 15, weight: 0, collection: 0, total: 115 } } }));
     }
     if (query.includes('listShipments')) {
+      if (fullSyncEnabled) {
+        const page = Number(variables.page) || 1;
+        fullSyncListPages.push(page);
+        const mk = (code, statusCode, statusName) => ({
+          id: code, code, refNumber: '', status: { code: statusCode, name: statusName },
+          returnStatus: { code: '', name: '' }, type: { code: 'FDP', name: 'FDP' },
+          openable: { code: 'Y', name: 'Y' }, paymentType: { code: 'COLC', name: 'COLC' },
+          priceType: { code: 'EXCLD', name: 'EXCLD' }, deliveryType: { code: '', name: '' },
+          returnType: { code: '', name: '' }, customerType: { code: 'MERCHANT', name: 'MERCHANT' },
+          service: { id: 1, name: 'شحن عادى', days: 2 }, branch: { name: 'طرابلس' }, originBranch: { name: 'طرابلس' },
+          price: 100, amount: 115, deliveryFees: 15, extraWeightFees: 0, collectionFees: 0,
+          totalAmount: 115, deliveredAmount: statusCode === 'DTR' ? 115 : 0,
+          collectedAmount: statusCode === 'DTR' ? 115 : 0, collectedFees: 0,
+          customerDue: statusCode === 'DTR' ? 100 : -15, pendingCollectionAmount: 0,
+          returnFees: statusCode === 'RTRN' ? 15 : 0, returningDueFees: 0, returnedValue: 0,
+          allDueFees: 15, postFees: 0, tax: 0, deliveryCommission: 0,
+          collected: statusCode === 'DTR', paidToCustomer: false, paidToDeliveryAgent: false,
+          attempts: 2, description: 'منتج سحب كامل × 1', notes: '', weight: 1, piecesCount: 1,
+          returnPiecesCount: statusCode === 'RTRN' ? 1 : 0, editable: false, deletable: false,
+          cancellable: false, cancelled: statusCode === 'RJCT', inWarehouse: statusCode === 'RTRN',
+          unpacked: false, hasProducts: true, hasDeliveryOtp: false,
+          recipientName: 'زبون ' + code, recipientPhone: '0910000000', recipientMobile: '0910000000',
+          recipientAddress: 'طرابلس', recipientZone: { id: 1, name: 'طرابلس' },
+          recipientSubzone: { id: 1, name: 'طرابلس' }, senderName: 'المتجر',
+          senderPhone: '0911111111', senderMobile: '0911111111', senderAddress: 'طرابلس',
+          senderZone: { id: 1, name: 'طرابلس' }, senderSubzone: { id: 1, name: 'طرابلس' },
+          date: '2026-12-24T09:00:00.000Z', deliveryDate: '2026-12-25T09:00:00.000Z',
+          deliveredOrReturnedDate: '2026-12-25T10:00:00.000Z', trackingUrl: '',
+          createdAt: '2026-12-24T09:00:00.000Z', updatedAt: '2026-12-25T10:00:00.000Z',
+        });
+        const pages = {
+          1: [mk('FULL-DTR', 'DTR', 'تم التسليم'), mk('FULL-RTRN', 'RTRN', 'تم الإرجاع')],
+          2: [mk('FULL-OTD', 'OTD', 'خارجة للتوصيل'), mk('FULL-DTR', 'DTR', 'تم التسليم')],
+          3: [mk('FULL-RJCT', 'RJCT', 'مرفوضة')],
+        };
+        const data = pages[page] || [];
+        return res.end(JSON.stringify({ data: { listShipments: {
+          paginatorInfo: { currentPage: page, lastPage: 3, total: 5, hasMorePages: page < 3 },
+          data } } }));
+      }
       const data = feeSyncEnabled ? [{
         id: 9001, code: 'RACK-FEE-1', refNumber: '', status: { code: 'DTR', name: 'تم التسليم' },
         priceType: { code: 'EXCLD', name: 'EXCLD' }, price: 299, totalAmount: 314,
@@ -113,6 +155,39 @@ const deliveryMock = createMockServer((req, res) => {
     if (query.includes('shipment(code')) {
       const code = variables.code || '';
       if (query.includes('history')) {
+        if (fullSyncEnabled) {
+          return res.end(JSON.stringify({ data: { shipment: {
+            code, refNumber: '', status: { code: code.includes('RTRN') ? 'RTRN' : code.includes('OTD') ? 'OTD' : code.includes('RJCT') ? 'RJCT' : 'DTR', name: 'حالة ' + code },
+            returnStatus: { code: '', name: '' }, type: { code: 'FDP', name: 'FDP' },
+            openable: { code: 'Y', name: 'Y' }, paymentType: { code: 'COLC', name: 'COLC' },
+            priceType: { code: 'EXCLD', name: 'EXCLD' }, deliveryType: { code: '', name: '' },
+            returnType: { code: '', name: '' }, customerType: { code: 'MERCHANT', name: 'MERCHANT' },
+            service: { id: 1, name: 'شحن عادى', days: 2 }, branch: { name: 'طرابلس' }, originBranch: { name: 'طرابلس' },
+            date: '2026-12-24T09:00:00.000Z', createdAt: '2026-12-24T09:00:00.000Z',
+            updatedAt: '2026-12-25T10:00:00.000Z', deliveryDate: '2026-12-25T09:00:00.000Z',
+            deliveredOrReturnedDate: '2026-12-25T10:00:00.000Z', description: 'منتج سحب كامل × 1',
+            notes: 'ملاحظة ساعي ' + code, adminNotes: 'ملاحظة شركة ' + code,
+            cancellationReasonId: code.includes('RTRN') ? 7 : null,
+            history: [
+              { status: { code: 'PKD', name: 'تم الاستلام' }, notes: 'استلمت', adminNotes: '', createdAt: '2026-12-24T10:00:00.000Z', updatedAt: '2026-12-24T10:00:00.000Z' },
+              { status: { code: 'OTD', name: 'خارجة للتوصيل' }, notes: 'ملاحظة ساعي ' + code, adminNotes: 'ملاحظة شركة ' + code, createdAt: '2026-12-25T09:00:00.000Z', updatedAt: '2026-12-25T09:00:00.000Z' },
+            ],
+            weight: 1, piecesCount: 1, returnPiecesCount: 0, attempts: 2,
+            editable: false, deletable: false, cancellable: false, cancelled: code.includes('RJCT'),
+            inWarehouse: code.includes('RTRN'), unpacked: false, hasProducts: true,
+            price: 100, amount: 115, deliveryFees: 15, extraWeightFees: 0, collectionFees: 0,
+            totalAmount: 115, deliveredAmount: 115, collectedAmount: 115, collectedFees: 0,
+            customerDue: 100, pendingCollectionAmount: 0, returnFees: code.includes('RTRN') ? 15 : 0,
+            returningDueFees: 0, returnedValue: 0, allDueFees: 15, postFees: 0, tax: 0,
+            deliveryCommission: 0, collected: true, paidToCustomer: false,
+            paidToDeliveryAgent: false, trackingUrl: '', hasDeliveryOtp: false,
+            recipientName: 'زبون ' + code, recipientPhone: '0910000000', recipientMobile: '0910000000',
+            recipientAddress: 'طرابلس', recipientZone: { id: 1, name: 'طرابلس' },
+            recipientSubzone: { id: 1, name: 'طرابلس' }, senderName: 'المتجر',
+            senderPhone: '0911111111', senderMobile: '0911111111', senderAddress: 'طرابلس',
+            senderZone: { id: 1, name: 'طرابلس' }, senderSubzone: { id: 1, name: 'طرابلس' },
+          } } }));
+        }
         return res.end(JSON.stringify({ data: { shipment: { code, notes: '', adminNotes: '', history: [] } } }));
       }
       feeDetailCodes.push(code);
@@ -2548,6 +2623,65 @@ try {
       && appJs.includes("L('الفرق عن سعر المنتج', 'Difference from product price')"),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
   feeSyncEnabled = false;
+  // سحب كل بيانات شركة التوصيل: 3 صفحات و5 صفوف فيها تكرار واحد،
+  // 4 شحنات فريدة بكل الحالات، تفاصيل وهيستوري كل واحدة على دفعات
+  // قابلة للاستئناف، وإعادة السحب لا تكرر شحنة ولا سجل هيستوري.
+  fullSyncEnabled = true;
+  const fullSyncOrderBefore = (() => { const d = openDb(join(tmp, 'test.db'));
+    const rows = d.prepare('SELECT id,status FROM orders ORDER BY id').all(); d.close(); return JSON.stringify(rows); })();
+  let fullRun = null;
+  for (let i = 0; i < 10; i++) {
+    r = await call('/api/company/full-sync', { method: 'POST', cookie: admin,
+      body: { restart: i === 0, batchSize: 2 } });
+    fullRun = r.data.run;
+    if (fullRun?.complete) break;
+  }
+  const fullDb = openDb(join(tmp, 'test.db'));
+  const fullRows = fullDb.prepare(`SELECT code,status_code,company_notes,company_admin_notes,
+    cancellation_reason_id,detail_raw_json,history_raw_json,company_full_synced_at
+    FROM company_shipments WHERE code LIKE 'FULL-%' ORDER BY code`).all();
+  const fullHistoryCount = fullDb.prepare(
+    "SELECT COUNT(*) c FROM company_shipment_history WHERE code LIKE 'FULL-%'").get().c;
+  const fullOrderAfter = JSON.stringify(fullDb.prepare('SELECT id,status FROM orders ORDER BY id').all());
+  fullDb.close();
+  check('سحب الشركة الكامل: كل الصفحات والحالات والتفاصيل والهيستوري محفوظة بلا تكرار',
+    fullRun?.status === 'completed' && fullRun.pages === 3 && fullRun.listed === 4
+      && fullRun.total === 4 && fullRun.done === 4 && fullRun.errors === 0
+      && fullRun.history_entries === 8 && fullRun.percent === 100
+      && JSON.stringify(fullSyncListPages) === JSON.stringify([1, 2, 3])
+      && fullRows.length === 4
+      && fullRows.map((x) => x.status_code).sort().join(',') === 'DTR,OTD,RJCT,RTRN'
+      && fullRows.every((x) => x.detail_raw_json.includes(x.code)
+        && x.history_raw_json.includes('ملاحظة ساعي') && x.company_full_synced_at)
+      && fullRows.find((x) => x.code === 'FULL-RTRN')?.cancellation_reason_id === 7
+      && fullHistoryCount === 8 && fullOrderAfter === fullSyncOrderBefore
+      && appJs.includes('سحب كل بيانات شركة التوصيل الآن')
+      && appJs.includes("api('/api/company/full-sync'"),
+    JSON.stringify({ fullRun, fullSyncListPages, codes: fullRows.map((x) => x.code), fullHistoryCount }));
+  for (let i = 0; i < 10; i++) {
+    r = await call('/api/company/full-sync', { method: 'POST', cookie: admin,
+      body: { restart: i === 0, batchSize: 2 } });
+    if (r.data.run?.complete) break;
+  }
+  const fullDb2 = openDb(join(tmp, 'test.db'));
+  const fullCounts2 = {
+    shipments: fullDb2.prepare("SELECT COUNT(*) c FROM company_shipments WHERE code LIKE 'FULL-%'").get().c,
+    history: fullDb2.prepare("SELECT COUNT(*) c FROM company_shipment_history WHERE code LIKE 'FULL-%'").get().c,
+  };
+  fullDb2.close();
+  const fullWorkerLogin = await call('/api/login', { method: 'POST',
+    body: { username: 'worker1', password: 'worker-pass-1' } });
+  const fullWorkerBlocked = await call('/api/company/full-sync', { method: 'POST',
+    cookie: fullWorkerLogin.cookie, body: { restart: true } });
+  r = await call('/api/bootstrap', { cookie: admin });
+  const fullBootstrap = (r.data.companyShipments || []).filter((x) => x.code.startsWith('FULL-'));
+  check('إعادة سحب الشركة لا تكرر، والمسار للمدير فقط والخام لا يضخم bootstrap',
+    fullCounts2.shipments === 4 && fullCounts2.history === 8
+      && fullWorkerBlocked.status === 403
+      && fullBootstrap.length === 4
+      && fullBootstrap.every((x) => !('detail_raw_json' in x) && !('history_raw_json' in x)),
+    JSON.stringify({ fullCounts2, blocked: fullWorkerBlocked.status }));
+  fullSyncEnabled = false;
   // «المبلغ المحصّل الصافي» بعد «🏦 المستحق لك»: مستحق المسلّمة من API
   // أصلًا بعد حقوق التوصيل كلها (293 من محصّل 314 وحقوق 21) مع مستحق
   // المرتجعة السالب كما أرسلته الشركة (−20) = 273، دون خصم الحقوق مرتين.
@@ -2871,7 +3005,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=66') && indexHtml.includes('/app.js?v=208') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=68') && indexHtml.includes('/app.js?v=210') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];

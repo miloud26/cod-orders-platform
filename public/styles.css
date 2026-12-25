@@ -570,7 +570,7 @@ body.drovia-admin-home #sidebar{background:#10243E}
 body.drovia-admin-home .nav-item{color:#D7E2EF}
 body.drovia-admin-home .nav-item:hover{background:rgba(255,255,255,.07)}
 body.drovia-admin-home .nav-item.active{background:#1B365D;color:#fff}
-body.drovia-admin-home .nav-item .ic{color:#FF8A5C}
+body.drovia-admin-home .nav-item .ic,body.drovia-admin-home .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px}
 body.drovia-admin-home .nav-section{color:#A9BCD3}
 body.drovia-admin-home .sidebar-foot{border-top-color:rgba(255,255,255,.14)}
 body.drovia-admin-home #user-box{color:#D7E2EF}
@@ -835,7 +835,8 @@ body.dorvilo-admin #sidebar{background:#10243E}
 body.dorvilo-admin .nav-item{color:#D7E2EF}
 body.dorvilo-admin .nav-item:hover{background:rgba(255,255,255,.07)}
 body.dorvilo-admin .nav-item.active{background:#1B365D;color:#fff}
-body.dorvilo-admin .nav-item .ic{color:#FF8A5C}
+body.dorvilo-admin .nav-item .ic,body.dorvilo-admin .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px}
+body.dorvilo-admin .nav-dropdown summary .ic svg{width:20px;height:20px;display:block}
 body.dorvilo-admin .nav-section{color:#A9BCD3}
 body.dorvilo-admin .sidebar-foot{border-top-color:rgba(255,255,255,.14)}
 body.dorvilo-admin #user-box{color:#D7E2EF}
@@ -1211,3 +1212,21 @@ body.dark .orders-filter-btn .orders-action-icon{background:rgba(217,72,15,.18);
 }
 @media(max-width:420px){.orders-toolbar-actions{grid-template-columns:1fr 1.25fr .8fr}.orders-action-btn{font-size:11.5px}}
 @media(prefers-reduced-motion:reduce){.orders-action-btn{transition:none}.orders-action-btn:hover{transform:none}}
+
+/* ===== قوائم منسدلة سلسة بلا تعكير ===== */
+html{scrollbar-gutter:stable}
+select{transition:border-color .15s ease,box-shadow .15s ease}
+select:focus{outline:none;border-color:#D9480F;box-shadow:0 0 0 3px rgba(217,72,15,.15)}
+.nav-dropdown summary{transition:background .15s ease}
+.nav-chevron{width:7px;height:7px;flex-shrink:0;border-inline-end:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .22s ease;opacity:.7}
+.nav-dropdown[open] .nav-chevron{transform:rotate(225deg)}
+#sidebar.collapsed .nav-chevron{display:none}
+.nav-dropdown-items{display:grid;grid-template-rows:1fr}
+.nav-dropdown-inner{overflow:hidden;min-height:0}
+.nav-dropdown.just-opened .nav-dropdown-items{animation:navDropIn .24s ease}
+@keyframes navDropIn{from{grid-template-rows:0fr;opacity:0}to{grid-template-rows:1fr;opacity:1}}
+@media(prefers-reduced-motion:reduce){.nav-dropdown.just-opened .nav-dropdown-items{animation:none}.nav-chevron{transition:none}}
+
+/* أيقونة إحصائيات المنتجات مثل بقية أيقونات التابات حرفيًا */
+#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px;flex-shrink:0}
+#sidebar .nav-dropdown summary .ic svg{width:20px;height:20px;display:block}
