@@ -3020,8 +3020,8 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <td class="work-local-cell">${localProductInput(o, workQueue ? 'width:100%' : 'max-width:150px', en)}</td>
       <td class="work-company-cell">${companyProductSelect(o, workQueue ? 'width:100%' : 'max-width:150px', en)}</td>
       <td class="work-notes-cell">${freeNotesInput(o, workQueue ? 'width:100%' : 'max-width:170px', en)}</td>
-      <td class="work-qty-cell">${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 36 : 48}px">` : o.quantity}</td>
-      <td>${rowActions(o, ship)}</td>
+      <td class="work-qty-cell"><div class="work-qty-wrap">${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 36 : 48}px" aria-label="${L('الكمية', 'Quantity')}">` : `<span class="work-qty-value">${o.quantity}</span>`}</div></td>
+      <td class="work-actions-cell">${rowActions(o, ship)}</td>
     </tr>`;
   }).join('');
   const cards = orders.map((o) => {
@@ -3039,7 +3039,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
       </div>
       <label class="cell-sub" style="display:block;margin:8px 0">${L('ملاحظات', 'Notes')}${freeNotesInput(o, 'width:100%', en)}</label>
-      <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="work-card-foot">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span>${workQueue ? `<label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${callsCell(o)}</label>` : ''}<span class="muted">${esc(o.day)}</span>
         ${ship ? `<span class="pill" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
         ${rowActions(o, ship)}
@@ -3054,7 +3054,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll" tabindex="0" aria-label="${L('جدول الطلبات، الأسهم يمينًا ويسارًا لتمرير الجدول فقط', 'Orders table, arrow keys scroll the table only')}"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}>${workQueue ? '<colgroup><col class="wc-sel"><col class="wc-customer"><col class="wc-phone"><col class="wc-zone"><col class="wc-subzone"><col class="wc-date"><col class="wc-price"><col class="wc-calls"><col class="wc-local"><col class="wc-company"><col class="wc-notes"><col class="wc-qty"><col class="wc-actions"></colgroup>' : ''}<thead><tr>
       <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>${workQueue ? `<th>${L('اتصالات', 'Calls')}</th>` : ''}
-      ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead>
+      ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th class="work-qty-head">${L('الكمية', 'Qty')}</th><th class="work-actions-head" aria-label="${L('الإجراءات', 'Actions')}"></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet', 'Uploaded orders do not appear in the table; sync Google Sheet')}</div></div>`}
   </div>`;
