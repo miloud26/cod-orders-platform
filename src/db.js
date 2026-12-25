@@ -380,6 +380,29 @@ db.exec(`CREATE TABLE IF NOT EXISTS revoked_sessions (
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`);
+
+// عمال التأكيد: معرف ثابت لكل عامل، منتج مخصص اختياري، وإسناد الطلبيات
+// وملف لكل هاتف ومفاهمة راتب/عمولة — إضافة فقط، لا حذف حسابات أو طلبات.
+for (const [col,type] of [['worker_code',"TEXT NOT NULL DEFAULT ''"],['product_assignment_enabled','INTEGER NOT NULL DEFAULT 0'],['assigned_product',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`); } catch {}
+}
+for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['assignment_source',"TEXT NOT NULL DEFAULT ''"],['worked_by_id','INTEGER'],['confirmed_by_id','INTEGER'],['confirmed_at','TEXT']]) {
+  try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch {}
+}
+db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
+  user_id INTEGER PRIMARY KEY, type TEXT NOT NULL DEFAULT 'commission',
+  basis TEXT NOT NULL DEFAULT 'delivered', amount REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'LYD', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
+  phone TEXT PRIMARY KEY, names TEXT NOT NULL DEFAULT '[]', total_orders INTEGER NOT NULL DEFAULT 0,
+  delivered INTEGER NOT NULL DEFAULT 0, returned INTEGER NOT NULL DEFAULT 0,
+  cancelled INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0,
+  delivery_rate REAL, flag TEXT NOT NULL DEFAULT '', duplicates TEXT NOT NULL DEFAULT '[]',
+  history TEXT NOT NULL DEFAULT '[]', last_order_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
   return db;
 }
 

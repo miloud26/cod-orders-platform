@@ -13,6 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
+import { ensureWorkerCodes, assignUnassignedOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
@@ -609,6 +610,15 @@ function validAvatarData(v) {
 }
 
 const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
+const visibleOrders = (user) => { assignUnassignedOrders(db); const rows = allOrders();
+  return isConfirmation(user) ? rows.filter((o) => orderBelongsToWorker(o, user.id)) : rows; };
+const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) return rows;
+  const ids = new Set(orders.map((o) => o.id)); return (rows || []).filter((x) => ids.has(x.order_id)); };
+const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConfirmation(user)) return rows;
+  const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
+  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code)); };
+const attachPhoneProfiles = (orders) => { const profiles = refreshPhoneProfiles(db);
+  return orders.map((o) => ({ ...o, phone_profile: profiles.get(normalizePhone(o.phone)) || null })); };
 // طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
 // لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
 // لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
@@ -1889,40 +1899,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/customers' && req.method === 'GET') {
       if (!need('read')) return;
       if (!['admin', 'confirmation'].includes(user.role)) return fail(res, 403, 'الزبائن للمدير وعامل التأكيد');
-      const orders = allOrders();
-      const ships = db.prepare('SELECT order_id, status_code, code FROM shipments').all();
-      const shipByOrder = new Map(ships.map((x) => [x.order_id, x]));
-      const byPhone = new Map();
-      for (const o of orders) {
-        const phone = String(o.phone || '').replace(/\D/g, '');
-        if (!phone) continue;
-        if (!byPhone.has(phone)) byPhone.set(phone, { phone, names: new Set(), orders: [], delivered: 0, returned: 0, cancelled: 0, confirmed: 0, lastAt: '' });
-        const c = byPhone.get(phone);
-        if (o.customer_name) c.names.add(o.customer_name);
-        const ship = shipByOrder.get(o.id);
-        const delivered = ship?.status_code === 'DTR';
-        const returned = ['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '');
-        if (delivered) c.delivered++;
-        if (returned) c.returned++;
-        if (String(o.status || '').includes('ملغ')) c.cancelled++;
-        if (isConfirmedStatus(o.status)) c.confirmed++;
-        const at = o.day || o.created_at || '';
-        if (at > c.lastAt) c.lastAt = at;
-        c.orders.push({ id: o.id, product: o.product, status: o.status || '', day: o.day || '', wilaya: o.wilaya || '', commune: o.commune || '', shipStatus: ship?.status_code || '', code: ship?.code || '' });
+      const profiles = refreshPhoneProfiles(db);
+      let customers = [...profiles.values()];
+      if (isConfirmation(user)) {
+        const ownPhones = new Set(visibleOrders(user).map((o) => normalizePhone(o.phone)));
+        customers = customers.filter((c) => ownPhones.has(c.phone));
       }
-      const customers = [...byPhone.values()].map((c) => {
-        const decided = c.delivered + c.returned;
-        const rate = decided ? Math.round((c.delivered / decided) * 100) : null;
-        const dupProducts = {};
-        c.orders.forEach((o) => { dupProducts[o.product] = (dupProducts[o.product] || 0) + 1; });
-        const duplicates = Object.entries(dupProducts).filter(([, n]) => n > 1).map(([product, n]) => ({ product, n }));
-        const flag = (c.returned >= 2 && rate !== null && rate < 50) || c.cancelled >= 3 ? 'غير موثوق'
-          : c.delivered >= 3 && rate !== null && rate >= 80 ? 'وفي' : '';
-        return { phone: c.phone, name: [...c.names][0] || '', names: [...c.names], total: c.orders.length,
-          delivered: c.delivered, returned: c.returned, cancelled: c.cancelled, confirmed: c.confirmed,
-          rate, flag, duplicates, lastAt: c.lastAt,
-          orders: c.orders.sort((a, b) => String(b.day).localeCompare(String(a.day)) || b.id - a.id).slice(0, 50) };
-      }).sort((a, b) => b.total - a.total || String(b.lastAt).localeCompare(String(a.lastAt)));
+      customers.sort((a, b) => b.total - a.total || String(b.lastAt).localeCompare(String(a.lastAt)));
       return sendJson(res, 200, { customers });
     }
     if (path === '/api/crm/tasks' && req.method === 'GET') {
@@ -2013,31 +1996,36 @@ const server = createServer(async (req, res) => {
       autoHideCancelledOrders(db);
       backfillPayoutShipmentDetails();
       detectStoredCompanyPayoutOnce();
-      const orders = allOrders();
+      const ordersRaw = visibleOrders(user);
+      const orders = attachPhoneProfiles(ordersRaw);
       const catalog = listCatalog(db);
-      const shipments = enrichCompanyShipments(catalog, allShipments(), ordersForLink());
-      const companyShipments = enrichCompanyShipments(catalog,
+      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), ordersForLink());
+      const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
+      const companyAll = enrichCompanyShipments(catalog,
         db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), ordersForLink());
-      const stats = computeStats(orders, shipments);
+      const companyShipments = visibleCompanyShipments(user, companyAll, ordersRaw, shipments);
+      const stats = computeStats(ordersRaw, shipments);
       return sendJson(res, 200, {
         user: ownAccount(user), orders,
         shipments: shipmentsForUser(user, shipments),
         companyShipments: shipmentsForUser(user, companyShipments),
         settings: settingsForUser(user),
-        productCatalog: catalogForUser(user, catalogWithStats(orders, companyShipments)),
+        productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments)),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
         stats: isConfirmation(user) ? confirmationStats(stats) : stats,
         statuses: PRE_SHIPMENT_STATUSES,
         channels: isConfirmation(user) ? [] : publicChannels(),
         payouts: isConfirmation(user) ? [] : allPayouts(user.role === 'admin'),
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
+        workers: user.role === 'admin' ? db.prepare("SELECT id,username,worker_code,product_assignment_enabled,assigned_product FROM users WHERE role='confirmation' AND active=1 ORDER BY id").all() : [],
       });
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
       if (!need('read')) return;
-      return sendJson(res, 200, { productCatalog: catalogForUser(user, catalogWithStats(allOrders(),
-        db.prepare('SELECT * FROM company_shipments').all())) });
+      const own = visibleOrders(user); const ownShips = visibleShipments(user, allShipments(), own);
+      const ownCompany = visibleCompanyShipments(user, db.prepare('SELECT * FROM company_shipments').all(), own, ownShips);
+      return sendJson(res, 200, { productCatalog: catalogForUser(user, catalogWithStats(own, ownCompany)) });
     }
     if (path === '/api/products' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -2157,13 +2145,15 @@ const server = createServer(async (req, res) => {
     if (path === '/api/stats' && req.method === 'GET') {
       if (!need('read')) return;
       const product = url.searchParams.get('product') || '';
-      const orders = allOrders().filter((o) => !product || o.product === product);
-      const stats = computeStats(orders, allShipments());
+      const orders = visibleOrders(user).filter((o) => !product || o.product === product);
+      const stats = computeStats(orders, visibleShipments(user, allShipments(), visibleOrders(user)));
       return sendJson(res, 200, isConfirmation(user) ? confirmationStats(stats) : stats);
     }
     const eventsMatch = path.match(/^\/api\/orders\/(\d+)\/events$/);
     if (eventsMatch && req.method === 'GET') {
       if (!need('read')) return;
+      const evOrder = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(eventsMatch[1]));
+      if (isConfirmation(user) && (!evOrder || !orderBelongsToWorker(evOrder, user.id))) return fail(res, 403, 'هذه الطلبية ليست من عملك');
       let events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(Number(eventsMatch[1]));
       const shipmentRow = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(eventsMatch[1])) || null;
       if (isConfirmation(user)) {
@@ -2177,13 +2167,14 @@ const server = createServer(async (req, res) => {
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
       if (!need('confirm')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
-      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      let ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      if (isConfirmation(user)) ids = ids.filter((id) => { const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o && orderBelongsToWorker(o,user.id); });
       const status = String(body.status || '');
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
       const upd = db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?');
       db.exec('BEGIN');
-      try { for (const id of ids) { upd.run(status, nowIso(), id); addEvent(db, id, { type: 'status', from: '', to: status, source: 'bulk', actor: user.username }); } db.exec('COMMIT'); }
+      try { for (const id of ids) { upd.run(status, nowIso(), id); markWorked(db,id,user,status); addEvent(db, id, { type: 'status', from: '', to: status, source: 'bulk', actor: user.username }); } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${ids.length})`);
       return sendJson(res, 200, { ok: true, count: ids.length });
@@ -2195,6 +2186,7 @@ const server = createServer(async (req, res) => {
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       // حذف افتراضي: تُمحى من جدول الطلبات فقط، بلا أي حذف فعلي من قاعدة
       // البيانات وبلا شواهد حذف؛ تبقى الطلبية محسوبة في كل الإحصائيات.
+      if (isConfirmation(user)) { const ownIds = ids.filter((id)=>{const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o&&orderBelongsToWorker(o,user.id);}); ids.length=0; ids.push(...ownIds); }
       const hidden = body.hidden === false ? 0 : 1;
       const upd = db.prepare('UPDATE orders SET hidden_from_table=?, updated_at=? WHERE id=? AND hidden_from_table<>?');
       let count = 0;
@@ -2234,15 +2226,8 @@ const server = createServer(async (req, res) => {
       // وملاحظاتها) فلا يقف زر الرفع عاجزًا، لكنه لا يغيّر حالة التأكيد
       // ولا الاتصالات ولا الأسعار ولا الكمية. التأكيد والمدير كما كانا،
       // والمشاهد لا يعدّل شيئًا.
-      const SHIPPING_PATCH_FIELDS = ['notes', 'order_notes', 'variant',
-        'wilaya', 'commune', 'subzone_name', 'zone_id', 'subzone_id'];
-      if (!can(user, 'confirm')) {
-        const fields = Object.keys(body || {});
-        if (user.role !== 'shipping' || !fields.length
-          || fields.some((f) => !SHIPPING_PATCH_FIELDS.includes(f))) {
-          return fail(res, 403, 'ليست لديك صلاحية لهذا الإجراء');
-        }
-      }
+      if (!can(user, 'confirm')) return fail(res, 403, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
+      if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
       const status = body.status !== undefined ? String(body.status).trim().slice(0, 80) : order.status;
       // حالات الشيت حرفيًا مقبولة كما هي (عمود L)، لا قائمة مغلقة فقط
       if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
@@ -2274,6 +2259,8 @@ const server = createServer(async (req, res) => {
       if (orderNotes !== (order.order_notes || '')) addEvent(db, order.id, { type: 'order_notes', from: order.order_notes || '', to: orderNotes, source: 'manual', actor: user.username });
       if (status !== order.status) logAudit(user, 'تغيير حالة', 'order', order.id, `${order.status || 'بدون حالة'} ← ${status || 'بدون حالة'}`);
       if (calls !== order.calls) logAudit(user, 'محاولات اتصال', 'order', order.id, `${order.calls || '—'} ← ${calls || '—'}`);
+      markWorked(db, order.id, user, status);
+      refreshPhoneProfiles(db);
       const sheetWarning = '';
       const cfg = sheetConfig();
       if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {
@@ -2283,7 +2270,7 @@ const server = createServer(async (req, res) => {
           : writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
         push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
       }
-      return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id), sheetWarning });
+      return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)])[0], sheetWarning });
     }
 
     // --- قنوات البيع ---
@@ -2434,6 +2421,8 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, `طلبات محددة غير موجودة: ${missing.join(', ')} — لم يُصدَّر شيء`);
         }
         const orders = ids.map((id) => byId.get(id));
+        if (isConfirmation(user) && orders.some((o) => !orderBelongsToWorker(o, user.id)))
+          return fail(res, 403, 'لا تصدّر إلا طلبياتك');
         logAudit(user, 'تصدير', 'orders', ids.join(','), `تصدير ${ids.length} طلبية محددة`);
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"' });
         return res.end(ordersToCsv(orders));
@@ -2464,16 +2453,25 @@ const server = createServer(async (req, res) => {
       else if (path !== '/api/shipments/refresh' && !need('ship')) return;
       const client = deliveryClient();
       if (path === '/api/delivery/products') {
-        const rows = db.prepare("SELECT DISTINCT sheet_product_name FROM company_shipments WHERE sheet_product_name <> ''").all();
-        const products = [...new Set([...listCatalog(db).map((pr) => pr.sheet_name),
-          ...rows.map((r) => r.sheet_product_name)].filter(Boolean))];
+        const own = visibleOrders(user);
+        const products = isConfirmation(user)
+          ? [...new Set(own.map((o) => o.product).filter(Boolean))]
+          : [...new Set([...listCatalog(db).map((pr) => pr.sheet_name),
+            ...db.prepare("SELECT DISTINCT sheet_product_name FROM company_shipments WHERE sheet_product_name <> ''").all().map((r) => r.sheet_product_name)].filter(Boolean))];
         return sendJson(res, 200, { products });
       }
-      if (path === '/api/delivery/services') return sendJson(res, 200, { services: await client.services() });
-      if (path === '/api/delivery/dropdowns') return sendJson(res, 200, await client.dropdowns());
+      if (path === '/api/delivery/services') { if (!need('admin')) return; return sendJson(res, 200, { services: await client.services() }); }
+      if (path === '/api/delivery/dropdowns') { if (!need('admin')) return; return sendJson(res, 200, await client.dropdowns()); }
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code) return fail(res, 400, 'أدخل كود الشحنة');
+        if (isConfirmation(user)) {
+          const own = visibleOrders(user); const ownIds = new Set(own.map((o)=>o.id));
+          const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
+          const comp = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
+          const refId = Number(String(comp?.ref_number || '').replace(/^ORD-/, ''));
+          if (!ownIds.has(linked?.order_id) && !ownIds.has(refId)) return fail(res, 403, 'هذه الشحنة ليست من عملك');
+        }
         const detail = await client.shipmentDetail(code);
         saveCompanyShipmentFees(code, detail);
         // ملاحظة السائق قد لا تكون في notes الأساسية: جرّب adminNotes/history
@@ -2532,7 +2530,9 @@ const server = createServer(async (req, res) => {
       if (shipMatch && req.method === 'POST') {
         const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(shipMatch[1]));
         if (!order) return fail(res, 404, 'الطلب غير موجود');
+        if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
         const shipment = await shipOrder(order, body, user.username);
+        markWorked(db, order.id, user, 'مؤكدة'); refreshPhoneProfiles(db);
         logAudit(user, 'رفع لشركة التوصيل', 'order', order.id, `كود الشحنة ${shipment.code || ''}`);
         // رد الرفع لعامل التأكيد بلا سعر ولا رسوم ولا raw_json: كود
         // الشحنة وحالتها ومتغيرها فقط، فلا يتسرب مال الشركة إليه.
@@ -2546,7 +2546,9 @@ const server = createServer(async (req, res) => {
           const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
           try {
             if (!order) throw new Error('الطلب غير موجود');
+            if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) throw new Error('هذه الطلبية ليست من عملك');
             const shipment = await shipOrder(order, body, user.username);
+            markWorked(db, order.id, user, 'مؤكدة');
             results.push({ orderId: id, ok: true, code: shipment.code });
           } catch (e) { results.push({ orderId: id, ok: false, error: e.message }); }
         }
@@ -2558,7 +2560,7 @@ const server = createServer(async (req, res) => {
         const dueOnly = !!body.dueOnly;
         if (!need('read')) return;
         const result = await syncCompanyShipments(user.username, { dueOnly });
-        return sendJson(res, 200, { ...result, shipments: shipmentsForUser(user, allShipments()) });
+        refreshPhoneProfiles(db); return sendJson(res, 200, { ...result, shipments: shipmentsForUser(user, visibleShipments(user, allShipments(), visibleOrders(user))) });
       }
     }
 
@@ -2569,11 +2571,44 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, serverNow: Date.now(), forceRefresh: forceRefreshSignal() });
     }
 
+    // --- أرباح العامل وإعادة الإسناد ---
+    if (path === '/api/workers/me/earnings' && req.method === 'GET') {
+      if (!need('read')) return;
+      if (!isConfirmation(user)) return fail(res, 403, 'أرباحك لعامل التأكيد');
+      return sendJson(res, 200, { earnings: workerEarnings(db, user.id,
+        String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || '')) });
+    }
+    const workerEarningsMatch = path.match(/^\/api\/workers\/(\d+)\/earnings$/);
+    if (workerEarningsMatch && req.method === 'GET') {
+      if (!need('admin')) return;
+      const e = workerEarnings(db, Number(workerEarningsMatch[1]),
+        String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || ''));
+      if (!e || e.user.role !== 'confirmation') return fail(res, 404, 'عامل التأكيد غير موجود');
+      return sendJson(res, 200, { earnings: e });
+    }
+    const assignMatch = path.match(/^\/api\/orders\/(\d+)\/assign$/);
+    if (assignMatch && req.method === 'POST') {
+      if (!need('admin')) return;
+      const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(assignMatch[1]));
+      if (!order) return fail(res, 404, 'الطلب غير موجود');
+      const workerId = body.workerId ? Number(body.workerId) : null;
+      if (workerId) {
+        const w = db.prepare("SELECT id FROM users WHERE id=? AND role='confirmation' AND active=1").get(workerId);
+        if (!w) return fail(res, 400, 'عامل التأكيد غير موجود أو موقوف');
+      }
+      db.prepare('UPDATE orders SET assigned_to_id=?, assigned_at=?, assignment_source=? WHERE id=?')
+        .run(workerId, workerId ? nowIso() : null, workerId ? 'manual' : '', order.id);
+      if (!workerId) assignUnassignedOrders(db);
+      logAudit(user, 'إعادة إسناد طلبية', 'order', order.id, workerId ? `إلى عامل ${workerId}` : 'إلغاء الإسناد');
+      return sendJson(res, 200, { order: db.prepare('SELECT * FROM orders WHERE id=?').get(order.id) });
+    }
+
     // --- الأعضاء ---
     if (path === '/api/users' && req.method === 'GET') {
       if (!need('admin')) return;
       const now = Date.now();
-      const users = db.prepare('SELECT id, username, role, active, created_at, last_seen_at FROM users ORDER BY id').all()
+      ensureWorkerCodes(db); assignUnassignedOrders(db);
+      const users = db.prepare('SELECT id, username, role, active, created_at, last_seen_at, worker_code, product_assignment_enabled, assigned_product FROM users ORDER BY id').all()
         .map((u) => {
           const lastMs = Math.max(presenceSeen.get(u.id) || 0,
             u.last_seen_at ? Date.parse(u.last_seen_at) || 0 : 0);
@@ -2581,7 +2616,11 @@ const server = createServer(async (req, res) => {
             online: !!u.active && lastMs > 0 && now - lastMs <= 60000,
             seconds_ago: lastMs ? Math.max(0, Math.round((now - lastMs) / 1000)) : null };
         });
-      return sendJson(res, 200, { users, serverNow: now });
+      const products = [...new Set([...listCatalog(db).map((x)=>x.sheet_name),
+          ...db.prepare("SELECT DISTINCT product FROM orders WHERE product<>''").all().map((x)=>x.product)].filter(Boolean))].sort();
+        const enriched = users.map((u) => u.role === 'confirmation'
+          ? { ...u, earnings: workerEarnings(db, u.id) } : u);
+        return sendJson(res, 200, { users: enriched, products, serverNow: now });
     }
     if (path === '/api/users' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -2593,7 +2632,8 @@ const server = createServer(async (req, res) => {
       try {
         const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at, password_must_change) VALUES(?,?,?,?,?,1)')
           .run(String(username).trim(), hashPassword(password), role, 1, nowIso());
-        return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role, active: 1 } });
+        const newId = Number(info.lastInsertRowid); ensureWorkerCodes(db); assignUnassignedOrders(db);
+        return sendJson(res, 201, { user: db.prepare('SELECT id,username,role,active,worker_code FROM users WHERE id=?').get(newId) });
       } catch { return fail(res, 409, 'اسم المستخدم موجود مسبقًا'); }
     }
     const userMatch = path.match(/^\/api\/users\/(\d+)$/);
@@ -2609,19 +2649,40 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
       const role = body.role !== undefined ? body.role : target.role;
-      if (!ROLES.includes(role)) return fail(res, 400, 'دور غير معروف');
+      if (body.role !== undefined && !ROLES.includes(role)) return fail(res, 400, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
       const active = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
       if (target.role === 'admin' && adminCount <= 1 && (role !== 'admin' || !active)) {
         return fail(res, 400, 'لا يمكن إيقاف أو تخفيض آخر مدير');
       }
       if (body.password) { const resetPwError = passwordPolicyError(body.password, target.username); if (resetPwError) return fail(res, 400, resetPwError); }
       db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
+      ensureWorkerCodes(db);
+      if (body.productAssignmentEnabled !== undefined || body.assignedProduct !== undefined) {
+        if (role !== 'confirmation') return fail(res, 400, 'المنتج المخصص لعامل التأكيد فقط');
+        const enabled = body.productAssignmentEnabled ? 1 : 0;
+        const prod = String(body.assignedProduct || '').trim();
+        if (enabled && !prod) return fail(res, 400, 'اختر منتج العامل المخصص');
+        db.prepare('UPDATE users SET product_assignment_enabled=?, assigned_product=? WHERE id=?')
+          .run(enabled, enabled ? prod : '', target.id);
+      }
+      if (body.compensation !== undefined) {
+        if (role !== 'confirmation') return fail(res, 400, 'المفاهمة لعامل التأكيد فقط');
+        const c = body.compensation || {};
+        const type = ['salary','commission'].includes(c.type) ? c.type : 'commission';
+        const basis = ['confirmed','delivered'].includes(c.basis) ? c.basis : 'delivered';
+        const amount = Number(c.amount);
+        if (!Number.isFinite(amount) || amount < 0) return fail(res, 400, 'مبلغ الراتب/العمولة غير صالح');
+        db.prepare(`INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at,updated_by) VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET type=excluded.type,basis=excluded.basis,amount=excluded.amount,currency=excluded.currency,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
+          .run(target.id, type, basis, amount, String(c.currency || 'LYD').slice(0,10), nowIso(), user.username);
+      }
+      assignUnassignedOrders(db);
       if (body.password) {
         db.prepare('UPDATE users SET password_hash=?, password_must_change=1 WHERE id=?').run(hashPassword(body.password), target.id);
         // حذف صفوف الجلسات وحده لا يبطل التوكن الموقّع المحفوظ عند العامل
         revokeUserSessions(db, target.id);
       }
-      return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at FROM users WHERE id=?').get(target.id) });
+      return sendJson(res, 200, { user: db.prepare('SELECT id, username, role, active, created_at, worker_code, product_assignment_enabled, assigned_product FROM users WHERE id=?').get(target.id), earnings: role==='confirmation' ? workerEarnings(db,target.id) : null });
     }
 
     // --- إنفاق Meta Ads: لقطات محفوظة تُسحب أوتوماتيكيًا كل 5 دقائق ---

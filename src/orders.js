@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nowIso, addEvent, getSetting } from './db.js';
+import { assignOrder, refreshPhoneProfiles } from './workers.js';
 
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
@@ -819,6 +820,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   ensureDeletedOrdersTable(db);
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
   let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0;
+  const insertedIds = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
@@ -930,8 +932,11 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         if (!fpPool.has(fp)) fpPool.set(fp, []);
         fpPool.get(fp).push({ ...o, id: newId, dedupe_key: key });
       }
+      insertedIds.push(newId);
       inserted++;
     }
+    for (const id of insertedIds) assignOrder(db, db.prepare('SELECT * FROM orders WHERE id=?').get(id));
+    if (insertedIds.length) refreshPhoneProfiles(db);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, statusChanged, total: orders.length };

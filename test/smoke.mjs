@@ -177,7 +177,15 @@ try {
   r = await call('/api/users', { method: 'POST', cookie: admin, body: { username: 'worker1', password: 'worker-pass-1', role: 'confirmation' } });
   check('إضافة عامل تأكيد', r.status === 201);
   r = await call('/api/users', { method: 'POST', cookie: admin, body: { username: 'viewer1', password: 'viewer-pass-1', role: 'viewer' } });
-  check('إضافة مشاهد', r.status === 201);
+  check('الأدوار حاليًا مدير وعامل تأكيد فقط: إنشاء مشاهد مرفوض', r.status === 400);
+  { // حساب مشاهد قديم موجود قبل القاعدة: يبقى محفوظًا ولا يُحذف، بلا صلاحيات
+    const { DatabaseSync } = await import('node:sqlite');
+    const { hashPassword } = await import('../src/auth.js');
+    const legacyDb = new DatabaseSync(join(tmp, 'test.db'));
+    legacyDb.prepare("INSERT INTO users(username,password_hash,role,active,created_at) VALUES('viewer1',?,'viewer',1,?)")
+      .run(hashPassword('viewer-pass-1'), new Date().toISOString());
+    legacyDb.close();
+  }
 
   const csv = readFileSync(join(ROOT, 'sample-orders.csv'), 'utf8');
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
@@ -267,7 +275,7 @@ try {
   r = await call(`/api/orders/${target.id}`, { method: 'PATCH', cookie: viewer, body: { status: 'ملغاة' } });
   check('المشاهد لا يعدّل', r.status === 403);
   r = await call('/api/stats', { cookie: viewer });
-  check('المشاهد يرى الإحصائيات', r.status === 200 && r.data.confirmed === 3, `confirmed=${r.data.confirmed}`);
+  check('حساب مشاهد قديم محفوظ بلا صلاحيات قراءة', r.status === 403, `status=${r.status}`);
   r = await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'wrong' } });
   check('رفض كلمة مرور خاطئة', r.status === 401);
   // المرفوعة تختفي من صفوف الجدول فقط: تبقى في قاعدة البيانات وفي الواردة/المؤكدة
@@ -490,9 +498,9 @@ try {
     JSON.stringify({ confirmed: cs3.confirmed, rate: cs3.confirmationRate, byStatus: cs3.byStatus }));
   // الجلب المستحق لشحنات الشركة (كل 5 دقائق) متاح للمشاهد، وبدون بيانات شركة يُتخطى بهدوء
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: { dueOnly: true } });
-  check('جلب الشركة المستحق يُتخطى دون إعدادات', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
+  check('جلب الشركة المستحق ممنوع للحساب القديم', r.status === 403, `status=${r.status}`);
   r = await call('/api/shipments/refresh', { method: 'POST', cookie: viewer, body: {} });
-  check('تحديث شركة التوصيل الفوري لكل الأدوار حتى المشاهد', r.status === 200 && r.data.skipped === true, `status=${r.status}`);
+  check('حساب قديم لا يحدّث شركة التوصيل', r.status === 403, `status=${r.status}`);
   r = await call('/api/bootstrap', { cookie: admin });
   check('آخر جلب لشحنات الشركة في البيانات', 'companyLastSyncAt' in r.data);
   // الحذف الافتراضي: إخفاء جماعي من الجدول فقط، بلا حذف فعلي وبلا شواهد حذف،
@@ -2609,7 +2617,7 @@ try {
       && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
     workerBlocked.join(' '));
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
-    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'customers', 'tasks', 'product', 'shipments', 'fees']")
+    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'customers', 'tasks', 'earnings', 'product', 'shipments', 'fees']")
       && appJs.includes("label: 'التتبع والشحن'")
       && appJs.includes("label: 'أسعار الشحن'")
       && appJs.includes('confirmationKpis')
@@ -2617,7 +2625,7 @@ try {
       && appJs.includes("'الطلبات الواردة', '', 'incoming'")
       && appJs.includes('`الطلبات المستلمة (${deliveryRate}%)`')
       && appJs.includes("['uploaded', 'incoming', 'confirmed', 'delivered', 'inTransit', 'returned']")
-      && appJs.includes("const canUploadOrders = () => ['admin', 'shipping', 'confirmation']")
+      && appJs.includes("const canUploadOrders = () => ['admin', 'confirmation']")
       && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
       && appJs.includes('id="bulk-ship"')
       && appJs.includes("'الطلبات قيد التوصيل الآن', '', 'inTransit'")
@@ -2668,8 +2676,8 @@ try {
   r = await call('/api/payouts', { cookie: viewer });
   const viewerPayouts = r.status;
   r = await call('/api/channels', { cookie: viewer });
-  check('الأدمن وباقي الأدوار كما هي بعد ترقية عامل التأكيد',
-    adminStillSeesMoney && viewerPayouts === 200 && r.status === 403,
+  check('المدير يرى المال والحساب القديم بلا صلاحيات',
+    adminStillSeesMoney && viewerPayouts === 403 && r.status === 403,
     `viewerPayouts=${viewerPayouts} viewerChannels=${r.status} adminMoney=${JSON.stringify(adminMoneyParts)}`);
   // كل الأدوار تستقبل وترسل الداتا لقاعدة البيانات: عامل الشحن يجهّز
   // الطلبية للرفع (متغير/منطقة) ويبقى تجهيزه بعد إعادة الجلب، لكنه لا
@@ -2677,7 +2685,14 @@ try {
   // يبطلان التوكن الموقّع المحفوظ فعلًا لا شكليًا.
   r = await call('/api/users', { method: 'POST', cookie: admin,
     body: { username: 'shipper1', password: 'shipper-pass-1', role: 'shipping' } });
-  const shipperId = r.data.user.id;
+  check('إنشاء عامل شحن مرفوض: مدير وعامل تأكيد فقط', r.status === 400);
+  let shipperId;
+  { const { DatabaseSync } = await import('node:sqlite');
+    const { hashPassword } = await import('../src/auth.js');
+    const legacyDb = new DatabaseSync(join(tmp, 'test.db'));
+    shipperId = Number(legacyDb.prepare("INSERT INTO users(username,password_hash,role,active,created_at) VALUES('shipper1',?,'shipping',1,?)")
+      .run(hashPassword('shipper-pass-1'), new Date().toISOString()).lastInsertRowid);
+    legacyDb.close(); }
   r = await call('/api/login', { method: 'POST', body: { username: 'shipper1', password: 'shipper-pass-1' } });
   const shipper = r.cookie;
   const shipperPrep = await call(`/api/orders/${workerBulkOrder.id}`,
@@ -2697,12 +2712,11 @@ try {
     ['/api/payouts', { method: 'POST', body: { amount: 1, period: 'all' } }],
   ]) shipperForbidden.push((await call(path, { ...opts, cookie: shipper })).status);
   r = await call('/api/bootstrap', { cookie: shipper });
-  const shipperOrderAfter = r.data.orders.find((o) => o.id === workerBulkOrder.id);
-  check('عامل الشحن: يجهّز المتغير والمنطقة ويبقى بعد الجلب، ولا حالة ولا سعر ولا إدارة',
-    shipperPrep.status === 200 && shipperStatus.status === 403 && shipperPrice.status === 403
+  const shipperOrderAfter = (r.data.orders || []).find((o) => o.id === workerBulkOrder.id);
+  check('حساب شحن قديم محفوظ بلا أي صلاحية حتى يحوّله المدير',
+    shipperPrep.status === 403 && shipperStatus.status === 403 && shipperPrice.status === 403
       && shipperForbidden.every((x) => x === 403)
-      && shipperOrderAfter?.notes === `variant:${gateEnough.id}`
-      && shipperOrderAfter?.zone_id === 1 && shipperOrderAfter?.subzone_id === 1
+      && !shipperOrderAfter
       && appJs.includes('const canPrepareShipment')
       && appJs.includes("${canConfirm() ? `<select id=\"bulk-status\""),
     `prep=${shipperPrep.status} status=${shipperStatus.status} price=${shipperPrice.status} forbidden=${shipperForbidden.join(',')}`);
@@ -2800,7 +2814,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=58') && indexHtml.includes('/app.js?v=198') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=59') && indexHtml.includes('/app.js?v=199') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -2892,7 +2906,7 @@ try {
     { method: 'PATCH', cookie: admin, body: { amount: 1 } });
   check('مدفوعات المدير ملخص من لقطات الدفعة واليدوية بلا أرقام مخترعة ولا حذف ولا تعديل',
     payoutsAdmin.data.payouts.every((x) => 'summary' in x)
-      && payoutsViewer.data.payouts.every((x) => !('summary' in x))
+      && payoutsViewer.status === 403
       && payoutDelete.status === 403 && payoutPatch.status === 403,
     `delete=${payoutDelete.status} patch=${payoutPatch.status}`);
   const appsSeg = appJs.slice(appJs.indexOf('function renderApps()'),
@@ -2962,7 +2976,7 @@ try {
       && bootAdminMain.data.user.email === 'admin@example.com'
       && bootAdminMain.data.user.avatar === tinyPng
       && membersList.data.users.every((u) => !('email' in u) && !('avatar' in u) && !('avatar_data' in u))
-      && !JSON.stringify(bootViewerOwn.data.user).includes('admin@example.com'),
+      && bootViewerOwn.status === 403,
     `viewer=${accountViewer.status} confirm=${accountConfirm.status} noCurrent=${profileNoCurrent.status} saved=${profileSaved.status} old=${oldAdminCookie.status}`);
   const pwWrong = await call('/api/account/password', { method: 'POST', cookie: adminMain,
     body: { scope: 'account', currentPassword: 'wrong-pass', newPassword: 'admin-pass-2', confirmPassword: 'admin-pass-2' } });
@@ -2999,7 +3013,7 @@ try {
   const spaHtml = await spaRes.text();
   const spaProduct = await fetch(BASE + '/product/test');
   check('فتح مباشر /orders و/product على الخادم يخدم الهيكل', spaRes.status === 200 && spaHtml.includes('id="app"') && spaProduct.status === 200);
-  const gzRes = await fetch(BASE + '/app.js?v=198', { headers: { 'Accept-Encoding': 'gzip' } });
+  const gzRes = await fetch(BASE + '/app.js?v=199', { headers: { 'Accept-Encoding': 'gzip' } });
   check('كاش أصول مرقمة + gzip', gzRes.headers.get('cache-control')?.includes('immutable') && gzRes.headers.get('content-encoding') === 'gzip');
   const manifest = JSON.parse(readFileSync(join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
   const swJs = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
@@ -3040,6 +3054,104 @@ try {
   check('عامل التأكيد يصدّر المحددة فقط من الطلبيات', workerExport.status === 200 && workerExportAll.status === 403);
   check('ملاحظات مندوب وسبب إرجاع برقمه دون اختراع اسم',
     serverJsFinal.includes('company_webhook_notes') && appJsFinal.includes('سبب الإرجاع/الإلغاء عند الشركة: رقم'));
+
+  // ===== عمال التأكيد: توزيع دوري/منتج مخصص/أرباح/ملف هاتف =====
+  const adminW = (await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'admin-pass-1' } })).cookie;
+  // إيقاف العمال القدامى حتى يكون التوزيع بين الأربعة الجدد وحدهم
+  const usersBefore = (await call('/api/users', { cookie: adminW })).data.users;
+  for (const u of usersBefore.filter((x) => x.role === 'confirmation' && x.active))
+    await call(`/api/users/${u.id}`, { method: 'PATCH', cookie: adminW, body: { active: false } });
+  const wIds = {};
+  for (const name of ['distA','distB','distC','distD']) {
+    const rr = await call('/api/users', { method: 'POST', cookie: adminW,
+      body: { username: name, password: name + '-pass-1', role: 'confirmation' } });
+    wIds[name] = rr.data.user.id;
+  }
+  await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
+    body: { productAssignmentEnabled: true, assignedProduct: 'منتج مخصص وحده' } });
+  const distHeader = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب,عدد الاتصالات,ملاحظات';
+  const distRows = [distHeader];
+  for (let i = 1; i <= 2; i++) distRows.push(`25/12 - 10H : 0${i}M,منتج مخصص وحده,زبون مخصص ${i},091100000${i},طرابلس,طرابلس,1,,100,10,110,,,`);
+  for (let i = 1; i <= 6; i++) distRows.push(`25/12 - 11H : 0${i}M,منتج عام,زبون عام ${i},091200000${i},طرابلس,طرابلس,1,,100,10,110,,,`);
+  const distImport = await call('/api/import/csv', { method: 'POST', cookie: adminW, body: { csv: distRows.join('\n') } });
+  const bootDist = await call('/api/bootstrap', { cookie: adminW });
+  const distOrders = bootDist.data.orders.filter((o) => ['منتج مخصص وحده','منتج عام'].includes(o.product));
+  const dedicatedOrders = distOrders.filter((o) => o.product === 'منتج مخصص وحده');
+  const generalOrders = distOrders.filter((o) => o.product === 'منتج عام').sort((a,b)=>a.id-b.id);
+  const generalAssignees = generalOrders.map((o) => o.assigned_to_id);
+  check('توزيع: عامل منتج واحد من أربعة يصله منتجه وحده والثلاثة يتقاسمون الباقي دوريًا',
+    distImport.data.inserted === 8
+      && dedicatedOrders.length === 2 && dedicatedOrders.every((o) => o.assigned_to_id === wIds.distD)
+      && generalOrders.every((o) => o.assigned_to_id !== wIds.distD)
+      && generalAssignees.every((id,i) => id === generalAssignees[i % 3]) && new Set(generalAssignees).size === 3,
+    JSON.stringify({ dedicated: dedicatedOrders.map((o)=>o.assigned_to_id), general: generalAssignees }));
+  const distDCookie = (await call('/api/login', { method: 'POST', body: { username: 'distD', password: 'distD-pass-1' } })).cookie;
+  const bootD = await call('/api/bootstrap', { cookie: distDCookie });
+  const patchOther = await call(`/api/orders/${generalOrders[0].id}`, { method: 'PATCH', cookie: distDCookie, body: { status: 'مؤكدة' } });
+  check('العامل يرى طلبياته فقط ولا يعدّل عمل غيره',
+    bootD.data.orders.length === 2 && bootD.data.orders.every((o) => o.product === 'منتج مخصص وحده')
+      && patchOther.status === 403,
+    `boot=${bootD.data.orders.length} patch=${patchOther.status}`);
+  // بقاء الإسناد والمؤشر بعد إعادة فتح قاعدة البيانات
+  { const { openDb } = await import('../src/db.js');
+    const reopened = openDb(join(tmp, 'test.db'));
+    const again = reopened.prepare("SELECT assigned_to_id FROM orders WHERE product='منتج عام' ORDER BY id").all().map((x)=>x.assigned_to_id);
+    const cursor = reopened.prepare("SELECT value FROM settings WHERE key='assignCursorGeneral'").get()?.value;
+    check('الإسناد ومؤشر الدوري محفوظان في قاعدة البيانات بعد إعادة الفتح',
+      again.join(',') === generalAssignees.join(',') && Number(cursor) >= 6, `cursor=${cursor}`);
+    reopened.close(); }
+  // أرباح: عمولة مستلمة ومؤكدة وراتب
+  await call(`/api/orders/${dedicatedOrders[0].id}`, { method: 'PATCH', cookie: distDCookie, body: { status: 'مؤكدة' } });
+  { const { DatabaseSync } = await import('node:sqlite');
+    const d = new DatabaseSync(join(tmp, 'test.db'));
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(dedicatedOrders[0].id, 'DIST-DTR-1', 'DTR', 'تم التسليم', new Date().toISOString(), new Date().toISOString());
+    d.close(); }
+  await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
+    body: { compensation: { type: 'commission', basis: 'delivered', amount: 7, currency: 'LYD' } } });
+  let earn = (await call('/api/workers/me/earnings', { cookie: distDCookie })).data.earnings;
+  const earnDeliveredOk = earn.due === 7 && earn.stats.delivered === 1 && earn.stats.confirmed === 1
+    && earn.user.worker_code === `CONF-${String(wIds.distD).padStart(3,'0')}`;
+  await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
+    body: { compensation: { type: 'commission', basis: 'confirmed', amount: 3, currency: 'LYD' } } });
+  earn = (await call(`/api/workers/${wIds.distD}/earnings`, { cookie: adminW })).data.earnings;
+  const earnConfirmedOk = earn.due === 3 && earn.stats.confirmationRate === 50 && earn.stats.deliveryRate === 100;
+  await call(`/api/users/${wIds.distA}`, { method: 'PATCH', cookie: adminW,
+    body: { compensation: { type: 'salary', basis: 'delivered', amount: 1500, currency: 'LYD' } } });
+  const distACookie = (await call('/api/login', { method: 'POST', body: { username: 'distA', password: 'distA-pass-1' } })).cookie;
+  const earnSalary = (await call('/api/workers/me/earnings', { cookie: distACookie })).data.earnings;
+  const earnOtherForbidden = await call(`/api/workers/${wIds.distD}/earnings`, { cookie: distACookie });
+  check('أرباحك: عمولة مستلمة ومؤكدة وراتب، والعامل لا يرى أرباح غيره',
+    earnDeliveredOk && earnConfirmedOk && earnSalary.due === 1500 && earnOtherForbidden.status === 403,
+    JSON.stringify({ earn, salary: earnSalary.due }));
+  // ملف هاتف يتحدث: نفس الرقم منتجات مختلفة + توصيل وروتور
+  const phoneRows = [distHeader,
+    '25/12 - 12H : 01M,منتج هاتف أ,زبون هاتف,0913333333,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,',
+    '25/12 - 12H : 02M,منتج هاتف ب,زبون هاتف,913333333,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,',
+    '25/12 - 12H : 03M,منتج هاتف ج,زبون هاتف,+218913333333,طرابلس,طرابلس,1,,100,10,110,ملغاة,,'].join('\n');
+  await call('/api/import/csv', { method: 'POST', cookie: adminW, body: { csv: phoneRows } });
+  const bootPhone1 = await call('/api/bootstrap', { cookie: adminW });
+  const phoneOrders = bootPhone1.data.orders.filter((o) => o.product.startsWith('منتج هاتف'));
+  { const { DatabaseSync } = await import('node:sqlite');
+    const d = new DatabaseSync(join(tmp, 'test.db'));
+    const ins = d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)");
+    ins.run(phoneOrders[0].id, 'PHONE-DTR', 'DTR', 'تم التسليم', new Date().toISOString(), new Date().toISOString());
+    ins.run(phoneOrders[1].id, 'PHONE-RTRN', 'RTRN', 'مرتجع', new Date().toISOString(), new Date().toISOString());
+    d.close(); }
+  const bootPhone2 = await call('/api/bootstrap', { cookie: adminW });
+  const profile = bootPhone2.data.orders.find((o) => o.product.startsWith('منتج هاتف'))?.phone_profile;
+  const customersPhone = (await call('/api/crm/customers', { cookie: adminW })).data.customers
+    .find((c) => c.phone === '0913333333');
+  check('ملف لكل هاتف موحد الصيغة يتحدث: توصيل وروتور وملغاة ونسبة وتنبيه',
+    phoneOrders.length === 3 && profile?.delivered === 1 && profile?.returned === 1
+      && profile?.cancelled === 1 && profile?.rate === 50 && customersPhone?.total === 3
+      && appJsFinal.includes('phone-profile-btn') && appJsFinal.includes('توصيل ${o.phone_profile.delivered}'),
+    JSON.stringify(profile));
+  check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحك',
+    appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-sel')
+      && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
+      && appJsFinal.includes("label: 'أرباحك'") && appJsFinal.includes('renderEarnings')
+      && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
 
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);

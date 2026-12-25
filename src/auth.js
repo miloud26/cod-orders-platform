@@ -1,14 +1,15 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv } from 'node:crypto';
 import { nowIso } from './db.js';
 
-export const ROLES = ['admin', 'confirmation', 'shipping', 'viewer'];
+export const ROLES = ['admin', 'confirmation'];
+export const LEGACY_ROLES = ['shipping', 'viewer'];
 
 // صلاحيات كل دور (تُفرض في الخادم)
 export const PERMISSIONS = {
-  read: ['admin', 'confirmation', 'shipping', 'viewer'],
+  read: ['admin', 'confirmation'],
   confirm: ['admin', 'confirmation'],          // حالات ما قبل الشحن والملاحظات
-  ship: ['admin', 'shipping'],                  // الرفع والأسعار والتتبع
-  sync: ['admin', 'confirmation', 'shipping'],  // مزامنة/استيراد الطلبات
+  ship: ['admin', 'confirmation'],                  // الرفع والأسعار والتتبع
+  sync: ['admin', 'confirmation'],  // مزامنة/استيراد الطلبات
   admin: ['admin'],                             // الأعضاء والإعدادات
 };
 export const can = (user, perm) => !!user && user.active && (PERMISSIONS[perm] || []).includes(user.role);
@@ -64,7 +65,7 @@ function userFromSignedToken(db, token, secret) {
   if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   let data;
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
-  if (!data.u || !ROLES.includes(data.r) || !data.exp || data.exp < nowIso()) return null;
+  if (!data.u || ![...ROLES, ...LEGACY_ROLES].includes(data.r) || !data.exp || data.exp < nowIso()) return null;
   const existing = db.prepare('SELECT id, username, role, active, session_epoch FROM users WHERE username = ?').get(data.u);
   if (existing) {
     // تغيير كلمة المرور يرفع جيل الجلسة فيبطل كل توكن موقّع سابق،
