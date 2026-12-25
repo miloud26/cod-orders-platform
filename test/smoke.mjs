@@ -291,10 +291,10 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes('<th>الزبون / المنتج</th><th>الهاتف</th><th>المنطقة</th><th>المنطقة الفرعية</th><th>التاريخ</th><th>السعر</th>') && appJs.includes('<th>حالة الطلب</th><th>المنتج محليًا</th><th>المنتج</th><th>ملاحظات</th><th>الكمية</th>')
+    appJs.includes("<th>${L('الزبون / المنتج', 'Customer / Product')}</th>") && appJs.includes("<th>${L('حالة الطلب', 'Order status')}</th>")
       && appJs.includes('function orderPriceParts(o)')
-      && appJs.includes('title="سعر المنتج وحده"')
-      && appJs.includes('شحن:'));
+      && appJs.includes("L('سعر المنتج وحده', 'Product price only')")
+      && appJs.includes("L('شحن', 'Shipping')"));
   check('عمود المنتج محليًا قائمة بمتغيرات منتج الطلبية وحده وعمود ملاحظات حر جديد',
     appJs.includes('function chosenCatalogVariant(o)')
       && appJs.includes('function orderCatalogProduct(o)')
@@ -304,7 +304,7 @@ try {
       && appJs.includes('patch(Number(el.dataset.id), { order_notes: el.value })')
       && appJs.includes('const variants = product?.variants || [];')
       && appJs.includes('class="notes-inp order-variant-note"')
-      && appJs.includes('<option value="">اختر المتغير</option>')
+      && appJs.includes("<option value=\"\">${L('اختر المتغير', 'Choose variant')}</option>")
       && appJs.includes('لا متغيرات لهذا المنتج')
       && appJs.includes('يُكتب في ملاحظات الشحنة عند الرفع مكان SKU')
       && !appJs.includes('placeholder="اختر المنتج أولًا"')
@@ -327,20 +327,21 @@ try {
       && stylesCss.includes('.icon-btn{width:36px;height:36px')
       && !stylesCss.includes('min-width:1760px')
       && !stylesCss.includes('#content{max-width:1600px}')
-      && appJs.includes('<th>المنتج محليًا</th><th>المنتج</th><th>ملاحظات</th><th>الكمية</th><th></th>')
+      && appJs.includes("<th>${L('المنتج محليًا', 'Local product')}</th>")
       && appJs.includes('class="row-actions"'));
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
     appJs.includes('<div class="dashboard-top${confirmationView ? \' confirmation-top\' : \'\'}">')
       && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')
       && appJs.includes("${confirmationView ? '' : bestProductsPanel}")
       && appJs.includes('function layoutKpiMasonry()')
-      && appJs.includes('const cols = window.innerWidth <= 820 ? 2 : 3;')
+      && appJs.includes("window.innerWidth <= 820 ? (drovia ? 1 : 2)")
+      && appJs.includes('box.clientWidth >= 600 ? 3 : 2')
       && appJs.includes('cards.forEach((card, i) => colEls[i % cols].appendChild(card));')
       && stylesCss.includes('.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)')
       && stylesCss.includes('.dashboard-top .grid.kpi.kpi-masonry{display:flex;gap:10px')
       && stylesCss.includes('.kpi-masonry-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}')
       && appJs.includes('<div class="kpi-panel">')
-      && appJs.includes('const adCostUsd = st.total && adSpendKnown ? adSpend / st.total : null;')
+      && appJs.includes('const adCostDenominator = adminHome ? adminIncoming.length : st.total;')
       && appJs.includes('<div class="kpi-cost-row">') && appJs.includes("${confirmationView ? '' : `<div class=\"kpi-cost-row\">")
       && appJs.includes("'كوست الإعلان'")
       && appJs.includes("'kpi-cost-card kpi-ad-cost'")
@@ -360,7 +361,7 @@ try {
       && appJs.includes('|| (b.deliveryRate ?? -1) - (a.deliveryRate ?? -1)')
       && appJs.includes("i === 0 ? ' <span class=\"best-flag\">⭐ الأفضل</span>' : ''")
       && appJs.includes('confirmationRate: rate1(row.confirmed, row.incoming)')
-      && appJs.includes('deliveryRate: rate1(row.delivered, row.uploaded)')
+      && appJs.includes('deliveryRate: rate1(adminHome ? row.cohortDelivered : row.delivered, row.uploaded)')
       && appJs.includes('.slice(0, 3); // أفضل المنتجات: 3 الأولى فقط'));
   // خانة قيد التوصيل الآن: نحو الزبون فقط لحظيًا بلا فلتر فترة،
   // والمرتجع بأي صيغة والمسلّمة والمرفوضة لا تُحسب إطلاقًا
@@ -440,7 +441,7 @@ try {
       && appJs.includes('const value = `variant:${v.id}`;')
       && appJs.includes('`${pr.sheet_name} — ${v.variant_name}`')
       && !appJs.includes('`SKU ${v.sku}`')
-      && appJs.includes('<option value="">اختر المتغير بمعرف SKU</option>'));
+      && appJs.includes("en ? 'Choose variant by SKU' : 'اختر المتغير بمعرف SKU'"));
   check('تنظيف القيم القديمة من خانة المنتج والرفع يرفض بلا معرف SKU صريح',
     serverJs.includes('clearLegacyProductField20261219')
       && serverJs.includes('const explicitChoice =')
@@ -1191,7 +1192,7 @@ try {
   const bannerSeg = appJs.slice(appJs.indexOf('const todayPayouts'), appJs.indexOf('const profitKnown', appJs.indexOf('const todayPayouts')));
   check('اللافتة خانة ما تم سحبه فقط والضغط يفتح التفاصيل',
     bannerSeg.includes('x.payout_date === localDateStr()')
-    && bannerSeg.includes('<span>ما تم سحبه</span><b>${fmt(todayWithdrawn)}</b>')
+    && bannerSeg.includes("<span>${t('ما تم سحبه', 'Withdrawn today')}</span><b>${fmt(todayWithdrawn)}</b>")
     && bannerSeg.includes('id="payout-banner"')
     && !bannerSeg.includes('esc(x.payout_date)') && !bannerSeg.includes('payout-banner-stats')
     && !bannerSeg.includes('payout-banner-head') && !bannerSeg.includes('payout-banner-last')
@@ -1406,7 +1407,7 @@ try {
       && variantEnriched[4].variant_name === ''
       && variantEnriched[4].variant_partial === 'غير معروف — في الشيت: أحمر / M'
       && variantEnriched[5].variant_name === '' && variantEnriched[5].variant_partial === ''
-      && appJs.includes('showVariant: true') && appJs.includes("'<th>اسم المتغير</th>'")
+      && appJs.includes('showVariant: true') && appJs.includes("<th>${t('اسم المتغير', 'Variant')}</th>")
       && appJs.includes('variant_partial') && appJs.includes("'غير معروف'"),
     JSON.stringify(variantEnriched.map((x) => [x.code, x.sku, x.variant_name, x.variant_partial])));
   // سلسلة المتغير التفصيلي بمعرفه: اختيار صريح يفوز على مقاس شيت غامض،
@@ -1745,10 +1746,10 @@ try {
   // خانة نسبة التأكيد: المؤكدة وكوست التأكيد فقط بلا باقي الحالات،
   // والكوست = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة.
   check('نسبة التأكيد: المؤكدة وكوست التأكيد فقط والكوست إنفاق كلي ÷ مؤكدة',
-    appJs.includes('const confirmationCostUsd = !confirmationView && st.confirmed && profitAdSpendKnown')
-      && appJs.includes('? profitAdSpend / st.confirmed : null;')
-      && appJs.includes('الطلبات المؤكدة <b>${st.confirmed}</b>')
-      && appJs.includes('كوست التأكيد <b>${confirmationCostUsd !== null')
+    appJs.includes('const confirmationCostDenominator = adminHome ? adminConfirmed.length : st.confirmed;')
+      && appJs.includes('? profitAdSpend / confirmationCostDenominator : null;')
+      && appJs.includes('adminHome ? adminConfirmed.length : st.confirmed')
+      && appJs.includes('confirmationCostUsd !== null')
       && appJs.includes('كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})')
       && !appJs.includes('const confirmLegend')
       && !appJs.includes('const legendOrder'));
@@ -1757,8 +1758,8 @@ try {
   check('نسبة التوصيل: المسلّمة والكوست النهائي فقط والكوست إنفاق كلي ÷ مسلّمة',
     appJs.includes('const finalCostUsd = !confirmationView && cDelivered.length && profitAdSpendKnown')
       && appJs.includes('? profitAdSpend / cDelivered.length : null;')
-      && appJs.includes('الطلبات المسلّمة <b>${cDelivered.length}</b>')
-      && appJs.includes('الكوست النهائي <b>${finalCostUsd !== null')
+      && appJs.includes('cDelivered.length}</b>')
+      && appJs.includes('finalCostUsd !== null')
       && appJs.includes('الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})')
       && !appJs.includes('>مرتجعة <b>${cReturned.length}</b>')
       && !appJs.includes('قيد التوصيل الآن نحو الزبون (لكل الوقت) <b>${cInTransitNow.length}</b>')
@@ -2069,7 +2070,7 @@ try {
       && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
       && appJs.includes('pollMetaSpendAutomatic')
       && appJs.includes('setInterval(() => { void pollMetaSpendAutomatic(); }, 60 * 1000)')
-      && appJs.includes("force ? '&force=1' : ''")
+      && appJs.includes("${force ? '&force=1' : ''}")
       && !appJs.includes('آخر سحب من Ads Manager')
       // الكوست النهائي تحت شريطي كل منتج: إنفاقه المنسوب ÷ مسلّماته،
       // و«—» بلا سحب/كلمة حملات/مسلّمة (مثال: 20 ÷ 4 = $5.00)
@@ -2082,7 +2083,7 @@ try {
       && appJs.includes('data-edit-acc')
       && !appJs.includes("confirm('حذف")
       && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
-      && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== state.period'));
+      && appJs.includes('state.settings.metaConfigured && state.metaPeriod !== metaPeriodKey()'));
   // معادلة الفايدة الصافية الأحدث حرفيًا، مختبرة بدوال الواجهة نفسها لا
   // بحساب جانبي: شحنات قديمة بلا SKU وبلا طلبية مرتبطة، بأسماء شركة
   // التوصيل فقط، يجب أن تصل لأسعار شرائها من قاعدتنا عبر اسم المنتج
@@ -2159,7 +2160,7 @@ try {
       && appJs.includes('const companyDueKnown = missingCompanyDue.length === 0;')
       && appJs.includes('const profitKnown = profitAdSpendKnown && purchaseKnown && companyDueKnown;')
       && appJs.includes('missingPurchaseText')
-      && appJs.includes('ينقص سعر شراء:'),
+      && appJs.includes("t('ينقص سعر شراء', 'Missing purchase price')"),
     JSON.stringify({ exampleDelivered, exampleWholesale, exampleUnknown, exampleProfit }));
   // صفحة منتج واحد بأرقام ميلود المعروضة حرفيًا: محصّل صافي 4591،
   // مسلّمة 52، إنفاق $281.04، سعر شراء القطعة 7، فالفايدة
@@ -2464,8 +2465,8 @@ try {
       && feeCallsAfterFirst === 2
       && feeDetailCodes.filter((c) => ['RACK-FEE-1', 'OLD-FEE-1'].includes(c)).length === 2
       && rackFee2?.delivery_fees === 15 && rackFee2?.collection_fees === 6
-      && appJs.includes('const shipRow = (x, value, includeDeductions = false)')
-      && appJs.includes('deductions: includeDeductions ? companyDeductionsLine(x) :')
+      && appJs.includes('const shipRow = (x, value, includeDeductions = false, en = false)')
+      && appJs.includes('deductions: includeDeductions ? companyDeductionsLine(x, en) :')
       && appJs.includes('shipRow(x, fmt(effectiveDue(x)), true)')
       && !appJs.includes("rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0), true))")
       && appJs.includes('r.deductions ?')
@@ -2473,10 +2474,10 @@ try {
       && !appJs.includes("'الكوست النهائي بعد التسليم', '', 'finalCost'")
       && !appJs.includes("spend: { title: '📣 إنفاق إعلانات ميتا'")
       && !appJs.includes("finalCost: { title: '🎯 الكوست النهائي بعد التسليم'")
-      && appJs.includes('المحصّل ${fmt(collected)}')
-      && appJs.includes('بنود رسوم الشركة كما في API (كل الرسوم المستحقة إجماليها، لا تُجمع مع بنودها): ${parts.join')
-      && appJs.includes('المستحق لك ${fmt(due)}')
-      && appJs.includes('الفرق عن سعر المنتج ${fmt(price)}'),
+      && appJs.includes("L('المحصّل', 'Collected')")
+      && appJs.includes('بنود رسوم الشركة كما في API (كل الرسوم المستحقة إجماليها، لا تُجمع مع بنودها)')
+      && appJs.includes("L('المستحق لك', 'Due to you')")
+      && appJs.includes("L('الفرق عن سعر المنتج', 'Difference from product price')"),
     JSON.stringify({ feesFetched: feeRefresh.feesFetched, rackFee, oldFee, feeDetailCodes }));
   feeSyncEnabled = false;
   // «المبلغ المحصّل الصافي» بعد «🏦 المستحق لك»: مستحق المسلّمة من API
@@ -2712,6 +2713,71 @@ try {
   check('الخروج وتغيير كلمة المرور يبطلان التوكن المحفوظ والدخول الجديد يعمل',
     viewerAfterLogout.status === 401 && shipperAfterReset.status === 401 && r.status === 200,
     `logout=${viewerAfterLogout.status} reset=${shipperAfterReset.status} relogin=${r.status}`);
+  // إعادة تصميم DROVIA للمدير فقط: الواجهة الجديدة مشروطة adminHome،
+  // والفترة المخصصة مرفوضة خادميًا لعامل التأكيد والشحن والمشاهد.
+  const customPath = '/api/meta/spend?preset=custom&from=2026-12-01&to=2026-12-24';
+  const customNonAdmin = [];
+  for (const cookie of [confirmWorker, r.cookie, viewer]) {
+    customNonAdmin.push((await call(customPath, { cookie })).status);
+  }
+  const customAdminInvalid = await call('/api/meta/spend?preset=custom&from=2026-12-24&to=2026-12-01',
+    { cookie: admin });
+  const customAdminImpossible = await call('/api/meta/spend?preset=custom&from=2026-02-31&to=2026-03-01',
+    { cookie: admin });
+  const droviaStylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
+  check('DROVIA للمدير فقط: شريط وشعار موشن ولغة ووضع ومخصص وبطاقات وفوتر، وغير المدير كما كان',
+    appJs.includes("const adminHome = isAdmin() && state.view === 'overview'")
+      && appJs.includes('drovia-logo') && appJs.includes("const droviaWord = 'DROVIA'")
+      && appJs.includes('data-admin-lang="ar"') && appJs.includes('data-admin-lang="en"')
+      && appJs.includes('id="admin-theme-btn"')
+      && appJs.includes('data-admin-panel="youtube"')
+      && appJs.includes('data-admin-panel="support"')
+      && appJs.includes('data-admin-panel="announcements"')
+      && appJs.includes('id="admin-custom-from"') && appJs.includes('id="admin-custom-to"')
+      && appJs.includes("const adminUploaded = cUploaded.filter((x) => x.status_code !== 'RJCT')")
+      && appJs.includes('const adminInTransit = cInTransitNow.filter')
+      && appJs.includes('adminMetaSpendKnown ?')
+      && appJs.includes('grossAdSpend.toFixed(2)')
+      && appJs.includes('adminTheme:${state.user.id}')
+      && appJs.includes('ordersTable(orders, fst, adminEn)')
+      && appJs.includes('enhanceAdminModal')
+      && appJs.includes("total: fmt(rows.reduce((a, r) => a + (Number(r.valueNum) || 0), 0))")
+      && appJs.includes("['sheet', 'channel'].includes(o.source)")
+      && appJs.includes('adminSimple: true')
+      && appJs.includes("label: isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'")
+      && appJs.includes('data-best-product=')
+      && appJs.includes('MILOUD 26 44') && appJs.includes('DROVIA © 2022 - 2026')
+      && appJs.includes('+213 770 31 26 56')
+      && appJs.includes('confirmationKpis')
+      && droviaStylesCss.includes('@media(prefers-reduced-motion:reduce)')
+      && droviaStylesCss.includes('.drovia-period-card{position:sticky')
+      && droviaStylesCss.includes('body.dark .drovia-home .card')
+      && droviaStylesCss.includes('.drovia-period-card{top:48px')
+      && customNonAdmin.every((x) => x === 403)
+      && customAdminInvalid.status === 400
+      && customAdminImpossible.status === 400,
+    `customNonAdmin=${customNonAdmin.join(',')} customAdminInvalid=${customAdminInvalid.status} customAdminImpossible=${customAdminImpossible.status}`);
+  const customAdminFuture = await call('/api/meta/spend?preset=custom&from=2999-01-01&to=2999-01-02',
+    { cookie: admin });
+  check('DROVIA جولة ثانية: اتساق أرقام ووصولية وترتيب بطاقات وعزل وضع، للمدير فقط',
+    appJs.includes('const adminCohortDelivered = adminUploaded.filter')
+      && appJs.includes('${adminHome ? adminCohortDelivered : cDelivered.length}')
+      && appJs.includes('const bestShipmentName = (x) =>')
+      && appJs.includes('row.incoming > 0 || row.uploaded > 0 || row.delivered > 0 || row.returned > 0')
+      && appJs.includes('if (metaFetched && (!adminHome || !(state.metaErrors || []).length))')
+      && appJs.includes('x.collected_amount ?? x.delivered_amount ?? 0')
+      && appJs.includes('x.price ?? x.total_amount ?? 0')
+      && appJs.includes('to > localDateStr()')
+      && appJs.includes('const validCustom = isAdmin() && validAdminDate(state.adminCustomFrom)')
+      && appJs.includes('adminTheme:${state.user.id}`, savedTheme')
+      && appJs.includes("if (document.querySelector('.drovia-home')) return;")
+      && appJs.includes('ariaValue')
+      && appJs.includes("if (e.key !== 'Tab') return;")
+      && appJs.includes('const adminEnHome = () => isAdmin()')
+      && droviaStylesCss.includes('.drovia-home .dashboard-top .grid.kpi.kpi-masonry{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')
+      && droviaStylesCss.includes('.drovia-custom-range{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto')
+      && customAdminFuture.status === 400,
+    `customAdminFuture=${customAdminFuture.status}`);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

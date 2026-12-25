@@ -1277,7 +1277,7 @@ function metaErrorInfo(id, err) {
 // سحب فترة واحدة وحفظ لقطتها. لا يُستدعى إلا داخل طابور metaSyncQueue
 // (سحب واحد في المرة)، ولا يمسك قفل قاعدة البيانات أثناء طلبات Meta حتى
 // لا تتجمد الواجهة؛ القفل لقراءة المصادر/اللقطة قبلًا وللحفظ بعدًا فقط.
-async function performMetaSpendSync(preset, { force = false, automatic = false } = {}) {
+async function performMetaSpendSync(preset, { force = false, automatic = false, from = '', to = '' } = {}) {
   let sources = [], previous = null, cooldowns = {};
   let release = await acquireDbLock();
   try {
@@ -1313,7 +1313,10 @@ async function performMetaSpendSync(preset, { force = false, automatic = false }
       attempted.add(id);
       const accountCampaigns = [];
       let accountError = null;
-      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&date_preset=${preset}&limit=200`;
+      const dateQuery = preset.startsWith('custom:')
+        ? `time_range=${encodeURIComponent(JSON.stringify({ since: from, until: to }))}`
+        : `date_preset=${preset}`;
+      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&${dateQuery}&limit=200`;
       // كل صفحات الحملات، لا أول 200 فقط، وتسلسليًا حسابًا بعد حساب
       for (let page = 0; nextUrl && page < 20; page++) {
         let r;
@@ -2144,8 +2147,27 @@ const server = createServer(async (req, res) => {
     // force=1 من زر السحب اليدوي: سحب فوري يتجاوز التهدئة ويحفظ اللقطة.
     if (path === '/api/meta/spend' && req.method === 'GET') {
       if (!need('read')) return;
-      const preset = META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
-        ? url.searchParams.get('preset') : 'last_30d';
+      // الفترة المخصصة تعديل للمدير فقط: غير المدير لا يستطيع طلبها
+      // من الخادم أصلًا، وتُحفظ لقطتها بمفتاح تاريخيها وحده.
+      const customFrom = url.searchParams.get('from') || '';
+      const customTo = url.searchParams.get('to') || '';
+      const validDate = (v) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+        const d = new Date(`${v}T00:00:00Z`);
+        return !isNaN(d) && d.toISOString().slice(0, 10) === v;
+      };
+      if (url.searchParams.get('preset') === 'custom' && user.role !== 'admin') {
+        return fail(res, 403, 'الفترة المخصصة متاحة للمدير فقط');
+      }
+      if (url.searchParams.get('preset') === 'custom'
+          && (!validDate(customFrom) || !validDate(customTo) || customFrom > customTo
+            || customTo > algiersToday())) {
+        return fail(res, 400, 'تاريخا الفترة المخصصة غير صالحين');
+      }
+      const preset = url.searchParams.get('preset') === 'custom'
+        ? `custom:${customFrom}:${customTo}`
+        : (META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
+          ? url.searchParams.get('preset') : 'last_30d');
       const force = url.searchParams.get('force') === '1';
       // عامل التأكيد: زر التحديث الفوري فقط (force) يسحب ويحفظ اللقطة،
       // والرد تأكيد تحديث وحده بلا إنفاق ولا حملات؛ القراءة محجوبة.
@@ -2164,7 +2186,7 @@ const server = createServer(async (req, res) => {
       let result = null, syncError = null;
       releaseDbLockTemporarily();
       try {
-        result = await syncMetaSpendPreset(preset, { force, automatic: !force });
+        result = await syncMetaSpendPreset(preset, { force, automatic: !force, from: customFrom, to: customTo });
       } catch (e) { syncError = e; }
       await reacquireDbLock();
       if (syncError) return fail(res, syncError.status || 502, syncError.message);
