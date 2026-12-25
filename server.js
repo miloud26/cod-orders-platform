@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004 } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
@@ -353,6 +353,9 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
 ensurePersonCodes(db);
+// طلب ميلود 2026-12-25: كل الطلبات المستلمة/المؤكدة الحالية باسم CONF-004،
+// مرة واحدة عند أول إقلاع يوجد فيه، دون تغيير حالات أو مبالغ.
+attributeReceivedOrdersToConf004(db);
 // الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
 autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
@@ -2829,6 +2832,15 @@ const server = createServer(async (req, res) => {
         String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || ''));
       if (!e || e.user.role !== 'confirmation') return fail(res, 404, 'عامل التأكيد غير موجود');
       return sendJson(res, 200, { earnings: e });
+    }
+    const workerResetMatch = path.match(/^\/api\/workers\/(\d+)\/reset-account$/);
+    if (workerResetMatch && req.method === 'POST') {
+      if (!need('admin')) return;
+      const reset = resetWorkerAccount(db, Number(workerResetMatch[1]), user);
+      if (!reset) return fail(res, 404, 'عامل التأكيد غير موجود');
+      logAudit(user, 'إعادة تعيين حساب عامل تأكيد', 'user', reset.userId,
+        `${reset.userName} (${reset.userCode}) — الحساب من جديد من ${reset.resetAt} دون حذف أي طلبية أو عملية أو مفاهمة`);
+      return sendJson(res, 200, { reset, earnings: workerEarnings(db, reset.userId) });
     }
     const assignMatch = path.match(/^\/api\/orders\/(\d+)\/assign$/);
     if (assignMatch && req.method === 'POST') {

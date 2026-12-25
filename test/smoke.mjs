@@ -2871,7 +2871,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=65') && indexHtml.includes('/app.js?v=207') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=66') && indexHtml.includes('/app.js?v=208') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3210,6 +3210,46 @@ try {
   check('أرباحك: عمولة مستلمة ومؤكدة وراتب، والعامل لا يرى أرباح غيره',
     earnDeliveredOk && earnConfirmedOk && earnSalary.due === 1500 && earnOtherForbidden.status === 403,
     JSON.stringify({ earn, salary: earnSalary.due }));
+  // إعادة تعيين حساب العامل: خط بداية جديد دون حذف طلبية أو عملية أو مفاهمة
+  const resetForbidden = await call(`/api/workers/${wIds.distD}/reset-account`, { method: 'POST', cookie: distDCookie, body: {} });
+  const resetRes = await call(`/api/workers/${wIds.distD}/reset-account`, { method: 'POST', cookie: adminW, body: {} });
+  const earnAfterReset = (await call(`/api/workers/${wIds.distD}/earnings`, { cookie: adminW })).data.earnings;
+  const bootAfterReset = await call('/api/bootstrap', { cookie: adminW });
+  await call(`/api/orders/${dedicatedOrders[1].id}`, { method: 'PATCH', cookie: distDCookie, body: { status: 'مؤكدة' } });
+  const earnNewWork = (await call(`/api/workers/${wIds.distD}/earnings`, { cookie: adminW })).data.earnings;
+  check('إعادة تعيين الحساب للمدير فقط: الإحصائيات والأرباح من جديد والطلبات والمفاهمة باقية والعمل الجديد يُحسب',
+    resetForbidden.status === 403 && resetRes.status === 200 && !!resetRes.data.reset.resetAt
+      && earnAfterReset.stats.assigned === 0 && earnAfterReset.stats.confirmed === 0
+      && earnAfterReset.stats.delivered === 0 && earnAfterReset.due === 0
+      && earnAfterReset.compensation.amount === 3
+      && bootAfterReset.data.orders.some((o) => o.id === dedicatedOrders[0].id)
+      && earnNewWork.stats.confirmed === 1 && earnNewWork.due === 3
+      && appJsFinal.includes('worker-reset') && appJsFinal.includes('إعادة تعيين الحساب'),
+    JSON.stringify({ reset: resetRes.data.reset, after: earnAfterReset.stats, fresh: earnNewWork.stats }));
+  // نسبة الطلبات المستلمة/المؤكدة الحالية إلى CONF-004 مرة واحدة
+  { const { openDb } = await import('../src/db.js');
+    const { attributeReceivedOrdersToConf004 } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'conf004.db'));
+    const missing = attributeReceivedOrdersToConf004(d);
+    const w = d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('conf4','عامل أربعة','x','confirmation',1,?,'CONF-004','CONF-004')").run(new Date().toISOString());
+    const wid = Number(w.lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)");
+    const now = new Date().toISOString();
+    const o1 = Number(insO.run('c4-1','منتج','زبون','0911',110,'مؤكدة',now,now).lastInsertRowid);
+    const o2 = Number(insO.run('c4-2','منتج','زبون','0912',220,'',now,now).lastInsertRowid);
+    const o3 = Number(insO.run('c4-3','منتج','زبون','0913',330,'ملغاة',now,now).lastInsertRowid);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(o2, 'C4-DTR', 'DTR', 'تم التسليم', now, now);
+    const first = attributeReceivedOrdersToConf004(d);
+    const rows = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source FROM orders ORDER BY id').all();
+    const second = attributeReceivedOrdersToConf004(d);
+    check('نسبة المستلمة والمؤكدة الحالية إلى CONF-004 مرة واحدة بلا تغيير حالة أو مبلغ، وغيابه لا يخترع عاملًا',
+      missing.found === false && first.count === 2 && second.already === true
+        && rows[0].assigned_to_id === wid && rows[0].confirmed_by_id === wid && rows[0].status === 'مؤكدة' && rows[0].total === 110
+        && rows[1].assigned_to_id === wid && rows[1].total === 220
+        && rows[2].assigned_to_id === null && rows[2].status === 'ملغاة',
+      JSON.stringify({ missing, first, rows }));
+    d.close(); }
   // ملف هاتف يتحدث: نفس الرقم منتجات مختلفة + توصيل وروتور
   const phoneRows = [distHeader,
     '25/12 - 12H : 01M,منتج هاتف أ,زبون هاتف,0913333333,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,',
@@ -3262,7 +3302,7 @@ try {
     appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-sel')
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
       && appJsFinal.includes("label: 'أرباحك'") && appJsFinal.includes('renderEarnings')
-      && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
+      && droviaStylesCss.includes('.nav-dropdown { margin: 0; }') && droviaStylesCss.includes('.nav-dropdown summary { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; color:#E5E7EB; padding:10px 12px;') && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
 
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);

@@ -74,9 +74,62 @@ export const orderBelongsToWorker = (o, userId) =>
 export function markWorked(db, orderId, user, status = '') {
   if (!user || user.role !== 'confirmation') return;
   if (isConfirmedStatus(status))
-    db.prepare('UPDATE orders SET worked_by_id=?, confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?')
-      .run(user.id, user.id, nowIso(), orderId);
-  else db.prepare('UPDATE orders SET worked_by_id=? WHERE id=?').run(user.id, orderId);
+    db.prepare('UPDATE orders SET worked_by_id=?, worked_at=?, confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?')
+      .run(user.id, nowIso(), user.id, nowIso(), orderId);
+  else db.prepare('UPDATE orders SET worked_by_id=?, worked_at=? WHERE id=?').run(user.id, nowIso(), orderId);
+}
+
+// إعادة تعيين حساب عامل التأكيد: خط بداية جديد في قاعدة البيانات لحساب
+// أرباحه وإحصائياته من لحظة التفعيل، دون حذف أي طلبية أو عملية أو مفاهمة.
+export function latestWorkerReset(db, workerId) {
+  try { return db.prepare('SELECT * FROM worker_account_resets WHERE user_id=? ORDER BY reset_at DESC, id DESC LIMIT 1').get(workerId) || null; }
+  catch { return null; }
+}
+export function resetWorkerAccount(db, workerId, actor = null) {
+  ensurePersonCodes(db);
+  const worker = db.prepare("SELECT id, username, full_name, person_code, worker_code, role FROM users WHERE id=?").get(workerId);
+  if (!worker || worker.role !== 'confirmation') return null;
+  const at = nowIso();
+  const actorCode = actor?.person_code || actor?.personCode || actor?.worker_code || '';
+  const actorName = String(actor?.full_name || actor?.fullName || '').trim()
+    || (actor?.id ? `حساب بلا اسم كامل${actorCode ? ' (' + actorCode + ')' : ''}` : '');
+  const info = db.prepare(`INSERT INTO worker_account_resets(user_id,user_code,user_name,reset_at,reset_by_id,reset_by_code,reset_by_name)
+    VALUES(?,?,?,?,?,?,?)`).run(worker.id, personCodeFor(worker), displayName(worker), at,
+    actor?.id || null, actorCode, actorName);
+  return { id: Number(info.lastInsertRowid), userId: worker.id, userCode: personCodeFor(worker),
+    userName: displayName(worker), resetAt: at };
+}
+// نسبة كل الطلبات المستلمة/المؤكدة الحالية إلى CONF-004 مرة واحدة عند
+// أول إقلاع يوجد فيه هذا العامل (طلب ميلود 2026-12-25): تُنسب باسمه
+// الكامل ومعرفه في الحساب، دون تغيير حالات الطلبات أو مبالغها. إن لم
+// يوجد العامل لا يُخترع ولا يُضبط شاهد الإتمام، فتُعاد المحاولة عند
+// الإقلاع التالي.
+export const CONF004_ATTRIBUTION_KEY = 'attributeReceivedToConf00420261225';
+export function attributeReceivedOrdersToConf004(db) {
+  if (getSetting(db, CONF004_ATTRIBUTION_KEY)) return { done: true, already: true, count: 0 };
+  ensurePersonCodes(db);
+  const worker = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='confirmation' AND (person_code='CONF-004' OR worker_code='CONF-004') ORDER BY id LIMIT 1`).get();
+  if (!worker) return { done: false, found: false, count: 0 };
+  const deliveredIds = new Set();
+  for (const r of db.prepare("SELECT order_id FROM shipments WHERE status_code='DTR'").all()) deliveredIds.add(r.order_id);
+  try { for (const r of db.prepare("SELECT ref_number FROM company_shipments WHERE status_code='DTR' AND ref_number LIKE 'ORD-%'").all()) {
+    const id = Number(String(r.ref_number).slice(4)); if (id) deliveredIds.add(id); } } catch { /* لا جدول شركة */ }
+  const orders = db.prepare('SELECT id, status, created_at, updated_at, confirmed_at, assigned_at FROM orders ORDER BY id').all()
+    .filter((o) => isConfirmedStatus(o.status) || deliveredIds.has(o.id));
+  const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
+    assignment_source='conf-004-attribution', worked_by_id=?, worked_at=COALESCE(worked_at,?),
+    confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
+  for (const o of orders) {
+    const at = o.confirmed_at || o.updated_at || o.created_at || nowIso();
+    upd.run(worker.id, at, worker.id, at, worker.id, at, o.id);
+  }
+  try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(worker.id, displayName(worker), 'CONF-004', displayName(worker),
+    worker.username || '', 'confirmation', 'نسبة الطلبات المستلمة والمؤكدة الحالية', 'user', String(worker.id),
+    `${orders.length} طلبية باسم ${displayName(worker)} (CONF-004)`, nowIso()); } catch { /* التدقيق لا يكسر النسبة */ }
+  setSetting(db, CONF004_ATTRIBUTION_KEY, JSON.stringify({ workerId: worker.id, count: orders.length, at: nowIso() }));
+  return { done: true, found: true, workerId: worker.id, userName: displayName(worker), count: orders.length };
 }
 // ملف حرفي لكل هاتف: يُعاد حسابه من الطلبات والشحنات ويُحفظ، فيتحدث
 // كلما ظهر الرقم نفسه أو تغيرت حالة شحنته. القاعدة المعلنة للتنبيه:
@@ -149,25 +202,40 @@ export function refreshPhoneProfiles(db) {
 }
 export function workerStats(db, workerId, from = '', to = '') {
   const inRange = (day) => (!from || String(day || '') >= from) && (!to || String(day || '') <= to);
+  // خط بداية إعادة التعيين: كل عدّاد يُحسب من حدثه هو بعد لحظة التفعيل،
+  // فطلبية أُكّدت قبلها وسُلّمت بعدها تُحسب مستلمة لا مؤكدة، والعكس.
+  const baseline = latestWorkerReset(db, workerId)?.reset_at || '';
+  const afterReset = (ts, fallback = '') => {
+    if (!baseline) return true;
+    const t = String(ts || fallback || '');
+    return !!t && t >= baseline;
+  };
   const orders = db.prepare('SELECT * FROM orders WHERE assigned_to_id=? OR worked_by_id=? OR confirmed_by_id=?')
     .all(workerId, workerId, workerId).filter((o) => inRange(o.day || String(o.created_at || '').slice(0, 10)));
-  const shipByOrder = new Map(db.prepare('SELECT order_id,status_code,code FROM shipments').all()
+  const shipByOrder = new Map(db.prepare('SELECT order_id,status_code,code,created_at,updated_at FROM shipments').all()
     .map((s) => [s.order_id, s]));
   const companyByRef = new Map();
-  try { for (const s of db.prepare('SELECT ref_number,status_code,code FROM company_shipments').all())
+  try { for (const s of db.prepare('SELECT ref_number,status_code,code,company_created_at,delivered_or_returned_date,updated_at FROM company_shipments').all())
     if (s.ref_number) companyByRef.set(s.ref_number, s); } catch {}
-  let confirmed = 0, delivered = 0, returned = 0, uploaded = 0, cancelled = 0;
+  let assigned = 0, confirmed = 0, delivered = 0, returned = 0, uploaded = 0, cancelled = 0;
   for (const o of orders) {
     const ship = shipByOrder.get(o.id) || companyByRef.get(`ORD-${o.id}`);
-    if (isConfirmedStatus(o.status) || o.confirmed_by_id === workerId) confirmed++;
-    if (String(o.status || '').includes('ملغ')) cancelled++;
-    if (ship) uploaded++;
-    if (ship?.status_code === 'DTR') delivered++;
-    if (['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')) returned++;
+    const shipAt = ship?.delivered_or_returned_date || ship?.updated_at || '';
+    const uploadAt = ship?.company_created_at || ship?.created_at || shipAt;
+    const workAt = [o.worked_at, o.confirmed_at, o.assigned_at, o.created_at].filter(Boolean).sort().at(-1) || '';
+    if (afterReset(workAt)) assigned++;
+    if ((isConfirmedStatus(o.status) || o.confirmed_by_id === workerId)
+      && afterReset(o.confirmed_at || o.updated_at, o.created_at)) confirmed++;
+    if (String(o.status || '').includes('ملغ') && afterReset(o.updated_at, o.created_at)) cancelled++;
+    if (ship && afterReset(uploadAt, o.created_at)) uploaded++;
+    if (ship?.status_code === 'DTR' && afterReset(shipAt, o.updated_at || o.created_at)) delivered++;
+    if (['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
+      && afterReset(shipAt, o.updated_at || o.created_at)) returned++;
   }
-  return { assigned: orders.length, confirmed, delivered, returned, uploaded, cancelled,
-    confirmationRate: orders.length ? Math.round((confirmed / orders.length) * 100) : null,
-    deliveryRate: uploaded ? Math.round((delivered / uploaded) * 100) : null };
+  return { assigned, confirmed, delivered, returned, uploaded, cancelled,
+    confirmationRate: assigned ? Math.round((confirmed / assigned) * 100) : null,
+    deliveryRate: uploaded ? Math.round((delivered / uploaded) * 100) : null,
+    resetAt: baseline || null };
 }
 export function workerEarnings(db, workerId, from = '', to = '') {
   ensureWorkerCodes(db);
@@ -180,7 +248,7 @@ export function workerEarnings(db, workerId, from = '', to = '') {
   const due = comp.type === 'salary' ? Number(comp.amount) || 0 : basisCount * (Number(comp.amount) || 0);
   return { user, compensation: { type: comp.type, basis: comp.basis, amount: Number(comp.amount) || 0,
       currency: comp.currency || 'LYD' },
-    stats, basisCount, due,
+    stats, basisCount, due, resetAt: stats.resetAt || null,
     deliveredEarnings: stats.delivered * (comp.type === 'commission' ? Number(comp.amount) || 0 : 0),
     confirmedEarnings: stats.confirmed * (comp.type === 'commission' ? Number(comp.amount) || 0 : 0),
     from, to };

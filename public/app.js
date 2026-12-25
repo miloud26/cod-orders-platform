@@ -2346,6 +2346,7 @@ async function renderEarnings() {
         <button class="btn primary" id="earn-apply">تطبيق الفترة</button>
       </div></div>
     <div class="card" style="text-align:center;padding:28px">
+      ${e.resetAt ? `<div class="muted">حسابك من جديد منذ ${esc(String(e.resetAt).replace('T', ' ').slice(0, 16))}</div>` : ''}
       <div class="muted">${c.type === 'salary' ? 'راتبك الشهري' : 'أرباحك المستحقة في الفترة'}</div>
       <div style="font-size:42px;font-weight:900;color:#D9480F">${fmt(e.due)} ${esc(c.currency)}</div>
       <div class="muted">${c.type === 'salary' ? 'مفاهمتك راتب شهري ثابت'
@@ -3916,7 +3917,7 @@ async function renderMembers() {
       <div class="member-card-head">
         <div class="member-identity"><span data-presence="${u.id}">${presenceCell(u)}</span>
           <div><div class="cell-main">${esc(personDisplayName(u))} ${personCode(u) ? `<span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</div>
-          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}${u.full_name || u.fullName ? '' : ' · أدخل الاسم الكامل'}</div></div></div>
+          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}${u.full_name || u.fullName ? '' : ' · أدخل الاسم الكامل'}${u.earnings?.resetAt ? ' · الحساب من جديد منذ ' + esc(String(u.earnings.resetAt).replace('T', ' ').slice(0, 16)) : ''}</div></div></div>
         <div class="member-head-controls">
           <label class="member-field"><span>الدور</span><select class="role-sel" data-id="${u.id}">
             ${!['admin','confirmation'].includes(u.role) ? `<option value="${u.role}" selected disabled>${esc(ROLE_AR[u.role] || u.role)} (قديم — اختر مدير أو عامل تأكيد)</option>` : ''}
@@ -3946,7 +3947,8 @@ async function renderMembers() {
         <button class="btn small outline full-name-save" data-id="${u.id}">حفظ الاسم</button>
       </div>
       <div class="row-actions member-actions">
-        ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>` : ''}
+        ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>
+        <button class="btn outline worker-reset" data-id="${u.id}" data-name="${esc(personDisplayName(u))}">إعادة تعيين الحساب</button>` : ''}
         <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
         <button class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
         <button class="btn danger del-user" data-id="${u.id}">حذف</button>
@@ -4016,6 +4018,15 @@ async function renderMembers() {
       amount: Number(document.querySelector(`.comp-amount[data-id="${id}"]`).value),
       currency: document.querySelector(`.comp-currency[data-id="${id}"]`).value,
     } });
+  }));
+  document.querySelectorAll('.worker-reset').forEach((el) => el.addEventListener('click', async () => {
+    if (!await confirmPopup(`إعادة تعيين حساب ${el.dataset.name}؟ يبدأ حساب أرباحه وإحصائياته من جديد من هذه اللحظة، دون حذف أي طلبية أو عملية أو مفاهمة.`)) return;
+    el.disabled = true;
+    try {
+      await api(`/api/workers/${el.dataset.id}/reset-account`, { method: 'POST', body: {} });
+      toast('أُعيد تعيين الحساب — الحساب من جديد من الآن');
+      state.usersCache = null; renderMembers();
+    } catch (e) { toast(e.message, true); el.disabled = false; }
   }));
   document.querySelectorAll('.worker-details').forEach((el) => el.addEventListener('click', async () => {
     try {

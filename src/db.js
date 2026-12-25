@@ -424,7 +424,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS revoked_sessions (
 for (const [col,type] of [['worker_code',"TEXT NOT NULL DEFAULT ''"],['product_assignment_enabled','INTEGER NOT NULL DEFAULT 0'],['assigned_product',"TEXT NOT NULL DEFAULT ''"]]) {
   try { db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`); } catch {}
 }
-for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['assignment_source',"TEXT NOT NULL DEFAULT ''"],['worked_by_id','INTEGER'],['confirmed_by_id','INTEGER'],['confirmed_at','TEXT']]) {
+for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['assignment_source',"TEXT NOT NULL DEFAULT ''"],['worked_by_id','INTEGER'],['worked_at','TEXT'],['confirmed_by_id','INTEGER'],['confirmed_at','TEXT']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch {}
 }
 db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
@@ -440,6 +440,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
   delivery_rate REAL, flag TEXT NOT NULL DEFAULT '', duplicates TEXT NOT NULL DEFAULT '[]',
   history TEXT NOT NULL DEFAULT '[]', last_order_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
 )`);
+db.exec(`CREATE TABLE IF NOT EXISTS worker_account_resets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+  user_code TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '',
+  reset_at TEXT NOT NULL, reset_by_id INTEGER, reset_by_code TEXT NOT NULL DEFAULT '',
+  reset_by_name TEXT NOT NULL DEFAULT ''
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_worker_resets_user ON worker_account_resets(user_id, reset_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
 // هوية ثابتة لكل مدير/عامل وربط كل عملية بصاحبها بالمعرف والاسم الكامل
