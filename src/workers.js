@@ -8,14 +8,32 @@ export const normalizePhone = (v) => {
   if (d.length === 9 && d.startsWith('9')) d = '0' + d;
   return d;
 };
-export function ensureWorkerCodes(db) {
-  const rows = db.prepare("SELECT id, worker_code FROM users WHERE role='confirmation' ORDER BY id").all();
-  for (const r of rows) if (!r.worker_code)
-    db.prepare('UPDATE users SET worker_code=? WHERE id=?').run(`CONF-${String(r.id).padStart(3, '0')}`, r.id);
+// معرف خاص ثابت لكل مدير/عامل تأكيد يُحفظ في قاعدة البيانات ولا يتغير
+// بتغير الدور أو اسم المستخدم أو الاسم الكامل. عامل التأكيد القديم يحتفظ
+// بمعرفه CONF كما هو، والمدير ADM، والحساب القديم بدور آخر USER مؤقتًا.
+export function personCodeFor(row) {
+  if (row.person_code) return row.person_code;
+  if (row.worker_code) return row.worker_code;
+  const prefix = row.role === 'admin' ? 'ADM' : row.role === 'confirmation' ? 'CONF' : 'USER';
+  return `${prefix}-${String(row.id).padStart(3, '0')}`;
 }
+export function ensurePersonCodes(db) {
+  const rows = db.prepare('SELECT id, role, worker_code, person_code FROM users ORDER BY id').all();
+  for (const r of rows) {
+    const code = personCodeFor(r);
+    if (!r.person_code) db.prepare('UPDATE users SET person_code=? WHERE id=?').run(code, r.id);
+    if (r.role === 'confirmation' && r.worker_code !== code)
+      db.prepare('UPDATE users SET worker_code=? WHERE id=?').run(code, r.id);
+  }
+}
+export const ensureWorkerCodes = ensurePersonCodes;
+export const displayName = (row) => String(row?.full_name || row?.fullName || '').trim()
+  || `حساب بلا اسم كامل${row?.person_code || row?.personCode || row?.worker_code ? ' (' + (row.person_code || row.personCode || row.worker_code) + ')' : ''}`;
+export const publicPerson = (row) => row ? { ...row, fullName: row.full_name || row.fullName || '',
+  personCode: row.person_code || row.personCode || row.worker_code || '', displayName: displayName(row) } : row;
 export const activeWorkers = (db) => {
   ensureWorkerCodes(db);
-  return db.prepare(`SELECT id, username, worker_code, product_assignment_enabled, assigned_product
+  return db.prepare(`SELECT id, username, full_name, person_code, worker_code, product_assignment_enabled, assigned_product
     FROM users WHERE role='confirmation' AND active=1 ORDER BY id`).all();
 };
 function nextRoundRobin(db, key, workers) {
@@ -153,7 +171,7 @@ export function workerStats(db, workerId, from = '', to = '') {
 }
 export function workerEarnings(db, workerId, from = '', to = '') {
   ensureWorkerCodes(db);
-  const user = db.prepare('SELECT id,username,role,active,worker_code,product_assignment_enabled,assigned_product,last_seen_at,created_at FROM users WHERE id=?').get(workerId);
+  const user = publicPerson(db.prepare('SELECT id,username,full_name,person_code,role,active,worker_code,product_assignment_enabled,assigned_product,last_seen_at,created_at FROM users WHERE id=?').get(workerId));
   if (!user) return null;
   const comp = db.prepare('SELECT * FROM worker_compensation WHERE user_id=?').get(workerId)
     || { type: 'commission', basis: 'delivered', amount: 0, currency: 'LYD' };

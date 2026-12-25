@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { nowIso, addEvent, getSetting } from './db.js';
+import { nowIso, addEvent, actorSnapshot, getSetting } from './db.js';
 import { assignOrder, refreshPhoneProfiles } from './workers.js';
 
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'ملغاة', 'مغلق', 'لم يتم الرد', 'خارج التغطية', 'مؤجلة', 'مكرر', 'مرفوعة لشركة التوصيل'];
@@ -283,8 +283,14 @@ export function ensureDeletedOrdersTable(db) {
     channel_id INTEGER,
     sheet_row INTEGER,
     deleted_by TEXT NOT NULL DEFAULT '',
+    deleted_by_id INTEGER,
+    deleted_by_code TEXT NOT NULL DEFAULT '',
+    deleted_by_name TEXT NOT NULL DEFAULT '',
     deleted_at TEXT NOT NULL
   )`);
+  for (const [col,type] of [['deleted_by_id','INTEGER'],['deleted_by_code',"TEXT NOT NULL DEFAULT ''"],['deleted_by_name',"TEXT NOT NULL DEFAULT ''"]]) {
+    try { db.exec(`ALTER TABLE deleted_orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
+  }
 }
 
 // بصمة ثانوية بلا قناة ولا رقم صف: تمنع عودة المحذوفة حتى لو تغيّر موضع صفها
@@ -318,8 +324,9 @@ export function deleteOrders(db, ids, actor = '') {
   const unique = [...new Set((ids || []).map(Number).filter(Boolean))];
   if (!unique.length) return 0;
   const find = db.prepare('SELECT id, dedupe_key, channel_id, sheet_row, phone, product, date_raw FROM orders WHERE id = ?');
-  const tombstone = db.prepare(`INSERT INTO deleted_orders(dedupe_key, channel_id, sheet_row, deleted_by, deleted_at)
-    VALUES(?,?,?,?,?) ON CONFLICT(dedupe_key) DO UPDATE SET deleted_by=excluded.deleted_by, deleted_at=excluded.deleted_at`);
+  const a = actorSnapshot(actor);
+  const tombstone = db.prepare(`INSERT INTO deleted_orders(dedupe_key, channel_id, sheet_row, deleted_by, deleted_by_id, deleted_by_code, deleted_by_name, deleted_at)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO UPDATE SET deleted_by=excluded.deleted_by, deleted_by_id=excluded.deleted_by_id, deleted_by_code=excluded.deleted_by_code, deleted_by_name=excluded.deleted_by_name, deleted_at=excluded.deleted_at`);
   const delEvents = db.prepare('DELETE FROM order_events WHERE order_id = ?');
   const delShipments = db.prepare('DELETE FROM shipments WHERE order_id = ?');
   const delOrder = db.prepare('DELETE FROM orders WHERE id = ?');
@@ -329,11 +336,11 @@ export function deleteOrders(db, ids, actor = '') {
     for (const id of unique) {
       const order = find.get(id);
       if (!order) continue;
-      if (order.dedupe_key) tombstone.run(order.dedupe_key, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      if (order.dedupe_key) tombstone.run(order.dedupe_key, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       const fp = orderFingerprint(order);
-      if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       const pp = phoneProductKey(order);
-      if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, actor, nowIso());
+      if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       delEvents.run(id);
       delShipments.run(id);
       deleted += Number(delOrder.run(id).changes || 0);

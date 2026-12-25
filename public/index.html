@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="/brand.css?v=1">
-<link rel="stylesheet" href="/styles.css?v=62">
+<link rel="stylesheet" href="/styles.css?v=63">
 <style>
 /* هيكل تحميل فوري: يظهر مع أول رسم قبل وصول البيانات، فلا صفحة بيضاء */
 #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#f4f6f8;color:#1c2733;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;z-index:999}
@@ -31,7 +31,8 @@ body.dark #boot .boot-logo{background:#fff;border-radius:14px;padding:10px 14px;
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
     <h1 id="auth-title">تسجيل الدخول</h1>
     <p id="auth-subtitle" class="muted">لوحة تحكم طلبات الدفع عند الاستلام</p>
-    <label>اسم المستخدم<input id="auth-username" autocomplete="username" required></label>
+    <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" autocomplete="name" maxlength="80"></label>
+    <label>اسم المستخدم للدخول<input id="auth-username" autocomplete="username" required></label>
     <label>كلمة المرور<input id="auth-password" type="password" autocomplete="current-password" required></label>
     <p id="auth-error" class="error" hidden></p>
     <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
@@ -61,6 +62,6 @@ body.dark #boot .boot-logo{background:#fff;border-radius:14px;padding:10px 14px;
 
 <div id="modal-root"></div>
 <div id="toast-root"></div>
-<script src="/app.js?v=203"></script>
+<script src="/app.js?v=204"></script>
 </body>
 </html>

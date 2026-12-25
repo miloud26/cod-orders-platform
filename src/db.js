@@ -19,6 +19,8 @@ export function openDb(dbPath) {
       last_seen_at TEXT,
       session_epoch INTEGER NOT NULL DEFAULT 0,
       email TEXT NOT NULL DEFAULT '',
+      full_name TEXT NOT NULL DEFAULT '',
+      person_code TEXT NOT NULL DEFAULT '',
       avatar_data TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -69,6 +71,10 @@ export function openDb(dbPath) {
       to_value TEXT NOT NULL DEFAULT '',
       source TEXT NOT NULL DEFAULT '',
       actor TEXT NOT NULL DEFAULT '',
+      actor_id INTEGER,
+      actor_code TEXT NOT NULL DEFAULT '',
+      actor_name TEXT NOT NULL DEFAULT '',
+      actor_username TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
@@ -361,6 +367,8 @@ try { db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAU
 // حسابي (للمدير): بريد وصورة شخصية مضغوطة في قاعدة البيانات نفسها،
 // إضافة فقط لقواعد موجودة فلا يُمسح أي حساب أو بيانات عند التحديث.
 try { db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE users ADD COLUMN person_code TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE sales_channels ADD COLUMN fetch_url_enc TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
@@ -398,6 +406,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS crm_tasks (
 )`);
 db.exec(`CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER, actor TEXT NOT NULL DEFAULT '',
+  actor_code TEXT NOT NULL DEFAULT '', actor_name TEXT NOT NULL DEFAULT '',
+  actor_username TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, entity TEXT NOT NULL DEFAULT '',
   entity_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 )`);
@@ -420,7 +430,8 @@ for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['
 db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
   user_id INTEGER PRIMARY KEY, type TEXT NOT NULL DEFAULT 'commission',
   basis TEXT NOT NULL DEFAULT 'delivered', amount REAL NOT NULL DEFAULT 0,
-  currency TEXT NOT NULL DEFAULT 'LYD', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
+  currency TEXT NOT NULL DEFAULT 'LYD', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '',
+  updated_by_id INTEGER, updated_by_code TEXT NOT NULL DEFAULT '', updated_by_name TEXT NOT NULL DEFAULT ''
 )`);
 db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
   phone TEXT PRIMARY KEY, names TEXT NOT NULL DEFAULT '[]', total_orders INTEGER NOT NULL DEFAULT 0,
@@ -431,6 +442,24 @@ db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
+// هوية ثابتة لكل مدير/عامل وربط كل عملية بصاحبها بالمعرف والاسم الكامل
+// لقطة وقت العملية، إضافة فقط فلا تُمسح حسابات أو سجلات قديمة.
+for (const [table,col,type] of [
+  ['order_events','actor_id','INTEGER'],['order_events','actor_code',"TEXT NOT NULL DEFAULT ''"],
+  ['order_events','actor_name',"TEXT NOT NULL DEFAULT ''"],['order_events','actor_username',"TEXT NOT NULL DEFAULT ''"],
+  ['audit_log','actor_code',"TEXT NOT NULL DEFAULT ''"],['audit_log','actor_name',"TEXT NOT NULL DEFAULT ''"],
+  ['audit_log','actor_username',"TEXT NOT NULL DEFAULT ''"],
+  ['crm_tasks','assignee_code',"TEXT NOT NULL DEFAULT ''"],['crm_tasks','created_by_id','INTEGER'],
+  ['crm_tasks','created_by_code',"TEXT NOT NULL DEFAULT ''"],['crm_tasks','created_by_name',"TEXT NOT NULL DEFAULT ''"],
+  ['worker_compensation','updated_by_id','INTEGER'],['worker_compensation','updated_by_code',"TEXT NOT NULL DEFAULT ''"],
+  ['worker_compensation','updated_by_name',"TEXT NOT NULL DEFAULT ''"],
+  ['payouts','created_by_id','INTEGER'],['payouts','created_by_code',"TEXT NOT NULL DEFAULT ''"],
+  ['payouts','created_by_name',"TEXT NOT NULL DEFAULT ''"],
+  ['deleted_orders','deleted_by_id','INTEGER'],['deleted_orders','deleted_by_code',"TEXT NOT NULL DEFAULT ''"],
+  ['deleted_orders','deleted_by_name',"TEXT NOT NULL DEFAULT ''"]]) {
+  try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود/جدول لاحق */ }
+}
+try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person_code ON users(person_code) WHERE person_code <> ''"); } catch { /* تكرار قديم يُصلح عند الإقلاع */ }
   return db;
 }
 
@@ -445,9 +474,20 @@ export function setSetting(db, key, value) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(value ?? ''));
 }
 
+export function actorSnapshot(actor) {
+  if (actor && typeof actor === 'object') {
+    const code = actor.personCode || actor.person_code || actor.worker_code || '';
+    const name = String(actor.fullName || actor.full_name || '').trim()
+      || (actor.id ? `حساب بلا اسم كامل${code ? ' (' + code + ')' : ''}` : String(actor.username || 'النظام'));
+    return { id: actor.id || null, code, name, username: actor.username || '' };
+  }
+  const label = String(actor || '');
+  return { id: null, code: '', name: label, username: label };
+}
 export function addEvent(db, orderId, { type, from = '', to = '', source = '', actor = '', note = '' }) {
-  db.prepare(`INSERT INTO order_events(order_id, type, from_value, to_value, source, actor, note, created_at)
-    VALUES(?,?,?,?,?,?,?,?)`).run(orderId, type, from, to, source, actor, note, nowIso());
+  const a = actorSnapshot(actor);
+  db.prepare(`INSERT INTO order_events(order_id, type, from_value, to_value, source, actor, actor_id, actor_code, actor_name, actor_username, note, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(orderId, type, from, to, source, a.name, a.id, a.code, a.name, a.username, note, nowIso());
 }
 
 

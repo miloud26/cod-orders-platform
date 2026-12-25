@@ -263,7 +263,7 @@ const state = {
   user: null, orders: [], shipments: [], companyShipments: [], products: [], settings: {}, statuses: [], metaCampaigns: null, metaByProduct: null, metaPeriod: null, metaLoading: false, metaError: '', metaFetchedAt: null, metaErrors: [],
   view: 'overview', product: null, catalog: [],
   filters: { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: '' },
-  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workPeriod: localStorage.getItem('workPeriod') || 'today', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '',
+  selected: new Set(), showHidden: false, crmSearch:'', crmCustomer:'', teamDays:7, auditSearch:'', workProduct: '', workRegion: '', workSearch: '', workStatus: '', setupRequired: false, period: localStorage.getItem('period') || 'all', shipPeriod: localStorage.getItem('shipPeriod') || 'all', channels: [], payouts: [], adminLang: 'ar', adminCustomFrom: '', adminCustomTo: '', adminCustomDraftFrom: '', adminCustomDraftTo: '',
 };
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
@@ -339,13 +339,17 @@ const DORVILO_FAVICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAA7C
 const isConfirmation = () => state.user?.role === 'confirmation';
 // صندوق المستخدم في الجانب: الصورة الشخصية المحفوظة واسم المستخدم
 // يظهران فور حفظهما من حسابي؛ بلا صورة حرف الاسم الأول.
+const personDisplayName = (u) => String(u?.fullName || u?.full_name || u?.displayName || '').trim()
+  || `حساب بلا اسم كامل${u?.personCode || u?.person_code || u?.worker_code ? ' (' + (u.personCode || u.person_code || u.worker_code) + ')' : ''}`;
+const personCode = (u) => u?.personCode || u?.person_code || u?.worker_code || '';
 function renderUserBox() {
   const box = $('#user-box');
   if (!box || !state.user) return;
+  const name = personDisplayName(state.user);
   const avatar = state.user.avatar
     ? `<img class="user-avatar" src="${esc(state.user.avatar)}" alt="">`
-    : `<span class="user-avatar user-avatar-letter" aria-hidden="true">${esc(String(state.user.username || '?').trim().charAt(0).toUpperCase())}</span>`;
-  box.innerHTML = `<span class="user-box-row">${avatar}<span><b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span></span></span>`;
+    : `<span class="user-avatar user-avatar-letter" aria-hidden="true">${esc(name.trim().charAt(0).toUpperCase() || '?')}</span>`;
+  box.innerHTML = `<span class="user-box-row">${avatar}<span><b>${esc(name)}</b><br><span class="muted">${personCode(state.user) ? `<span dir="ltr">${esc(personCode(state.user))}</span> · ` : ''}${ROLE_AR[state.user.role] || state.user.role}</span></span></span>`;
 }
 
 async function api(path, options = {}) {
@@ -541,6 +545,10 @@ function showAuth() {
     ? 'لا يوجد مستخدمون بعد. أنشئ حساب المدير الأول للمنصة.'
     : 'لوحة تحكم طلبات الدفع عند الاستلام';
   $('#auth-submit').textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
+  const fullNameLabel = $('#auth-full-name-label');
+  if (fullNameLabel) fullNameLabel.hidden = !state.setupRequired;
+  const fullNameInput = $('#auth-full-name');
+  if (fullNameInput) fullNameInput.required = !!state.setupRequired;
 }
 $('#auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -551,7 +559,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = state.setupRequired ? 'جارٍ إنشاء المدير…' : 'جارٍ تسجيل الدخول…';
   try {
-    const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password } });
+    const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password, ...(state.setupRequired ? { fullName: $('#auth-full-name').value.trim() } : {}) } });
     if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user;
     btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
@@ -2266,7 +2274,7 @@ async function renderTasks() {
       <input id="task-title" required placeholder="مهمة: اتصال تأكيد / متابعة مرتجع…">
       <select id="task-type"><option>اتصال</option><option>متابعة</option><option>مرتجع</option><option>أخرى</option></select>
       <input id="task-due" type="datetime-local">
-      <select id="task-assignee">${data.workers.map((w) => `<option value="${w.id}" ${w.id === state.user.id ? 'selected' : ''}>${esc(w.username)}</option>`).join('')}</select>
+      <select id="task-assignee">${data.workers.map((w) => `<option value="${w.id}" ${w.id === state.user.id ? 'selected' : ''}>${esc(personDisplayName(w))} (${esc(personCode(w))})</option>`).join('')}</select>
       <input id="task-phone" placeholder="هاتف الزبون (اختياري)" dir="ltr">
       <input id="task-order" type="number" min="1" placeholder="رقم الطلب (اختياري)">
       <button class="btn primary" type="submit">إضافة مهمة</button>
@@ -2302,7 +2310,7 @@ async function renderAudit() {
   $('#content').innerHTML = `<div class="dorvilo-page">
     <div class="card work-filters"><input id="audit-search" type="search" placeholder="بحث: عامل، إجراء، رقم طلب…" value="${esc(state.auditSearch || '')}"><button class="btn outline" id="audit-go">بحث</button></div>
     <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>متى</th><th>من</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead>
-    <tbody>${audit.map((a) => `<tr><td>${esc(String(a.created_at || '').replace('T', ' ').slice(0, 16))}</td><td><b>${esc(a.actor || '—')}</b>${a.role ? `<div class="cell-sub">${esc(ROLE_AR[a.role] || a.role)}</div>` : ''}</td>
+    <tbody>${audit.map((a) => `<tr><td>${esc(String(a.created_at || '').replace('T', ' ').slice(0, 16))}</td><td><b>${esc(a.actor_name || a.actor || '—')}</b>${a.actor_code ? ` <span class="chip" dir="ltr">${esc(a.actor_code)}</span>` : ''}${a.role ? `<div class="cell-sub">${esc(ROLE_AR[a.role] || a.role)}</div>` : ''}</td>
       <td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.entity_id)}</td><td>${esc(a.details || '')}</td></tr>`).join('') || '<tr><td colspan="5">لا سجلات بعد</td></tr>'}</tbody></table></div></div></div>`;
   $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; renderAudit(); });
 }
@@ -2315,7 +2323,7 @@ async function renderTeam() {
   $('#content').innerHTML = `<div class="dorvilo-page">
     <div class="pill-strip">${[[1,'اليوم'],[7,'أسبوع'],[30,'شهر'],[90,'3 أشهر']].map(([d, l]) => `<button type="button" class="status-pill ${state.teamDays === d ? 'active' : 'dim'}" data-team-days="${d}">${l}</button>`).join('')}</div>
     <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>العامل</th><th>الدور</th><th>تأكيدات</th><th>تغييرات حالة</th><th>اتصالات مسجلة</th><th>رفع للشركة</th><th>تصدير</th><th>مهام منجزة</th></tr></thead>
-    <tbody>${data.team.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.active ? '' : ' <span class="chip">موقوف</span>'}</td><td>${esc(ROLE_AR[u.role] || u.role)}</td>
+    <tbody>${data.team.map((u) => `<tr><td><b>${esc(personDisplayName(u))}</b> <span class="chip" dir="ltr">${esc(personCode(u))}</span>${u.active ? '' : ' <span class="chip">موقوف</span>'}</td><td>${esc(ROLE_AR[u.role] || u.role)}</td>
       <td>${u.confirmed}</td><td>${u.statusChanges}</td><td>${u.calls}</td><td>${u.uploads}</td><td>${u.exports}</td><td>${u.tasksDone}</td></tr>`).join('')}</tbody></table></div>
     <p class="muted">الأرقام من أحداث الطلبات وسجل التدقيق الفعلية في الفترة، لا تقديرات.</p></div></div>`;
   document.querySelectorAll('[data-team-days]').forEach((el) => el.addEventListener('click', () => { state.teamDays = Number(el.dataset.teamDays); renderTeam(); }));
@@ -2331,7 +2339,7 @@ async function renderEarnings() {
   if (state.view !== 'earnings') return;
   const c = e.compensation, st = e.stats;
   $('#content').innerHTML = `<div class="dorvilo-page">
-    <div class="card dorvilo-work-filters"><h3>أرباحك · ${esc(e.user.username)} <span class="chip" dir="ltr">${esc(e.user.worker_code || '')}</span></h3>
+    <div class="card dorvilo-work-filters"><h3>أرباحك · ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h3>
       <div class="dorvilo-work-filter-grid">
         <label>من تاريخ<input type="date" id="earn-from" value="${esc(from)}"></label>
         <label>إلى تاريخ<input type="date" id="earn-to" value="${esc(to)}"></label>
@@ -2412,12 +2420,14 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 function renderWorkOrders() {
   const today = localDateStr();
-  const base = state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table);
-  const inWorkPeriod = (o) => state.workPeriod === 'all' || inPeriod(o.day || o.created_at, state.workPeriod);
+  // كل الطلبيات المتاحة للعمل بلا فيلتر وقت، ما عدا الملغاة والمرفوعة
+  // والمخفية؛ state.orders نفسها مقيدة خادميًا بإسناد العامل أو كلها للمدير.
+  const base = state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table && !isCancelledStatus(o.status));
+  if (state.workStatus && isCancelledStatus(state.workStatus)) state.workStatus = '';
   const products = [...new Set(base.map((o) => o.product).filter(Boolean))].sort();
   const regions = [...new Set(base.map((o) => o.wilaya || o.commune).filter(Boolean))].sort();
   const statusCounts = new Map();
-  for (const o of base.filter(inWorkPeriod)) {
+  for (const o of base) {
     const k = canonicalStatus(o.status) || 'بدون حالة';
     statusCounts.set(k, (statusCounts.get(k) || 0) + 1);
   }
@@ -2430,8 +2440,7 @@ function renderWorkOrders() {
     if (isConfirmedStatus(st)) return 3;
     return 4;
   };
-  const queue = base.filter((o) => inWorkPeriod(o)
-    && (!state.workProduct || o.product === state.workProduct)
+  const queue = base.filter((o) => (!state.workProduct || o.product === state.workProduct)
     && (!state.workRegion || (o.wilaya || o.commune) === state.workRegion)
     && (!state.workStatus || (canonicalStatus(o.status) || 'بدون حالة') === state.workStatus)
     && (!q || `${o.customer_name} ${o.phone} ${o.product} ${o.commune} ${o.wilaya}`.toLowerCase().includes(q)))
@@ -2440,12 +2449,12 @@ function renderWorkOrders() {
       || a.id - b.id);
   const todayOrders = state.orders.filter((o) => (o.day || '') === today);
   const counters = [
-    ['واردة اليوم', todayOrders.length],
+    ['كل المتاحة للعمل', base.length],
+    ['واردة اليوم', todayOrders.filter((o) => !isCancelledStatus(o.status)).length],
     ['مؤكدة اليوم', todayOrders.filter((o) => isConfirmedStatus(o.status)).length],
     ['بانتظار الاتصال', base.filter((o) => !(canonicalStatus(o.status) || '')).length],
     ['لا يرد/مغلق', base.filter((o) => isNoAnswerStatus(o.status) || canonicalStatus(o.status) === 'مغلق').length],
     ['مؤكدة بانتظار الرفع', base.filter((o) => isConfirmedStatus(o.status)).length],
-    ['ملغاة اليوم', todayOrders.filter((o) => isCancelledStatus(o.status)).length],
   ];
   const bubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-work-bubble ${state.workStatus === value ? 'active' : 'dim'}"
     data-work-status="${esc(value)}" aria-pressed="${state.workStatus === value}" style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
@@ -2453,9 +2462,6 @@ function renderWorkOrders() {
     <div class="dorvilo-work-counters">${counters.map(([label, n]) =>
       `<div class="card dorvilo-work-counter"><b>${n}</b><span>${label}</span></div>`).join('')}</div>
     <div class="card dorvilo-work-filters">
-      <div class="pill-strip period-strip" id="work-period-bar" role="group" aria-label="فلتر الفترة">
-        ${PERIODS.map(([v,l]) => `<button class="status-pill period-pill ${state.workPeriod===v?'active':'dim'}" data-work-period="${v}">${l}</button>`).join('')}
-      </div>
       <div class="dorvilo-work-filter-grid">
         <label>المنتج<select id="work-product"><option value="">كل المنتجات</option>
           ${products.map((x) => `<option ${state.workProduct===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
@@ -2464,15 +2470,12 @@ function renderWorkOrders() {
         <label>بحث هاتف/اسم<input id="work-search" value="${esc(state.workSearch)}" placeholder="ابحث برقم الهاتف أو اسم الزبون"></label>
       </div>
       <div class="pill-strip dorvilo-work-bubbles">
-        ${bubble('', 'كل الحالات', base.filter(inWorkPeriod).length, '#10243E')}
+        ${bubble('', 'كل الحالات', base.length, '#10243E')}
         ${[...statusCounts.entries()].map(([st,n]) => bubble(st, st === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : st, n, statusColorAdmin(st))).join('')}
       </div>
     </div>
     ${ordersTable(queue, statsOf(queue), false, { workQueue: true })}
   </div>`;
-  document.querySelectorAll('[data-work-period]').forEach((el) => el.addEventListener('click', () => {
-    state.workPeriod = el.dataset.workPeriod; localStorage.setItem('workPeriod', state.workPeriod); renderWorkOrders();
-  }));
   document.querySelectorAll('[data-work-status]').forEach((el) => el.addEventListener('click', () => {
     state.workStatus = state.workStatus === el.dataset.workStatus ? '' : el.dataset.workStatus; renderWorkOrders();
   }));
@@ -2499,7 +2502,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     return `<tr class="${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div>${o.phone_profile ? `<button type="button" class="chip phone-profile-btn" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${admin ? `<div class="cell-sub">عامل: <select class="assign-sel" data-id="${o.id}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(w.username)} (${esc(w.worker_code||'')})</option>`).join('')}</select></div>` : ''}${workQueue ? `<div class="dorvilo-call-actions"><a class="btn small primary" href="tel:${esc(String(o.phone||'').replace(/[^+\d]/g,''))}">اتصال</a><button type="button" class="btn small outline copy-phone" data-phone="${esc(o.phone || '')}">نسخ الرقم</button></div>` : ''}</td>
+      <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div>${o.phone_profile ? `<button type="button" class="chip phone-profile-btn" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${admin ? `<div class="cell-sub">عامل: <select class="assign-sel" data-id="${o.id}"><option value="">غير مسندة</option>${(state.workers||[]).map((w)=>`<option value="${w.id}" ${Number(o.assigned_to_id)===w.id?'selected':''}>${esc(personDisplayName(w))} (${esc(personCode(w))})</option>`).join('')}</select></div>` : ''}${workQueue ? `<div class="dorvilo-call-actions"><a class="btn small primary" href="tel:${esc(String(o.phone||'').replace(/[^+\d]/g,''))}">اتصال</a><button type="button" class="btn small outline copy-phone" data-phone="${esc(o.phone || '')}">نسخ الرقم</button></div>` : ''}</td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canPrepareShipment() ? `<button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="zone" title="${L('تعديل المنطقة', 'Edit region')}">${L('تعديل', 'Edit')}</button>` : ''}</div></td>
       <td><div class="cell-main">${esc(o.subzone_name || (o.wilaya ? o.commune : '')) || `<span class="muted">${L('غير محددة', 'Not set')}</span>`} ${canPrepareShipment() ? `<button class="btn small zone-edit-btn" data-id="${o.id}" data-kind="subzone" title="${L('تعديل المنطقة الفرعية', 'Edit sub-region')}">${L('تعديل', 'Edit')}</button>` : ''}</div></td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
@@ -3856,7 +3859,8 @@ async function renderMembers() {
   $('#content').innerHTML = `<div class="dorvilo-page dorvilo-members">
     <form class="card member-add" id="add-user"><h3>إضافة عامل جديد</h3>
       <div class="member-add-grid">
-      <label>اسم المستخدم<input id="nu-username" required></label>
+      <label>الاسم الكامل<input id="nu-full-name" autocomplete="name" maxlength="80" required></label>
+      <label>اسم المستخدم للدخول<input id="nu-username" autocomplete="username" required></label>
       <label>كلمة المرور<input id="nu-password" type="password" required minlength="10"></label>
       <label>الدور<select id="nu-role">
         <option value="confirmation">عامل تأكيد</option>
@@ -3867,8 +3871,8 @@ async function renderMembers() {
     <div class="member-cards">${users.map((u) => `<article class="card member-card">
       <div class="member-card-head">
         <div class="member-identity"><span data-presence="${u.id}">${presenceCell(u)}</span>
-          <div><div class="cell-main">${esc(u.username)} ${u.worker_code ? `<span class="chip" dir="ltr">${esc(u.worker_code)}</span>` : ''}</div>
-          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}</div></div></div>
+          <div><div class="cell-main">${esc(personDisplayName(u))} ${personCode(u) ? `<span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</div>
+          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}${u.full_name || u.fullName ? '' : ' · أدخل الاسم الكامل'}</div></div></div>
         <div class="member-head-controls">
           <label class="member-field"><span>الدور</span><select class="role-sel" data-id="${u.id}">
             ${!['admin','confirmation'].includes(u.role) ? `<option value="${u.role}" selected disabled>${esc(ROLE_AR[u.role] || u.role)} (قديم — اختر مدير أو عامل تأكيد)</option>` : ''}
@@ -3893,6 +3897,10 @@ async function renderMembers() {
         <label class="member-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
         <button class="btn small primary comp-save" data-id="${u.id}">حفظ المفاهمة</button>
       </div>` : ''}
+      <div class="member-name-row">
+        <label class="member-field"><span>الاسم الكامل</span><input class="full-name-inp" data-id="${u.id}" value="${esc(u.full_name || u.fullName || '')}" maxlength="80" autocomplete="name" placeholder="الاسم الكامل"></label>
+        <button class="btn small outline full-name-save" data-id="${u.id}">حفظ الاسم</button>
+      </div>
       <div class="row-actions member-actions">
         ${u.role === 'confirmation' ? `<button class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>` : ''}
         <button class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
@@ -3919,7 +3927,7 @@ async function renderMembers() {
   $('#add-user').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/users', { method: 'POST', body: { username: $('#nu-username').value, password: $('#nu-password').value, role: $('#nu-role').value } });
+      await api('/api/users', { method: 'POST', body: { fullName: $('#nu-full-name').value.trim(), username: $('#nu-username').value, password: $('#nu-password').value, role: $('#nu-role').value } });
       toast('أُضيف العضو'); state.usersCache=null; renderMembers();
     } catch (err) { toast(err.message, true); }
   });
@@ -3927,6 +3935,11 @@ async function renderMembers() {
     try { await api(`/api/users/${id}`, { method: 'PATCH', body }); toast('حُفظ'); state.usersCache=null; renderMembers(); }
     catch (e) { toast(e.message, true); renderMembers(); }
   };
+  document.querySelectorAll('.full-name-save').forEach((el) => el.addEventListener('click', () => {
+    const input = document.querySelector(`.full-name-inp[data-id="${el.dataset.id}"]`);
+    if (!input?.value.trim()) return toast('أدخل الاسم الكامل', true);
+    patchUser(el.dataset.id, { fullName: input.value.trim() });
+  }));
   document.querySelectorAll('.role-sel').forEach((el) => el.addEventListener('change', () => patchUser(el.dataset.id, { role: el.value })));
   document.querySelectorAll('.toggle-user').forEach((el) => el.addEventListener('click', () => patchUser(el.dataset.id, { active: el.dataset.active !== '1' })));
   document.querySelectorAll('.pass-user').forEach((el) => el.addEventListener('click', () => {
@@ -3964,7 +3977,7 @@ async function renderMembers() {
     try {
       const e = (await api(`/api/workers/${el.dataset.id}/earnings`)).earnings;
       const c = e.compensation, st = e.stats;
-      openModal(`<h2>تفاصيل ${esc(e.user.username)} <span class="chip" dir="ltr">${esc(e.user.worker_code || '')}</span></h2>
+      openModal(`<h2>تفاصيل ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h2>
         <p class="muted">${e.user.product_assignment_enabled ? 'منتج مخصص: ' + esc(e.user.assigned_product) : 'يتقاسم دوريًا مع باقي العمال'} · ${e.user.active ? 'مفعّل' : 'موقوف'}</p>
         <div class="work-counters">
           <div class="work-counter"><b>${st.assigned}</b><span>طلبياته</span></div>
@@ -4213,12 +4226,21 @@ function renderApps() {
 // للمدير فقط ضمن قاعدة المدير فقط، وبقية إعدادات الخلفية (دراسات/
 // أوزان/قنوات/إعلانات/أعضاء) باقية كما هي في تاباتها وقاعدة البيانات.
 let pendingAvatar; // undefined=بلا تغيير، ''=حذف، data URI=جديدة
+let pendingProfileDraft = null; // مسودة حقول الحساب حتى لا تضيع عند تغيير الصورة
 function renderAccountSettings() {
   const u = state.user || {};
   const avatarSrc = pendingAvatar !== undefined ? pendingAvatar : (u.avatar || '');
-  const avatarHtml = avatarSrc
+  const draft = pendingProfileDraft || {};
+  const fullNameValue = draft.fullName !== undefined ? draft.fullName : (u.fullName || u.full_name || '');
+  const usernameValue = draft.username !== undefined ? draft.username : (u.username || '');
+  const emailValue = draft.email !== undefined ? draft.email : (u.email || '');
+  const displayName = personDisplayName({ ...u, fullName: fullNameValue });
+  const avatarInner = avatarSrc
     ? `<img class="account-avatar" src="${esc(avatarSrc)}" alt="الصورة الشخصية">`
-    : `<span class="account-avatar account-avatar-letter" aria-hidden="true">${esc(String(u.username || '?').trim().charAt(0).toUpperCase())}</span>`;
+    : `<span class="account-avatar account-avatar-letter" aria-hidden="true">${esc(displayName.trim().charAt(0).toUpperCase() || '?')}</span>`;
+  const avatarHint = avatarSrc ? 'اضغط لحذف الصورة' : 'اضغط لرفع صورة';
+  const avatarHtml = `<button type="button" class="account-avatar-btn" data-account-avatar
+    title="${avatarHint}" aria-label="${avatarHint}">${avatarInner}<span class="account-avatar-hint">${avatarSrc ? 'حذف الصورة' : 'رفع صورة'}</span></button>`;
   const pwFields = (prefix) => `
       <label>كلمة المرور الحالية<input type="password" id="${prefix}-current" autocomplete="current-password" required></label>
       <label>كلمة المرور الجديدة<input type="password" id="${prefix}-new" autocomplete="new-password" minlength="10" required></label>
@@ -4228,7 +4250,7 @@ function renderAccountSettings() {
       ${avatarHtml}
       <div class="account-head-text">
         <h3>حسابي</h3>
-        <p class="account-head-name">${esc(u.username || '')} <span class="chip">مدير</span></p>
+        <p class="account-head-name">${esc(displayName)} <span class="chip">مدير</span>${personCode(u) ? ` <span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</p>
         <p class="muted" dir="ltr" style="text-align:right">${esc(u.email || '—')}</p>
       </div>
       <span class="chip grey">هذه الصفحة للمدير فقط</span>
@@ -4239,14 +4261,14 @@ function renderAccountSettings() {
         <div class="account-avatar-row">
           ${avatarHtml}
           <div class="account-avatar-actions">
-            <label class="btn outline" style="margin:0">رفع صورة شخصية
+            <label class="btn outline" style="margin:0">${avatarSrc ? 'تغيير الصورة' : 'رفع صورة شخصية'}
               <input type="file" id="account-avatar-file" accept="image/*" hidden></label>
-            ${avatarSrc ? '<button type="button" class="btn outline danger" id="account-avatar-remove">حذف الصورة</button>' : ''}
-            <small class="muted">تُضغط في متصفحك وتُحفظ في قاعدة البيانات وتظهر في الجانب.</small>
+            <small class="muted">${avatarSrc ? 'اضغط الصورة نفسها لحذفها بعد التأكيد، أو غيّرها من الزر.' : 'اضغط الصورة نفسها أو الزر لرفع صورة.'} تُضغط في متصفحك وتُحفظ في قاعدة البيانات وتظهر في الجانب.</small>
           </div>
         </div>
-        <label>اسم المستخدم<input id="account-username" value="${esc(u.username || '')}" autocomplete="username" required></label>
-        <label>البريد الإلكتروني<input id="account-email" type="email" dir="ltr" value="${esc(u.email || '')}" autocomplete="email" placeholder="name@example.com"></label>
+        <label>الاسم الكامل<input id="account-full-name" value="${esc(fullNameValue)}" autocomplete="name" maxlength="80" required placeholder="الاسم الكامل"></label>
+        <label>اسم المستخدم للدخول<input id="account-username" value="${esc(usernameValue)}" autocomplete="username" required></label>
+        <label>البريد الإلكتروني<input id="account-email" type="email" dir="ltr" value="${esc(emailValue)}" autocomplete="email" placeholder="name@example.com"></label>
         <label>كلمة المرور الحالية <small class="muted">(عند تغيير اسم المستخدم أو البريد)</small>
           <input type="password" id="account-current" autocomplete="current-password"></label>
         <button class="btn primary full" type="submit">حفظ البيانات</button>
@@ -4268,27 +4290,39 @@ function renderAccountSettings() {
   const applyUser = (r) => {
     if (r.sessionToken) localStorage.sessionToken = r.sessionToken;
     if (r.user) state.user = r.user;
-    pendingAvatar = undefined;
+    pendingAvatar = undefined; pendingProfileDraft = null;
     renderUserBox(); renderAccountSettings();
+  };
+  const captureProfileDraft = () => {
+    pendingProfileDraft = {
+      fullName: $('#account-full-name')?.value ?? fullNameValue,
+      username: $('#account-username')?.value ?? usernameValue,
+      email: $('#account-email')?.value ?? emailValue,
+    };
   };
   $('#account-avatar-file')?.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    captureProfileDraft();
     try {
       pendingAvatar = await compressAvatar(file);
       renderAccountSettings();
       toast('الصورة جاهزة — اضغط «حفظ البيانات» لحفظها في قاعدة البيانات');
     } catch (err) { toast(err.message, true); }
   });
-  $('#account-avatar-remove')?.addEventListener('click', () => {
+  document.querySelectorAll('[data-account-avatar]').forEach((el) => el.addEventListener('click', async () => {
+    captureProfileDraft();
+    if (!avatarSrc) { $('#account-avatar-file')?.click(); return; }
+    if (!await confirmPopup('حذف الصورة الشخصية؟ ستُحذف نهائيًا من حسابك عند ضغط «حفظ البيانات».')) return;
     pendingAvatar = ''; renderAccountSettings();
     toast('ستُحذف الصورة عند ضغط «حفظ البيانات»');
-  });
+  }));
   $('#account-profile-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
     await busyButton(btn, 'جارٍ الحفظ…', async () => {
       const body = {
+        fullName: $('#account-full-name').value.trim(),
         username: $('#account-username').value.trim(),
         email: $('#account-email').value.trim(),
         currentPassword: $('#account-current').value,

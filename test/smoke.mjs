@@ -171,12 +171,12 @@ try {
   }
   let r = await call('/api/me');
   check('إعداد أول مدير مطلوب', r.data.setupRequired === true);
-  r = await call('/api/setup', { method: 'POST', body: { username: 'admin', password: 'admin-pass-1' } });
-  check('إنشاء المدير', r.status === 201 && r.data.user.role === 'admin');
+  r = await call('/api/setup', { method: 'POST', body: { fullName: 'المدير الرئيسي', username: 'admin', password: 'admin-pass-1' } });
+  check('إنشاء المدير بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.role === 'admin' && r.data.user.fullName === 'المدير الرئيسي' && r.data.user.displayName === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(r.data.user.personCode));
   const admin = r.cookie;
-  r = await call('/api/users', { method: 'POST', cookie: admin, body: { username: 'worker1', password: 'worker-pass-1', role: 'confirmation' } });
-  check('إضافة عامل تأكيد', r.status === 201);
-  r = await call('/api/users', { method: 'POST', cookie: admin, body: { username: 'viewer1', password: 'viewer-pass-1', role: 'viewer' } });
+  r = await call('/api/users', { method: 'POST', cookie: admin, body: { fullName: 'عامل التأكيد الأول', username: 'worker1', password: 'worker-pass-1', role: 'confirmation' } });
+  check('إضافة عامل تأكيد بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.fullName === 'عامل التأكيد الأول' && /^CONF-\d{3}$/.test(r.data.user.personCode));
+  r = await call('/api/users', { method: 'POST', cookie: admin, body: { fullName: 'مشاهد قديم', username: 'viewer1', password: 'viewer-pass-1', role: 'viewer' } });
   check('الأدوار حاليًا مدير وعامل تأكيد فقط: إنشاء مشاهد مرفوض', r.status === 400);
   { // حساب مشاهد قديم موجود قبل القاعدة: يبقى محفوظًا ولا يُحذف، بلا صلاحيات
     const { DatabaseSync } = await import('node:sqlite');
@@ -206,8 +206,11 @@ try {
   r = await call(`/api/orders/${target.id}`, { method: 'PATCH', cookie: worker, body: { status: 'مؤكدة', calls: '' } });
   check('عامل التأكيد يغيّر الحالة', r.status === 200 && r.data.order.status === 'مؤكدة');
   r = await call(`/api/orders/${target.id}/events`, { cookie: worker });
-  check('سجل دورة الحياة', r.data.events.length >= 2 && r.data.events.some((e) => e.type === 'status' && e.to_value === 'مؤكدة'),
-    `events=${r.data.events.length}`);
+  check('سجل دورة الحياة مربوط بصاحبه بالاسم الكامل والمعرف لا اسم المستخدم',
+    r.data.events.length >= 2 && r.data.events.some((e) => e.type === 'status' && e.to_value === 'مؤكدة'
+      && e.actor_name === 'عامل التأكيد الأول' && e.actor === 'عامل التأكيد الأول'
+      && /^CONF-\d{3}$/.test(e.actor_code) && e.actor_username === 'worker1' && e.actor_id > 0),
+    `events=${JSON.stringify(r.data.events)}`);
   r = await call('/api/users', { cookie: worker });
   check('العامل لا يرى الأعضاء', r.status === 403);
   // حضور العمال لايف: نبضة العامل تجعله «نشط» عند المدير خلال 60 ثانية
@@ -1092,7 +1095,7 @@ try {
   r = await call('/api/payouts', { method: 'POST', cookie: admin,
     body: { amount: 400, period: 'month', periodFrom: monthFrom, periodTo: todayStr, reference: 'REF-1', note: 'سحب جزئي' } });
   check('تسجيل سحب payout للمدير', r.status === 201 && r.data.payout.amount === 400
-    && r.data.payout.period === 'month' && r.data.payout.created_by === 'admin',
+    && r.data.payout.period === 'month' && r.data.payout.created_by === 'المدير الرئيسي' && r.data.payout.created_by_name === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(r.data.payout.created_by_code) && r.data.payout.created_by_id > 0,
     JSON.stringify(r.data.payout || r.data));
   const payout1 = r.data.payout.id;
   r = await call('/api/bootstrap', { cookie: admin });
@@ -1117,7 +1120,7 @@ try {
   const payoutsPageSeg = appJs.slice(appJs.indexOf('function renderPayouts()'),
     appJs.indexOf('// ---------- الأعضاء ----------', appJs.indexOf('function renderPayouts()')));
   check('صفحة المعاملات للمدير فقط صف لكل دفعة وتفاصيلها في بوب اب', r.status === 200 && r.data.payouts.length === 2
-    && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
+    && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'المدير الرئيسي' && x.created_by_name === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(x.created_by_code))
     && r.data.payouts.every((x) => x.summary && x.summary.parcel_count === 1 && x.summary.parcels_due === x.amount)
     && appJs.includes("label: 'معاملات مالية'")
     && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
@@ -2868,7 +2871,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=62') && indexHtml.includes('/app.js?v=203') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=63') && indexHtml.includes('/app.js?v=204') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3028,7 +3031,7 @@ try {
   const profileNoCurrent = await call('/api/account', { method: 'PATCH', cookie: admin,
     body: { username: 'admin-main', email: 'admin@example.com', avatar: tinyPng } });
   const profileSaved = await call('/api/account', { method: 'PATCH', cookie: admin,
-    body: { username: 'admin-main', email: 'Admin@Example.com', avatar: tinyPng, currentPassword: 'admin-pass-1' } });
+    body: { fullName: 'ميلود المدير', username: 'admin-main', email: 'Admin@Example.com', avatar: tinyPng, currentPassword: 'admin-pass-1' } });
   const adminMain = profileSaved.cookie;
   const oldAdminCookie = await call('/api/bootstrap', { cookie: admin });
   const bootAdminMain = await call('/api/bootstrap', { cookie: adminMain });
@@ -3037,13 +3040,13 @@ try {
   check('حسابي للمدير فقط: بريد واسم وصورة تُحفظ وتظهر لصاحبها، والجلسة القديمة تُبطل عند تغيير الاسم',
     accountViewer.status === 403 && accountConfirm.status === 403
       && profileNoCurrent.status === 403 && profileSaved.status === 200
-      && profileSaved.data.user.username === 'admin-main'
+      && profileSaved.data.user.username === 'admin-main' && profileSaved.data.user.fullName === 'ميلود المدير' && profileSaved.data.user.displayName === 'ميلود المدير' && /^ADM-\d{3}$/.test(profileSaved.data.user.personCode)
       && profileSaved.data.user.email === 'admin@example.com'
       && profileSaved.data.user.avatar === tinyPng
       && oldAdminCookie.status === 401
       && bootAdminMain.data.user.email === 'admin@example.com'
-      && bootAdminMain.data.user.avatar === tinyPng
-      && membersList.data.users.every((u) => !('email' in u) && !('avatar' in u) && !('avatar_data' in u))
+      && bootAdminMain.data.user.avatar === tinyPng && bootAdminMain.data.user.fullName === 'ميلود المدير'
+      && membersList.data.users.every((u) => !('email' in u) && !('avatar' in u) && !('avatar_data' in u)) && membersList.data.users.some((u) => u.fullName === 'ميلود المدير' && u.displayName === 'ميلود المدير' && u.personCode)
       && bootViewerOwn.status === 403,
     `viewer=${accountViewer.status} confirm=${accountConfirm.status} noCurrent=${profileNoCurrent.status} saved=${profileSaved.status} old=${oldAdminCookie.status}`);
   const pwWrong = await call('/api/account/password', { method: 'POST', cookie: adminMain,
@@ -3068,6 +3071,21 @@ try {
       && profileRestored.status === 200 && profileRestored.data.user.username === 'admin'
       && profileRestored.data.user.email === 'admin@example.com',
     `wrong=${pwWrong.status} mismatch=${pwMismatch.status} changed=${pwChanged.status} old=${oldPwCookie.status} super=${superChanged.status}`);
+
+  const adminRestoredCookie = profileRestored.cookie || adminMain3;
+  const avatarDeleted = await call('/api/account', { method: 'PATCH', cookie: adminRestoredCookie, body: { avatar: '' } });
+  const avatarReuploaded = await call('/api/account', { method: 'PATCH', cookie: adminRestoredCookie, body: { avatar: tinyPng } });
+  const noFullNameUser = await call('/api/users', { method: 'POST', cookie: adminRestoredCookie,
+    body: { username: 'noname1', password: 'noname-pass-1', role: 'confirmation' } });
+  check('الصورة تُحذف وتُرفع من الحساب، وإضافة مدير/عامل بلا اسم كامل مرفوضة',
+    avatarDeleted.status === 200 && avatarDeleted.data.user.avatar === '' && avatarDeleted.data.user.fullName === 'ميلود المدير'
+      && avatarReuploaded.status === 200 && avatarReuploaded.data.user.avatar === tinyPng
+      && noFullNameUser.status === 400,
+    `deleted=${avatarDeleted.status} reuploaded=${avatarReuploaded.status} noName=${noFullNameUser.status}`);
+  check('واجهة الصورة قابلة للضغط بتأكيد حذف ورفع عند غيابها وخانة الاسم الكامل',
+    settingsSeg.includes('data-account-avatar') && settingsSeg.includes('account-avatar-hint')
+      && settingsSeg.includes('حذف الصورة الشخصية؟') && settingsSeg.includes("$('#account-avatar-file')?.click()")
+      && settingsSeg.includes('id="account-full-name"') && settingsSeg.includes('personDisplayName'));
 
   // --- حزمة: إصلاح admin، روابط نظيفة، CRM، PWA، أمان، سرعة ---
   const appJsFinal = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
@@ -3132,7 +3150,7 @@ try {
   const wIds = {};
   for (const name of ['distA','distB','distC','distD']) {
     const rr = await call('/api/users', { method: 'POST', cookie: adminW,
-      body: { username: name, password: name + '-pass-1', role: 'confirmation' } });
+      body: { fullName: 'عامل ' + name, username: name, password: name + '-pass-1', role: 'confirmation' } });
     wIds[name] = rr.data.user.id;
   }
   await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
@@ -3215,6 +3233,12 @@ try {
       && profile?.cancelled === 1 && profile?.rate === 50 && customersPhone?.total === 3
       && appJsFinal.includes('phone-profile-btn') && appJsFinal.includes('توصيل ${o.phone_profile.delivered}'),
     JSON.stringify(profile));
+  const workSeg = appJsFinal.slice(appJsFinal.indexOf('function renderWorkOrders()'), appJsFinal.indexOf('function ordersTable('));
+  check('تاب الطلبيات بلا فيلتر وقت: كل المتاحة عدا الملغاة مع الفقاعات والفلاتر والأولوية',
+    !workSeg.includes('work-period-bar') && !workSeg.includes('data-work-period') && !workSeg.includes('inWorkPeriod')
+      && workSeg.includes('!isCancelledStatus(o.status)') && workSeg.includes('dorvilo-work-bubbles')
+      && workSeg.includes('id="work-product"') && workSeg.includes('id="work-region"')
+      && workSeg.includes('id="work-search"') && workSeg.includes('priority(a) - priority(b)'));
   check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحك',
     appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-sel')
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
