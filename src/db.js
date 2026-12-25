@@ -17,7 +17,9 @@ export function openDb(dbPath) {
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       last_seen_at TEXT,
-      session_epoch INTEGER NOT NULL DEFAULT 0
+      session_epoch INTEGER NOT NULL DEFAULT 0,
+      email TEXT NOT NULL DEFAULT '',
+      avatar_data TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -328,6 +330,10 @@ try { db.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT'); } catch { /* م
 // إبطال الجلسات الموقّعة عند تغيير كلمة المرور: رقم جيل الجلسة لكل مستخدم،
 // وجدول الجلسات الملغاة عند تسجيل الخروج، إضافة فقط لقواعد موجودة.
 try { db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+// حسابي (للمدير): بريد وصورة شخصية مضغوطة في قاعدة البيانات نفسها،
+// إضافة فقط لقواعد موجودة فلا يُمسح أي حساب أو بيانات عند التحديث.
+try { db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 db.exec(`CREATE TABLE IF NOT EXISTS revoked_sessions (
   token_hash TEXT PRIMARY KEY,
   expires_at TEXT NOT NULL,

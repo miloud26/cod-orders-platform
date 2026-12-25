@@ -183,7 +183,7 @@ try {
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
   check('استيراد CSV وهمي', r.data.inserted === 5, `inserted=${r.data.inserted}`);
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
-  check('منع التكرار عند إعادة الاستيراد', r.data.inserted === 0 && r.data.updated === 5);
+  check('منع التكرار عند إعادة الاستيراد الخارجي للمدير: إدخال مرة واحدة والموجود لا يتغير', r.data.inserted === 0 && (r.data.updated || 0) === 0 && r.data.duplicateSkipped === 5 && Array.isArray(r.data.rejected) && r.data.rejected.length === 0, JSON.stringify(r.data));
 
   r = await call('/api/bootstrap', { cookie: admin });
   check('البيانات والمنتجات', r.data.orders.length === 5 && r.data.products.length === 2,
@@ -330,9 +330,9 @@ try {
       && appJs.includes("<th>${L('المنتج محليًا', 'Local product')}</th>")
       && appJs.includes('class="row-actions"'));
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
-    appJs.includes('<div class="dashboard-top${confirmationView ? \' confirmation-top\' : \'\'}">')
+    appJs.includes('<div class="dashboard-top${confirmationView || adminProduct ? \' confirmation-top\' : \'\'}">')
       && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')
-      && appJs.includes("${confirmationView ? '' : bestProductsPanel}")
+      && appJs.includes("${confirmationView || adminProduct ? '' : bestProductsPanel}")
       && appJs.includes('function layoutKpiMasonry()')
       && appJs.includes("window.innerWidth <= 820 ? (drovia ? 1 : 2)")
       && appJs.includes('box.clientWidth >= 600 ? 3 : 2')
@@ -341,7 +341,7 @@ try {
       && stylesCss.includes('.dashboard-top .grid.kpi.kpi-masonry{display:flex;gap:10px')
       && stylesCss.includes('.kpi-masonry-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}')
       && appJs.includes('<div class="kpi-panel">')
-      && appJs.includes('const adCostDenominator = adminHome ? adminIncoming.length : st.total;')
+      && appJs.includes('const adCostDenominator = adminDash ? adminIncoming.length : st.total;')
       && appJs.includes('<div class="kpi-cost-row">') && appJs.includes("${confirmationView ? '' : `<div class=\"kpi-cost-row\">")
       && appJs.includes("'كوست الإعلان'")
       && appJs.includes("'kpi-cost-card kpi-ad-cost'")
@@ -549,11 +549,11 @@ try {
   // بغض النظر عن الفترة المحددة (scopedAll/filteredOrders بلا inPeriod)،
   // بينما خانات الإحصائيات st تبقى حسب الفترة (scoped). الشريط يستثني
   // المحذوفة افتراضيًا من أعداده وفلترته، وتعود عند إظهار المخفية.
-  check('الواجهة: الجدول وشريط الحالات بلا فلتر فترة والإحصائيات حسب الفترة',
+  check('الواجهة: جدول وشريط المدير بنفس فلتر الفترة، وغير المدير كل الوقت، والإحصائيات حسب الفترة',
     appJsHide.includes('const stripByStatus = {}')
-      && appJsHide.includes('scopedAll.filter((o) => state.showHidden || !o.hidden_from_table)')
+      && appJsHide.includes('(!isAdmin() || (!isUploadedOrder(o) && inPeriod(incomingDate(o), state.period)))')
+      && appJsHide.includes('if (isAdmin() && !inPeriod(o.day || o.created_at, state.period)) return false;')
       && appJsHide.includes('const orders = filteredOrders();')
-      && !appJsHide.includes('filteredOrders().filter((o) => inPeriod')
       && appJsHide.includes('Object.entries(stripByStatus)')
       && !appJsHide.includes('Object.entries(st.byStatus)')
       && appJsHide.includes('const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));')
@@ -1104,14 +1104,17 @@ try {
   r = await call('/api/payouts', { cookie: admin });
   const payoutsPageSeg = appJs.slice(appJs.indexOf('function renderPayouts()'),
     appJs.indexOf('// ---------- الأعضاء ----------', appJs.indexOf('function renderPayouts()')));
-  check('صفحة المعاملات تاريخ السحب فقط والتفاصيل في بوب اب', r.status === 200 && r.data.payouts.length === 2
+  check('صفحة المعاملات للمدير صف لكل دفعة وتفاصيلها في بوب اب، وغير المدير قائمة تواريخ', r.status === 200 && r.data.payouts.length === 2
     && r.data.payouts.some((x) => x.reference === 'REF-1' && x.note === 'سحب جزئي' && x.created_by === 'admin')
-    && appJs.includes("navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية'")
+    && r.data.payouts.every((x) => x.summary === null)
+    && appJs.includes("label: 'معاملات مالية'")
     && appJs.includes("'payouts'") && appJs.includes('function renderPayouts()')
-    && appJs.indexOf('${periodBar(state.period, \'period-bar\')}') < appJs.indexOf("${confirmationView ? '' : payoutBanner}")
+    && appJs.indexOf('${adminDash ? adminPeriodBar : periodBar(state.period, \'period-bar\')}') < appJs.indexOf("${confirmationView ? '' : payoutBanner}")
     && payoutsPageSeg.includes('payout-date-btn') && payoutsPageSeg.includes('${esc(x.payout_date)}')
-    && !payoutsPageSeg.includes('fmt(x.amount)') && !payoutsPageSeg.includes('<table')
-    && !payoutsPageSeg.includes('إجمالي المسحوب') && !payoutsPageSeg.includes('x.reference')
+    && payoutsPageSeg.includes('dorvilo-payout-row') && payoutsPageSeg.includes('fmt(x.amount)')
+    && payoutsPageSeg.includes('عدد الطرود') && payoutsPageSeg.includes('نسبة المسلمة من طرود الدفعة')
+    && payoutsPageSeg.includes('>تفاصيل</button>') && !payoutsPageSeg.includes('<table')
+    && !payoutsPageSeg.includes('إجمالي المسحوب')
     && appJs.includes('function openPayoutDetails(ids)')
     && appJs.includes('تفاصيل الطرود غير مخزنة لهذا السحب')
     && appJs.includes('payoutAllocation(state.period)')
@@ -1747,9 +1750,8 @@ try {
   // خانة نسبة التأكيد: المؤكدة وكوست التأكيد فقط بلا باقي الحالات،
   // والكوست = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة.
   check('نسبة التأكيد: المؤكدة وكوست التأكيد فقط والكوست إنفاق كلي ÷ مؤكدة',
-    appJs.includes('const confirmationCostDenominator = adminHome ? adminConfirmed.length : st.confirmed;')
+    appJs.includes('const confirmationCostDenominator = adminDash ? adminConfirmed.length : st.confirmed;')
       && appJs.includes('? profitAdSpend / confirmationCostDenominator : null;')
-      && appJs.includes('adminHome ? adminConfirmed.length : st.confirmed')
       && appJs.includes('confirmationCostUsd !== null')
       && appJs.includes('كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})')
       && !appJs.includes('const confirmLegend')
@@ -2016,7 +2018,7 @@ try {
   check('التطبيقات في البيانات بلا توكن، وخانة التطبيقات والحملات في الواجهة',
     (r.data.settings.metaApps || []).length === 1
       && !JSON.stringify(r.data).includes('fake-token-for-test-only')
-      && appJs.includes("navItem({ view: 'apps', icon: '🧩', label: 'التطبيقات'")
+      && appJs.includes("navItem({ view: 'apps', icon: '📣', label: 'الإعلانات'")
       && appJs.includes('function renderApps()')
       && appJs.includes('+ إنشاء اتصال Meta Ads')
       && appJs.includes('الحسابات الإعلانية لهذا التوكن')
@@ -2064,9 +2066,9 @@ try {
     tokenErrorRequests >= 1
       && metaRequests.filter((u) => u.includes('act_333/')).length === tokenErrorRequests,
     `قبل=${tokenErrorRequests} بعد=${metaRequests.filter((u) => u.includes('act_333/')).length}`);
-  check('زر سحب Ads Manager محذوف من الرئيسية وباقٍ في التطبيقات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
+  check('زر سحب Ads Manager محذوف من الرئيسية وباقٍ في الإعلانات مع تحميل وتوست، وحذف/تعديل بتأكيد في كل قائمة',
     appJs.includes('سحب البيانات من Ads Manager') && appJs.includes('meta-sync-btn')
-      && (appJs.match(/metaSyncBtn\(/g) || []).length === 1
+      && (appJs.match(/metaSyncBtn\('full'\)/g) || []).length === 2
       && appJs.includes("metaSyncBtn('full')")
       && appJs.includes('syncMetaSpend') && appJs.includes('bindMetaSyncBtns')
       && appJs.includes('pollMetaSpendAutomatic')
@@ -2621,7 +2623,7 @@ try {
       && appJs.includes("'الطلبات قيد التوصيل الآن', '', 'inTransit'")
       && appJs.includes("'الطلبات المرتجعة', '', 'returned'")
       && appJs.includes('confirmationView ? \'\' : payoutBanner')
-      && appJs.includes('confirmationView ? \'\' : bestProductsPanel')
+      && appJs.includes('confirmationView || adminProduct ? \'\' : bestProductsPanel')
       && appJs.includes('حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة')
       && appJs.includes('نسبة التأكيد') && appJs.includes('نسبة التوصيل')
       && appJs.includes('canShip() || isConfirmation()'));
@@ -2737,23 +2739,23 @@ try {
       && appJs.includes('id="admin-custom-from"') && appJs.includes('id="admin-custom-to"')
       && appJs.includes("const adminUploaded = cUploaded.filter((x) => x.status_code !== 'RJCT')")
       && appJs.includes('const adminInTransit = cInTransitNow.filter')
-      && appJs.includes('adminMetaSpendKnown ?')
-      && appJs.includes('grossAdSpend.toFixed(2)')
+      && appJs.includes('adminMetaSpendKnown && (adminHome || spendMap.size)')
+      && appJs.includes('(adminHome ? grossAdSpend : adSpend).toFixed(2)')
       && appJs.includes('adminTheme:${state.user.id}')
-      && appJs.includes("adminHome ? adminFooter + '</div>' : ordersTable(orders, fst, adminEn)") && appJs.includes('function ordersTable(orders, fst, en = false)') && appJs.includes('if (!adminHome) bindTable(orders)')
+      && appJs.includes("adminHome ? adminFooter + '</div>' : adminProduct ? ordersTable(orders, fst, adminEn) + adminFooter + '</div>' : ordersTable(orders, fst, adminEn)") && appJs.includes('function ordersTable(orders, fst, en = false)') && appJs.includes('if (!adminHome) bindTable(orders)')
       && appJs.includes('enhanceAdminModal')
       && appJs.includes("total: fmt(rows.reduce((a, r) => a + (Number(r.valueNum) || 0), 0))")
-      && appJs.includes("['sheet', 'channel'].includes(o.source)")
+      && appJs.includes("['sheet', 'channel', 'csv'].includes(o.source)")
       && appJs.includes('adminSimple: true')
-      && appJs.includes("label: isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'")
+      && appJs.includes("label: 'الطلبات والتتبع'") && appJs.includes("label: 'الشحنات والتتبع'")
       && appJs.includes('data-best-product=')
-      && appJs.includes('MILOUD 26 44') && appJs.includes('© 2022 - 2026') && !appJs.includes('DORVILO ©') && appJs.includes('دروس قصيرة لإدارة مشاريع التجارة الإلكترونية، من استيراد الطلبات وتأكيدها إلى تنظيم عمليات التوصيل ومتابعة الحالات والمدفوعات وتحليل الأداء.') && appJs.includes('Short lessons for managing e-commerce projects') && droviaStylesCss.includes('.drovia-tutorials{display:flex;align-items:center;gap:16px;margin:6px 8px 2px;padding:20px 22px') && droviaStylesCss.includes('box-shadow:0 18px 38px') && appJs.includes("sidebarBrandText.textContent = dorviloAdminHome ? ''") && !appJs.includes('data-admin-social')
+      && appJs.includes('MILOUD 26 44') && appJs.includes('© 2022 - 2026') && !appJs.includes('DORVILO ©') && appJs.includes('دروس قصيرة لإدارة مشاريع التجارة الإلكترونية، من استيراد الطلبات وتأكيدها إلى تنظيم عمليات التوصيل ومتابعة الحالات والمدفوعات وتحليل الأداء.') && appJs.includes('Short lessons for managing e-commerce projects') && droviaStylesCss.includes('.drovia-tutorials{display:flex;align-items:center;gap:16px;margin:6px 8px 2px;padding:20px 22px') && droviaStylesCss.includes('box-shadow:0 18px 38px') && appJs.includes("sidebarBrandText.textContent = ''") && !appJs.includes('data-admin-social')
       && appJs.includes('+213 770 31 26 56')
       && appJs.includes('confirmationKpis')
       && droviaStylesCss.includes('@media(prefers-reduced-motion:reduce)')
       && droviaStylesCss.includes('.drovia-period-card{position:sticky')
       && droviaStylesCss.includes('body.dark .drovia-home{')
-      && droviaStylesCss.includes('body.drovia-admin-home #topbar{display:none}') && droviaStylesCss.includes('.brand-mark.dorvilo-sidebar-toggle') && appJs.includes("sidebarMark.textContent = 'COD'") && appJs.includes('id="admin-brand-btn"') && !appJs.includes('admin-menu-btn')
+      && !appJs.includes('global-search') && droviaStylesCss.includes('.brand-mark.dorvilo-sidebar-toggle') && !appJs.includes("sidebarMark.textContent = 'COD'") && appJs.includes('id="admin-brand-btn"') && !appJs.includes('admin-menu-btn') && appJs.includes('function renderTopbar')
       && customNonAdmin.every((x) => x === 403)
       && customAdminInvalid.status === 400
       && customAdminImpossible.status === 400,
@@ -2798,7 +2800,192 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=54') && indexHtml.includes('/app.js?v=194') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=57') && indexHtml.includes('/app.js?v=197') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('initial-loading') && appJs.includes('dorvilo-logo-loading'));
+  // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
+  const bootBefore = await call('/api/bootstrap', { cookie: admin });
+  const existingOrder = bootBefore.data.orders[0];
+  const extHeader = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب,عدد الاتصالات,ملاحظات';
+  const extCsv = [extHeader,
+    `20/12 - 10H : 00M,منتج خارجي تجريبي,زبون خارجي جديد,0999000111,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,`,
+    `${existingOrder.date_raw},${existingOrder.product},اسم مختلف,${existingOrder.phone},طرابلس,طرابلس,9,,1,1,2,ملغاة,,`,
+    `20/12 - 11H : 00M,منتج خارجي تجريبي,صف فاسد,123,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,`,
+  ].join('\n');
+  const extImport = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv: extCsv } });
+  const bootAfter = await call('/api/bootstrap', { cookie: admin });
+  const existingAfter = bootAfter.data.orders.find((o) => o.id === existingOrder.id);
+  check('استيراد خارجي بنية الشيت: جديد يدخل ومكرر هاتف+منتج لا يدخل وموجود لا تتغير حالته وصف فاسد يُرفض ويُبلَّغ',
+    extImport.status === 200 && extImport.data.inserted === 1 && extImport.data.duplicateSkipped === 1
+      && extImport.data.rejected.length === 1 && extImport.data.rejected[0].row === 4
+      && bootAfter.data.orders.some((o) => o.phone === '0999000111' && o.product === 'منتج خارجي تجريبي')
+      && existingAfter.status === existingOrder.status && existingAfter.customer_name === existingOrder.customer_name,
+    JSON.stringify(extImport.data));
+  const badHeader = await call('/api/import/csv', { method: 'POST', cookie: admin,
+    body: { csv: 'A,B,C\n1,2,3' } });
+  check('استيراد خارجي بعناوين غير مطابقة يُرفض بلا إدخال',
+    badHeader.data.inserted === 0 && badHeader.data.rejected.length === 1
+      && badHeader.data.rejected[0].reason.includes('لا تطابق بنية الشيت'),
+    JSON.stringify(badHeader.data));
+  const rawExport = async (path, cookie) => {
+    const res = await fetch(BASE + path, { headers: cookie ? { Cookie: cookie } : {} });
+    return { status: res.status, text: await res.text() };
+  };
+  const noSelExport = await rawExport('/api/export/csv', admin);
+  const newOrder = bootAfter.data.orders.find((o) => o.phone === '0999000111');
+  const selExport = await rawExport(`/api/export/csv?ids=${newOrder.id}`, admin);
+  const badIdExport = await rawExport('/api/export/csv?ids=99999999', admin);
+  const confirmExport = await rawExport(`/api/export/csv?ids=${newOrder.id}`, confirmWorker);
+  check('تصدير المدير بالمحدد فقط: بلا تحديد رسالة واضحة، وبالتحديد المحددة وحدها، ومعرف غير موجود مرفوض، والتأكيد 403',
+    noSelExport.status === 400 && noSelExport.text.includes('للمحددة فقط')
+      && selExport.status === 200 && selExport.text.includes('0999000111')
+      && !selExport.text.includes(existingOrder.phone)
+      && badIdExport.status === 400 && confirmExport.status === 403,
+    `noSel=${noSelExport.status} sel=${selExport.status} bad=${badIdExport.status} confirm=${confirmExport.status}`);
+  const navSeg = appJs.slice(appJs.indexOf('function renderNav()'), appJs.indexOf('function render()'));
+  const shipSeg = appJs.slice(appJs.indexOf('function renderShipments()'),
+    appJs.indexOf('// ---------- أسعار الشحن ----------', appJs.indexOf('function renderShipments()')));
+  const invSeg = appJs.slice(appJs.indexOf('function renderInventory()'),
+    appJs.indexOf('// ---------- الشحنات ----------', appJs.indexOf('function renderInventory()')));
+  const chanSeg = appJs.slice(appJs.indexOf('function renderChannels()'),
+    appJs.indexOf('// ---------- قسم «التطبيقات»', appJs.indexOf('function renderChannels()')));
+  const adminNavAt = navSeg.indexOf("view: 'products'");
+  const adminBranch = navSeg.slice(navSeg.indexOf('} else if (isAdmin()) {'),
+    navSeg.indexOf('} else {', navSeg.indexOf('} else if (isAdmin()) {')));
+  check('جانب المدير: إحصائيات المنتجات تحت المنتجات مباشرة وبلا أسعار شحن، وبقية الأدوار كما هي',
+    adminNavAt >= 0
+      && adminBranch.includes("view: 'products'")
+      && adminBranch.indexOf('html += productStatsNav;') > adminBranch.indexOf("view: 'products'")
+      && adminBranch.indexOf("view: 'shipments'") > adminBranch.indexOf('html += productStatsNav;')
+      && !adminBranch.includes("view: 'fees'") && appJs.includes("r.view === 'fees' && isAdmin()")
+      && navSeg.includes("label: 'أسعار الشحن'"));
+  check('شريط DORVILO لكل الأدوار وبلا بحث علوي، وتحديد أحمر برمز وتاريخ وتحديد الكل',
+    appJs.includes('function renderTopbar') && !appJs.includes('global-search')
+      && appJs.includes('dorvilo-sel-box') && appJs.includes('dorvilo-sel-code')
+      && appJs.includes('dorvilo-sel-date') && appJs.includes('تحديد كل الطلبات الظاهرة')
+      && droviaStylesCss.includes('.dorvilo-sel-box{width:24px;height:24px;min-height:24px;accent-color:#D92D20')
+      && appJs.includes("id=\"export-selected\"") && appJs.includes('حدّد طلبات أولًا'));
+  check('منتج المدير بنفس استقباله بلا أفضل منتجات وعنوان شريط بعددين ديناميكيين',
+    appJs.includes("const adminProduct = isAdmin() && state.view === 'product'")
+      && appJs.includes('const adminDash = adminHome || adminProduct')
+      && appJs.includes('الطلبات (${orders.length} من أصل ${ordersVisibleTotal} ظاهرة)')
+      && appJs.includes('حالات ما قبل الشحن</h3>'));
+  check('تتبع المدير فقاعات كل حالات الشركة بلا بحث ولا جلب ولا dropdown، وغير المدير على القديم',
+    shipSeg.includes('ALL_COMPANY_SHIP_STATUSES') && shipSeg.includes('data-admin-ship-status')
+      && shipSeg.includes("aBubble('in-transit', 'قيد التوصيل', cs.length")
+      && shipSeg.includes('allCounts.get(c) || 0')
+      && shipSeg.includes('id="company-filter"') && shipSeg.includes('id="company-search"')
+      && shipSeg.includes('id="refresh-company"')
+      && shipSeg.indexOf('dorvilo-ship-card') < shipSeg.indexOf('id="company-filter"'));
+  check('مخزون المدير بقالب DORVILO بلا سعر شراء في عرضه والكميات والمتغيرات باقية',
+    invSeg.includes('dorvilo-inventory') && invSeg.includes('admin || v.effective_purchase_price')
+      && invSeg.includes('variant-stock-inp') && invSeg.includes('stock-inp'));
+  check('قنوات المدير الاسم فقط في البطاقة بلا رابط أو معلومات شيت والأزرار باقية',
+    chanSeg.includes('dorvilo-channel-card')
+      && chanSeg.indexOf('dorvilo-channel-card') < chanSeg.indexOf('esc(c.fetch_url)')
+      && chanSeg.includes('data-edit-channel') && chanSeg.includes('data-sync-channel')
+      && chanSeg.includes('data-toggle-channel') && chanSeg.includes('data-del-channel')
+      && chanSeg.includes('channels-sync-all') && chanSeg.includes('id="ch-url"'));
+  const payoutsAdmin = await call('/api/payouts', { cookie: admin });
+  const payoutsViewer = await call('/api/payouts', { cookie: viewer });
+  const payoutDelete = await call(`/api/payouts/${payoutsAdmin.data.payouts[0].id}`,
+    { method: 'DELETE', cookie: admin });
+  const payoutPatch = await call(`/api/payouts/${payoutsAdmin.data.payouts[0].id}`,
+    { method: 'PATCH', cookie: admin, body: { amount: 1 } });
+  check('مدفوعات المدير ملخص من لقطات الدفعة واليدوية بلا أرقام مخترعة ولا حذف ولا تعديل',
+    payoutsAdmin.data.payouts.every((x) => 'summary' in x)
+      && payoutsViewer.data.payouts.every((x) => !('summary' in x))
+      && payoutDelete.status === 403 && payoutPatch.status === 403,
+    `delete=${payoutDelete.status} patch=${payoutPatch.status}`);
+  const appsSeg = appJs.slice(appJs.indexOf('function renderApps()'),
+    appJs.indexOf('let editingAccIndex', appJs.indexOf('function renderApps()')));
+  const membersSeg = appJs.slice(appJs.indexOf('async function renderMembers()'),
+    appJs.indexOf('function renderChannels()', appJs.indexOf('async function renderMembers()')));
+  check('الإعلانات للمدير: يمين إدخال جديد ويسار الموجود بالاسم فقط والتفاصيل في التعديل',
+    appJs.includes("label: 'الإعلانات'") && appsSeg.includes('dorvilo-apps')
+      && appsSeg.indexOf('إدخال جديد') < appsSeg.indexOf('dorvilo-app-card')
+      && appsSeg.includes('id="meta-app-token"') && appsSeg.includes('data-edit-meta-app')
+      && appsSeg.includes('data-del-meta-app'));
+  check('الأعضاء والعمال للمدير بنفس ستايل DORVILO وبنفس المعلومات',
+    membersSeg.includes('dorvilo-members') && membersSeg.includes('presenceCell(u)')
+      && membersSeg.includes('role-sel') && membersSeg.includes('toggle-user')
+      && membersSeg.includes('pass-user') && membersSeg.includes('del-user')
+      && membersSeg.includes('id="add-user"'));
+  const settingsSeg = appJs.slice(appJs.indexOf('function renderAccountSettings()'),
+    appJs.indexOf('function renderSettings()'));
+  const bootSettings = await call('/api/bootstrap', { cookie: admin });
+  check('حسابي للمدير بgrid DORVILO والبيانات والتابات باقية في الخلفية',
+    settingsSeg.includes('dorvilo-account') && settingsSeg.includes('account-super-form')
+      && settingsSeg.includes('compressAvatar') && settingsSeg.includes('لا يوجد سوبر أدمن منفصل')
+      && !appJs.includes('dorvilo-settings-empty') && !droviaStylesCss.includes('dorvilo-settings-empty')
+      && bootSettings.data.settings && Array.isArray(bootSettings.data.channels)
+      && navSeg.includes("view: 'channels'") && navSeg.includes("view: 'apps'")
+      && navSeg.includes("view: 'members'") && navSeg.includes("view: 'settings'"));
+  // تصدير محدد عبر POST (بلا حد طول URL) واستيراد صفوف فاسدة التاريخ/السعر/الكمية
+  const exportPost = async (ids) => {
+    const res = await fetch(BASE + '/api/export/csv', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin },
+      body: JSON.stringify({ ids }) });
+    return { status: res.status, text: await res.text() };
+  };
+  const exportPostNone = await exportPost([]);
+  const exportPostSel = await exportPost([newOrder.id]);
+  const badRowsCsv = [extHeader,
+    '99/99/2026,منتج خارجي تجريبي,تاريخ فاسد,0999000222,طرابلس,طرابلس,1,,100,10,110,مؤكدة,,',
+    '20/12 - 10H : 00M,منتج خارجي تجريبي,سعر سالب,0999000333,طرابلس,طرابلس,1,,-5,10,5,مؤكدة,,',
+    '20/12 - 10H : 00M,منتج خارجي تجريبي,كمية صفر,0999000444,طرابلس,طرابلس,0,,100,10,110,مؤكدة,,',
+  ].join('\n');
+  const badRowsImport = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv: badRowsCsv } });
+  check('نقد: تصدير POST بالمحدد فقط ورفض بلا تحديد، وصفوف تاريخ/سعر/كمية فاسدة تُرفض وتُبلَّغ',
+    exportPostNone.status === 400 && exportPostSel.status === 200
+      && exportPostSel.text.includes('0999000111')
+      && badRowsImport.data.inserted === 0 && badRowsImport.data.rejected.length === 3,
+    `postNone=${exportPostNone.status} postSel=${exportPostSel.status} rejected=${JSON.stringify(badRowsImport.data.rejected)}`);
+  // ===== حسابي: بريد/اسم/صورة/كلمة مرور/سوبر أدمن (نفس حساب المدير) =====
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const accountViewer = await call('/api/account', { cookie: viewer });
+  const accountConfirm = await call('/api/account', { cookie: confirmWorker });
+  const profileNoCurrent = await call('/api/account', { method: 'PATCH', cookie: admin,
+    body: { username: 'admin-main', email: 'admin@example.com', avatar: tinyPng } });
+  const profileSaved = await call('/api/account', { method: 'PATCH', cookie: admin,
+    body: { username: 'admin-main', email: 'Admin@Example.com', avatar: tinyPng, currentPassword: 'admin-pass-1' } });
+  const adminMain = profileSaved.cookie;
+  const oldAdminCookie = await call('/api/bootstrap', { cookie: admin });
+  const bootAdminMain = await call('/api/bootstrap', { cookie: adminMain });
+  const membersList = await call('/api/users', { cookie: adminMain });
+  const bootViewerOwn = await call('/api/bootstrap', { cookie: viewer });
+  check('حسابي للمدير فقط: بريد واسم وصورة تُحفظ وتظهر لصاحبها، والجلسة القديمة تُبطل عند تغيير الاسم',
+    accountViewer.status === 403 && accountConfirm.status === 403
+      && profileNoCurrent.status === 403 && profileSaved.status === 200
+      && profileSaved.data.user.username === 'admin-main'
+      && profileSaved.data.user.email === 'admin@example.com'
+      && profileSaved.data.user.avatar === tinyPng
+      && oldAdminCookie.status === 401
+      && bootAdminMain.data.user.email === 'admin@example.com'
+      && bootAdminMain.data.user.avatar === tinyPng
+      && membersList.data.users.every((u) => !('email' in u) && !('avatar' in u) && !('avatar_data' in u))
+      && !JSON.stringify(bootViewerOwn.data.user).includes('admin@example.com'),
+    `viewer=${accountViewer.status} confirm=${accountConfirm.status} noCurrent=${profileNoCurrent.status} saved=${profileSaved.status} old=${oldAdminCookie.status}`);
+  const pwWrong = await call('/api/account/password', { method: 'POST', cookie: adminMain,
+    body: { scope: 'account', currentPassword: 'wrong-pass', newPassword: 'admin-pass-2', confirmPassword: 'admin-pass-2' } });
+  const pwMismatch = await call('/api/account/password', { method: 'POST', cookie: adminMain,
+    body: { scope: 'account', currentPassword: 'admin-pass-1', newPassword: 'admin-pass-2', confirmPassword: 'admin-pass-3' } });
+  const pwChanged = await call('/api/account/password', { method: 'POST', cookie: adminMain,
+    body: { scope: 'account', currentPassword: 'admin-pass-1', newPassword: 'admin-pass-2', confirmPassword: 'admin-pass-2' } });
+  const adminMain2 = pwChanged.cookie;
+  const oldPwCookie = await call('/api/bootstrap', { cookie: adminMain });
+  const loginOldPw = await call('/api/login', { method: 'POST', body: { username: 'admin-main', password: 'admin-pass-1' } });
+  const superChanged = await call('/api/account/password', { method: 'POST', cookie: adminMain2,
+    body: { scope: 'super', currentPassword: 'admin-pass-2', newPassword: 'admin-pass-1', confirmPassword: 'admin-pass-1' } });
+  const adminMain3 = superChanged.cookie;
+  const loginRestored = await call('/api/login', { method: 'POST', body: { username: 'admin-main', password: 'admin-pass-1' } });
+  const profileRestored = await call('/api/account', { method: 'PATCH', cookie: adminMain3,
+    body: { username: 'admin', currentPassword: 'admin-pass-1' } });
+  check('كلمة المرور والسوبر أدمن (نفس حساب المدير): تحقق الحالي والتأكيد وإبطال الجلسات القديمة',
+    pwWrong.status === 403 && pwMismatch.status === 400 && pwChanged.status === 200
+      && oldPwCookie.status === 401 && loginOldPw.status === 401
+      && superChanged.status === 200 && loginRestored.status === 200
+      && profileRestored.status === 200 && profileRestored.data.user.username === 'admin'
+      && profileRestored.data.user.email === 'admin@example.com',
+    `wrong=${pwWrong.status} mismatch=${pwMismatch.status} changed=${pwChanged.status} old=${oldPwCookie.status} super=${superChanged.status}`);
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {

@@ -812,3 +812,216 @@ body.dark .dorvilo-admin-modal .drovia-simple-table thead th:first-child,body.da
   .drovia-home button:active{transform:none}
   body.drovia-admin-home #sidebar{transition:none}
 }
+
+/* ===== DORVILO عام: الشريط لكل الأدوار، وبقية القالب للمدير فقط ===== */
+#dorvilo-bar,#current-page{
+  --dorvilo-primary:#D9480F;--dorvilo-primary-dark:#C2410C;--dorvilo-primary-hover:#9A3412;--dorvilo-primary-soft:#FDECE4;
+  --dorvilo-navy:#10243E;--dorvilo-ink:#10243E;--dorvilo-muted:#5B6B7F;--dorvilo-border:#E2E8F0;
+  --dorvilo-surface:#fff;--dorvilo-soft:#F3F5F7;
+}
+body.dark #dorvilo-bar,body.dark #current-page{
+  --dorvilo-primary:#FF8A5C;--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-border:#2A3D57;
+  --dorvilo-surface:#16283F;--dorvilo-soft:#10243E;--dorvilo-primary-soft:rgba(242,106,61,.16);
+}
+#dorvilo-bar{padding:14px 20px 0;max-width:1440px;margin:0 auto}
+#current-page{padding:0 20px;max-width:1440px;margin-inline:auto}
+body.dorvilo-admin{background:#F3F5F7}
+body.dark.dorvilo-admin{background:#0E1B2C}
+body.dorvilo-admin #sidebar{background:#10243E}
+body.dorvilo-admin .nav-item{color:#D7E2EF}
+body.dorvilo-admin .nav-item:hover{background:rgba(255,255,255,.07)}
+body.dorvilo-admin .nav-item.active{background:#1B365D;color:#fff}
+body.dorvilo-admin .nav-item .ic{color:#FF8A5C}
+body.dorvilo-admin .nav-section{color:#A9BCD3}
+body.dorvilo-admin .sidebar-foot{border-top-color:rgba(255,255,255,.14)}
+body.dorvilo-admin #user-box{color:#D7E2EF}
+body.dorvilo-admin .btn.ghost-light{border-color:rgba(255,255,255,.28)}
+body.dorvilo-admin #sidebar.collapsed .brand{padding-inline:15px;justify-content:center}
+body.dorvilo-admin #content{padding-top:6px}
+/* صفحات المدير المعدّلة: نفس متغيرات الاستقبال حرفيًا */
+.dorvilo-page{
+  --dorvilo-primary:#D9480F;--dorvilo-primary-dark:#C2410C;--dorvilo-primary-hover:#9A3412;--dorvilo-primary-soft:#FDECE4;
+  --dorvilo-navy:#10243E;--dorvilo-ink:#10243E;--dorvilo-muted:#5B6B7F;--dorvilo-border:#E2E8F0;
+  --dorvilo-surface:#fff;--dorvilo-soft:#F3F5F7;--dorvilo-green:#1E7A46;--dorvilo-red:#C92A2A;
+  color:var(--dorvilo-ink);
+}
+body.dark .dorvilo-page{
+  --dorvilo-primary:#FF8A5C;--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-border:#2A3D57;
+  --dorvilo-surface:#16283F;--dorvilo-soft:#10243E;--dorvilo-primary-soft:rgba(242,106,61,.16);
+  --dorvilo-green:#51CF66;--dorvilo-red:#FF8787;
+}
+body.dorvilo-admin .card{background:#fff;border:1px solid #E2E8F0;border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+body.dark.dorvilo-admin .card{background:#16283F;border-color:#2A3D57}
+body.dorvilo-admin h3{color:#10243E}
+body.dark.dorvilo-admin h3{color:#F4F7FA}
+body.dorvilo-admin .btn.primary{background:#C2410C;border-color:#C2410C;color:#fff}
+body.dorvilo-admin .btn.primary:hover{background:#9A3412;border-color:#9A3412}
+body.dorvilo-admin .btn.outline{background:#fff;border-color:#E2E8F0;color:#10243E}
+body.dark.dorvilo-admin .btn.outline{background:#16283F;border-color:#2A3D57;color:#F4F7FA}
+body.dorvilo-admin .toolbar .count{color:#D9480F;font-variant-numeric:tabular-nums}
+body.dorvilo-admin th{background:#F3F5F7;color:#5B6B7F}
+body.dark.dorvilo-admin th{background:#10243E;color:#B8C4D4}
+body.dorvilo-admin td{border-top-color:#E2E8F0;font-variant-numeric:tabular-nums}
+body.dark.dorvilo-admin td{border-top-color:#2A3D57}
+body.dorvilo-admin tr:hover td{background:rgba(217,72,15,.04)}
+body.dorvilo-admin .chip{color:#9A3412;background:#FDECE4;border-radius:999px;padding:2px 9px}
+body.dark.dorvilo-admin .chip{color:#FFB59D;background:rgba(242,106,61,.16)}
+body.dorvilo-admin .chip.grey{color:#5B6B7F;background:#EEF2F6}
+body.dorvilo-admin .chip.red{color:#C92A2A;background:#FDECEC}
+/* منتج المدير: بلا أفضل منتجات، البطاقات بعرض كامل */
+.drovia-product .dashboard-top{grid-template-columns:1fr}
+.dorvilo-strip-card{margin-bottom:12px;padding:14px 16px}
+.dorvilo-strip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.dorvilo-strip-head h3{margin:0;font-size:14.5px}
+.drovia-product .orders-table-card{margin-top:12px}
+.drovia-product .grid.two{margin-bottom:12px}
+/* تحديد أحمر واضح مع رمز وتاريخ */
+.dorvilo-sel{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;cursor:pointer;min-width:64px}
+.dorvilo-sel-box{width:24px;height:24px;min-height:24px;accent-color:#D92D20;cursor:pointer;margin:0}
+.dorvilo-sel-code{font-size:11.5px;font-weight:800;color:#10243E;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:center}
+body.dark .dorvilo-sel-code{color:#F4F7FA}
+.dorvilo-sel-date{font-size:11px;color:#5B6B7F;font-variant-numeric:tabular-nums}
+.dorvilo-sel-all span{font-size:11.5px;font-weight:800}
+body.dorvilo-admin tr.dorvilo-row-selected td{background:#FDECEC}
+body.dark.dorvilo-admin tr.dorvilo-row-selected td{background:rgba(201,42,42,.16)}
+.order-card.dorvilo-row-selected{border-color:#D92D20;background:#FFF5F5}
+body.dark .order-card.dorvilo-row-selected{background:rgba(201,42,42,.14)}
+.order-card .dorvilo-sel{flex-direction:row;justify-content:flex-start;margin-bottom:10px}
+.dorvilo-rejected{line-height:1.9;padding-inline-start:18px}
+/* فقاعات حالات الشركة */
+.dorvilo-ship-bubbles{justify-content:flex-start;padding:0 16px 14px}
+.dorvilo-ship-bubble{background:var(--pill,#64748B);min-height:38px;padding:8px 13px;font-size:12.5px}
+.dorvilo-ship-bubble.active{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--pill,#64748B);opacity:1}
+.dorvilo-ship-card table{min-width:860px}
+.dorvilo-shipments .grid.kpi{margin-bottom:12px}
+.dorvilo-shipments .kpi-card{padding:13px;gap:10px;align-items:center}
+.dorvilo-shipments .kpi-chip{width:36px;height:36px;border-radius:10px;font-size:18px}
+.dorvilo-shipments .kpi-num{font-size:22px;color:#10243E;font-variant-numeric:tabular-nums}
+body.dark .dorvilo-shipments .kpi-num{color:#F4F7FA}
+.dorvilo-shipments .period-bar,.dorvilo-page .period-bar{margin-bottom:12px}
+/* مخزون وقنوات */
+.dorvilo-inventory table{min-width:760px}
+.dorvilo-inventory .variant-stock-inp,.dorvilo-inventory .stock-inp{border-color:#E2E8F0;border-radius:9px}
+body.dark .dorvilo-inventory .variant-stock-inp,body.dark .dorvilo-inventory .stock-inp{border-color:#2A3D57}
+.dorvilo-channel-card{border:1px solid #E2E8F0;border-radius:14px;background:#fff;padding:16px;margin-bottom:10px}
+body.dark .dorvilo-channel-card{background:#16283F;border-color:#2A3D57}
+.dorvilo-channel-card .study-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dorvilo-channel-card .study-head b{font-size:16px;color:#10243E}
+body.dark .dorvilo-channel-card .study-head b{color:#F4F7FA}
+.dorvilo-channel-card .study-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+body.dorvilo-admin .study-actions .btn{border-color:#E2E8F0;background:#F3F5F7;color:#10243E;border-radius:10px}
+body.dark.dorvilo-admin .study-actions .btn{background:#10243E;border-color:#2A3D57;color:#F4F7FA}
+body.dorvilo-admin .study-actions .btn.danger{color:#C92A2A;background:#FDECEC;border-color:#F5C6C6}
+/* مدفوعات: صف لكل دفعة */
+.dorvilo-payout-list{display:grid;gap:10px;padding:4px 14px 14px}
+.dorvilo-payout-row{display:grid;grid-template-columns:minmax(130px,1.1fr) minmax(76px,.55fr) minmax(190px,1.35fr) minmax(110px,.8fr) minmax(230px,1.6fr) minmax(110px,.8fr) minmax(120px,.85fr) auto;align-items:center;gap:14px;background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:14px 16px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+body.dark .dorvilo-payout-row{background:#16283F;border-color:#2A3D57}
+.dorvilo-payout-row.today{border-inline-start:4px solid #D9480F}
+.dorvilo-payout-id b{display:block;font-size:16px;color:#10243E}
+body.dark .dorvilo-payout-id b{color:#F4F7FA}
+.dorvilo-payout-id span{display:block;font-weight:700;font-variant-numeric:tabular-nums}
+.dorvilo-payout-id small,.dorvilo-payout-parcels small,.dorvilo-payout-ratio small,.dorvilo-payout-amount small{display:block;color:#5B6B7F;font-size:11.5px;margin-top:2px}
+body.dark .dorvilo-payout-id small,body.dark .dorvilo-payout-parcels small,body.dark .dorvilo-payout-ratio small,body.dark .dorvilo-payout-amount small{color:#B8C4D4}
+.dorvilo-payout-parcels b,.dorvilo-payout-ratio b{font-size:20px;color:#10243E;font-variant-numeric:tabular-nums}
+body.dark .dorvilo-payout-parcels b,body.dark .dorvilo-payout-ratio b{color:#F4F7FA}
+.dorvilo-payout-badges{display:flex;flex-wrap:wrap;gap:6px}
+.dorvilo-ratio-bar{display:block;height:6px;background:#E2E8F0;border-radius:99px;overflow:hidden;margin-top:7px}
+.dorvilo-ratio-bar span{display:block;height:100%;background:#1E7A46;border-radius:99px}
+.dorvilo-payout-sums{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;font-size:12px;color:#5B6B7F}
+body.dark .dorvilo-payout-sums{color:#B8C4D4}
+.dorvilo-payout-sums b{color:#10243E;font-variant-numeric:tabular-nums}
+body.dark .dorvilo-payout-sums b{color:#F4F7FA}
+.dorvilo-payout-amount b{font-size:21px;color:#D9480F;font-variant-numeric:tabular-nums}
+.dorvilo-receipt-ok{color:#1E7A46!important;background:#E6F4EA!important}
+.dorvilo-payout-details{min-height:42px;padding-inline:18px;border-radius:11px}
+@media(max-width:1180px){
+  .dorvilo-payout-row{grid-template-columns:minmax(120px,1fr) minmax(70px,.5fr) minmax(170px,1.2fr) minmax(100px,.7fr) minmax(120px,.8fr) auto;grid-template-areas:'id parcels badges ratio amount details' 'sums sums sums sums receipt details'}
+  .dorvilo-payout-id{grid-area:id}.dorvilo-payout-parcels{grid-area:parcels}.dorvilo-payout-badges{grid-area:badges}
+  .dorvilo-payout-ratio{grid-area:ratio}.dorvilo-payout-sums{grid-area:sums}.dorvilo-payout-amount{grid-area:amount}
+  .dorvilo-payout-receipt{grid-area:receipt}.dorvilo-payout-details{grid-area:details}
+}
+@media(max-width:820px){
+  #dorvilo-bar{padding:10px 10px 0}
+  #current-page{padding:0 10px}
+  .dorvilo-ship-bubbles{flex-wrap:nowrap;overflow-x:auto;padding-inline:12px;scrollbar-width:none}
+  .dorvilo-ship-bubbles::-webkit-scrollbar{display:none}
+  .dorvilo-payout-list{padding-inline:10px}
+  .dorvilo-payout-row{grid-template-columns:1fr 1fr;grid-template-areas:'id amount' 'parcels ratio' 'badges badges' 'sums sums' 'receipt details';gap:12px;padding:14px}
+  .dorvilo-payout-sums{grid-template-columns:1fr 1fr}
+  .dorvilo-payout-details{width:100%}
+  .dorvilo-sel-box{width:28px;height:28px;min-height:28px}
+}
+@media(prefers-reduced-motion:reduce){
+  .dorvilo-page *,.dorvilo-payout-row *{animation:none!important;transition:none!important}
+}
+.dorvilo-app-card{border:1px solid #E2E8F0;border-radius:14px;background:#fff;padding:16px;margin-bottom:10px}
+body.dark .dorvilo-app-card{background:#16283F;border-color:#2A3D57}
+.dorvilo-app-card .study-head b{font-size:16px;color:#10243E}
+body.dark .dorvilo-app-card .study-head b{color:#F4F7FA}
+.dorvilo-app-card .study-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.dorvilo-members table{min-width:620px}
+
+/* ===== نقد DORVILO: داكن المدير بألوانه حرفيًا لا رمادي قديم ===== */
+body.dorvilo-admin input,body.dorvilo-admin select,body.dorvilo-admin textarea{background:#fff;border-color:#E2E8F0;color:#10243E;border-radius:10px}
+body.dark.dorvilo-admin input,body.dark.dorvilo-admin select,body.dark.dorvilo-admin textarea{background:#10243E;border-color:#2A3D57;color:#F4F7FA}
+body.dorvilo-admin label{color:#10243E}
+body.dark.dorvilo-admin label{color:#F4F7FA}
+body.dorvilo-admin .muted{color:#5B6B7F}
+body.dark.dorvilo-admin .muted{color:#B8C4D4}
+body.dorvilo-admin .cell-main{color:#10243E}
+body.dark.dorvilo-admin .cell-main{color:#F4F7FA}
+body.dorvilo-admin .cell-sub{color:#5B6B7F}
+body.dark.dorvilo-admin .cell-sub{color:#B8C4D4}
+body.dorvilo-admin .order-card{background:#fff;border-color:#E2E8F0}
+body.dark.dorvilo-admin .order-card{background:#16283F;border-color:#2A3D57}
+body.dorvilo-admin .btn.green{background:#1E7A46;border-color:#1E7A46;color:#fff}
+body.dorvilo-admin .empty{border-color:#E2E8F0;color:#5B6B7F}
+body.dark.dorvilo-admin .empty{border-color:#2A3D57;color:#B8C4D4}
+body.dorvilo-admin .icon-btn{background:#fff;border-color:#E2E8F0;color:#10243E}
+body.dark.dorvilo-admin .icon-btn{background:#16283F;border-color:#2A3D57;color:#F4F7FA}
+/* تحديد الكل على الهاتف فوق البطاقات */
+.dorvilo-sel-all-mobile{display:none}
+@media(max-width:820px){
+  .dorvilo-sel-all-mobile{display:block;padding:0 12px 10px}
+  .dorvilo-sel-all-mobile .dorvilo-sel{flex-direction:row;justify-content:flex-start;gap:8px;font-weight:800}
+}
+.dorvilo-more{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;color:#5B6B7F;font-size:12.5px}
+body.dark .dorvilo-more{color:#B8C4D4}
+/* صورة المستخدم في الجانب */
+.user-box-row{display:flex;align-items:center;gap:9px}
+.user-avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;flex:none;border:2px solid rgba(255,138,92,.65)}
+.user-avatar-letter{display:grid;place-items:center;background:#D9480F;color:#fff;font-weight:850;font-size:16px}
+/* ===== حسابي: grid قوي بستايل DORVILO ===== */
+.dorvilo-account{display:grid;gap:14px}
+.account-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px}
+.account-head-text{flex:1;min-width:180px}
+.account-head-text h3{margin:0 0 4px;font-size:19px}
+.account-head-name{margin:0 0 2px;font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.account-head-text .muted{margin:0}
+.account-avatar{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none;border:3px solid #FDECE4}
+body.dark .account-avatar{border-color:#2A3D57}
+.account-avatar-letter{display:grid;place-items:center;background:#D9480F;color:#fff;font-weight:850;font-size:34px}
+.account-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.account-card{padding:18px}
+.account-card h3{margin:0 0 14px;font-size:16px}
+.account-card .muted{line-height:1.8}
+.account-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
+.account-avatar-row .account-avatar{width:72px;height:72px}
+.account-avatar-actions{display:grid;gap:8px;flex:1;min-width:170px}
+.account-avatar-actions .btn{justify-content:center}
+@media(max-width:1180px){.account-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){
+  .account-grid{grid-template-columns:1fr}
+  .account-head{padding:16px}
+  .account-avatar{width:68px;height:68px}
+  .account-card{padding:16px}
+  .account-card input{min-height:46px}
+}
+
+.auth-logo-img{width:min(280px,80vw);margin-bottom:16px}
+body.dark .auth-logo-img{background:#fff;border-radius:12px;padding:8px 12px;box-sizing:border-box}
+
+body.dorvilo-admin .period-pill{background:#F3F5F7;color:#5B6B7F;border:1px solid #E2E8F0;opacity:1}
+body.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C2410C;color:#fff;box-shadow:none}
+body.dark.dorvilo-admin .period-pill{background:#10243E;color:#B8C4D4;border-color:#2A3D57}
+body.dark.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C2410C;color:#fff}

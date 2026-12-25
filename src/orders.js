@@ -812,7 +812,9 @@ export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', targe
 // ولا بأي حقل آخر (حالة/اتصالات/ملاحظات/سعر/منطقة…). ومعرف الطلبية
 // هو رقم الهاتف مع المنتج: نفس الهاتف ونفس المنتج لا يمر أبدًا مرة
 // ثانية ولا يدخل قاعدة البيانات، ونفس الهاتف مع منتج مختلف عادي.
-// CSV اليدوي يحدّث بيانات الموجودة لكنه لا يغيّر حالتها أبدًا.
+// CSV اليدوي لغير المدير يحدّث بيانات الموجودة لكنه لا يغيّر حالتها
+// أبدًا؛ واستيراد المدير الخارجي insertOnly كسحب الشيت حرفيًا:
+// الموجود (هاتف+منتج) لا يُلمس إطلاقًا ولا تتغير حالته.
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
@@ -965,6 +967,65 @@ export function csvToOrders(text) {
   // تخطي صف العناوين إن وُجد
   const start = /date|product|حالة/i.test(rows[0].join(',')) ? 1 : 0;
   return rows.slice(start).map((r, i) => rowToOrder(r, start + i + 1));
+}
+
+// استيراد ملف خارجي (للمدير): بنية الشيت حرفيًا لا بنية مخترعة.
+// العناوين هي أعمدة الشيت بالترتيب نفسه من Date إلى total، ويليها
+// اختياريًا حالة الطلب/عدد الاتصالات/ملاحظات بالترتيب نفسه. الصف
+// الصالح يمر بمسار channelRowsToOrders نفسه الذي يحوّل صفوف قنوات
+// الشيت (نفس الأعمدة والتحقق والهوية هاتف+منتج عند الإدخال)،
+// والصف غير المطابق يُرفض ويُبلَّغ برقم صفه وسببه ولا يُخترع له
+// أي حقل. الحقول الاختيارية الناقصة تبقى ناقصة كما في سحب الشيت.
+export const SHEET_CSV_HEADERS = ['Date', 'Product', 'full name', 'Phone', 'Wilaya',
+  'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total',
+  'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
+export function parseExternalOrdersCsv(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) {
+    return { orders: [], rejected: [{ row: 1, reason: 'الملف فارغ: لا صف عناوين ولا طلبات' }] };
+  }
+  const header = rows[0].map((h) => clean(h));
+  const headerOk = header.length >= 11 && header.length <= SHEET_CSV_HEADERS.length
+    && header.every((h, i) => h.toLowerCase() === SHEET_CSV_HEADERS[i].toLowerCase());
+  if (!headerOk) {
+    return { orders: [], rejected: [{ row: 1,
+      reason: `عناوين الأعمدة لا تطابق بنية الشيت حرفيًا (${SHEET_CSV_HEADERS.join(', ')})` }] };
+  }
+  const rejected = [];
+  const keptRows = [rows[0]];
+  const numeric = (v) => clean(v) === ''
+    || Number.isFinite(Number(clean(v).replace(/[^\d.\-]/g, '')))
+      && /\d/.test(clean(v));
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i] || [];
+    const reasons = [];
+    if (row.length > header.length) reasons.push('أعمدة زائدة عن بنية الشيت');
+    const cell = (idx) => clean(row[idx] ?? '');
+    // تاريخ حقيقي لا مجرد صيغة: 99/99 أو 2026-02-31 صف فاسد يُبلَّغ
+    const parsedDay = parseSheetDate(cell(0)).day;
+    const dayParts = parsedDay.split('-').map(Number);
+    const realDay = dayParts.length === 3
+      && new Date(Date.UTC(dayParts[0], dayParts[1] - 1, dayParts[2]))
+        .toISOString().slice(0, 10) === parsedDay;
+    if (!cell(0) || !realDay) reasons.push('التاريخ (Date) مفقود أو غير مطابق لصيغة الشيت');
+    if (!cell(1)) reasons.push('المنتج (Product) مفقود');
+    // هاتف ليبي كامل بعد التطبيع (09… أو 9 أرقام أو +218… شيء واحد)
+    let phoneDigits = cell(3).replace(/\.0+$/, '').replace(/[^\d]/g, '');
+    if (phoneDigits.startsWith('00218')) phoneDigits = phoneDigits.slice(5);
+    else if (phoneDigits.startsWith('218')) phoneDigits = phoneDigits.slice(3);
+    phoneDigits = phoneDigits.replace(/^0+/, '');
+    if (!cell(3) || phoneDigits.length !== 9) reasons.push('الهاتف (Phone) مفقود أو غير صالح');
+    if (cell(6) && (!/\d/.test(cell(6)) || num(cell(6)) <= 0)) reasons.push('الكمية (Quantity) ليست رقمًا موجبًا');
+    for (const [idx, label] of [[8, 'price'], [9, 'delevery'], [10, 'total']]) {
+      if (!numeric(row[idx] ?? '') || (cell(idx) && num(cell(idx)) < 0)) reasons.push(`${label} ليست رقمًا غير سالب`);
+    }
+    if (reasons.length) {
+      rejected.push({ row: i + 1, reason: reasons.join('؛ ') });
+      keptRows.push([]); // فراغ يحفظ رقم صف الشيت لباقي الصفوف
+    } else keptRows.push(row);
+  }
+  const orders = channelRowsToOrders(keptRows, { id: null, name: '', start_row: 2 });
+  return { orders, rejected };
 }
 
 export function ordersToCsv(orders) {

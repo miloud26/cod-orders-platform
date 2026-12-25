@@ -7,7 +7,10 @@ const STATUS_COLORS = {
   'مؤكدة': '#65B800', 'ملغاة': '#F43F5E', 'مغلق': '#9AA3AB', 'لم يتم الرد': '#0B4F9E',
   'خارج التغطية': '#F59E0B', 'مؤجلة': '#7C3AED', 'مكرر': '#0F766E', 'مرفوعة لشركة التوصيل': '#7C3AED', '': '#9AA3AB', 'بدون حالة': '#9AA3AB',
 };
-const SHIP_COLORS = { DTR: '#65B800', OTD: '#7C3AED', DEX: '#F43F5E', RTRN: '#F59E0B', RTS: '#F59E0B', RJCT: '#F43F5E' };
+const SHIP_COLORS = { PKR: '#10243E', PKM: '#0B4F9E', PKH: '#D97706', PKD: '#2563EB',
+  RJCT: '#C92A2A', RITS: '#5B6B7F', PRP: '#7C3AED', PRPD: '#0F766E', BMT: '#9333EA',
+  BMR: '#0891B2', STD: '#D9480F', OTD: '#7C3AED', DTR: '#1E7A46', DEX: '#E11D48',
+  HTR: '#D97706', RTS: '#F59E0B', RCV: '#B45309', OTR: '#EA580C', RTRN: '#C92A2A' };
 // قيد التوصيل الآن: فقط الطلبات في طريقها إلى الزبون، أيًا كانت حالتها الوسيطة
 // (في المستودع، خرجت للتوصيل، محاولة، بانتظار إعادة التوصيل…). المرتجع لا يُحسب
 // إطلاقًا بأي صيغة (RTS/OTR/RTRN/RCV)، ولا المسلّمة DTR ولا المرفوضة RJCT.
@@ -22,6 +25,21 @@ const TOWARD_CUSTOMER_SHIP_STATUSES = [
   ['PRPD', 'جاهزة'], ['BMT', 'مرسلة لفرع آخر'], ['BMR', 'وصلت الفرع'],
   ['STD', 'تسليم للمندوب'], ['OTD', 'خارجة للتوصيل'], ['DEX', 'فشل التسليم'],
   ['HTR', 'بانتظار إعادة التوصيل'],
+];
+// كل حالات شركة التوصيل المعروفة في قائمتها (SHIPMENT_STATUS_AR في
+// الخادم) بترتيب رحلة الشحنة: نحو الزبون، ثم المسلمة، ثم المرتجعة
+// والمرفوضة. فلاتر «الطلبات والتتبع» للمدير تشملها كلها بعدّادات
+// حقيقية من بيانات الشركة (الصفر يظهر)، بينما حساب قيد التوصيل
+// يبقى نحو الزبون فقط كما هو متفق. أي كود جديد يصل في البيانات
+// يُضاف باسمه كما أرسلته الشركة، بلا اختراع.
+const ALL_COMPANY_SHIP_STATUSES = [
+  ['PKR', 'طلب شحن'], ['PKM', 'جارٍ الاستلام'], ['PKH', 'تأجيل الاستلام'],
+  ['PKD', 'تم الاستلام'], ['RITS', 'في المخزن'], ['PRP', 'جارٍ التحضير'],
+  ['PRPD', 'جاهزة'], ['BMT', 'مرسلة لفرع آخر'], ['BMR', 'وصلت الفرع'],
+  ['STD', 'تسليم للمندوب'], ['OTD', 'خارجة للتوصيل'], ['DEX', 'فشل التسليم'],
+  ['HTR', 'بانتظار إعادة التوصيل'], ['DTR', 'تم التسليم'],
+  ['RTS', 'جارٍ الإرجاع'], ['OTR', 'خارجة للإرجاع'], ['RCV', 'مرتجع في المخزن'],
+  ['RTRN', 'تم الإرجاع'], ['RJCT', 'مرفوضة'],
 ];
 const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
 // كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
@@ -51,6 +69,13 @@ const isNoAnswerStatus = (status) => ['لم يتم الرد', 'لا يرد', 'ل
   .some((k) => normStatus(status).includes(k));
 const isCancelledStatus = (status) => { const st = normStatus(status);
   return st.includes('ملغ') || st.includes('إلغاء') || st.includes('الغاء'); };
+// ألوان حالات المدير من لوحة DORVILO حرفيًا؛ غيره على ألوانه القديمة
+const statusColorAdmin = (status) => isConfirmedStatus(status) ? '#1E7A46'
+  : isCancelledStatus(status) ? '#C92A2A'
+  : isNoAnswerStatus(status) ? '#10243E' : '#5B6B7F';
+const shipColorAdmin = (code) => code === 'DTR' ? '#1E7A46'
+  : ['RTS', 'OTR', 'RCV', 'RTRN', 'RJCT', 'DEX'].includes(code) ? '#C92A2A'
+  : ['PKH', 'HTR'].includes(code) ? '#D97706' : '#10243E';
 const statusColor = (status) => STATUS_COLORS[status]
   || (isConfirmedStatus(status) ? '#65B800' : isCancelledStatus(status) ? '#F43F5E'
     : isNoAnswerStatus(status) ? '#0B4F9E' : '#9AA3AB');
@@ -274,8 +299,10 @@ function applyRoute() {
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
   else if ((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) { state.view = 'overview'; state.product = null; }
+  else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+  if (typeof pendingAvatar !== 'undefined') pendingAvatar = undefined;
 }
 window.addEventListener('hashchange', () => {
   if (!state.user || $('#app').hidden) return;
@@ -292,6 +319,12 @@ const canPrepareShipment = () => ['admin', 'shipping', 'confirmation'].includes(
 const canSync = () => ['admin', 'confirmation', 'shipping'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
 const adminEnHome = () => isAdmin() && state.view === 'overview' && state.adminLang === 'en';
+const adminEnDash = () => isAdmin() && ['overview', 'product'].includes(state.view) && state.adminLang === 'en';
+// تاريخ مخصص صالح للمدير (استقباله وصفحة منتجه): صيغة حقيقية لا
+// تتجاوز اليوم. تعريف عام واحد تستعمله الواجهتان والتحميل.
+const validAdminDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
+  && !isNaN(new Date(`${v}T00:00:00`))
+  && localDateStr(new Date(`${v}T00:00:00`)) === v && v <= localDateStr();
 // شعار DORVILO الرسمي كما سلّمه ميلود (الاسم مع اللوغو)، بلا تغيير
 // تصميمه أو ألوانه أو نصه: نسخة شفافة خفيفة ورمز وحده للأماكن الضيقة.
 // الصور نفسها مضمّنة data URI في brand.css المُرقّمة الإصدار (النشر
@@ -300,6 +333,16 @@ const dorviloMark = (cls = '') => `<span class="dorvilo-mark-img ${cls}" aria-hi
 const dorviloLogo = (cls = '') => `<span class="dorvilo-logo-img ${cls}" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>`;
 const DORVILO_FAVICON = 'data:image/png;base64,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';
 const isConfirmation = () => state.user?.role === 'confirmation';
+// صندوق المستخدم في الجانب: الصورة الشخصية المحفوظة واسم المستخدم
+// يظهران فور حفظهما من حسابي؛ بلا صورة حرف الاسم الأول.
+function renderUserBox() {
+  const box = $('#user-box');
+  if (!box || !state.user) return;
+  const avatar = state.user.avatar
+    ? `<img class="user-avatar" src="${esc(state.user.avatar)}" alt="">`
+    : `<span class="user-avatar user-avatar-letter" aria-hidden="true">${esc(String(state.user.username || '?').trim().charAt(0).toUpperCase())}</span>`;
+  box.innerHTML = `<span class="user-box-row">${avatar}<span><b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span></span></span>`;
+}
 
 async function api(path, options = {}) {
   const token = localStorage.sessionToken || '';
@@ -507,20 +550,22 @@ $('#auth-form').addEventListener('submit', async (e) => {
   }
 });
 $('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch { /* الخروج محليًا على أي حال */ } delete localStorage.sessionToken; location.reload(); });
-$('#theme-btn').addEventListener('click', () => {
+// تبديل الوضع من الشريط الجديد لكل الأدوار: وضع المدير محفوظ
+// لحسابه وحده فلا يتسرب لغيره على نفس المتصفح، وغير المدير يبقى
+// على مفتاح الوضع القديم حرفيًا.
+const toggleTheme = () => {
   document.body.classList.toggle('dark');
   const mode = document.body.classList.contains('dark') ? 'dark' : 'light';
-  // وضع المدير محفوظ لحسابه وحده فلا يتسرب لغيره على نفس المتصفح،
-  // وغير المدير يبقى على مفتاح الوضع القديم حرفيًا.
   if (isAdmin()) localStorage.setItem(`adminTheme:${state.user.id}`, mode);
   else localStorage.theme = mode;
-});
+  renderTopbar(true);
+  render();
+};
 const sidebarExpanded = () => innerWidth <= 820
   ? $('#sidebar').classList.contains('open')
   : !$('#sidebar').classList.contains('collapsed');
-// مزامنة حالة زر رمز DORVILO وحده في استقبال المدير؛ غيره لا يتغير.
+// مزامنة حالة زر رمز DORVILO في الشريط والجانب لكل الأدوار.
 const syncAdminSidebarToggle = () => {
-  if (!document.body.classList.contains('drovia-admin-home')) return;
   document.querySelectorAll('[data-dorvilo-sidebar-toggle]').forEach((el) =>
     el.setAttribute('aria-expanded', String(sidebarExpanded())));
 };
@@ -529,34 +574,99 @@ const toggleSidebar = () => {
   else $('#sidebar').classList.toggle('collapsed');
   syncAdminSidebarToggle();
 };
-$('#menu-btn').addEventListener('click', toggleSidebar);
 window.addEventListener('resize', syncAdminSidebarToggle);
-// للمدير في صفحة الاستقبال فقط: رمز DORVILO مكان COD هو زر الجانب نفسه.
+// رمز DORVILO مكان COD هو زر الجانب نفسه لكل الأدوار (الشريط الجديد).
 const brandMark = document.querySelector('.brand-mark');
-const brandToggle = () => { if (document.body.classList.contains('drovia-admin-home')) toggleSidebar(); };
-brandMark?.addEventListener('click', brandToggle);
+brandMark?.addEventListener('click', toggleSidebar);
 brandMark?.addEventListener('keydown', (e) => {
-  if ((e.key === 'Enter' || e.key === ' ') && document.body.classList.contains('drovia-admin-home')) {
-    e.preventDefault(); toggleSidebar();
-  }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSidebar(); }
 });
 $('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && document.body.classList.contains('drovia-admin-home')
-      && $('#sidebar').classList.contains('open') && !$('#modal-root').children.length) {
+  if (e.key === 'Escape' && $('#sidebar').classList.contains('open') && !$('#modal-root').children.length) {
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
-    syncAdminSidebarToggle(); $('#admin-brand-btn')?.focus(); return;
-  }
-  if (e.key === '/' && !document.body.classList.contains('drovia-admin-home') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
-    e.preventDefault(); $('#global-search').focus();
+    syncAdminSidebarToggle(); $('#admin-brand-btn')?.focus();
   }
 });
-$('#global-search').addEventListener('input', (e) => {
-  state.filters.search = e.target.value.trim();
-  if (!['overview', 'product'].includes(state.view)) { location.hash = routeFor(state.product ? 'product' : 'overview', state.product); return; }
-  render();
-  api('/api/delivery/products').then((r) => { state.companyProducts = r.products || []; render(); }).catch(() => {});
-});
+// ---------- الشريط الجديد DORVILO لكل الأدوار وكل الواجهات ----------
+// الاستثناء الصريح الوحيد مع لوغو التحميل: حذف الشريط القديم (بحث
+// علوي) وتطبيق هذا الشريط بدلًا منه حتى لدور تأكيد الطلبات، دون
+// فتح بقية تعديلات المدير لغيره. اللغة هنا تترجم الشريط وعنوان
+// الصفحة؛ محتوى استقبال المدير وحده مترجم كاملًا كما كان.
+let dorviloBarSignature = '';
+function openBarPanel(kind) {
+  const en = state.adminLang === 'en';
+  const t = (ar, enText) => en ? enText : ar;
+  const panels = {
+    youtube: [t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube'),
+      t('لم يُضف رابط قناة يوتيوب إلى المنصة بعد، لذلك لا نعرض رابطًا مخترعًا. عند إضافة الرابط الرسمي سيفتح هذا الزر الدروس مباشرة.',
+        'No YouTube channel link has been added to the platform yet, so we do not show an invented link. When the official link is added, this button will open the tutorials directly.')],
+    support: [t('الدعم', 'Support'),
+      `${t('للدعم التجاري', 'Commercial support')}: <a href="tel:+213770312656" dir="ltr"><b>+213 770 31 26 56</b></a>`],
+    announcements: [t('الإعلانات', 'Announcements'),
+      t('لا إعلانات أو تحديثات منشورة من الشركة عبر المنصة حاليًا.',
+        'There are currently no company announcements or updates published through the platform.')],
+  };
+  const [title, body] = panels[kind] || panels.announcements;
+  openModal(`<h2>${esc(title)}</h2><p style="line-height:1.9;margin:12px 0">${body}</p>
+    <div class="modal-foot"><button class="btn primary" id="admin-panel-close">${t('إغلاق', 'Close')}</button></div>`);
+  $('#admin-panel-close').addEventListener('click', closeModal);
+  enhanceAdminModal(title);
+}
+function renderTopbar(force = false) {
+  const bar = $('#dorvilo-bar');
+  if (!bar || !state.user) return;
+  const en = state.adminLang === 'en';
+  const dark = document.body.classList.contains('dark');
+  const signature = [state.user.id, state.user.role, en, dark].join('|');
+  if (!force && signature === dorviloBarSignature && bar.children.length) {
+    syncAdminSidebarToggle();
+    return;
+  }
+  dorviloBarSignature = signature;
+  const t = (ar, enText) => en ? enText : ar;
+  bar.innerHTML = `<header class="drovia-topbar">
+      <button type="button" class="drovia-brand" id="admin-brand-btn" data-dorvilo-sidebar-toggle
+        aria-controls="sidebar" aria-expanded="${sidebarExpanded()}"
+        title="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}"
+        aria-label="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}">${dorviloLogo('dorvilo-logo-topbar')}</button>
+      <nav class="drovia-center-actions" aria-label="${t('التعلم والدعم والإعلانات', 'Learning, support and announcements')}">
+        <button type="button" class="drovia-icon-btn" data-admin-panel="youtube" title="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}" aria-label="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 4.5 2.5-4.5 2.5z"/></svg>
+        </button>
+        <button type="button" class="drovia-icon-btn" data-admin-panel="support" title="${t('الدعم', 'Support')}" aria-label="${t('الدعم', 'Support')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M3 16a2 2 0 0 1 2-2h1v6H5a2 2 0 0 1-2-2zM21 16a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z"/><path d="M18 20a3 3 0 0 1-3 2h-2"/></svg>
+        </button>
+        <button type="button" class="drovia-icon-btn" data-admin-panel="announcements" title="${t('الإعلانات', 'Announcements')}" aria-label="${t('الإعلانات', 'Announcements')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/></svg>
+        </button>
+      </nav>
+      <div class="drovia-controls">
+        <div class="drovia-lang" role="group" aria-label="${t('تغيير اللغة', 'Change language')}">
+          <button type="button" data-admin-lang="ar" class="${en ? '' : 'active'}" aria-pressed="${!en}">عربي</button>
+          <button type="button" data-admin-lang="en" class="${en ? 'active' : ''}" aria-pressed="${en}">EN</button>
+        </div>
+        <button type="button" class="drovia-theme-btn" id="admin-theme-btn"
+          title="${t('الوضع الليلي / النهاري', 'Dark / light mode')}"
+          aria-pressed="${dark}"
+          aria-label="${t('الوضع الليلي / النهاري', 'Dark / light mode')}">${dark
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>'}
+        </button>
+      </div>
+    </header>`;
+  $('#admin-brand-btn')?.addEventListener('click', toggleSidebar);
+  document.querySelectorAll('#dorvilo-bar [data-admin-lang]').forEach((el) =>
+    el.addEventListener('click', () => {
+      state.adminLang = el.dataset.adminLang === 'en' ? 'en' : 'ar';
+      localStorage.setItem(`adminLang:${state.user.id}`, state.adminLang);
+      renderTopbar(true);
+      render();
+    }));
+  $('#admin-theme-btn')?.addEventListener('click', toggleTheme);
+  document.querySelectorAll('#dorvilo-bar [data-admin-panel]').forEach((el) =>
+    el.addEventListener('click', () => openBarPanel(el.dataset.adminPanel)));
+}
 async function loadApp() {
   // الفترة اختيار كل حساب وحده: مدير وعامل على نفس المتصفح لا يرث
   // أحدهما فترة الآخر، فتتطابق الأرقام عند اختيار الفترة نفسها.
@@ -574,9 +684,6 @@ async function loadApp() {
   state.adminLang = localStorage.getItem(`adminLang:${state.user.id}`) === 'en' ? 'en' : 'ar';
   state.adminCustomFrom = localStorage.getItem(`adminCustomFrom:${state.user.id}`) || '';
   state.adminCustomTo = localStorage.getItem(`adminCustomTo:${state.user.id}`) || '';
-  const validAdminDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
-    && !isNaN(new Date(`${v}T00:00:00`))
-    && localDateStr(new Date(`${v}T00:00:00`)) === v && v <= localDateStr();
   const validCustom = isAdmin() && validAdminDate(state.adminCustomFrom)
     && validAdminDate(state.adminCustomTo) && state.adminCustomFrom <= state.adminCustomTo;
   if (isAdmin() && !validCustom) { state.adminCustomFrom = ''; state.adminCustomTo = ''; }
@@ -593,7 +700,8 @@ async function loadApp() {
   // هيكل اللوحة يظهر فورًا بمؤشر تحميل، ثم تملؤه البيانات عند وصولها:
   // لا انتظار أبيض حتى ينتهي bootstrap كما كان.
   $('#auth').hidden = true; $('#app').hidden = false;
-  $('#user-box').innerHTML = `<b>${esc(state.user.username)}</b><br><span class="muted">${ROLE_AR[state.user.role] || state.user.role}</span>`;
+  renderUserBox();
+  renderTopbar(true);
   renderNav();
   // هيكل أولي قبل وصول البيانات: اللوغو الكامل لكل الأدوار (الاستثناء
   // الوحيد)، ثابتًا، مع مؤشر تحميل منفصل؛ يُستبدل فور وصول البيانات.
@@ -661,6 +769,7 @@ async function refresh(silent = false) {
     apiRetry('/api/bootstrap'),
     api('/api/delivery/products').catch(() => null),
   ]);
+  if (data.user) { state.user = data.user; renderUserBox(); }
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
   // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
   // إطلاقًا، فلا ينتبه صاحب الشغل أن الواجهة تحدثت. وقت آخر سحب
@@ -701,33 +810,42 @@ async function refresh(silent = false) {
 
 // ---------- التنقل ----------
 function renderNav() {
-  const items = [{ view: 'overview', icon: '▦', label: 'نظرة عامة', count: state.orders.length }];
-  let html = items.map(navItem).join('');
-  html += `<details class="nav-dropdown" ${state.view === 'product' ? 'open' : ''}>
+  const productStatsNav = `<details class="nav-dropdown" ${state.view === 'product' ? 'open' : ''}>
     <summary><span class="ic">⬢</span><span class="nav-label">إحصائيات المنتجات</span><span class="nav-count">${state.products.length}</span></summary>
     ${state.products.map((p) => navItem({
       view: 'product', product: p, icon: '•', label: p,
       count: state.orders.filter((o) => o.product === p).length,
     })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}
   </details>`;
+  let html = navItem({ view: 'overview', icon: '▦', label: 'نظرة عامة', count: state.orders.length });
   if (isConfirmation()) {
     // الجانب لعامل التأكيد حرفيًا: نظرة عامة، إحصائيات المنتجات،
     // التتبع والشحن، أسعار الشحن — أي شيء آخر لا يراه.
+    html += productStatsNav;
     html += navItem({ view: 'shipments', icon: '🚚', label: 'التتبع والشحن', count: state.shipments.length });
     html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
-  } else {
-  html += navItem({ view: 'products', icon: '🏷️', label: 'المنتجات', count: (state.catalog || []).length });
-  html += '<div class="nav-section">التوصيل والإدارة</div>';
-  html += navItem({ view: 'shipments', icon: '🚚', label: isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع', count: state.shipments.length });
-  html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
-  html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
-  html += navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية', count: (state.payouts || []).length });
-  }
-  if (isAdmin()) html += navItem({ view: 'channels', icon: '🛒', label: 'قنوات البيع', count: (state.channels || []).length });
-  if (isAdmin()) html += navItem({ view: 'apps', icon: '🧩', label: 'التطبيقات', count: (state.settings.metaApps || []).length });
-  if (isAdmin()) {
+  } else if (isAdmin()) {
+    // للمدير فقط: «المنتجات» ثم «إحصائيات المنتجات» تحتها مباشرة،
+    // و«أسعار الشحن» محذوفة للمدير وحده من الجانب والرابط المباشر،
+    // وباقي الأدوار يبقى تابها وصفحتها كما كانا.
+    html += navItem({ view: 'products', icon: '🏷️', label: 'المنتجات', count: (state.catalog || []).length });
+    html += productStatsNav;
+    html += '<div class="nav-section">التوصيل والإدارة</div>';
+    html += navItem({ view: 'shipments', icon: '🚚', label: 'الطلبات والتتبع', count: state.shipments.length });
+    html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
+    html += navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية', count: (state.payouts || []).length });
+    html += navItem({ view: 'channels', icon: '🛒', label: 'قنوات البيع', count: (state.channels || []).length });
+    html += navItem({ view: 'apps', icon: '📣', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
     html += navItem({ view: 'members', icon: '👥', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: '⚙', label: 'الإعدادات' });
+  } else {
+    html += productStatsNav;
+    html += navItem({ view: 'products', icon: '🏷️', label: 'المنتجات', count: (state.catalog || []).length });
+    html += '<div class="nav-section">التوصيل والإدارة</div>';
+    html += navItem({ view: 'shipments', icon: '🚚', label: 'الشحنات والتتبع', count: state.shipments.length });
+    html += navItem({ view: 'fees', icon: '💰', label: 'أسعار الشحن' });
+    html += navItem({ view: 'inventory', icon: '📦', label: 'المخزون' });
+    html += navItem({ view: 'payouts', icon: '🏧', label: 'معاملات مالية', count: (state.payouts || []).length });
   }
   $('#nav').innerHTML = html;
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
@@ -757,6 +875,10 @@ function filteredOrders() {
   const f = state.filters, q = f.search.toLowerCase();
   return scopedOrders().filter((o) => {
     if (isUploadedOrder(o)) return false;
+    // جدول طلبات المدير يخضع لنفس الفيلتر الزمني كما هو (الفترة
+    // المختارة بما فيها التاريخ المخصص) لتحديد وقت وتاريخ الطلبات
+    // المعروضة؛ غير المدير يبقى جدوله كل الوقت كما كان.
+    if (isAdmin() && !inPeriod(o.day || o.created_at, state.period)) return false;
     // الحذف الافتراضي: مخفية من الجدول فقط، باقية في القاعدة والإحصائيات
     if (o.hidden_from_table && !state.showHidden) return false;
     if (f.status && (canonicalStatus(o.status) || 'بدون حالة') !== canonicalStatus(f.status)) return false;
@@ -1086,6 +1208,10 @@ function render() {
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
   const dorviloAdminHome = isAdmin() && state.view === 'overview';
   document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
+  // قالب DORVILO لبقية واجهات المدير وحده؛ الشريط الجديد وحده لكل
+  // الأدوار. غير المدير لا يرى أي تعديل آخر من هذه الحزمة.
+  document.body.classList.toggle('dorvilo-admin', isAdmin());
+  document.body.classList.toggle('dorvilo-admin-product', isAdmin() && state.view === 'product');
   // favicon الشعار الرسمي لاستقبال المدير وحده؛ غيره بلا أي تغيير.
   const dorviloFavicon = document.getElementById('dorvilo-favicon');
   if (dorviloAdminHome && !dorviloFavicon) {
@@ -1098,35 +1224,38 @@ function render() {
   const sidebarBrandText = document.querySelector('.brand-text');
   if (sidebarBrandText) {
     // اللوغو فقط بلا اسم نصي مكرر بجانبه؛ الاسم داخل اللوغو نفسه.
-    sidebarBrandText.textContent = dorviloAdminHome ? '' : 'لوحة تحكم البزنس';
-    sidebarBrandText.classList.toggle('dorvilo-brand-text-hidden', dorviloAdminHome);
+    sidebarBrandText.textContent = '';
+    sidebarBrandText.classList.add('dorvilo-brand-text-hidden');
     sidebarBrandText.removeAttribute('dir'); sidebarBrandText.removeAttribute('translate');
   }
   if (sidebarMark) {
-    if (dorviloAdminHome) {
+    if (!sidebarMark.querySelector('.dorvilo-mark-img')) {
       sidebarMark.innerHTML = dorviloMark('dorvilo-mark-sidebar');
-      sidebarMark.classList.add('dorvilo-sidebar-toggle');
-      sidebarMark.setAttribute('role', 'button');
-      sidebarMark.setAttribute('tabindex', '0');
-      sidebarMark.setAttribute('data-dorvilo-sidebar-toggle', '');
-      sidebarMark.setAttribute('aria-controls', 'sidebar');
-      sidebarMark.setAttribute('aria-expanded', String(sidebarExpanded()));
-      sidebarMark.setAttribute('aria-label', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
-      sidebarMark.setAttribute('title', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
-    } else {
-      sidebarMark.textContent = 'COD';
-      sidebarMark.classList.remove('dorvilo-sidebar-toggle');
-      sidebarMark.removeAttribute('role');
-      sidebarMark.removeAttribute('tabindex');
-      sidebarMark.removeAttribute('data-dorvilo-sidebar-toggle');
-      sidebarMark.removeAttribute('aria-controls');
-      sidebarMark.removeAttribute('aria-expanded');
-      sidebarMark.removeAttribute('aria-label');
-      sidebarMark.removeAttribute('title');
     }
+    sidebarMark.classList.add('dorvilo-sidebar-toggle');
+    sidebarMark.setAttribute('role', 'button');
+    sidebarMark.setAttribute('tabindex', '0');
+    sidebarMark.setAttribute('data-dorvilo-sidebar-toggle', '');
+    sidebarMark.setAttribute('aria-controls', 'sidebar');
+    sidebarMark.setAttribute('aria-expanded', String(sidebarExpanded()));
+    sidebarMark.setAttribute('aria-label', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
+    sidebarMark.setAttribute('title', state.adminLang === 'en' ? 'Expand or collapse sidebar' : 'تمديد أو تقليص الجانب');
   }
-  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
-  $('#page-title').textContent = titles[state.view] || '';
+  renderTopbar();
+  const titles = { overview: 'نظرة عامة', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات' };
+  const titlesEn = { overview: 'Overview', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings' };
+  const en = state.adminLang === 'en';
+  const pageTitle = dorviloAdminHome
+    ? (en ? 'Home' : 'صفحة الاستقبال')
+    : (en ? (titlesEn[state.view] || '') : (titles[state.view] || ''));
+  const pageSubtitle = dorviloAdminHome
+    ? (en ? 'Overview' : 'نظرة عامة')
+    : state.view === 'product'
+      ? (en ? 'Product statistics' : 'إحصائيات المنتجات')
+      : '';
+  $('#page-title').textContent = pageTitle;
+  const subtitleEl = $('#page-subtitle');
+  if (subtitleEl) subtitleEl.textContent = pageSubtitle;
   document.title = `${titles[state.view] || ''} — لوحة تحكم البزنس`;
   if (state.view === 'products') return renderProducts();
   if (state.view === 'shipments') return renderShipments();
@@ -1154,25 +1283,32 @@ function donut(pct, color = '#16A34A', track = '#F43F5E', label = '') {
 
 function renderDashboard() {
   const confirmationView = isConfirmation();
-  // إعادة تصميم صفحة الاستقبال للمدير فقط: غير المدير وصفحة المنتج
-  // يبقيان على الواجهة والحسابات القديمة حرفيًا.
+  // صفحة الاستقبال للمدير فقط، وإحصائيات كل منتج فردي للمدير بنفس
+  // واجهة استقباله حرفيًا (بطاقات ومعلومات وخانات وحساب وتصميم)
+  // بلا جهة «أفضل المنتجات» لأننا في المنتج نفسه. غير المدير يبقى
+  // على الواجهة والحسابات القديمة حرفيًا.
   const adminHome = isAdmin() && state.view === 'overview';
-  const adminEn = adminHome && state.adminLang === 'en';
+  const adminProduct = isAdmin() && state.view === 'product';
+  const adminDash = adminHome || adminProduct;
+  const adminEn = adminDash && state.adminLang === 'en';
   const t = (ar, en) => adminEn ? en : ar;
   const scopedAll = scopedOrders();
   // الواردة: ما دخل المنصة من كل قنوات البيع، بتاريخ الطلبية أو لحظة دخولها إن غاب التاريخ
   const incomingDate = (o) => o.day || o.created_at;
   const scoped = scopedAll.filter((o) => inPeriod(incomingDate(o), state.period));
   // تعريفات المدير: الواردة مستلمة من غوغل شيت/قنواته، والمؤكدة منها.
-  const adminIncoming = scoped.filter((o) => ['sheet', 'channel'].includes(o.source) || o.channel_id);
+  const adminIncoming = scoped.filter((o) => ['sheet', 'channel', 'csv'].includes(o.source) || o.channel_id);
   const adminConfirmed = adminIncoming.filter((o) => isConfirmedStatus(o.status));
-  // جدول الطلبات وشريط حالات ما قبل الشحن يعرضان كل الطلبات/المنتجات
-  // دائمًا بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الإحصائيات
-  // وحدها (scoped/st). الشريط يستثني المحذوفة افتراضيًا من أعداده
-  // وفلترته كما يستثنيها الجدول، وعند إظهار المخفية تعود أعدادها إليه.
+  // جدول طلبات المدير وشريط حالاته يخضعان لنفس الفيلتر الزمني كما
+  // هو؛ غير المدير يبقى جدوله وشريطه كل الوقت كما كان. الشريط
+  // يستثني المرفوعة والمحذوفة افتراضيًا من أعداده كما يستثنيها
+  // الجدول، وعند إظهار المخفية تعود أعدادها إليه.
+  const stripBase = scopedAll.filter((o) => (state.showHidden || !o.hidden_from_table)
+    && (!isAdmin() || (!isUploadedOrder(o) && inPeriod(incomingDate(o), state.period))));
   const stripByStatus = {};
-  scopedAll.filter((o) => state.showHidden || !o.hidden_from_table)
-    .forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; stripByStatus[k] = (stripByStatus[k] || 0) + 1; });
+  stripBase.forEach((o) => { const k = canonicalStatus(o.status) || 'بدون حالة'; stripByStatus[k] = (stripByStatus[k] || 0) + 1; });
+  const ordersVisibleTotal = isAdmin() ? stripBase.length
+    : scopedAll.filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden)).length;
   // فلتر حالة لم يبقَ لها طلب ظاهر في الشريط يُلغى حتى لا يبقى الجدول
   // مفلترًا بحالة لا زر لها في الشريط لإلغائها
   if (state.filters.status && !stripByStatus[canonicalStatus(state.filters.status) || 'بدون حالة']) state.filters.status = '';
@@ -1180,7 +1316,9 @@ function renderDashboard() {
   // لا تبقى المرفوعة المخفية من الجدول داخل التحديد الجماعي
   state.selected.forEach((id) => {
     const o = state.orders.find((x) => x.id === id);
-    if (!o || isUploadedOrder(o) || (o.hidden_from_table && !state.showHidden)) state.selected.delete(id);
+    if (!o || isUploadedOrder(o) || (o.hidden_from_table && !state.showHidden)
+      || (isAdmin() && state.view === 'product' && o.product !== state.product)
+      || (isAdmin() && !inPeriod(incomingDate(o), state.period))) state.selected.delete(id);
   });
   const st = statsOf(scoped);
   const fst = statsOf(orders);
@@ -1285,13 +1423,13 @@ function renderDashboard() {
   }
   const adSpendKnown = metaFetched;
   // كوست الإعلان = إنفاق الفترة ÷ الطلبات الواردة في الفترة نفسها.
-  const adCostDenominator = adminHome ? adminIncoming.length : st.total;
+  const adCostDenominator = adminDash ? adminIncoming.length : st.total;
   // كوست إعلان المدير من إنفاق ميتا الكلي في الفترة (كالفايدة والكوست
   // النهائي) لا المنسوب بالكلمات فقط، ولا يُعرض من سحب ناقص الأخطاء.
   const adCostSpend = adminHome && metaFetched
     ? state.metaCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0) : adSpend;
   const adCostUsd = adCostDenominator && adSpendKnown
-    && (!adminHome || !(state.metaErrors || []).length)
+    && (!adminDash || !(state.metaErrors || []).length)
     ? adCostSpend / adCostDenominator : null;
   // عدد القطع في الشحنة: كمية الطلبية المرتبطة أولًا، ثم بيانات الشركة،
   // ثم «×N» في الوصف؛ حتى لا تُخصم قطعة واحدة من طلبية متعددة القطع.
@@ -1678,7 +1816,7 @@ function renderDashboard() {
               ? 'لا يمكن حساب الفايدة: سحب إنفاق Ads Manager لهذه الفترة غير مكتمل بسبب خطأ حساب إعلاني، فتظهر «—» ولا تُضخّم بإنفاق ناقص.'
               : 'لا يمكن حساب الفايدة حاليًا لعدم توفر إنفاق إعلانات مسحوب لهذه الفترة، فتظهر «—» ولا يُخترع رقم.'))) },
   };
-  if (adminHome) {
+  if (adminDash) {
     // إجمالي البوب أب البسيط مجموع القيم لا عدد الصفوف (العدد في الشريط العلوي)
     const simple = (title, rows, note = '') => ({ title,
       total: fmt(rows.reduce((a, r) => a + (Number(r.valueNum) || 0), 0)), rows, note, adminSimple: true });
@@ -1688,7 +1826,7 @@ function renderDashboard() {
       t('الشحنات التي رُفعت بالفعل إلى شركة التوصيل في الفترة المحددة.', 'Shipments actually uploaded to the delivery company in the selected period.'));
     kpiDetails.incoming = simple(t('📥 الطلبات الواردة', '📥 Incoming orders'),
       adminIncoming.map((o) => withValue(orderRow(o, fmt(o.total || 0)), o.total || 0)),
-      t('الطلبات المستلمة من غوغل شيت في الفترة المحددة.', 'Orders received from Google Sheet in the selected period.'));
+      t('الطلبات المستلمة من غوغل شيت/الاستيراد الخارجي في الفترة المحددة.', 'Orders received from Google Sheet/external import in the selected period.'));
     kpiDetails.confirmed = simple(t('✅ الطلبات المؤكدة', '✅ Confirmed orders'),
       adminConfirmed.map((o) => withValue(orderRow(o, fmt(o.total || 0)), o.total || 0)),
       t('الطلبات المؤكدة من الطلبات الواردة في الفترة المحددة.', 'Confirmed orders among incoming orders in the selected period.'));
@@ -1722,7 +1860,7 @@ function renderDashboard() {
     const d = kpiDetails[key];
     if (!d) return;
     openModal(`<h2>${esc(d.title)}</h2>
-      <div class="info-banner">${d.periodText ? esc(adminHome ? t('الآن لحظيًا، لا حسب فلتر الفترة', 'Right now, not by the period filter') : d.periodText) : `${t('الفترة', 'Period')}: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · ${t('المنتج', 'Product')}: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || t('الإجمالي', 'Total'))}: <b>${esc(d.total)}</b> · ${t('الطلبيات', 'Orders')}: <b>${d.rows.length}</b></div>
+      <div class="info-banner">${d.periodText ? esc(adminDash ? t('الآن لحظيًا، لا حسب فلتر الفترة', 'Right now, not by the period filter') : d.periodText) : `${t('الفترة', 'Period')}: <b>${esc(periodLabel)}</b>`}${state.view === 'product' && state.product ? ` · ${t('المنتج', 'Product')}: <b>${esc(state.product)}</b>` : ''} · ${esc(d.totalLabel || t('الإجمالي', 'Total'))}: <b>${esc(d.total)}</b> · ${t('الطلبيات', 'Orders')}: <b>${d.rows.length}</b></div>
       ${d.extraHtml || ''}
       ${d.rows.length && d.adminSimple ? `<div class="table-scroll kpi-detail-scroll"><table class="kpi-detail-table drovia-simple-table">
         <thead><tr><th>${t('الرقم في قاعدة البيانات', 'Database number')}</th><th>${t('رقم التتبع', 'Tracking number')}</th><th>${t('اسم الزبون', 'Customer')}</th><th>${t('اسم المنتج', 'Product')}</th><th>${t('المنطقة / المنطقة الفرعية', 'Region / Sub-region')}</th><th>${t('القيمة', 'Value')}</th></tr></thead>
@@ -1739,17 +1877,17 @@ function renderDashboard() {
       ${d.note ? `<p class="muted kpi-detail-note">${esc(d.note)}</p>` : ''}
       <div class="modal-foot"><button class="btn primary" id="kpi-detail-close">${t('إغلاق', 'Close')}</button></div>`, 'kpi-detail-modal');
     $('#kpi-detail-close').addEventListener('click', closeModal);
-    if (adminHome) enhanceAdminModal(d.title.replace(/^\S+\s/, ''));
+    if (adminDash) enhanceAdminModal(d.title.replace(/^\S+\s/, ''));
   };
   const statusStrip = Object.entries(stripByStatus).filter(([k]) => k !== 'مرفوعة لشركة التوصيل').sort((a, b) => b[1] - a[1]).map(([s2, n]) =>
     `<button class="status-pill ${state.filters.status && state.filters.status !== s2 ? 'dim' : ''}"
-      style="background:${statusColor(s2)}" data-status="${esc(s2)}">${esc(s2 === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : s2)}<span class="n">${n}</span></button>`).join('');
+      style="background:${adminDash ? statusColorAdmin(s2) : statusColor(s2)}" data-status="${esc(s2)}">${esc(s2 === 'مؤكدة' ? 'مؤكدة بانتظار الرفع' : s2)}<span class="n">${n}</span></button>`).join('');
   // خانة نسبة التأكيد: الطلبات المؤكدة وكوست التأكيد فقط، بلا باقي
   // الحالات. كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة
   // (في صفحة منتج: إنفاق ذلك المنتج ÷ مؤكدته). إن لم يُسحب الإنفاق
   // كاملًا أو لا مؤكدة فـ«—» ولا يُخترع رقم، وعامل التأكيد محجوب
   // عن المال فلا يرى الكوست.
-  const confirmationCostDenominator = adminHome ? adminConfirmed.length : st.confirmed;
+  const confirmationCostDenominator = adminDash ? adminConfirmed.length : st.confirmed;
   const confirmationCostUsd = !confirmationView && confirmationCostDenominator && profitAdSpendKnown
     ? profitAdSpend / confirmationCostDenominator : null;
 
@@ -1759,38 +1897,8 @@ function renderDashboard() {
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '<div class="kpi-sub">تشمل المرفوعة لشركة التوصيل</div>', 'confirmed')}
       ${kpi('📦', 'rgba(22,163,74,.12)', cDelivered.length, `الطلبات المستلمة (${deliveryRate}%)`, '', 'delivered')}
       ${kpi('🚛', 'rgba(124,58,237,.14)', cInTransitNow.length, 'الطلبات قيد التوصيل الآن', '', 'inTransit')}
-      ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
-  const adminHeader = adminHome ? `<header class="drovia-topbar">
-      <button type="button" class="drovia-brand" id="admin-brand-btn" data-dorvilo-sidebar-toggle
-        aria-controls="sidebar" aria-expanded="${sidebarExpanded()}"
-        title="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}"
-        aria-label="${t('DORVILO — تمديد أو تقليص الجانب', 'DORVILO — Expand or collapse sidebar')}">${dorviloLogo('dorvilo-logo-topbar')}</button>
-      <nav class="drovia-center-actions" aria-label="${t('التعلم والدعم والإعلانات', 'Learning, support and announcements')}">
-        <button type="button" class="drovia-icon-btn" data-admin-panel="youtube" title="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}" aria-label="${t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube')}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg>
-        </button>
-        <button type="button" class="drovia-icon-btn" data-admin-panel="support" title="${t('الدعم', 'Support')}" aria-label="${t('الدعم', 'Support')}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M3 16a2 2 0 0 1 2-2h1v6H5a2 2 0 0 1-2-2Zm18 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2Z"/><path d="M18 20a3 3 0 0 1-3 2h-3"/></svg>
-        </button>
-        <button type="button" class="drovia-icon-btn" data-admin-panel="announcements" title="${t('الإعلانات', 'Announcements')}" aria-label="${t('الإعلانات', 'Announcements')}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/></svg>
-        </button>
-      </nav>
-      <div class="drovia-controls">
-        <div class="drovia-lang" role="group" aria-label="${t('تغيير اللغة', 'Change language')}">
-          <button type="button" data-admin-lang="ar" class="${adminEn ? '' : 'active'}" aria-pressed="${!adminEn}">عربي</button>
-          <button type="button" data-admin-lang="en" class="${adminEn ? 'active' : ''}" aria-pressed="${adminEn}">EN</button>
-        </div>
-        <button type="button" class="drovia-theme-btn" id="admin-theme-btn"
-          title="${t('الوضع الليلي / النهاري', 'Dark / light mode')}"
-          aria-pressed="${document.body.classList.contains('dark')}"
-          aria-label="${t('الوضع الليلي / النهاري', 'Dark / light mode')}">${document.body.classList.contains('dark')
-            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
-            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>'}</button>
-      </div>
-    </header>
-    <div class="drovia-current-page"><b>${t('صفحة الاستقبال', 'Home')}</b><span>${t('نظرة عامة', 'Overview')}</span></div>` : '';
-  const adminPeriodBar = adminHome ? `<div class="card period-card drovia-period-card">
+      ${kpi('↩️', admin ? 'rgba(201,42,42,.10)' : 'rgba(245,158,11,.14)', cReturned.length, 'الطلبات المرتجعة', '', 'returned')}`;
+  const adminPeriodBar = adminDash ? `<div class="card period-card drovia-period-card">
       <div class="drovia-period-row">
         <div class="drovia-period-title"><b>${t('الفترة', 'Period')}</b><span class="chip">${esc(periodLabel)}</span></div>
         <div class="pill-strip period-strip" id="period-bar" role="group" aria-label="${t('فلتر الفترة', 'Period filter')}">
@@ -1810,7 +1918,7 @@ function renderDashboard() {
       </div>
     </div>` : '';
   const adminMetaSpendKnown = metaFetched && !(state.metaErrors || []).length;
-  const adminCards = adminHome ? `
+  const adminCards = adminDash ? `
       ${kpi('🚚', 'rgba(16,36,62,.08)', adminUploadedCount, t('الطلبات المرفوعة', 'Uploaded orders'), '', 'uploaded', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminUploadedCount)}
       ${kpi('📥', 'rgba(16,36,62,.06)', adminIncoming.length, t('الطلبات الواردة', 'Incoming orders'), '', 'incoming', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminIncoming.length)}
       ${kpi('✅', 'rgba(30,122,70,.10)', adminConfirmed.length, t('الطلبات المؤكدة', 'Confirmed orders'), '', 'confirmed', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), adminConfirmed.length)}
@@ -1819,11 +1927,11 @@ function renderDashboard() {
       ${kpi('🏦', 'rgba(16,36,62,.08)', fmt(dueAfterPayout), t('المبلغ المستحق', 'Amount due'),
         withdrawnInPeriod ? `<div class="kpi-sub">${t('قبل السحب', 'Before withdrawal')} ${fmt(fromCompany)} · ${t('سُحب', 'Withdrawn')} ${fmt(withdrawnInPeriod)}</div>` : '', 'due', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), fmt(dueAfterPayout))}
       ${kpi('↩️', 'rgba(201,42,42,.10)', cReturned.length, t('الطلبات المرتجعة', 'Returned orders'), '', 'returned', '', t('اضغط لعرض الطلبيات', 'Tap to view orders'), cReturned.length)}
-      ${kpi('📣', 'rgba(194,65,12,.10)', adminMetaSpendKnown ? '$' + grossAdSpend.toFixed(2) : '—', t('إنفاق إعلانات ميتا', 'Meta ad spend'),
-        adminMetaSpendKnown ? '' : `<div class="kpi-sub">${state.settings.metaConfigured
+      ${kpi('📣', 'rgba(194,65,12,.10)', adminMetaSpendKnown && (adminHome || spendMap.size) ? '$' + (adminHome ? grossAdSpend : adSpend).toFixed(2) : '—', t('إنفاق إعلانات ميتا', 'Meta ad spend'),
+        adminMetaSpendKnown && (adminHome || spendMap.size) ? '' : (adminMetaSpendKnown && adminProduct ? `<div class="kpi-sub">لا إنفاق منسوب لحملات هذا المنتج بعد</div>` : `<div class="kpi-sub">${state.settings.metaConfigured
           ? (metaFetched ? t('سحب الإنفاق غير مكتمل', 'Spend fetch incomplete') : t('جارٍ تحديث الإنفاق…', 'Updating spend…'))
-          : t('ميتا غير مربوط بعد', 'Meta not connected yet')}</div>`, '', 'kpi-meta-spend')}` : '';
-  const adminFooter = adminHome ? `<footer class="drovia-footer">
+          : t('ميتا غير مربوط بعد', 'Meta not connected yet')}</div>`), '', 'kpi-meta-spend')}` : '';
+  const adminFooter = adminDash ? `<footer class="drovia-footer">
       <div class="drovia-tutorials">
         <span class="drovia-tutorials-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg></span>
         <span class="drovia-tutorials-text"><b>${t('فيديوهات تعليمية', 'Video tutorials')}</b>
@@ -1840,7 +1948,7 @@ function renderDashboard() {
   // تحديث صامت/تبديل لغة أو وضع لا يسرق تركيز لوحة المفاتيح من المدير:
   // يُحفظ موضع العنصر داخل الاستقبال ويُعاد بعد إعادة الرسم.
   const adminFocusKey = (() => {
-    if (!adminHome) return '';
+    if (!adminDash) return '';
     const el = document.activeElement;
     if (!el || !$('#content').contains(el)) return '';
     if (el.id) return `#${el.id}`;
@@ -1850,13 +1958,13 @@ function renderDashboard() {
     const all = [...document.querySelectorAll(`[${attr}="${CSS.escape(el.getAttribute(attr))}"]`)];
     return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]@${all.indexOf(el)}`;
   })();
-  $('#content').innerHTML = `${adminHome ? `<div class="drovia-home" dir="${adminEn ? 'ltr' : 'rtl'}" lang="${adminEn ? 'en' : 'ar'}">` : ''}
-    ${adminHome ? adminHeader + adminPeriodBar : periodBar(state.period, 'period-bar')}
+  $('#content').innerHTML = `${adminDash ? `<div class="drovia-home${adminProduct ? ' drovia-product' : ''}" dir="${adminEn ? 'ltr' : 'rtl'}" lang="${adminEn ? 'en' : 'ar'}">` : ''}
+    ${adminDash ? adminPeriodBar : periodBar(state.period, 'period-bar')}
     ${confirmationView ? '' : payoutBanner}
-    <div class="dashboard-top${confirmationView ? ' confirmation-top' : ''}">
+    <div class="dashboard-top${confirmationView || adminProduct ? ' confirmation-top' : ''}">
     <div class="kpi-panel">
     <div class="grid kpi kpi-half kpi-masonry">
-      ${adminHome ? adminCards : confirmationView ? confirmationKpis : `
+      ${adminDash ? adminCards : confirmationView ? confirmationKpis : `
       ${kpi('🚚', 'rgba(124,58,237,.14)', uploadedCount, 'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded')}
       ${kpi('📥', 'rgba(14,165,233,.12)', st.total, 'الطلبات الواردة', '', 'incoming')}
       ${kpi('✅', 'rgba(101,184,0,.14)', st.confirmed, `الطلبات المؤكدة (${st.rate}%)`, '<div class="kpi-sub">تشمل المرفوعة لشركة التوصيل</div>', 'confirmed')}
@@ -1870,36 +1978,38 @@ function renderDashboard() {
       ${kpi('📣', 'rgba(24,119,242,.12)', adSpendKnown ? '$' + adSpend.toFixed(2) : '—', 'إنفاق إعلانات ميتا')}`}
     </div>
     ${confirmationView ? '' : `<div class="kpi-cost-row">
-      ${kpi('📣', adminHome ? 'rgba(194,65,12,.10)' : 'rgba(41,98,255,.16)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', adminHome ? t('كوست الإعلان', 'Ad cost') : 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
-      ${kpi('🎯', adminHome ? 'rgba(194,65,12,.10)' : 'rgba(255,23,68,.14)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
+      ${kpi('📣', adminDash ? 'rgba(194,65,12,.10)' : 'rgba(41,98,255,.16)', adCostUsd !== null ? '$' + adCostUsd.toFixed(2) : '—', adminDash ? t('كوست الإعلان', 'Ad cost') : 'كوست الإعلان', '', '', 'kpi-cost-card kpi-ad-cost')}
+      ${kpi('🎯', adminDash ? 'rgba(194,65,12,.10)' : 'rgba(255,23,68,.14)', finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—', adminDash ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي بعد التسليم', '', '', 'kpi-cost-card kpi-final-cost')}
     </div>
-    ${kpi('💎', 'rgba(0,200,83,.18)', profitKnown ? fmt(Math.round(profit)) : '—', adminHome ? t('الفايدة الصافية', 'Net profit') : 'الفايدة الصافية',
-      profitKnown ? (adminHome ? '' : `<div class="kpi-sub">سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة: ${fmt(wholesaleCost)}</div>`)
+    ${kpi('💎', 'rgba(0,200,83,.18)', profitKnown ? fmt(Math.round(profit)) : '—', adminDash ? t('الفايدة الصافية', 'Net profit') : 'الفايدة الصافية',
+      profitKnown ? (adminDash ? '' : `<div class="kpi-sub">سعر شراء ${cDelivered.length} طلب مسلّم، ${deliveredPieces} قطعة: ${fmt(wholesaleCost)}</div>`)
         : (!purchaseKnown ? `<div class="kpi-sub">${t('ينقص سعر شراء', 'Missing purchase price')}: ${esc(missingPurchaseText)}</div>`
         : (!companyDueKnown ? `<div class="kpi-sub">${t(`ينقص مستحق الشركة في ${missingCompanyDue.length} شحنة`, `Missing company due on ${missingCompanyDue.length} shipments`)}</div>`
           : (metaFetched && (state.metaErrors || []).length
             ? `<div class="kpi-sub">${t('إنفاق Ads Manager غير مكتمل', 'Ads Manager spend incomplete')}</div>` : ''))), 'profit', 'kpi-wide kpi-profit',
-      adminHome ? t('اضغط لعرض الطلبيات', 'Tap to view orders') : '', adminHome ? (profitKnown ? fmt(Math.round(profit)) : '—') : '')}`}
+      adminDash ? t('اضغط لعرض الطلبيات', 'Tap to view orders') : '', adminDash ? (profitKnown ? fmt(Math.round(profit)) : '—') : '')}`}
     </div>
-    ${confirmationView ? '' : bestProductsPanel}
+    ${confirmationView || adminProduct ? '' : bestProductsPanel}
     </div>
-    ${adminHome ? '' : `<div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
+    ${adminHome ? '' : adminProduct ? `<div class="card dorvilo-strip-card"><div class="dorvilo-strip-head"><h3>حالات ما قبل الشحن</h3><span class="chip">الطلبات (${orders.length} من أصل ${ordersVisibleTotal} ظاهرة)</span></div>
+      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`
+    : `<div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`}
     <div class="grid two">
-      <div class="card"><h3>${adminHome ? t('نسبة التأكيد', 'Confirmation rate') : 'نسبة التأكيد'}</h3><div class="donut-wrap">${adminHome ? donut(adminConfirmationRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التأكيد', 'Confirmation rate')) : donut(st.rate)}
+      <div class="card"><h3>${adminDash ? t('نسبة التأكيد', 'Confirmation rate') : 'نسبة التأكيد'}</h3><div class="donut-wrap">${adminDash ? donut(adminConfirmationRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التأكيد', 'Confirmation rate')) : donut(st.rate)}
         <div class="legend">
-          <div><span class="dot" style="background:${adminHome ? '#1E7A46' : '#00C853'}"></span>${adminHome ? t('الطلبات المؤكدة', 'Confirmed orders') : 'الطلبات المؤكدة'} <b>${adminHome ? adminConfirmed.length : st.confirmed}</b></div>
-          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminHome ? '#94A3B8' : '#2962FF'}"></span>${adminHome ? t('كوست التأكيد', 'Confirmation cost') : 'كوست التأكيد'} <b>${confirmationCostUsd !== null ? '$' + confirmationCostUsd.toFixed(2) : '—'}</b></div>
-          ${adminHome ? '' : `<div class="muted">كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})</div>`}`}
+          <div><span class="dot" style="background:${adminDash ? '#1E7A46' : '#00C853'}"></span>${adminDash ? t('الطلبات المؤكدة', 'Confirmed orders') : 'الطلبات المؤكدة'} <b>${adminDash ? adminConfirmed.length : st.confirmed}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminDash ? '#94A3B8' : '#2962FF'}"></span>${adminDash ? t('كوست التأكيد', 'Confirmation cost') : 'كوست التأكيد'} <b>${confirmationCostUsd !== null ? '$' + confirmationCostUsd.toFixed(2) : '—'}</b></div>
+          ${adminDash ? '' : `<div class="muted">كوست التأكيد = الإنفاق الكلي في الفترة ÷ الطلبات المؤكدة (${st.confirmed})</div>`}`}
         </div></div></div>
-      <div class="card"><h3>${adminHome ? t('نسبة التوصيل', 'Delivery rate') : 'نسبة التوصيل — من بيانات شركة التوصيل'}</h3><div class="donut-wrap">${adminHome ? donut(adminDeliveryRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التوصيل', 'Delivery rate')) : donut(deliveryRate, '#7C3AED')}
+      <div class="card"><h3>${adminDash ? t('نسبة التوصيل', 'Delivery rate') : 'نسبة التوصيل — من بيانات شركة التوصيل'}</h3><div class="donut-wrap">${adminDash ? donut(adminDeliveryRate, '#1E7A46', 'var(--dorvilo-border)', t('نسبة التوصيل', 'Delivery rate')) : donut(deliveryRate, '#7C3AED')}
         <div class="legend">
-          <div><span class="dot" style="background:${adminHome ? '#1E7A46' : '#00C853'}"></span>${adminHome ? t('الطلبات المسلمة', 'Delivered orders') : 'الطلبات المسلّمة'} <b>${cDelivered.length}</b></div>
-          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminHome ? '#94A3B8' : '#FF1744'}"></span>${adminHome ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي'} <b>${finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—'}</b></div>
-          ${adminHome ? '' : `<div class="muted">الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})</div>`}`}
+          <div><span class="dot" style="background:${adminDash ? '#1E7A46' : '#00C853'}"></span>${adminDash ? t('الطلبات المسلمة', 'Delivered orders') : 'الطلبات المسلّمة'} <b>${cDelivered.length}</b></div>
+          ${confirmationView ? '' : `<div><span class="dot" style="background:${adminDash ? '#94A3B8' : '#FF1744'}"></span>${adminDash ? t('الكوست النهائي', 'Final cost') : 'الكوست النهائي'} <b>${finalCostUsd !== null ? '$' + finalCostUsd.toFixed(2) : '—'}</b></div>
+          ${adminDash ? '' : `<div class="muted">الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})</div>`}`}
         </div></div></div>
     </div>
-    ${adminHome ? adminFooter + '</div>' : ordersTable(orders, fst, adminEn)}`;
+    ${adminHome ? adminFooter + '</div>' : adminProduct ? ordersTable(orders, fst, adminEn) + adminFooter + '</div>' : ordersTable(orders, fst, adminEn)}`;
 
   bindMetaSyncBtns();
   if (!confirmationView && state.settings.metaConfigured && state.metaPeriod !== metaPeriodKey() && !state.metaLoading) {
@@ -1908,7 +2018,7 @@ function renderDashboard() {
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
     const open = () => {
-      if (adminHome && el.dataset.kpi === 'inTransit') { location.hash = '#/shipments'; window.scrollTo(0, 0); return; }
+      if (adminDash && el.dataset.kpi === 'inTransit') { location.hash = '#/shipments'; window.scrollTo(0, 0); return; }
       openKpiDetails(el.dataset.kpi);
     };
     el.addEventListener('click', open);
@@ -1932,8 +2042,7 @@ function renderDashboard() {
     }
     state.period = el.dataset.period; localStorage.setItem(`period:${state.user.id}`, state.period); render();
   }));
-  if (adminHome) {
-    $('#admin-brand-btn')?.addEventListener('click', toggleSidebar);
+  if (adminDash) {
     // مسودة التاريخ تبقى كما كتبها المدير عند أي تحديث صامت، ولا تُطبق
     // على الحسابات إلا بزر «تطبيق» وحده.
     const syncDateApply = () => {
@@ -1944,17 +2053,6 @@ function renderDashboard() {
     $('#admin-custom-from')?.addEventListener('change', (e) => { state.adminCustomDraftFrom = e.target.value; syncDateApply(); });
     $('#admin-custom-to')?.addEventListener('input', (e) => { state.adminCustomDraftTo = e.target.value; });
     syncDateApply();
-    document.querySelectorAll('[data-admin-lang]').forEach((el) => el.addEventListener('click', () => {
-      state.adminLang = el.dataset.adminLang === 'en' ? 'en' : 'ar';
-      localStorage.setItem(`adminLang:${state.user.id}`, state.adminLang);
-      render();
-    }));
-    $('#admin-theme-btn')?.addEventListener('click', () => {
-      document.body.classList.toggle('dark');
-      localStorage.setItem(`adminTheme:${state.user.id}`,
-        document.body.classList.contains('dark') ? 'dark' : 'light');
-      render();
-    });
     $('#admin-custom-apply')?.addEventListener('click', () => {
       const from = $('#admin-custom-from')?.value || '';
       // نهاية فارغة تُعتبر اليوم افتراضيًا عند التطبيق.
@@ -1971,34 +2069,20 @@ function renderDashboard() {
       localStorage.setItem(`period:${state.user.id}`, 'custom');
       render();
     });
-    const openAdminPanel = (kind) => {
-      const panels = {
-        youtube: [t('التعلم على المنصة في يوتيوب', 'Learn the platform on YouTube'),
-          t('لم يُضف رابط قناة يوتيوب إلى المنصة بعد، لذلك لا نعرض رابطًا مخترعًا. عند إضافة الرابط الرسمي سيفتح هذا الزر الدروس مباشرة.', 'No YouTube channel link has been added to the platform yet, so no invented link is shown. Once the official link is added, this button will open the tutorials directly.')],
-        support: [t('الدعم', 'Support'),
-          `${t('للدعم التجاري', 'Commercial support')}: <a href="tel:+213770312656" dir="ltr"><b>+213 770 31 26 56</b></a>`],
-        announcements: [t('الإعلانات', 'Announcements'),
-          t('لا إعلانات أو تحديثات منشورة من الشركة عبر المنصة حاليًا.', 'There are currently no company announcements or updates published through the platform.')],
-      };
-      const [title, body] = panels[kind] || panels.announcements;
-      openModal(`<h2>${esc(title)}</h2><p style="line-height:1.9;margin:12px 0">${body}</p>
-        <div class="modal-foot"><button class="btn primary" id="admin-panel-close">${t('إغلاق', 'Close')}</button></div>`);
-      $('#admin-panel-close').addEventListener('click', closeModal);
-      enhanceAdminModal(title);
-    };
-    document.querySelectorAll('[data-admin-panel]').forEach((el) =>
-      el.addEventListener('click', () => openAdminPanel(el.dataset.adminPanel)));
     document.querySelectorAll('[data-best-product]').forEach((el) => el.addEventListener('click', () => {
       location.hash = routeFor('product', el.dataset.bestProduct);
       window.scrollTo(0, 0);
     }));
+    // فيديوهات تعليمية في فوتر الاستقبال/المنتج تفتح لوحة الشريط نفسها
+    document.querySelectorAll('#content [data-admin-panel]').forEach((el) =>
+      el.addEventListener('click', () => openBarPanel(el.dataset.adminPanel)));
   }
   document.querySelectorAll('.status-pill[data-status]').forEach((el) => el.addEventListener('click', () => {
     state.filters.status = state.filters.status === el.dataset.status ? '' : el.dataset.status;
     render();
   }));
   layoutKpiMasonry();
-  if (adminHome && adminFocusKey && document.activeElement === document.body) {
+  if (adminDash && adminFocusKey && document.activeElement === document.body) {
     const at = adminFocusKey.lastIndexOf('@');
     const selector = at > 0 ? adminFocusKey.slice(0, at) : adminFocusKey;
     const index = at > 0 ? adminFocusKey.slice(at + 1) : undefined;
@@ -2057,10 +2141,16 @@ const deleteBtn = (o, en = false) => isAdmin()
   ? `<button class="icon-btn delete-btn" data-id="${o.id}" title="${en ? 'Delete permanently from database' : 'حذف نهائي من قاعدة البيانات'}">🗑</button>` : '';
 function ordersTable(orders, fst, en = false) {
   const L = (ar, enText) => en ? enText : ar;
+  const admin = isAdmin();
+  // تحديد المدير مثل لقطة ميلود: مربع واضح أحمر عند الاختيار مع رمز
+  // التتبع إن وجد وإلا رقم الطلب، وتاريخ الطلب تحته. غير المدير كما كان.
+  const selCell = (o, ship) => admin
+    ? `<label class="dorvilo-sel"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
+    : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>`;
   const rows = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    return `<tr>
-      <td><input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
+    return `<tr class="${admin && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
+      <td>${selCell(o, ship)}</td>
       <td><div class="cell-main">${esc(o.customer_name) || '—'}</div><div class="cell-sub">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
       <td style="white-space:nowrap"><div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div><div class="cell-sub">#${o.id}</div></td>
       <td><div class="cell-main"><span class="chip">${esc(o.wilaya || o.commune) || '—'}</span> ${canPrepareShipment() ? `<button class="icon-btn zone-edit-btn" data-id="${o.id}" data-kind="zone" title="${L('تعديل المنطقة', 'Edit region')}">✏️</button>` : ''}</div></td>
@@ -2087,10 +2177,11 @@ function ordersTable(orders, fst, en = false) {
   }).join('');
   const cards = orders.map((o) => {
     const ship = shipmentOf(o.id);
-    return `<div class="order-card">
+    return `<div class="order-card${admin && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
+      ${admin ? selCell(o, ship) : ''}
       <div style="display:flex;justify-content:space-between;gap:8px">
         <div><div class="cell-main">${esc(o.customer_name)}</div><div class="cell-sub">${esc(o.product)} ×${o.quantity} · ${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div></div>
-        <span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span></div>
+        <span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span></div>
       <div class="cell-sub" style="margin:8px 0" dir="ltr">${esc(String(o.phone||'').replace(/\D/g,'').replace(/^218/,'').replace(/^0/,'').replace(/^/,'0'))}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
@@ -2099,7 +2190,7 @@ function ordersTable(orders, fst, en = false) {
       <label class="cell-sub" style="display:block;margin:8px 0">${L('ملاحظات', 'Notes')}${freeNotesInput(o, 'width:100%', en)}</label>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span><span class="muted">${esc(o.day)}</span>
-        ${ship ? `<span class="pill" style="background:${SHIP_COLORS[ship.status_code] || '#9AA3AB'}">${esc(ship.status_name)}</span>` : ''}
+        ${ship ? `<span class="pill" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
         <button class="icon-btn detail-btn" data-id="${o.id}">🕘</button>
         ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button class="btn primary ship-btn" data-id="${o.id}" style="height:34px">${L('رفع', 'Upload')} 🚚</button>` : ''} ${hideBtn(o, en)} ${deleteBtn(o, en)}
       </div></div>`;
@@ -2107,11 +2198,12 @@ function ordersTable(orders, fst, en = false) {
 
   return `<div class="card table-card orders-table-card">
     <div class="toolbar">
-      <h3>${L('الطلبات', 'Orders')} <span class="count">(${orders.length} ${L('من أصل', 'of')} ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden)).length} ${L('ظاهرة', 'shown')})</span></h3>
+      <h3>${L('الطلبات', 'Orders')} <span class="count">(${orders.length} ${L('من أصل', 'of')} ${scopedOrders().filter((o) => !isUploadedOrder(o) && (!o.hidden_from_table || state.showHidden) && (!admin || inPeriod(o.day || o.created_at, state.period))).length} ${L('ظاهرة', 'shown')})</span></h3>
       <span class="chip grey">${L('مؤكدة بالفلتر', 'Confirmed in filter')}: ${fst.confirmed}</span>
       <div class="spacer"></div>
       ${canSync() ? `<label class="btn outline" style="margin:0">${L('استيراد CSV', 'Import CSV')}<input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
-      ${isConfirmation() ? '' : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">${L('تصدير CSV', 'Export CSV')}</a>`}
+      ${isConfirmation() ? '' : admin ? `<button type="button" class="btn outline" id="export-selected">${L('تصدير CSV', 'Export CSV')}</button>`
+        : `<a class="btn outline" href="/api/export/csv${state.product ? '?product=' + encodeURIComponent(state.product) : ''}">${L('تصدير CSV', 'Export CSV')}</a>`}
       <button class="btn outline" id="filter-btn">⚙ ${L('الفلاتر', 'Filters')}</button>
       ${state.selected.size ? `<span class="chip">${L('محددة', 'Selected')}: ${state.selected.size}</span>
       ${canConfirm() ? `<select id="bulk-status" style="height:36px"><option value="">${L('تغيير الحالة…', 'Change status…')}</option>${state.statuses.map((st) => `<option>${st}</option>`).join('')}</select>` : ''}
@@ -2120,8 +2212,9 @@ function ordersTable(orders, fst, en = false) {
       ${isAdmin() ? `<button class="btn outline danger" id="bulk-delete">🗑 ${L('حذف المحددة', 'Delete selected')}</button>` : ''}
 }` : ''}
     </div>
+    ${orders.length && admin ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll"><table><thead><tr>
-      <th><input type="checkbox" id="sel-all" title="${L('تحديد كل الطلبات', 'Select all orders')}"></th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('المنطقة الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>
+      <th>${admin ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('المنطقة الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>
       <th>${L('حالة الطلب', 'Order status')}</th><th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر', 'Uploaded orders do not appear in the table; sync Google Sheet, import CSV, or adjust filters')}</div></div>`}
@@ -2129,7 +2222,7 @@ function ordersTable(orders, fst, en = false) {
 }
 
 function bindTable() {
-  const en = adminEnHome();
+  const en = isAdmin() && state.adminLang === 'en';
   const L = (ar, enText) => en ? enText : ar;
   const patch = async (id, body) => {
     try {
@@ -2167,9 +2260,14 @@ function bindTable() {
   }));
   document.querySelectorAll('.detail-btn').forEach((el) => el.addEventListener('click', () => openOrderDetail(Number(el.dataset.id))));
   document.querySelectorAll('.ship-btn').forEach((el) => el.addEventListener('click', () => openShipModal([Number(el.dataset.id)])));
-  $('#sel-all')?.addEventListener('change', (e) => {
-    document.querySelectorAll('.sel').forEach((el) => { el.checked = e.target.checked; e.target.checked ? state.selected.add(Number(el.dataset.id)) : state.selected.delete(Number(el.dataset.id)); });
-    render();
+  const uniqueVisible = [...new Set([...document.querySelectorAll('.orders-table-card .sel')].map((el) => Number(el.dataset.id)))];
+  document.querySelectorAll('.sel-all').forEach((box) => {
+    box.checked = uniqueVisible.length > 0 && uniqueVisible.every((id) => state.selected.has(id));
+    box.indeterminate = !box.checked && uniqueVisible.some((id) => state.selected.has(id));
+    box.addEventListener('change', (e) => {
+      uniqueVisible.forEach((id) => { e.target.checked ? state.selected.add(id) : state.selected.delete(id); });
+      render();
+    });
   });
   $('#bulk-ship')?.addEventListener('click', async () => {
     if (await confirmPopup(L(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`, `Upload ${state.selected.size} orders to the delivery company?`), en)) openShipModal([...state.selected]);
@@ -2227,18 +2325,54 @@ function bindTable() {
     } catch (err) { toast(err.message, true); }
   });
   $('#filter-btn')?.addEventListener('click', openFilterModal);
+  $('#export-selected')?.addEventListener('click', async () => {
+    // تصدير المدير للمحددة فقط: بلا تحديد رسالة واضحة ولا تنزيل كلي صامت
+    const ids = [...state.selected];
+    if (!ids.length) { toast('حدّد طلبات أولًا: التصدير للمحددة فقط، ولن يُصدَّر الكل دون تحديد.', true, 'warn'); return; }
+    try {
+      const res = await fetch('/api/export/csv', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.sessionToken || ''}` },
+        body: JSON.stringify({ ids }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'تعذّر التصدير');
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'orders-selected.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast(`تم تصدير ${ids.length} طلبية محددة فقط`);
+    } catch (err) { toast(err.message, true); }
+  });
   $('#csv-file')?.addEventListener('change', async (e) => {
     const file = e.target.files[0]; if (!file) return;
     try {
       const r = await api('/api/import/csv', { method: 'POST', body: { csv: await file.text() } });
-      toast(r.message); await refresh();
+      await refresh().catch(() => {});
+      if (isAdmin() && Array.isArray(r.rejected)) {
+        // تقرير الاستيراد الخارجي: جديد/مكرر/مرفوض بأسبابه، والموجود لم يتغير
+        const rejectedHtml = r.rejected.length
+          ? `<h3>صفوف مرفوضة (${r.rejected.length})</h3><ul class="dorvilo-rejected">${r.rejected.map((x) => `<li>صف ${x.row}: ${esc(x.reason)}</li>`).join('')}</ul>`
+          : '<p>لا صفوف مرفوضة.</p>';
+        openModal(`<h2>نتيجة الاستيراد الخارجي</h2>
+          <p style="line-height:1.9">${esc(r.message)}</p>${rejectedHtml}
+          <div class="modal-foot"><button class="btn primary" id="import-report-close">إغلاق</button></div>`);
+        enhanceAdminModal('نتيجة الاستيراد الخارجي');
+        $('#import-report-close').addEventListener('click', closeModal);
+      } else toast(r.message);
     } catch (err) { toast(err.message, true); }
+    e.target.value = '';
   });
 }
 
 function openFilterModal() {
   const f = state.filters;
-  const en = adminEnHome();
+  const en = isAdmin() && state.adminLang === 'en';
   const L = (ar, enText) => en ? enText : ar;
   openModal(`<h2>${L('فلاتر الطلبات', 'Order filters')}</h2>
     <label>${L('حالة ما قبل الشحن', 'Pre-shipment status')}</label>
@@ -2331,9 +2465,9 @@ function enhanceAdminModal(label) {
   if (!modal) return;
   const opener = document.activeElement;
   modal.classList.add('dorvilo-admin-modal');
-  if (document.body.classList.contains('drovia-admin-home')) {
-    modal.setAttribute('dir', adminEnHome() ? 'ltr' : 'rtl');
-    modal.setAttribute('lang', adminEnHome() ? 'en' : 'ar');
+  if (document.body.classList.contains('dorvilo-admin')) {
+    modal.setAttribute('dir', adminEnDash() ? 'ltr' : 'rtl');
+    modal.setAttribute('lang', adminEnDash() ? 'en' : 'ar');
   }
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
@@ -2551,7 +2685,7 @@ function renderProducts() {
       + ` (توصيل ${fmt(st.deliveryFees || 0)} · تحصيل ${fmt(st.collectionFees || 0)} · وزن زائد ${fmt(st.extraWeightFees || 0)} · عمولة توصيل (لا تُجمع فوق كل الرسوم المستحقة) ${fmt(st.deliveryCommission || 0)} · ضريبة/بريد ${fmt((st.tax || 0) + (st.postFees || 0))})`
       + ` · المستحق <b>${fmt(st.deliveredDue || 0)}</b> · الفرق عن سعر المنتج <b>${(st.shortfallFromPrice || 0) > 0 ? '−' + fmt(st.shortfallFromPrice) : fmt(0)}</b>` : '');
   const editing = catalog.find((pr) => pr.id === editingCatalogId);
-  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+  $('#content').innerHTML = `<div class="grid two${isAdmin() ? ' dorvilo-page dorvilo-products' : ''}" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
       <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
       وسعر شرائه العام مرة واحدة إن كان ثابتًا لكل متغير، ثم كل متغير
@@ -2701,6 +2835,7 @@ function renderProducts() {
 
 // ---------- المخزون ----------
 function renderInventory() {
+  const admin = isAdmin();
   const kw = (txt) => String(txt || '').split(/[,،]/).map((x) => x.trim()).filter(Boolean);
   const normAr = (v) => String(v || '').toLowerCase()
     .replace(/[ً-ٰٟ]/g, '').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[إأآ]/g, 'ا')
@@ -2709,8 +2844,8 @@ function renderInventory() {
   const piecesOf = (x) => deliveredPiecesOf(x, x.ref_number ? orderByRef.get(x.ref_number) || null : null);
   const matches = (keys, x) => keys.some((k) => normAr(x.description).includes(normAr(k)));
   const allCs = state.companyShipments || [];
-  const remColorOf = (remaining) => remaining === null || remaining === undefined ? '#9AA3AB'
-    : remaining === 0 ? '#E11D48' : remaining <= 10 ? '#D97706' : '#16A34A';
+  const remColorOf = (remaining) => remaining === null || remaining === undefined ? (admin ? '#5B6B7F' : '#9AA3AB')
+    : remaining === 0 ? (admin ? '#C92A2A' : '#E11D48') : remaining <= 10 ? '#D97706' : (admin ? '#1E7A46' : '#16A34A');
   // المنتجات المسجلة: كل SKU له مخزونه الخاص الذي نتفقده منه — صف لمجموع
   // المنتج باسمه من الشيت، وتحت كل متغير باسمه ومعرفه وكميته التي يدخلها
   // ميلود. المتبقي الآن لكل متغير: كميته − المرفوعة بمعرفه + المرتجع الذي
@@ -2723,17 +2858,17 @@ function renderInventory() {
         ${inputHtml || ''}
         ${remaining !== null && returning ? `<div class="cell-sub">بعد دخول المرتجع: ${inv.remainingAfterReturns ?? remaining + returning}</div>` : ''}</td>
       <td><span class="chip">${inv.uploadedPieces || 0}</span></td>
-      <td><span class="pill" style="background:#16A34A">${inv.deliveredPieces || 0}</span></td>
-      <td><span class="pill" style="background:#E11D48">${inv.warehouseReturnedPieces ?? inv.returnedPieces ?? 0}</span></td>
-      <td><span class="pill" style="background:#F59E0B">${returning}</span></td>
-      <td><span class="pill" style="background:#2563EB">${inv.inTransitPieces || 0}</span></td>`;
+      <td><span class="pill" style="background:${admin ? '#1E7A46' : '#16A34A'}">${inv.deliveredPieces || 0}</span></td>
+      <td><span class="pill" style="background:${admin ? '#C92A2A' : '#E11D48'}">${inv.warehouseReturnedPieces ?? inv.returnedPieces ?? 0}</span></td>
+      <td><span class="pill" style="background:${admin ? '#D97706' : '#F59E0B'}">${returning}</span></td>
+      <td><span class="pill" style="background:${admin ? '#10243E' : '#2563EB'}">${inv.inTransitPieces || 0}</span></td>`;
   };
   const catalogRows = (state.catalog || []).map((pr) => {
     const inv = pr.inventory || {};
     const variantRows = (pr.variants || []).map((v) => {
       const vi = v.inventory || {};
       return `<tr class="variant-stock-row"><td><div class="cell-main">↳ ${esc(v.variant_name || '—')}</div>
-        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${v.effective_purchase_price === null || v.effective_purchase_price === undefined ? '' : ` · سعر الشراء: ${fmt(v.effective_purchase_price)}`}</div></td>
+        <div class="cell-sub">المعرف: <span dir="ltr">${esc(v.sku)}</span>${admin || v.effective_purchase_price === null || v.effective_purchase_price === undefined ? '' : ` · سعر الشراء: ${fmt(v.effective_purchase_price)}`}</div></td>
         ${invCells(vi, `<input type="number" class="variant-stock-inp" data-variant-id="${v.id}" min="0" step="1"
           value="${vi.initial ?? ''}" placeholder="الكمية" style="width:84px"
           title="كمية هذا المتغير عندك الآن" ${isAdmin() ? '' : 'disabled'}>`)}
@@ -2773,14 +2908,14 @@ function renderInventory() {
         <input type="number" class="stock-inp" data-name="${esc(st.name)}" min="0" value="${st.stock || 0}" style="width:72px" title="المخزون الحالي عندك">
         ${remaining !== null && returningPieces ? `<div class="cell-sub">بعد دخول المرتجع: ${remaining + returningPieces}</div>` : ''}</td>
       <td><span class="chip">${uploadedPieces}</span></td>
-      <td><span class="pill" style="background:#16A34A">${deliveredPieces}</span></td>
-      <td><span class="pill" style="background:#E11D48">${warehouseReturnedPieces}</span></td>
-      <td><span class="pill" style="background:#F59E0B">${returningPieces}</span></td>
-      <td><span class="pill" style="background:#2563EB">${inTransitPieces}</span></td></tr>`;
+      <td><span class="pill" style="background:${admin ? '#1E7A46' : '#16A34A'}">${deliveredPieces}</span></td>
+      <td><span class="pill" style="background:${admin ? '#C92A2A' : '#E11D48'}">${warehouseReturnedPieces}</span></td>
+      <td><span class="pill" style="background:${admin ? '#D97706' : '#F59E0B'}">${returningPieces}</span></td>
+      <td><span class="pill" style="background:${admin ? '#10243E' : '#2563EB'}">${inTransitPieces}</span></td></tr>`;
   }).join('');
   const rows = catalogRows + legacyRows;
-  $('#content').innerHTML = `<div class="card table-card"><div class="toolbar"><h3>📦 المخزون</h3>
-    <span class="chip grey">الأرقام بالقطع: كل متغير باسمه ومعرفه وكميته الخاصة؛ المتبقي = الكمية − المرفوعة بمعرفه + المرتجع الذي دخل المخزن؛ المرتجع في الطريق لا يدخل حتى يصل المخزن</span>
+  $('#content').innerHTML = `<div class="card table-card${admin ? ' dorvilo-page dorvilo-inventory' : ''}"><div class="toolbar"><h3>${admin ? 'المخزون' : '📦 المخزون'}</h3>
+    ${admin ? '' : '<span class="chip grey">الأرقام بالقطع: كل متغير باسمه ومعرفه وكميته الخاصة؛ المتبقي = الكمية − المرفوعة بمعرفه + المرتجع الذي دخل المخزن؛ المرتجع في الطريق لا يدخل حتى يصل المخزن</span>'}
     <div class="spacer"></div><button class="btn primary" id="inv-refresh">🔄 تحديث من الشركة</button></div>
     <div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المخزون الباقي الآن</th>
     <th>مرفوعة للشركة</th><th>مسلّمة</th><th>مرتجع دخل المخزن</th><th>مرتجع في الطريق</th><th>قيد التوصيل</th></tr></thead>
@@ -2812,6 +2947,7 @@ function renderInventory() {
 // ---------- الشحنات ----------
 function renderShipments() {
   const confirmationView = isConfirmation();
+  const admin = isAdmin();
   // جدول شحنات شركة التوصيل يعرض كل الشحنات قيد التوصيل دائمًا،
   // بغض النظر عن الفترة المحددة؛ فلتر الفترة لخانات الأعداد وحدها.
   const st = statsOf(state.orders);
@@ -2859,17 +2995,64 @@ function renderShipments() {
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
-  $('#content').innerHTML = `
+  // مدير: فقاعات بكل حالات شركة التوصيل الفعلية بعدّادات حقيقية من
+  // البيانات (الصفر يظهر للحالة المعروفة)، والافتراضي قيد التوصيل نحو
+  // الزبون فقط كما هو متفق. الضغط يفلتر الجدول فعلًا.
+  const aFilter = state.adminShipFilter || 'in-transit';
+  const allCounts = new Map();
+  for (const x of allCompany) allCounts.set(x.status_code, (allCounts.get(x.status_code) || 0) + 1);
+  const knownAll = new Set(ALL_COMPANY_SHIP_STATUSES.map(([c]) => c));
+  const extraAll = [...new Map(allCompany.filter((x) => x.status_code && !knownAll.has(x.status_code))
+    .map((x) => [x.status_code, x.status_name || x.status_code])).entries()];
+  const companyStatuses = [...ALL_COMPANY_SHIP_STATUSES.map(([c, n]) => [c,
+    allCompany.find((x) => x.status_code === c)?.status_name || n]), ...extraAll];
+  const aShownAll = !admin ? [] : aFilter === 'in-transit' ? cs
+    : aFilter === 'all' ? allCompany : allCompany.filter((x) => x.status_code === aFilter);
+  // عرض بدفعات حتى لا يتجمد الهاتف بآلاف الصفوف: العدّاد الكلي صادق
+  // والجدول يعرض دفعة، و«عرض المزيد» يكمل الباقي دون تغيير أي حساب.
+  const aLimit = state.adminShipLimit || 200;
+  const aShown = aShownAll.slice(0, aLimit);
+  const aBubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-ship-bubble ${aFilter === value ? 'active' : 'dim'}"
+    data-admin-ship-status="${esc(value)}" aria-pressed="${aFilter === value}"
+    style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
+  const aBubbles = admin ? `<div class="pill-strip dorvilo-ship-bubbles">
+      ${aBubble('in-transit', 'قيد التوصيل', cs.length, '#10243E')}
+      ${aBubble('all', 'الكل', allCompany.length, '#D9480F')}
+      ${companyStatuses.map(([c, n]) => aBubble(c, n, allCounts.get(c) || 0, shipColorAdmin(c))).join('')}
+    </div>` : '';
+  const aRows = aShown.map((x) => `<tr>
+      <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" dir="ltr">${esc(x.code)}</a></div>
+        <div class="cell-sub">${esc(x.company_created_at || '')}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</div></td>
+      <td><div class="cell-main">${esc(x.recipient_name || '—')}</div>
+        <div class="cell-sub" dir="ltr" style="text-align:right">${esc(x.recipient_mobile || '')}</div>
+        <div class="cell-sub">${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</div></td>
+      <td><div class="cell-main">${esc(sheetProductNameOf(x) || '—')}</div></td>
+      <td><span class="pill" style="background:${shipColorAdmin(x.status_code)}">${esc(x.status_name || x.status_code)}</span>
+        ${x.attempts != null ? `<div class="cell-sub">محاولات: ${x.attempts}</div>` : ''}
+        ${x.company_notes ? `<div class="cell-sub">${esc(x.company_notes)}</div>` : ''}</td>
+      <td><div class="cell-main">${fmt(x.price || 0)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)}</div></td>
+      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div></td>
+      <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع</span>'}</td>
+      <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
+    </tr>`).join('');
+  $('#content').innerHTML = `${admin ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
-      ${kpi('🏢', 'rgba(124,58,237,.12)', uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة',
+      ${kpi('🏢', admin ? 'rgba(16,36,62,.08)' : 'rgba(124,58,237,.12)', uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة',
         `<div class="kpi-sub">المؤكدة ${uploadedCalc.confirmedCount} − كرسي الصلاة ${uploadedCalc.excludedPrayerChairCount}</div>`)}
-      ${kpi('✅', 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة في الفترة')}
+      ${kpi('✅', admin ? 'rgba(30,122,70,.10)' : 'rgba(101,184,0,.14)', cDelivered.length, 'مسلّمة في الفترة')}
       ${kpi('↩️', 'rgba(245,158,11,.14)', cReturned.length, confirmationView ? 'مرتجعة في الفترة' : `مرتجعة في الفترة (تكلفتها ${fmt(cReturnsCost)})`)}
-      ${confirmationView ? '' : `${kpi('💵', 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}
-      ${kpi('🧾', 'rgba(227,6,19,.1)', fmt(cDueRemaining), 'المستحق لك عن مسلّمات ومرتجعات الفترة',
+      ${confirmationView ? '' : `${kpi('💵', admin ? 'rgba(16,36,62,.08)' : 'rgba(15,118,110,.12)', fmt(cCollected), 'محصّل من الزبائن')}
+      ${kpi('🧾', admin ? 'rgba(217,72,15,.10)' : 'rgba(227,6,19,.1)', fmt(cDueRemaining), 'المستحق لك عن مسلّمات ومرتجعات الفترة',
         cWithdrawn ? `<div class="kpi-sub">قبل السحب ${fmt(cDue)} · سُحب ${fmt(cWithdrawn)}</div>` : '')}`}
     </div>
+    ${admin ? `<div class="card table-card dorvilo-ship-card"><div class="toolbar">
+      <h3>الطلبات والتتبع <span class="count">(${aShownAll.length} من أصل ${allCompany.length} ظاهرة)</span></h3></div>
+      ${aBubbles}
+      ${aShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود / التاريخ</th><th>الزبون</th><th>المنتج</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${aRows}</tbody></table></div>
+      ${aShownAll.length > aShown.length ? `<div class="dorvilo-more"><span>المعروض في الجدول ${aShown.length} من ${aShownAll.length}</span><button type="button" class="btn outline" id="admin-ship-more">عرض المزيد</button></div>` : ''}`
+      : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات في هذه الحالة' : 'لم تُجلب بيانات الشركة بعد'}</b><div>النظام يحدّث بيانات شركة التوصيل كل ثلاث دقائق</div></div>`}
+    </div></div>` : `
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل قيد التوصيل <span class="count">(${cs.length})</span></h3>
       <div class="spacer"></div>
       <select id="company-filter" title="حالة الشحنة في طريقها إلى الزبون">
@@ -2885,6 +3068,7 @@ function renderShipments() {
       ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
       : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
+    `}
     `;
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); renderShipments();
@@ -2901,6 +3085,12 @@ function renderShipments() {
   document.querySelectorAll('[data-ship-status]').forEach((el) => el.addEventListener('click', () => {
     state.companyFilter = el.dataset.shipStatus; renderShipments();
   }));
+  document.querySelectorAll('[data-admin-ship-status]').forEach((el) => el.addEventListener('click', () => {
+    state.adminShipFilter = el.dataset.adminShipStatus; state.adminShipLimit = 200; renderShipments();
+  }));
+  $('#admin-ship-more')?.addEventListener('click', () => {
+    state.adminShipLimit = (state.adminShipLimit || 200) + 200; renderShipments();
+  });
   $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; renderShipments(); const el = $('#company-search'); el.focus(); el.setSelectionRange(v.length, v.length); });
   document.querySelectorAll('.company-detail').forEach((a) => a.addEventListener('click', async (e) => {
     e.preventDefault();
@@ -3191,15 +3381,15 @@ async function openPayoutDetails(ids) {
     openModal(payoutDetailsHtml(detailsList), 'payout-modal');
     bindPayoutDetailTools(detailsList);
     $('#payout-details-close')?.addEventListener('click', closeModal);
-    if (document.body.classList.contains('drovia-admin-home')) {
-      enhanceAdminModal(state.adminLang === 'en' ? 'Withdrawal details' : 'تفاصيل السحب');
+    if (isAdmin()) {
+      enhanceAdminModal(state.adminLang === 'en' && adminEnHome() ? 'Withdrawal details' : 'تفاصيل السحب');
     }
   } catch (e) {
     openModal(`<h2>🏧 تفاصيل السحب</h2><p class="error">${esc(e.message)}</p>
       <div class="modal-foot"><button class="btn" id="payout-details-close">إغلاق</button></div>`, 'payout-modal');
     $('#payout-details-close')?.addEventListener('click', closeModal);
-    if (document.body.classList.contains('drovia-admin-home')) {
-      enhanceAdminModal(state.adminLang === 'en' ? 'Withdrawal details' : 'تفاصيل السحب');
+    if (isAdmin()) {
+      enhanceAdminModal(state.adminLang === 'en' && adminEnHome() ? 'Withdrawal details' : 'تفاصيل السحب');
     }
   }
 }
@@ -3218,10 +3408,42 @@ function renderPayouts() {
     const dt = new Date(`${d}T12:00:00`);
     return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('ar-LY-u-nu-latn', { weekday: 'long' });
   };
-  // القائمة تاريخ السحب فقط؛ كل التفاصيل مخزنة وتظهر في البوب اب عند الضغط.
-  $('#content').innerHTML = `<div class="card table-card payout-page">
+  const admin = isAdmin();
+  // مدير: صف لكل دفعة من ملخص لقطات طرودها بعينها؛ غير متاح «—» بلا
+  // اختراع، ولا حذف/تعديل. غير المدير: قائمة تواريخ السحب كما كانت.
+  const moneyOrDash = (v, known, parcels) => (v === null || v === undefined || !known || (parcels && known < parcels) ? '—' : fmt(v));
+  const payoutRow = (x) => {
+    const sm = x.summary || null;
+    const parcels = sm ? sm.parcel_count : null;
+    const ratio = sm && parcels ? Math.round((sm.delivered_count / parcels) * 100) : null;
+    const receipt = x.source === 'company' ? '<span class="chip dorvilo-receipt-ok">مستلمة من الشركة</span>'
+      : '<span class="chip grey">مسجّلة يدويًا</span>';
+    return `<div class="dorvilo-payout-row${x.payout_date === localDateStr() ? ' today' : ''}">
+      <div class="dorvilo-payout-id"><b>#${x.id}</b><span>${esc(x.payout_date)}</span><small>${esc(dateLabel(x.payout_date))}${x.payout_date === localDateStr() ? ' · اليوم' : ''}</small>
+        ${x.reference ? `<small dir="ltr">${esc(x.reference)}</small>` : ''}</div>
+      <div class="dorvilo-payout-parcels"><b>${parcels === null ? '—' : parcels}</b><small>عدد الطرود</small></div>
+      <div class="dorvilo-payout-badges">${sm
+        ? `<span class="pill" style="background:#1E7A46">مسلمة ${sm.delivered_count}</span>
+           <span class="pill" style="background:#C92A2A">مرتجعة ${sm.returned_count}</span>
+           <span class="pill" style="background:#64748B">ملغاة/مرفوضة ${sm.cancelled_count}</span>
+           ${parcels - sm.delivered_count - sm.returned_count - sm.cancelled_count > 0
+             ? `<span class="pill" style="background:#5B6B7F">حالات أخرى ${parcels - sm.delivered_count - sm.returned_count - sm.cancelled_count}</span>` : ''}`
+        : '<span class="muted">—</span>'}</div>
+      <div class="dorvilo-payout-ratio"><b>${ratio === null ? '—' : ratio + '%'}</b><small>نسبة المسلمة من طرود الدفعة</small>
+        ${ratio === null ? '' : `<span class="dorvilo-ratio-bar"><span style="width:${ratio}%"></span></span>`}</div>
+      <div class="dorvilo-payout-sums">
+        <span>مستحق الطرود <b>${sm ? moneyOrDash(sm.parcels_due, parcels) : '—'}</b></span>
+        <span>المحصّل <b>${sm ? moneyOrDash(sm.collected_total, sm.collected_known, parcels) : '—'}</b></span>
+        <span>رسوم الإرجاع <b>${sm ? moneyOrDash(sm.return_fees_total, sm.return_fees_known, parcels) : '—'}</b></span>
+        <span>كل الرسوم المستحقة <b>${sm ? moneyOrDash(sm.all_due_fees_total, sm.all_due_fees_known, parcels) : '—'}</b></span></div>
+      <div class="dorvilo-payout-amount"><b>${fmt(x.amount)}</b><small>مبلغ الدفعة</small></div>
+      <div class="dorvilo-payout-receipt">${receipt}</div>
+      <button type="button" class="btn primary dorvilo-payout-details" data-id="${x.id}">تفاصيل</button>
+    </div>`;
+  };
+  $('#content').innerHTML = `<div class="card table-card payout-page${admin ? ' dorvilo-page dorvilo-payouts' : ''}">
     <div class="toolbar payout-toolbar">
-      <h3>🏧 تواريخ السحب <span class="count">(${visible.length})</span></h3>
+      <h3>${admin ? 'المدفوعات' : '🏧 تواريخ السحب'} <span class="count">(${visible.length})</span></h3>
       <div class="spacer"></div>
       ${months.length > 1 ? `<label class="payout-month-filter">الشهر
         <select id="payout-month" aria-label="فلتر السحبات بالسنة والشهر">
@@ -3230,7 +3452,8 @@ function renderPayouts() {
         </select></label>` : ''}
       ${isAdmin() ? '<button class="btn green" id="payout-add-page">+ تسجيل سحب جديد</button>' : ''}
     </div>
-    ${visible.length ? `<div class="payout-date-list">${visible.map((x) => `
+    ${visible.length && admin ? `<div class="dorvilo-payout-list">${visible.map(payoutRow).join('')}</div>`
+    : visible.length ? `<div class="payout-date-list">${visible.map((x) => `
       <button type="button" class="payout-date-btn${x.payout_date === localDateStr() ? ' today' : ''}" data-id="${x.id}"
         aria-label="سحب بتاريخ ${esc(x.payout_date)} — اضغط لعرض التفاصيل">
         <span class="payout-date-main"><span class="payout-date-icon" aria-hidden="true">🏧</span>
@@ -3246,6 +3469,10 @@ function renderPayouts() {
     el.classList.add('pressed'); el.setAttribute('aria-busy', 'true');
     openPayoutDetails([Number(el.dataset.id)]);
   }));
+  document.querySelectorAll('.dorvilo-payout-details').forEach((el) => el.addEventListener('click', () => {
+    el.setAttribute('aria-busy', 'true');
+    openPayoutDetails([Number(el.dataset.id)]);
+  }));
 }
 
 // ---------- الأعضاء ----------
@@ -3255,7 +3482,7 @@ async function renderMembers() {
   state.usersCache = users;
   api('/api/users').then((r) => { state.usersCache = r.users; }).catch(() => {});
   const onlineCount = users.filter((u) => u.online).length;
-  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+  $('#content').innerHTML = `<div class="grid two${isAdmin() ? ' dorvilo-page dorvilo-members' : ''}" style="align-items:start">
     <div class="card table-card"><div class="toolbar"><h3>الأعضاء <span class="count">(${users.length})</span>
       <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></h3></div>
       <div class="table-scroll"><table style="min-width:620px"><thead><tr><th>نشط</th><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead>
@@ -3308,10 +3535,16 @@ async function renderMembers() {
   document.querySelectorAll('.role-sel').forEach((el) => el.addEventListener('change', () => patchUser(el.dataset.id, { role: el.value })));
   document.querySelectorAll('.toggle-user').forEach((el) => el.addEventListener('click', () => patchUser(el.dataset.id, { active: el.dataset.active !== '1' })));
   document.querySelectorAll('.pass-user').forEach((el) => el.addEventListener('click', () => {
-    openModal(`<h2>كلمة مرور جديدة</h2><label>كلمة المرور<input type="password" id="np" minlength="6"></label>
+    openModal(`<h2>كلمة مرور جديدة</h2><label>كلمة المرور<input type="password" id="np" minlength="6" autocomplete="new-password"></label>
+      <label>تأكيد كلمة المرور<input type="password" id="np2" minlength="6" autocomplete="new-password"></label>
       <div class="modal-foot"><button class="btn" onclick="document.querySelector('#modal-root').innerHTML=''">إلغاء</button>
       <button class="btn primary" id="np-go">حفظ</button></div>`);
-    $('#np-go').addEventListener('click', async () => { closeModal(); patchUser(el.dataset.id, { password: $('#np').value }); });
+    $('#np-go').addEventListener('click', async () => {
+      const password = $('#np').value;
+      if (password.length < 6) return toast('كلمة المرور 6 أحرف على الأقل', true);
+      if (password !== $('#np2').value) return toast('تأكيد كلمة المرور لا يطابقها', true);
+      closeModal(); patchUser(el.dataset.id, { password });
+    });
   }));
   document.querySelectorAll('.del-user').forEach((el) => el.addEventListener('click', async () => {
     if (!await confirmPopup('حذف هذا العضو نهائيًا؟')) return;
@@ -3325,17 +3558,26 @@ let editingChannelId = null;
 function renderChannels() {
   const list = state.channels || [];
   const editingCh = list.find((c) => c.id === editingChannelId);
-  $('#content').innerHTML = `<div class="grid two" style="align-items:start">
+  const admin = isAdmin();
+  $('#content').innerHTML = `<div class="grid two${admin ? ' dorvilo-page' : ''}" style="align-items:start">
     <form class="card" id="channel-form"><h3>🛒 ${editingCh ? 'تعديل قناة بيع' : 'ربط قناة بيع جديدة'}</h3>
-      <p class="muted">كل قناة Google Sheet مستقل. السطر الأول دائمًا أسماء الأعمدة ويُعتمد عليه،
-      والسحب يبدأ من رقم السطر الذي تحدده، ويتكرر كل 3 دقائق للطلبات الجديدة فقط دون تكرار.</p>
+      ${admin ? '' : `<p class="muted">كل قناة Google Sheet مستقل. السطر الأول دائمًا أسماء الأعمدة ويُعتمد عليه،
+      والسحب يبدأ من رقم السطر الذي تحدده، ويتكرر كل 3 دقائق للطلبات الجديدة فقط دون تكرار.</p>`}
       <label>اسم القناة<input id="ch-name" placeholder="مثال: متجر ليبيا الرئيسي" value="${esc(editingCh?.name || '')}" required></label>
       <label>رابط سحب الداتا (Apps Script)<input id="ch-url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(editingCh?.fetch_url || '')}" required></label>
       <label>رقم سطر بدء السحب<input id="ch-row" type="number" min="2" step="1" value="${editingCh?.start_row || 2}" required></label>
       <button class="btn primary full" type="submit">${editingCh ? '💾 حفظ تعديل القناة' : '+ ربط القناة وسحب الطلبات الآن'}</button>
       ${editingCh ? '<button class="btn full" type="button" id="ch-cancel-edit">إلغاء التعديل</button>' : ''}</form>
     <div class="card"><h3>قنوات البيع المربوطة (${list.length})</h3>
-      ${list.map((c) => `<div class="order-card study-card">
+      ${list.map((c) => admin ? `<div class="order-card study-card dorvilo-channel-card">
+        <div class="study-head"><b>${esc(c.name)}</b>
+          <span class="chip ${c.active ? '' : 'red'}">${c.active ? 'نشطة' : 'موقوفة'}</span></div>
+        <div class="study-actions">
+          <button class="btn small" data-edit-channel="${c.id}">✏️ تعديل</button>
+          <button class="btn small" data-sync-channel="${c.id}">↻ سحب الآن</button>
+          <button class="btn small" data-toggle-channel="${c.id}">${c.active ? 'إيقاف' : 'تفعيل'}</button>
+          <button class="btn danger small" data-del-channel="${c.id}">حذف</button></div></div>`
+      : `<div class="order-card study-card">
         <div class="study-head"><b>🛒 ${esc(c.name)}</b>
           <span class="chip ${c.active ? '' : 'red'}">${c.active ? 'نشطة' : 'موقوفة'}</span>
           <span class="chip">من السطر ${c.start_row}</span></div>
@@ -3346,7 +3588,7 @@ function renderChannels() {
           <button class="btn small" data-sync-channel="${c.id}">↻ سحب الآن</button>
           <button class="btn small" data-toggle-channel="${c.id}">${c.active ? 'إيقاف' : 'تفعيل'}</button>
           <button class="btn danger small" data-del-channel="${c.id}">حذف</button></div></div>`).join('')
-        || '<p class="muted">لا قنوات بعد — اربط أول Google Sheet من النموذج</p>'}
+        || `<p class="muted">${admin ? 'لا قنوات بعد' : 'لا قنوات بعد — اربط أول Google Sheet من النموذج'}</p>`}
       ${list.length ? '<button class="btn primary full" id="channels-sync-all">↻ سحب كل القنوات الآن</button>' : ''}
     </div></div>`;
   $('#ch-cancel-edit')?.addEventListener('click', () => { editingChannelId = null; renderChannels(); });
@@ -3406,6 +3648,35 @@ function renderApps() {
   const apps = state.settings.metaApps || [];
   const editing = apps.find((a) => a.id === editingMetaAppId);
   const showForm = metaAppFormOpen || !!editing;
+  if (isAdmin()) {
+    // للمدير: «الإعلانات» بقالب DORVILO — الجهة اليمنى لإدخال الجديد
+    // (أو تعديل المختار)، واليسرى للموجود بالاسم فقط؛ تفاصيل الاتصال
+    // داخل نموذج التعديل وحده، والبيانات والوظائف كما هي.
+    $('#content').innerHTML = `<div class="grid two dorvilo-page dorvilo-apps" style="align-items:start">
+    <form class="card" id="meta-app-form"><h3>${editing ? 'تعديل اتصال' : 'إدخال جديد'}</h3>
+      <label>اسم الاتصال<input id="meta-app-name" value="${esc(editing?.name || '')}" placeholder="Meta Ads"></label>
+      <label>التوكن<input id="meta-app-token" type="password" dir="ltr" autocomplete="off"
+        placeholder="${editing?.tokenSaved ? '🔒 محفوظ — اتركه فارغًا للإبقاء عليه' : 'الصق التوكن هنا'}"></label>
+      <p class="muted">التوكن يُحفظ مشفرًا في قاعدة البيانات ولا يظهر بعد الحفظ أبدًا.</p>
+      <label>الحسابات الإعلانية لهذا التوكن (معرف في كل سطر)
+        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="2295736347934484">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="meta-app-active" ${!editing || editing.active ? 'checked' : ''} style="width:auto"> نشط (يُسحب إنفاقه)</label>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn primary" type="submit" style="flex:1">💾 حفظ</button>
+        ${editing ? '<button type="button" class="btn" id="meta-app-cancel">إلغاء</button>' : ''}
+      </div>
+      <div style="margin-top:10px">${metaSyncBtn('full')}</div>
+      ${state.metaError ? `<p class="muted">⚠️ ${esc(state.metaError)}</p>` : ''}
+    </form>
+    <div class="card"><h3>الإعلانات</h3>
+      ${apps.map((a) => `<div class="order-card study-card dorvilo-app-card">
+        <div class="study-head"><b>${esc(a.name)}</b></div>
+        <div class="study-actions">
+          <button class="btn small" data-edit-meta-app="${a.id}">✏️ تعديل</button>
+          <button class="btn danger small" data-del-meta-app="${a.id}">حذف</button></div></div>`).join('')
+        || '<p class="muted">لا اتصالات بعد</p>'}
+    </div></div>`;
+  } else {
   $('#content').innerHTML = `<div class="grid two" style="align-items:start">
     <div class="card"><h3>🧩 التطبيقات</h3>
       <div class="order-card study-card">
@@ -3446,8 +3717,9 @@ function renderApps() {
       <p class="muted">اضغط «إنشاء اتصال Meta Ads» فيفتح لك وضع التوكن وحساباته
       الإعلانية المتعددة، ثم احفظ وكل شيء يبقى في الإعدادات وقاعدة البيانات.</p></div>`}
   </div>`;
+  }
   bindMetaSyncBtns();
-  $('#meta-app-create').addEventListener('click', () => {
+  $('#meta-app-create')?.addEventListener('click', () => {
     editingMetaAppId = null; metaAppFormOpen = true; renderApps();
     $('#meta-app-token')?.focus();
   });
@@ -3492,8 +3764,151 @@ function renderApps() {
   });
 }
 
+// ---------- حسابي (الإعدادات للمدير فقط) ----------
+// نفس حقول لقطة «حسابي» بستايل DORVILO وgrid أقوى، مضافًا إليها
+// الصورة الشخصية واسم المستخدم، وكلها مربوطة بقاعدة البيانات فعليًا:
+// البريد واسم المستخدم والصورة تُحفظ وتظهر، وكلمة المرور تُغيَّر
+// بتحقق الحالية والتأكيد مع إبطال الجلسات القديمة. لا سوبر أدمن
+// منفصل عندنا: أعلى دور هو المدير، فكلمة مرور السوبر أدمن هي كلمة
+// مرور حساب المدير نفسه (حدّ مصرّح به في البطاقة). الصفحة ونقاطها
+// للمدير فقط ضمن قاعدة المدير فقط، وبقية إعدادات الخلفية (دراسات/
+// أوزان/قنوات/إعلانات/أعضاء) باقية كما هي في تاباتها وقاعدة البيانات.
+let pendingAvatar; // undefined=بلا تغيير، ''=حذف، data URI=جديدة
+function renderAccountSettings() {
+  const u = state.user || {};
+  const avatarSrc = pendingAvatar !== undefined ? pendingAvatar : (u.avatar || '');
+  const avatarHtml = avatarSrc
+    ? `<img class="account-avatar" src="${esc(avatarSrc)}" alt="الصورة الشخصية">`
+    : `<span class="account-avatar account-avatar-letter" aria-hidden="true">${esc(String(u.username || '?').trim().charAt(0).toUpperCase())}</span>`;
+  const pwFields = (prefix) => `
+      <label>كلمة المرور الحالية<input type="password" id="${prefix}-current" autocomplete="current-password" required></label>
+      <label>كلمة المرور الجديدة<input type="password" id="${prefix}-new" autocomplete="new-password" minlength="6" required></label>
+      <label>تأكيد كلمة المرور الجديدة<input type="password" id="${prefix}-confirm" autocomplete="new-password" minlength="6" required></label>`;
+  $('#content').innerHTML = `<div class="dorvilo-page dorvilo-account">
+    <section class="card account-head">
+      ${avatarHtml}
+      <div class="account-head-text">
+        <h3>حسابي</h3>
+        <p class="account-head-name">${esc(u.username || '')} <span class="chip">مدير</span></p>
+        <p class="muted" dir="ltr" style="text-align:right">${esc(u.email || '—')}</p>
+      </div>
+      <span class="chip grey">هذه الصفحة للمدير فقط</span>
+    </section>
+    <div class="account-grid">
+      <form class="card account-card" id="account-profile-form">
+        <h3>البيانات الشخصية</h3>
+        <div class="account-avatar-row">
+          ${avatarHtml}
+          <div class="account-avatar-actions">
+            <label class="btn outline" style="margin:0">رفع صورة شخصية
+              <input type="file" id="account-avatar-file" accept="image/*" hidden></label>
+            ${avatarSrc ? '<button type="button" class="btn outline danger" id="account-avatar-remove">حذف الصورة</button>' : ''}
+            <small class="muted">تُضغط في متصفحك وتُحفظ في قاعدة البيانات وتظهر في الجانب.</small>
+          </div>
+        </div>
+        <label>اسم المستخدم<input id="account-username" value="${esc(u.username || '')}" autocomplete="username" required></label>
+        <label>البريد الإلكتروني<input id="account-email" type="email" dir="ltr" value="${esc(u.email || '')}" autocomplete="email" placeholder="name@example.com"></label>
+        <label>كلمة المرور الحالية <small class="muted">(عند تغيير اسم المستخدم أو البريد)</small>
+          <input type="password" id="account-current" autocomplete="current-password"></label>
+        <button class="btn primary full" type="submit">حفظ البيانات</button>
+      </form>
+      <form class="card account-card" id="account-password-form">
+        <h3>تغيير كلمة المرور</h3>
+        ${pwFields('account-pw')}
+        <p class="muted">بعد الحفظ تُبطل كل الجلسات القديمة ويبقى هذا الجهاز وحده داخلًا.</p>
+        <button class="btn primary full" type="submit">تغيير كلمة المرور</button>
+      </form>
+      <form class="card account-card" id="account-super-form">
+        <h3>كلمة مرور السوبر أدمن</h3>
+        <p class="muted">لا يوجد سوبر أدمن منفصل في المنصة: أعلى دور هو المدير، فهذه هي كلمة مرور حساب المدير نفسه، وتغييرها هنا أو في البطاقة السابقة شيء واحد بنفس التحقق وإبطال الجلسات القديمة.</p>
+        ${pwFields('account-super')}
+        <button class="btn primary full" type="submit">تغيير كلمة مرور السوبر أدمن</button>
+      </form>
+    </div>
+  </div>`;
+  const applyUser = (r) => {
+    if (r.sessionToken) localStorage.sessionToken = r.sessionToken;
+    if (r.user) state.user = r.user;
+    pendingAvatar = undefined;
+    renderUserBox(); renderAccountSettings();
+  };
+  $('#account-avatar-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      pendingAvatar = await compressAvatar(file);
+      renderAccountSettings();
+      toast('الصورة جاهزة — اضغط «حفظ البيانات» لحفظها في قاعدة البيانات');
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#account-avatar-remove')?.addEventListener('click', () => {
+    pendingAvatar = ''; renderAccountSettings();
+    toast('ستُحذف الصورة عند ضغط «حفظ البيانات»');
+  });
+  $('#account-profile-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    await busyButton(btn, 'جارٍ الحفظ…', async () => {
+      const body = {
+        username: $('#account-username').value.trim(),
+        email: $('#account-email').value.trim(),
+        currentPassword: $('#account-current').value,
+      };
+      if (pendingAvatar !== undefined) body.avatar = pendingAvatar;
+      const r = await api('/api/account', { method: 'PATCH', body });
+      applyUser(r);
+      toast('حُفظت بيانات الحساب في قاعدة البيانات');
+    });
+  });
+  const bindPasswordForm = (formId, prefix, scope) => {
+    $(formId).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const currentPassword = $(`#${prefix}-current`).value;
+      const newPassword = $(`#${prefix}-new`).value;
+      const confirmPassword = $(`#${prefix}-confirm`).value;
+      if (newPassword.length < 6) return toast('كلمة المرور الجديدة 6 أحرف على الأقل', true);
+      if (newPassword !== confirmPassword) return toast('تأكيد كلمة المرور لا يطابق كلمة المرور الجديدة', true);
+      const btn = e.target.querySelector('button[type=submit]');
+      await busyButton(btn, 'جارٍ التغيير…', async () => {
+        const r = await api('/api/account/password', { method: 'POST',
+          body: { scope, currentPassword, newPassword, confirmPassword } });
+        applyUser(r);
+        toast(r.message || 'تغيّرت كلمة المرور وأُبطلت كل الجلسات القديمة');
+      });
+    });
+  };
+  bindPasswordForm('#account-password-form', 'account-pw', 'account');
+  bindPasswordForm('#account-super-form', 'account-super', 'super');
+}
+// ضغط الصورة الشخصية في المتصفح: قصّ مربع من الوسط وتصغير إلى
+// 256px بصيغة WebP (أو JPEG)، فلا تُحفظ صورة خام كبيرة في القاعدة.
+async function compressAvatar(file) {
+  if (!file.type.startsWith('image/')) throw new Error('اختر ملف صورة');
+  if (file.size > 15 * 1024 * 1024) throw new Error('الصورة كبيرة جدًا (الحد 15MB)');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+      im.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error('تعذر قراءة الصورة');
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 256;
+    canvas.getContext('2d').drawImage(img,
+      (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
+      0, 0, 256, 256);
+    const webp = canvas.toDataURL('image/webp', 0.82);
+    return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
+
 let editingAccIndex = -1;
 function renderSettings() {
+  if (isAdmin()) return renderAccountSettings();
+
   const s = state.settings;
   const channels = state.channels || [];
   const metaApps = s.metaApps || [];

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { openDb, nowIso, getSetting, setSetting, addEvent, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -504,6 +504,33 @@ function cookieToken(req) {
 function setSessionCookie(req, res, token, expires) {
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Expires=${new Date(expires).toUTCString()}${secure}`);
+}
+
+// ---------- حسابي: بيانات صاحب الحساب وحده ----------
+// لا مفهوم «سوبر أدمن» منفصل في المنصة: أعلى دور هو admin، وكلمة
+// مرور السوبر أدمن في الواجهة هي كلمة مرور حساب المدير نفسه حرفيًا.
+// البريد والصورة لا يرجعان إلا لصاحبهما (me/login/bootstrap/account)،
+// ولا يدخلان قائمة الأعضاء أبدًا، وكلمة المرور لا ترجع بأي صيغة.
+const accountRow = (id) => db.prepare(
+  'SELECT id, username, role, active, email, avatar_data, created_at FROM users WHERE id = ?').get(id);
+const publicAccount = (row) => row ? {
+  id: row.id, username: row.username, role: row.role, active: !!row.active,
+  email: row.email || '', avatar: row.avatar_data || '',
+} : null;
+const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
+// صورة شخصية مضغوطة في المتصفح (256px) وتُحفظ data URI في القاعدة:
+// تحقق خادمي من النوع والحجم وبصمة الملف، فلا يُحفظ أي محتوى آخر.
+function validAvatarData(v) {
+  if (v === null || v === '') return '';
+  const m = String(v).match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!m || String(v).length > 400000) return null;
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch { return null; }
+  if (!buf.length || buf.length > 300000) return null;
+  const magicOk = m[1] === 'jpeg' ? (buf[0] === 0xff && buf[1] === 0xd8)
+    : m[1] === 'png' ? buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  return magicOk ? String(v) : null;
 }
 
 const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
@@ -1093,7 +1120,26 @@ const allChannels = () => db.prepare('SELECT * FROM sales_channels ORDER BY id')
 // سحبات الأموال من شركة التوصيل (payout): كل سحب مرتبط بفترة فلتر الزمن
 // التي جُمع فيها المال، فيُخصم من «المستحق لك» في تلك الفترة وفي «الكل».
 const PAYOUT_PERIODS = ['today', 'yesterday', '3d', 'week', 'month', 'all'];
-const allPayouts = () => db.prepare('SELECT * FROM payouts ORDER BY payout_date DESC, id DESC').all();
+const allPayouts = (withSummary = false) => {
+  const rows = db.prepare('SELECT * FROM payouts ORDER BY payout_date DESC, id DESC').all();
+  if (!withSummary) return rows;
+  // ملخص كل دفعة من لقطات طرودها المرتبطة بها بعينها فقط؛ الدفعة
+  // اليدوية بلا لقطات تبقى بلا أعداد (تظهر «—» في الواجهة، لا اختراع).
+  const sums = db.prepare(`SELECT payout_id,
+      COUNT(*) AS parcel_count,
+      SUM(CASE WHEN status_code='DTR' THEN 1 ELSE 0 END) AS delivered_count,
+      SUM(CASE WHEN status_code IN ('RTRN','RTS','RCV','OTR') THEN 1 ELSE 0 END) AS returned_count,
+      SUM(CASE WHEN status_code='RJCT' THEN 1 ELSE 0 END) AS cancelled_count,
+      SUM(amount) AS parcels_due,
+      SUM(COALESCE(collected_amount, delivered_amount)) AS collected_total,
+      COUNT(COALESCE(collected_amount, delivered_amount)) AS collected_known,
+      SUM(return_fees) AS return_fees_total, COUNT(return_fees) AS return_fees_known,
+      SUM(all_due_fees) AS all_due_fees_total, COUNT(all_due_fees) AS all_due_fees_known,
+      SUM(delivery_fees) AS delivery_fees_total, COUNT(delivery_fees) AS delivery_fees_known
+    FROM company_paid_shipments WHERE payout_id IS NOT NULL GROUP BY payout_id`).all();
+  const byId = new Map(sums.map((x) => [x.payout_id, x]));
+  return rows.map((r) => ({ ...r, summary: byId.get(r.id) || null }));
+};
 let channelSyncRunning = false;
 async function syncChannel(channel, actor = 'auto') {
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
@@ -1516,7 +1562,7 @@ const server = createServer(async (req, res) => {
     // --- المصادقة والإعداد الأول ---
     if (path === '/api/me' && req.method === 'GET') {
       const hasUsers = !!db.prepare('SELECT id FROM users LIMIT 1').get();
-      return sendJson(res, 200, { setupRequired: !hasUsers, user });
+      return sendJson(res, 200, { setupRequired: !hasUsers, user: ownAccount(user) });
     }
     if (path === '/api/setup' && req.method === 'POST') {
       if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
@@ -1526,7 +1572,7 @@ const server = createServer(async (req, res) => {
         .run(String(username).trim(), hashPassword(password), 'admin', 1, nowIso());
       const s = createSession(db, { id: Number(info.lastInsertRowid), username: String(username).trim(), role: 'admin' }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: { id: Number(info.lastInsertRowid), username, role: 'admin', active: true }, sessionToken: s.token });
+      return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
     }
     if (path === '/api/login' && req.method === 'POST') {
       const row = db.prepare('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
@@ -1535,12 +1581,91 @@ const server = createServer(async (req, res) => {
       }
       const s = createSession(db, { id: row.id, username: row.username, role: row.role }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 200, { user: { id: row.id, username: row.username, role: row.role, active: true }, sessionToken: s.token });
+      return sendJson(res, 200, { user: publicAccount(row), sessionToken: s.token });
     }
     if (path === '/api/logout' && req.method === 'POST') {
       destroySession(db, cookieToken(req));
       res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0');
       return sendJson(res, 200, { ok: true });
+    }
+
+    // --- حسابي (صفحة الإعدادات للمدير فقط ضمن قاعدة المدير فقط) ---
+    // الحقول شخصية لصاحب الحساب، لكن الصفحة ونقاطها لا تُفتح لغير
+    // المدير حتى لا تظهر تعديلات الحزمة لأي دور آخر. كل عملية على
+    // حساب الجلسة نفسه حصرًا: لا معرف في المسار أو الجسم يُقبل.
+    if (path === '/api/account' && req.method === 'GET') {
+      if (!need('admin')) return;
+      return sendJson(res, 200, { user: ownAccount(user), superAdminSeparate: false });
+    }
+    if (path === '/api/account' && req.method === 'PATCH') {
+      if (!need('admin')) return;
+      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      if (!row) return fail(res, 404, 'الحساب غير موجود');
+      const username = body.username === undefined ? row.username : String(body.username).trim();
+      const email = body.email === undefined ? (row.email || '') : String(body.email).trim().toLowerCase();
+      if (username.length < 2 || username.length > 40 || /[\s\u0000-\u001f]/.test(username)) {
+        return fail(res, 400, 'اسم المستخدم من حرفين إلى 40 حرفًا وبلا مسافات');
+      }
+      if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        return fail(res, 400, 'البريد الإلكتروني غير صالح');
+      }
+      let avatar = row.avatar_data || '';
+      if (body.avatar !== undefined) {
+        avatar = validAvatarData(body.avatar);
+        if (avatar === null) return fail(res, 400, 'الصورة غير صالحة: صورة JPEG أو PNG أو WebP مضغوطة فقط');
+      }
+      const identityChanged = username !== row.username || email !== (row.email || '');
+      if (identityChanged && !verifyPassword(body.currentPassword || '', row.password_hash)) {
+        return fail(res, 403, 'أدخل كلمة المرور الحالية الصحيحة لتغيير اسم المستخدم أو البريد');
+      }
+      if (db.prepare('SELECT id FROM users WHERE id <> ? AND lower(username) = lower(?)').get(user.id, username)) {
+        return fail(res, 409, 'اسم المستخدم موجود مسبقًا');
+      }
+      if (email && db.prepare('SELECT id FROM users WHERE id <> ? AND lower(email) = lower(?)').get(user.id, email)) {
+        return fail(res, 409, 'البريد الإلكتروني مستعمل في حساب آخر');
+      }
+      db.prepare('UPDATE users SET username=?, email=?, avatar_data=? WHERE id=?')
+        .run(username, email, avatar, user.id);
+      // اسم المستخدم داخل التوكن الموقّع: تغييره يبطل الجلسات القديمة
+      // كلها ويصدر جلسة جديدة لهذا الجهاز وحده حتى لا يُقفل عليه.
+      let sessionToken;
+      if (username !== row.username) {
+        revokeUserSessions(db, user.id);
+        const s = createSession(db, { id: user.id, username, role: row.role }, APP_SECRET);
+        setSessionCookie(req, res, s.token, s.expires);
+        sessionToken = s.token;
+      }
+      return sendJson(res, 200, { user: ownAccount(user), ...(sessionToken ? { sessionToken } : {}) });
+    }
+    if (path === '/api/account/password' && req.method === 'POST') {
+      if (!need('admin')) return;
+      // scope=super يعني كلمة مرور السوبر أدمن، وهي هنا كلمة مرور
+      // حساب المدير نفسه إذ لا دور أعلى منه في المنصة (حدّ مصرّح به
+      // في الواجهة)، فالمسار والتحقق والإبطال واحد حرفيًا.
+      if (body.scope !== undefined && !['account', 'super'].includes(body.scope)) {
+        return fail(res, 400, 'نطاق كلمة المرور غير معروف');
+      }
+      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      if (!row) return fail(res, 404, 'الحساب غير موجود');
+      if (!verifyPassword(body.currentPassword || '', row.password_hash)) {
+        return fail(res, 403, 'كلمة المرور الحالية غير صحيحة');
+      }
+      const next = String(body.newPassword || '');
+      if (next.length < 6) return fail(res, 400, 'كلمة المرور الجديدة 6 أحرف على الأقل');
+      if (next !== String(body.confirmPassword || '')) {
+        return fail(res, 400, 'تأكيد كلمة المرور لا يطابق كلمة المرور الجديدة');
+      }
+      if (verifyPassword(next, row.password_hash)) {
+        return fail(res, 400, 'كلمة المرور الجديدة هي الحالية نفسها');
+      }
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(next), user.id);
+      // إبطال كل الجلسات القديمة (صفوفًا وتوكنات موقّعة)، ثم جلسة
+      // جديدة لهذا الجهاز وحده حتى يكمل المدير دون إعادة دخول.
+      revokeUserSessions(db, user.id);
+      const s = createSession(db, { id: user.id, username: row.username, role: row.role }, APP_SECRET);
+      setSessionCookie(req, res, s.token, s.expires);
+      return sendJson(res, 200, { ok: true, user: ownAccount(user), sessionToken: s.token,
+        message: 'تغيّرت كلمة المرور وأُبطلت كل الجلسات القديمة' });
     }
 
 
@@ -1586,7 +1711,7 @@ const server = createServer(async (req, res) => {
         db.prepare('SELECT * FROM company_shipments ORDER BY company_created_at DESC').all(), ordersForLink());
       const stats = computeStats(orders, shipments);
       return sendJson(res, 200, {
-        user, orders,
+        user: ownAccount(user), orders,
         shipments: shipmentsForUser(user, shipments),
         companyShipments: shipmentsForUser(user, companyShipments),
         settings: settingsForUser(user),
@@ -1595,7 +1720,7 @@ const server = createServer(async (req, res) => {
         stats: isConfirmation(user) ? confirmationStats(stats) : stats,
         statuses: PRE_SHIPMENT_STATUSES,
         channels: isConfirmation(user) ? [] : allChannels(),
-        payouts: isConfirmation(user) ? [] : allPayouts(),
+        payouts: isConfirmation(user) ? [] : allPayouts(user.role === 'admin'),
         zones: deliveryZonesStatic.zones,
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
       });
@@ -1685,7 +1810,7 @@ const server = createServer(async (req, res) => {
       if (!need('read')) return;
       if (isConfirmation(user)) return fail(res, 403, 'المعاملات المالية غير متاحة لعامل التأكيد');
       backfillPayoutShipmentDetails();
-      return sendJson(res, 200, { payouts: allPayouts() });
+      return sendJson(res, 200, { payouts: allPayouts(user.role === 'admin') });
     }
     if (path === '/api/payouts' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -1956,13 +2081,49 @@ const server = createServer(async (req, res) => {
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;
       if (!body.csv || typeof body.csv !== 'string') return fail(res, 400, 'أرسل محتوى CSV');
+      // استيراد المدير الخارجي كوردود الشيت حرفيًا: بنية الأعمدة
+      // نفسها، إدخال مرة واحدة بهوية هاتف+منتج، والموجود لا يُلمس
+      // ولا تتغير حالته، وغير المطابق يُرفض ويُبلَّغ. غير المدير
+      // يبقى على مسار CSV القديم كما كان (قاعدة المدير فقط).
+      if (user.role === 'admin') {
+        const { orders, rejected } = parseExternalOrdersCsv(body.csv);
+        const result = upsertOrders(db, orders,
+          { source: 'csv', actor: user.username, insertOnly: true });
+        const rejectedText = rejected.length
+          ? `، رُفض ${rejected.length} صف غير مطابق (${rejected.map((x) => `صف ${x.row}: ${x.reason}`).join('؛ ')})`
+          : '';
+        const deletedText = result.deletedSkipped
+          ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '';
+        return sendJson(res, 200, { ...result, rejected,
+          message: `استيراد خارجي: ${result.inserted} جديد، ${result.duplicateSkipped} مكرر هاتف+منتج لم يدخل، الموجود لم يتغير${deletedText}${rejectedText}` });
+      }
       const orders = csvToOrders(body.csv).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'csv', actor: user.username });
       return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد، ${result.updated} محدّث` });
     }
-    if (path === '/api/export/csv' && req.method === 'GET') {
+    if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
       if (!need('read')) return;
       if (isConfirmation(user)) return fail(res, 403, 'تصدير الطلبات غير متاح لعامل التأكيد');
+      // تصدير المدير بالمحدد فقط حرفيًا: بلا تحديد لا تصدير كلي
+      // صامت، بل رسالة واضحة. غير المدير يبقى على تصديره القديم.
+      if (user.role === 'admin') {
+        const rawIds = req.method === 'POST'
+          ? (Array.isArray(body.ids) ? body.ids : [])
+          : String(url.searchParams.get('ids') || '').split(',');
+        const ids = [...new Set(rawIds
+          .map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))];
+        if (!ids.length) {
+          return fail(res, 400, 'حدّد طلبات أولًا: التصدير للمحددة فقط، ولا يُصدَّر الكل دون تحديد');
+        }
+        const byId = new Map(allOrders().map((o) => [o.id, o]));
+        const missing = ids.filter((id) => !byId.has(id));
+        if (missing.length) {
+          return fail(res, 400, `طلبات محددة غير موجودة: ${missing.join(', ')} — لم يُصدَّر شيء`);
+        }
+        const orders = ids.map((id) => byId.get(id));
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"' });
+        return res.end(ordersToCsv(orders));
+      }
       const product = url.searchParams.get('product') || '';
       const orders = allOrders().filter((o) => !product || o.product === product);
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' });
