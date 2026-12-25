@@ -429,16 +429,9 @@ function restoreUiState(snap, opts = {}) {
     const row = box.closest('tr, .order-card');
     row?.classList.toggle('dorvilo-row-selected', on);
   });
-  const chip = $('#selected-chip');
-  if (chip) {
-    chip.textContent = `${state.adminLang === 'en' && isAdmin() ? 'Selected' : 'محددة'}: ${state.selected.size}`;
-    chip.classList.toggle('is-empty', !state.selected.size);
-    chip.setAttribute('aria-hidden', String(!state.selected.size));
-  }
-  document.querySelectorAll('.bulk-inline-actions').forEach((el) => {
-    el.classList.toggle('is-visible', !!state.selected.size);
-    el.setAttribute('aria-hidden', String(!state.selected.size));
-    el.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+  document.querySelectorAll('#order-status-bar .bulk-inline-btn').forEach((b) => {
+    b.disabled = !state.selected.size;
+    b.tabIndex = state.selected.size ? 0 : -1;
   });
   document.querySelectorAll('.bulk-selected-count').forEach((el) => {
     el.textContent = state.selected.size;
@@ -453,23 +446,17 @@ function restoreUiState(snap, opts = {}) {
   if (statusBar) {
     const ids = [...state.selected];
     const one = ids.length === 1 ? (state.orders || []).find((o) => o.id === ids[0]) : null;
-    const enBar = isAdmin() && state.adminLang === 'en';
     statusBar.classList.toggle('is-active', !!ids.length);
     statusBar.classList.toggle('is-single', ids.length === 1);
-    const context = $('#order-status-context');
-    if (context) context.textContent = !ids.length
-      ? (enBar ? 'Select one order to change its status' : 'حدد طلبية واحدة لتغيير حالتها')
-      : ids.length === 1 ? `#${ids[0]}${one?.customer_name ? ' · ' + one.customer_name : ''}`
-      : (enBar ? `${ids.length} selected · choose one for status` : `محددة ${ids.length} · اختر واحدة للحالة`);
     const current = one ? (canonicalStatus(one.status) || '') : null;
     statusBar.querySelectorAll('.quick-status').forEach((btn) => {
       const active = current !== null && btn.dataset.status === current;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
-      btn.disabled = ids.length !== 1 || !canConfirm();
+      btn.disabled = !ids.length || !canConfirm();
     });
     const vdel = statusBar.querySelector('.virtual-delete-chip');
-    if (vdel) { vdel.dataset.id = one?.id ?? ''; vdel.dataset.hidden = one?.hidden_from_table ? '1' : '0'; vdel.disabled = ids.length !== 1; }
+    if (vdel) { vdel.dataset.id = one?.id ?? ''; vdel.dataset.hidden = one?.hidden_from_table ? '1' : '0'; vdel.disabled = !ids.length; }
   }
   const keyMap = uiKeyMap();
   for (const d of snap.drafts) {
@@ -2974,7 +2961,6 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>`;
   const phoneText = (o) => String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
-  const riskChip = (o) => o.crm_risk ? `<span class="chip crm-risk-chip" title="${esc(o.crm_risk.basis||'')}">ثقة ${o.crm_risk.trustScore===null?'—':o.crm_risk.trustScore+'%'} · ${esc(o.crm_risk.trustLabel)}${o.crm_risk.deliveryProbability!==null&&o.crm_risk.deliveryProbability!==undefined?` · استلام ${o.crm_risk.deliveryProbability}% · رجوع ${o.crm_risk.returnProbability}%`:''}</span>` : '';
   const phoneCell = (o) => workQueue
     ? `<a class="work-phone-link" dir="ltr" href="tel:${esc(String(o.phone || '').replace(/[^+\d]/g, ''))}" title="${L('اضغط رقم الهاتف للاتصال', 'Tap phone number to call')}">${esc(phoneText(o))}</a>`
     : `<div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(phoneText(o))}</div>`;
@@ -2992,25 +2978,15 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   const oneSelected = selectedIds.length === 1
     ? state.orders.find((o) => o.id === selectedIds[0]) : null;
   const selectedStatus = oneSelected ? (canonicalStatus(oneSelected.status) || '') : null;
-  const statusValues = [...new Set(['', ...state.statuses, selectedStatus].filter((v) => v !== null))];
-  const statusLabel = (v) => v === '' ? L('بدون حالة', 'No status')
-    : v === 'مؤكدة' ? L('تأكيد', 'Confirm')
-    : v === 'مؤجلة' ? L('تأجيل', 'Postpone')
-    : v === 'ملغاة' ? L('إلغاء', 'Cancel') : v;
-  const statusContext = !selectedIds.length
-    ? L('حدد طلبية واحدة لتغيير حالتها', 'Select one order to change its status')
-    : selectedIds.length === 1
-      ? `#${selectedIds[0]}${oneSelected?.customer_name ? ' · ' + oneSelected.customer_name : ''}`
-      : L(`محددة ${selectedIds.length} · اختر واحدة للحالة`, `${selectedIds.length} selected · choose one for status`);
-  const orderStatusBar = workQueue ? `<div class="order-status-bar${selectedIds.length ? ' is-active' : ''}${selectedIds.length === 1 ? ' is-single' : ''}" id="order-status-bar" role="group" aria-label="${L('تغيير حالة الطلبية المحددة', 'Change selected order status')}">
-      <span class="order-status-context" id="order-status-context" aria-live="polite">${esc(statusContext)}</span>
+  const statusValues = ORDER_FILTER_STATUSES.map((v) => v === 'بدون حالة' ? '' : v);
+  if (selectedStatus && !statusValues.includes(selectedStatus)) statusValues.push(selectedStatus);
+  const statusLabel = (v) => v === '' ? L('بدون حالة', 'No status') : v;
+  const orderStatusBar = workQueue ? `<div class="order-status-bar${selectedIds.length ? ' is-active' : ''}${selectedIds.length === 1 ? ' is-single' : ''}" id="order-status-bar" role="group" aria-label="${L('تغيير حالة الطلبات المحددة', 'Change selected orders status')}">
       <div class="order-status-actions">
-        ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${v === '' ? L('إلغاء التأكيد', 'Undo confirmation') : esc(v)}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length === 1 && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
-        <button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length === 1 ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>
-        <span class="bulk-inline-actions${selectedIds.length ? ' is-visible' : ''}" aria-hidden="${!selectedIds.length}" aria-label="${L('إجراءات الطلبات المحددة', 'Selected order actions')}">
-          ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}">${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
-          ${admin ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}">${L('حذف المحددة', 'Delete selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
-        </span>
+        ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${esc(statusLabel(v))}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
+        <button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>
+        ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
+        ${admin ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('حذف المحددة', 'Delete selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
       </div>
     </div>` : '';
   // عدد مرات الاتصال بعد السعر مباشرة وقبل المنتج محليًا
@@ -3026,13 +3002,13 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     const ship = shipmentOf(o.id);
     return `<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
-      <td><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)} <span class="chip red">×${o.quantity}</span></div></td>
-      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${riskChip(o)}</td>
+      <td class="work-customer-cell"><div class="cell-main work-name">${esc(o.customer_name) || '—'}</div><div class="cell-sub work-name">${esc(o.product)}</div><div class="cell-sub work-qty-line">${L('الكمية', 'Qty')} ×${o.quantity}</div></td>
+      <td class="work-phone-cell">${phoneCell(o)}${workQueue ? '' : `<div class="cell-sub">#${o.id}</div>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" title="ملف الهاتف">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</td>
       <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
       <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
       <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
-        ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="${L('سعر المنتج وحده', 'Product price only')}" style="width:${workQueue ? 62 : 84}px">`
+        ? `<input type="number" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="${L('سعر المنتج وحده', 'Product price only')}" style="width:${workQueue ? 52 : 84}px">`
         : `<div class="cell-main" title="${L('سعر المنتج وحده', 'Product price only')}">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
         <div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
       ${workQueue ? `<td class="work-calls-cell">${callsCell(o)}</td>` : ''}
@@ -3041,10 +3017,10 @@ function ordersTable(orders, fst, en = false, opts = {}) {
             ${[...new Set([canonicalStatus(o.status), ...state.statuses].filter(Boolean))].map((s) => `<option value="${esc(s)}" ${s === canonicalStatus(o.status) ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>` : `<span class="pill" style="background:${statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}
         <div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span class="cell-sub">📞</span>${canConfirm() ? `<select class="calls-sel" data-id="${o.id}" style="width:56px">${CALLS.map((c) => `<option value="${c}" ${c === o.calls ? 'selected' : ''}>${c || '—'}</option>`).join('')}</select>` : esc(o.calls || '—')}</div></td>`}
-      <td>${localProductInput(o, workQueue ? 'width:100%;min-width:150px' : 'max-width:150px', en)}</td>
-      <td>${companyProductSelect(o, workQueue ? 'width:100%;min-width:170px' : 'max-width:150px', en)}</td>
-      <td>${freeNotesInput(o, workQueue ? 'width:100%;min-width:150px' : 'max-width:170px', en)}</td>
-      <td>${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 42 : 48}px">` : o.quantity}</td>
+      <td class="work-local-cell">${localProductInput(o, workQueue ? 'width:100%' : 'max-width:150px', en)}</td>
+      <td class="work-company-cell">${companyProductSelect(o, workQueue ? 'width:100%' : 'max-width:150px', en)}</td>
+      <td class="work-notes-cell">${freeNotesInput(o, workQueue ? 'width:100%' : 'max-width:170px', en)}</td>
+      <td class="work-qty-cell">${canConfirm() ? `<input type="number" class="qty-inp" data-id="${o.id}" min="1" value="${o.quantity}" style="width:${workQueue ? 36 : 48}px">` : o.quantity}</td>
       <td>${rowActions(o, ship)}</td>
     </tr>`;
   }).join('');
@@ -3053,11 +3029,11 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     return `<div class="order-card${workQueue ? ' work-order-card' : ''}${(admin || workQueue) && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
       <div class="work-card-head">
         ${(admin || workQueue) ? selCell(o, ship) : ''}
-        <div class="work-card-title"><div class="cell-main work-name">${esc(o.customer_name)}</div><div class="cell-sub work-name">${esc(o.product)} ×${o.quantity}</div>
+        <div class="work-card-title"><div class="cell-main work-name">${esc(o.customer_name)}</div><div class="cell-sub work-name">${esc(o.product)}</div><div class="cell-sub work-qty-line">${L('الكمية', 'Qty')} ×${o.quantity}</div>
         ${workQueue ? `<div class="work-card-zones">${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}<span aria-hidden="true">·</span>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</div>`
           : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
         ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
-      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}${riskChip(o)}</div>
+      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${o.phone_profile ? `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}">توصيل ${o.phone_profile.delivered} · روتور ${o.phone_profile.returned}${o.phone_profile.flag ? ' · ' + esc(o.phone_profile.flag) : ''}</button>` : ''}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
@@ -3071,25 +3047,16 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   }).join('');
 
   return `<div class="card table-card orders-table-card${workQueue ? ' dorvilo-work-table-card' : ' '}">
-    <div class="toolbar">
-      <div class="spacer"></div>
-      <div class="orders-toolbar-actions" role="group" aria-label="${L('أدوات الطلبات', 'Order tools')}">
-      ${canSync() ? `<label class="orders-tool orders-import-btn" title="${L('استيراد طلبات من ملف CSV', 'Import orders from a CSV file')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg><span>${L('استيراد', 'Import')}</span><small>CSV</small><input type="file" id="csv-file" accept=".csv" hidden></label>` : ''}
-      ${(admin || workQueue) ? `<button type="button" class="orders-tool orders-export-btn" id="export-selected" title="${L('تصدير الطلبات المختارة فقط CSV', 'Export selected orders only as CSV')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>${L('تصدير', 'Export')}</span><small>CSV</small></button>` : ''}
-      <span class="orders-selected-chip${state.selected.size ? '' : ' is-empty'}" id="selected-chip" aria-hidden="${!state.selected.size}">${L('محددة', 'Selected')}: ${state.selected.size}</span>
-      <button type="button" class="orders-tool orders-filter-btn" id="filter-btn" title="${L('فلاتر الطلبات', 'Order filters')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg><span>${L('الفلاتر', 'Filters')}</span></button>
-      </div>
-      ${workQueue ? '' : `<span class="bulk-actions${state.selected.size ? ' is-visible' : ''}" id="bulk-actions" aria-hidden="${!state.selected.size}">
+    ${workQueue ? '' : `<div class="toolbar"><div class="spacer"></div><span class="bulk-actions${state.selected.size ? ' is-visible' : ''}" id="bulk-actions" aria-hidden="${!state.selected.size}">
       ${canUploadOrders() ? `<button class="btn primary bulk-ship-btn" tabindex="${state.selected.size ? 0 : -1}">${L('رفع المحددة', 'Upload selected')}</button>` : ''}
-      ${isAdmin() ? `<button class="btn outline danger bulk-delete-btn" tabindex="${state.selected.size ? 0 : -1}">${L('حذف المحددة', 'Delete selected')}</button>` : ''}</span>`}
-    </div>
+      ${isAdmin() ? `<button class="btn outline danger bulk-delete-btn" tabindex="${state.selected.size ? 0 : -1}">${L('حذف المحددة', 'Delete selected')}</button>` : ''}</span></div>`}
     ${orderStatusBar}
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll" tabindex="0" aria-label="${L('جدول الطلبات، الأسهم يمينًا ويسارًا لتمرير الجدول فقط', 'Orders table, arrow keys scroll the table only')}"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}>${workQueue ? '<colgroup><col class="wc-sel"><col class="wc-customer"><col class="wc-phone"><col class="wc-zone"><col class="wc-subzone"><col class="wc-date"><col class="wc-price"><col class="wc-calls"><col class="wc-local"><col class="wc-company"><col class="wc-notes"><col class="wc-qty"><col class="wc-actions"></colgroup>' : ''}<thead><tr>
-      <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('المنطقة الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>${workQueue ? `<th>${L('اتصالات', 'Calls')}</th>` : ''}
+      <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>${workQueue ? `<th>${L('اتصالات', 'Calls')}</th>` : ''}
       ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
-    : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet أو استورد CSV أو عدّل الفلاتر', 'Uploaded orders do not appear in the table; sync Google Sheet, import CSV, or adjust filters')}</div></div>`}
+    : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet', 'Uploaded orders do not appear in the table; sync Google Sheet')}</div></div>`}
   </div>`;
 }
 
@@ -3188,12 +3155,32 @@ function bindTable() {
     });
   }
   document.querySelectorAll('.quick-status').forEach((el) => el.addEventListener('click', async () => {
-    if (state.selected.size !== 1) return;
-    const id = [...state.selected][0];
-    const order = state.orders.find((o) => o.id === id);
-    if (!order || (canonicalStatus(order.status) || '') === el.dataset.status) return;
-    if (el.dataset.status === 'ملغاة' && !await confirmPopup('إلغاء هذه الطلبية؟')) return;
-    patch(id, { status: el.dataset.status }, { el, anchor: statusAnchorFor(id, el) });
+    const ids = [...state.selected];
+    if (!ids.length) return;
+    if (ids.length === 1) {
+      const id = ids[0];
+      const order = state.orders.find((o) => o.id === id);
+      if (!order || (canonicalStatus(order.status) || '') === el.dataset.status) return;
+      if (el.dataset.status === 'ملغاة' && !await confirmPopup('إلغاء هذه الطلبية؟')) return;
+      patch(id, { status: el.dataset.status }, { el, anchor: statusAnchorFor(id, el) });
+      return;
+    }
+    if (el.dataset.status === 'ملغاة' && !await confirmPopup(`إلغاء ${ids.length} طلبية محددة؟`)) return;
+    const anchor = statusAnchorFor(ids[0], el);
+    el.disabled = true; el.setAttribute('aria-busy', 'true');
+    try {
+      const r = await api('/api/orders/bulk-status', { method: 'POST', body: { orderIds: ids, status: el.dataset.status } });
+      ids.forEach((id) => {
+        const o = state.orders.find((x) => x.id === id);
+        if (o) o.status = el.dataset.status;
+        state.selected.delete(id);
+      });
+      toast(L(`تم تحديث حالة ${r.count ?? ids.length} طلبية في قاعدة البيانات`, `${r.count ?? ids.length} orders status updated in the database`));
+      renderNav(); render({ anchor });
+    } catch (e) {
+      if (el.isConnected) { el.disabled = false; el.removeAttribute('aria-busy'); }
+      toast(e.message, true);
+    }
   }));
   document.querySelectorAll('.calls-sel').forEach((el) => el.addEventListener('change', () => patch(Number(el.dataset.id), { calls: el.value }, { el })));
   document.querySelectorAll('.notes-inp').forEach((el) => el.addEventListener('change', () => {
@@ -3237,16 +3224,9 @@ function bindTable() {
       bulk.setAttribute('aria-hidden', String(!state.selected.size));
       bulk.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
     }
-    const chip = $('#selected-chip');
-    if (chip) {
-      chip.textContent = `${L('محددة', 'Selected')}: ${state.selected.size}`;
-      chip.classList.toggle('is-empty', !state.selected.size);
-      chip.setAttribute('aria-hidden', String(!state.selected.size));
-    }
-    document.querySelectorAll('.bulk-inline-actions').forEach((el) => {
-      el.classList.toggle('is-visible', !!state.selected.size);
-      el.setAttribute('aria-hidden', String(!state.selected.size));
-      el.querySelectorAll('button').forEach((b) => { b.tabIndex = state.selected.size ? 0 : -1; });
+    document.querySelectorAll('#order-status-bar .bulk-inline-btn').forEach((b) => {
+      b.disabled = !state.selected.size;
+      b.tabIndex = state.selected.size ? 0 : -1;
     });
     document.querySelectorAll('.bulk-selected-count').forEach((el) => { el.textContent = state.selected.size; });
     const statusBar = $('#order-status-bar');
@@ -3255,20 +3235,15 @@ function bindTable() {
       const one = ids.length === 1 ? state.orders.find((o) => o.id === ids[0]) : null;
       statusBar.classList.toggle('is-active', !!ids.length);
       statusBar.classList.toggle('is-single', ids.length === 1);
-      const context = $('#order-status-context');
-      if (context) context.textContent = !ids.length
-        ? L('حدد طلبية واحدة لتغيير حالتها', 'Select one order to change its status')
-        : ids.length === 1 ? `#${ids[0]}${one?.customer_name ? ' · ' + one.customer_name : ''}`
-        : L(`محددة ${ids.length} · اختر واحدة للحالة`, `${ids.length} selected · choose one for status`);
       const current = one ? (canonicalStatus(one.status) || '') : null;
       statusBar.querySelectorAll('.quick-status').forEach((btn) => {
         const active = current !== null && btn.dataset.status === current;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-pressed', String(active));
-        btn.disabled = ids.length !== 1 || !canConfirm();
+        btn.disabled = !ids.length || !canConfirm();
       });
       const vdel = statusBar.querySelector('.virtual-delete-chip');
-      if (vdel) { vdel.dataset.id = one?.id ?? ''; vdel.dataset.hidden = one?.hidden_from_table ? '1' : '0'; vdel.disabled = ids.length !== 1; }
+      if (vdel) { vdel.dataset.id = one?.id ?? ''; vdel.dataset.hidden = one?.hidden_from_table ? '1' : '0'; vdel.disabled = !ids.length; }
     }
     if (anchor && beforeTop !== undefined) {
       const delta = anchor.getBoundingClientRect().top - beforeTop;
@@ -3295,14 +3270,15 @@ function bindTable() {
     if (await confirmPopup(L(`رفع ${state.selected.size} طلبية إلى شركة التوصيل؟`, `Upload ${state.selected.size} orders to the delivery company?`), en)) openShipModal([...state.selected]);
   }));
   document.querySelectorAll('.hide-btn').forEach((el) => el.addEventListener('click', async () => {
-    const id = Number(el.dataset.id);
-    const unhide = el.dataset.hidden === '1';
+    const inStatusBar = !!el.closest('#order-status-bar');
+    const ids = inStatusBar && state.selected.size ? [...state.selected] : [Number(el.dataset.id)];
+    const unhide = !inStatusBar && el.dataset.hidden === '1';
     if (!await confirmPopup(unhide
       ? L('إظهار هذه الطلبية في جدول الطلبات من جديد؟', 'Show this order in the orders table again?')
-      : L('حذف افتراضي: إخفاء هذه الطلبية من جدول الطلبات فقط؟ لن تُحذف من قاعدة البيانات، ولن تتغير حالتها، وستبقى محسوبة في الإحصائيات، ولن تعود عند تحديث الصفحة.', 'Virtual delete: hide this order from the orders table only? It will not be deleted from the database, its status will not change, it will stay in statistics, and it will not return on refresh.'), en)) return;
-    try { const r = await api('/api/orders/bulk-hide', { method: 'POST', body: { orderIds: [id], hidden: !unhide } });
-      state.selected.delete(id);
-      toast(unhide ? L('تم إظهار الطلبية في الجدول', 'Order shown in the table') : L('تم حذف الطلبية افتراضيًا من الجدول دون حذفها فعليًا', 'Order hidden from the table without actual deletion'));
+      : L(`حذف افتراضي: إخفاء ${ids.length} طلبية من جدول الطلبات فقط؟ لن تُحذف من قاعدة البيانات، ولن تتغير حالتها، وستبقى محسوبة في الإحصائيات، ولن تعود عند تحديث الصفحة.`, `Virtual delete: hide ${ids.length} orders from the orders table only? They will not be deleted from the database, their status will not change, they will stay in statistics, and they will not return on refresh.`), en)) return;
+    try { await api('/api/orders/bulk-hide', { method: 'POST', body: { orderIds: ids, hidden: !unhide } });
+      ids.forEach((id) => state.selected.delete(id));
+      toast(unhide ? L('تم إظهار الطلبية في الجدول', 'Order shown in the table') : L(`تم حذف ${ids.length} طلبية افتراضيًا من الجدول دون حذفها فعليًا`, `${ids.length} orders hidden from the table without actual deletion`));
       await refresh();
     } catch (e) { toast(e.message, true); }
   }));
@@ -3317,89 +3293,6 @@ function bindTable() {
       await refresh();
     } catch (e) { toast(e.message, true); }
   }));
-  $('#filter-btn')?.addEventListener('click', openFilterModal);
-  $('#export-selected')?.addEventListener('click', async () => {
-    // تصدير المدير للمحددة فقط: بلا تحديد رسالة واضحة ولا تنزيل كلي صامت
-    const ids = [...state.selected];
-    if (!ids.length) { toast('اختر طلبات أولًا: التصدير للمختارة فقط، ولن يتم تنزيل أي ملف دون اختيار.', true, 'warn'); return; }
-    try {
-      const res = await fetch('/api/export/csv', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.sessionToken || ''}` },
-        body: JSON.stringify({ ids }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'تعذّر التصدير');
-      }
-      const blob = await res.blob();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'orders-selected.csv';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      toast(`تم تصدير ${ids.length} طلبية محددة فقط`);
-    } catch (err) { toast(err.message, true); }
-  });
-  $('#csv-file')?.addEventListener('change', async (e) => {
-    const file = e.target.files[0]; if (!file) return;
-    try {
-      const r = await api('/api/import/csv', { method: 'POST', body: { csv: await file.text() } });
-      await refresh().catch(() => {});
-      if (isAdmin() && Array.isArray(r.rejected)) {
-        // تقرير الاستيراد الخارجي: جديد/مكرر/مرفوض بأسبابه، والموجود لم يتغير
-        const rejectedHtml = r.rejected.length
-          ? `<h3>صفوف مرفوضة (${r.rejected.length})</h3><ul class="dorvilo-rejected">${r.rejected.map((x) => `<li>صف ${x.row}: ${esc(x.reason)}</li>`).join('')}</ul>`
-          : '<p>لا صفوف مرفوضة.</p>';
-        openModal(`<h2>نتيجة الاستيراد الخارجي</h2>
-          <p style="line-height:1.9">${esc(r.message)}</p>${rejectedHtml}
-          <div class="modal-foot"><button class="btn primary" id="import-report-close">إغلاق</button></div>`);
-        enhanceAdminModal('نتيجة الاستيراد الخارجي');
-        $('#import-report-close').addEventListener('click', closeModal);
-      } else toast(r.message);
-    } catch (err) { toast(err.message, true); }
-    e.target.value = '';
-  });
-}
-
-function openFilterModal() {
-  const f = state.filters;
-  const en = isAdmin() && state.adminLang === 'en';
-  const L = (ar, enText) => en ? enText : ar;
-  openModal(`<h2>${L('فلاتر الطلبات', 'Order filters')}</h2>
-    <label>${L('حالة ما قبل الشحن', 'Pre-shipment status')}</label>
-    <div class="chip-select">${['', ...new Set([...state.orders.map((o) => canonicalStatus(o.status)).filter(Boolean), ...state.statuses]), 'بدون حالة'].map((s) =>
-      `<button data-fstatus="${esc(s)}" style="border-color:${statusColor(s)};color:${f.status === s ? '#fff' : statusColor(s)};background:${f.status === s ? statusColor(s) : 'transparent'}">${s || L('الكل', 'All')}</button>`).join('')}</div>
-    <div class="form-grid">
-      <label>${L('من يوم', 'From day')}<input type="date" id="f-from" value="${f.from}"></label>
-      <label>${L('إلى يوم', 'To day')}<input type="date" id="f-to" value="${f.to}"></label>
-      <label>${L('من ساعة', 'From hour')}<input type="number" id="f-hfrom" min="0" max="23" value="${f.hourFrom}"></label>
-      <label>${L('إلى ساعة', 'To hour')}<input type="number" id="f-hto" min="0" max="23" value="${f.hourTo}"></label>
-    </div>
-    <div class="modal-foot"><button class="btn" id="f-reset">${L('إعادة تعيين', 'Reset')}</button>
-    <button class="btn primary" id="f-apply">${L('تطبيق', 'Apply')}</button></div>`);
-  if (en) enhanceAdminModal('Order filters');
-  let chosen = f.status;
-  document.querySelectorAll('[data-fstatus]').forEach((el) => el.addEventListener('click', () => {
-    chosen = el.dataset.fstatus;
-    document.querySelectorAll('[data-fstatus]').forEach((b) => {
-      const s = b.dataset.fstatus, on = s === chosen;
-      b.style.background = on ? statusColor(s) : 'transparent';
-      b.style.color = on ? '#fff' : statusColor(s);
-    });
-  }));
-  $('#f-reset').addEventListener('click', () => {
-    state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
-    closeModal(); render();
-  });
-  $('#f-apply').addEventListener('click', () => {
-    Object.assign(state.filters, {
-      status: chosen, from: $('#f-from').value, to: $('#f-to').value,
-      hourFrom: $('#f-hfrom').value, hourTo: $('#f-hto').value,
-    });
-    closeModal(); render();
-  });
 }
 
 // ---------- تفاصيل الطلب ودورة الحياة ----------

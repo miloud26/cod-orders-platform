@@ -2920,7 +2920,7 @@ try {
       && shipperForbidden.every((x) => x === 403)
       && !shipperOrderAfter
       && appJs.includes('const canPrepareShipment')
-      && !appJs.includes('bulk-status') && appJs.includes('updateSelectionUI'),
+      && appJs.includes('bulk-status') && appJs.includes('updateSelectionUI'),
     `prep=${shipperPrep.status} status=${shipperStatus.status} price=${shipperPrice.status} forbidden=${shipperForbidden.join(',')}`);
   r = await call('/api/login', { method: 'POST', body: { username: 'viewer1', password: 'viewer-pass-1' } });
   const viewerFresh = r.cookie;
@@ -3016,7 +3016,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=74') && indexHtml.includes('/app.js?v=217') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=75') && indexHtml.includes('/app.js?v=218') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3090,7 +3090,7 @@ try {
       && appJs.includes('dorvilo-sel-box') && appJs.includes('dorvilo-sel-code')
       && appJs.includes('dorvilo-sel-date') && appJs.includes('تحديد كل الطلبات الظاهرة')
       && droviaStylesCss.includes('.dorvilo-sel-box{width:24px;height:24px;min-height:24px;accent-color:#D92D20')
-      && appJs.includes("id=\"export-selected\"") && appJs.includes('اختر طلبات أولًا'));
+      && !appJs.includes('id="export-selected"') && !appJs.includes('orders-import-btn'));
   check('منتج المدير بنفس استقباله بلا أفضل منتجات وبلا عدد طلبات فوق الجدول',
     appJs.includes("const adminProduct = isAdmin() && state.view === 'product'")
       && appJs.includes('const adminDash = adminHome || adminProduct')
@@ -3509,44 +3509,43 @@ try {
       && !workTableSeg.includes('copy-phone') && !workTableSeg.includes('dorvilo-call-actions')
       && !workTableSeg.includes('personCode(w)') && !workTableSeg.includes('>اتصال</a>')
       && !workTableSeg.includes('نسخ الرقم') && !appJsFinal.includes('مؤكدة بالفلتر')
-      && appJsFinal.includes('updateSelectionUI') && !appJsFinal.includes('bulk-status')
+      && appJsFinal.includes('updateSelectionUI') && appJsFinal.includes('bulk-status')
       && droviaStylesCss.includes('.dorvilo-work-table-card .dorvilo-sel-box{width:18px;height:18px;min-height:18px')
       && droviaStylesCss.includes('.order-status-bar{position:sticky')
       && droviaStylesCss.includes('.order-status-chip{appearance:none')
-      && droviaStylesCss.includes('.bulk-inline-actions{')
+      && droviaStylesCss.includes('.order-status-actions{display:grid')
       && droviaStylesCss.includes('visibility:hidden;opacity:0'));
-  check('كبسولة استيراد وتصدير وفلاتر خفيفة ومحددة أمام الفلاتر وإجراءات المحددة في شريط الحالات وبلا إخفاء جماعي',
-    workTableSeg.includes('orders-toolbar-actions') && workTableSeg.includes('orders-tool orders-import-btn')
-      && workTableSeg.includes('orders-tool orders-export-btn') && workTableSeg.includes('orders-tool orders-filter-btn')
-      && workTableSeg.includes("L('استيراد', 'Import')") && workTableSeg.includes("L('تصدير', 'Export')")
-      && !workTableSeg.includes('تصدير المختارة CSV') && !workTableSeg.includes('href="/api/export/csv')
-      && workTableSeg.indexOf('id="selected-chip"') > workTableSeg.indexOf('id="export-selected"')
-      && workTableSeg.indexOf('id="selected-chip"') < workTableSeg.indexOf('id="filter-btn"')
+  check('بلا استيراد وتصدير وفلاتر وبلا كلمة محددة وحالات الشريط تعمل للتحديد المتعدد',
+    !workTableSeg.includes('orders-toolbar-actions') && !workTableSeg.includes('orders-import-btn')
+      && !workTableSeg.includes('orders-export-btn') && !workTableSeg.includes('orders-filter-btn')
+      && !workTableSeg.includes('selected-chip') && !workTableSeg.includes('order-status-context')
+      && !appJsFinal.includes('اختر واحدة للحالة') && !appJsFinal.includes('openFilterModal')
       && workTableSeg.indexOf('id="order-status-bar"') < workTableSeg.indexOf('class="table-scroll orders-scroll"')
-      && workTableSeg.includes('bulk-inline-actions')
       && workTableSeg.includes('bulk-ship-btn') && workTableSeg.includes('bulk-delete-btn')
+      && workTableSeg.includes('virtual-delete-chip hide-btn')
+      && appJsFinal.includes("api('/api/orders/bulk-status'")
+      && appJsFinal.includes('btn.disabled = !ids.length || !canConfirm()')
       && !appJsFinal.includes('إخفاء المحددة من الجدول') && !appJsFinal.includes('bulk-hide-btn')
-      && appJsFinal.includes('ولن يتم تنزيل أي ملف دون اختيار')
-      && droviaStylesCss.includes('.orders-toolbar-actions{display:inline-flex')
-      && droviaStylesCss.includes('border-radius:999px;background:#F3F5F7')
-      && droviaStylesCss.includes('.orders-tool svg{width:12px;height:12px')
-      && droviaStylesCss.includes('.orders-selected-chip.is-empty{visibility:hidden')
-      && !droviaStylesCss.includes('.orders-export-btn{background:#C2410C'));
+      && droviaStylesCss.includes('.order-status-actions{display:grid')
+      && droviaStylesCss.includes('width:min(50%,980px)')
+      && droviaStylesCss.includes('.dorvilo-work-table th,.dorvilo-work-table td{text-align:center')
+      && droviaStylesCss.includes('.dorvilo-work-table .wc-phone{width:104px}')
+      && workTableSeg.includes("L('الفرعية', 'Sub-region')")
+      && workTableSeg.includes('work-qty-line') && !workTableSeg.includes('riskChip') && !workTableSeg.includes('crm-risk-chip') && workTableSeg.includes('phone-profile-btn'));
   check('سكرول الجدول وحده مختفي الشريط والأسهم تمرّره وحذف افتراضي في حالات الأعلى واتصالات بعد السعر',
     droviaStylesCss.includes('body{overflow-x:clip}')
       && droviaStylesCss.includes('.orders-table-card{margin-inline:0;max-width:100%;min-width:0}')
       && droviaStylesCss.includes('.orders-scroll::-webkit-scrollbar{display:none')
       && droviaStylesCss.includes('scrollbar-width:none;-ms-overflow-style:none')
       && appJsFinal.includes('ordersArrowScroll') && appJsFinal.includes("e.key === 'ArrowRight' ? 260 : -260")
-      && droviaStylesCss.includes('.orders-table-card .toolbar{padding:6px 10px')
       && workTableSeg.includes('virtual-delete-chip hide-btn')
-      && workTableSeg.indexOf('virtual-delete-chip') < workTableSeg.indexOf('bulk-inline-actions')
+      && workTableSeg.indexOf('virtual-delete-chip') < workTableSeg.indexOf('bulk-ship-btn')
       && !workTableSeg.includes('work-current-status')
       && workTableSeg.includes("<th>${L('اتصالات', 'Calls')}</th>")
       && workTableSeg.indexOf('wc-price') < workTableSeg.indexOf('wc-calls')
       && workTableSeg.indexOf('wc-calls') < workTableSeg.indexOf('wc-local')
       && workTableSeg.includes('work-calls-cell')
-      && workTableSeg.includes('wc-calls') && droviaStylesCss.includes('.dorvilo-work-table{table-layout:fixed;min-width:1340px'));
+      && workTableSeg.includes('wc-calls') && droviaStylesCss.includes('.dorvilo-work-table{min-width:1196px}'));
   check('تغيير الحالة بلا سكرول: تثبيت سطر مجاور وإلغاء تحديد الطلبية بعد نجاح قاعدة البيانات وتوست أعلى اليسار',
     appJsFinal.includes('const statusAnchorFor = (id, el)')
       && appJsFinal.includes('if (statusChange) state.selected.delete(id);')

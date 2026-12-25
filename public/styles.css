@@ -1377,3 +1377,40 @@ body.dark .virtual-delete-chip{color:#FFB4B4}
 .work-calls-cell .work-calls-sel{width:60px;min-height:32px;height:32px;padding:2px 6px;font-size:11.5px}
 
 .crm-risk-chip{margin-inline-start:4px;background:#fdece4;color:#9a3412;border:1px solid #f3c6b3}
+
+/* تاب الطلبيات: بلا استيراد/تصدير/فلاتر وبلا كلمة محددة؛ الحالات في
+   نصف الشريط ظاهرة كلها بgrid، وتهبط تحت بعضها عند تصغير الشاشة. */
+.order-status-bar{justify-content:center}
+.order-status-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));width:min(50%,980px);min-width:min(100%,640px);margin-inline:auto;overflow:visible;padding:0}
+.order-status-chip{width:100%;min-height:38px;padding:6px 8px;text-align:center}
+.order-status-bar.is-active .order-status-chip{opacity:1;filter:none}
+.order-status-chip:disabled{opacity:.45;filter:saturate(.4)}
+@media(max-width:1100px){.order-status-actions{width:100%;min-width:0;grid-template-columns:repeat(auto-fit,minmax(108px,1fr))}}
+@media(max-width:560px){.order-status-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.order-status-chip{min-height:40px;padding:6px 4px;font-size:12px}}
+
+/* كل عمود كتابته center، وأحجام على حسب الكتابة */
+.dorvilo-work-table{min-width:1196px}
+.dorvilo-work-table th,.dorvilo-work-table td{text-align:center;vertical-align:middle}
+.dorvilo-work-table td .cell-main,.dorvilo-work-table td .cell-sub{text-align:center}
+.dorvilo-work-table select,.dorvilo-work-table input{text-align:center;text-align-last:center}
+.dorvilo-work-table .wc-sel{width:52px}.dorvilo-work-table .wc-customer{width:150px}
+.dorvilo-work-table .wc-phone{width:104px}.dorvilo-work-table .wc-zone{width:72px}
+.dorvilo-work-table .wc-subzone{width:80px}.dorvilo-work-table .wc-date{width:86px}
+.dorvilo-work-table .wc-price{width:64px}.dorvilo-work-table .wc-calls{width:72px}
+.dorvilo-work-table .wc-local{width:132px}.dorvilo-work-table .wc-company{width:142px}
+.dorvilo-work-table .wc-notes{width:132px}.dorvilo-work-table .wc-qty{width:48px}
+.dorvilo-work-table .wc-actions{width:62px}
+.work-customer-cell .work-qty-line{font-weight:800;color:#C2410C}
+body.dark .work-customer-cell .work-qty-line{color:#FFB59D}
+.dorvilo-work-table td.work-phone-cell{padding:4px;min-width:0}
+.work-phone-link{padding:4px}
+.dorvilo-work-table .work-profile-chip,.dorvilo-work-table .crm-risk-chip{white-space:normal;text-align:center;justify-content:center;margin-inline:0}
+.dorvilo-work-table td.work-local-cell{padding-inline-end:14px}
+.dorvilo-work-table td.work-company-cell{padding-inline-start:14px}
+.dorvilo-work-table .work-local-cell select,.dorvilo-work-table .work-company-cell select{min-height:30px;height:30px;font-size:11.5px;cursor:pointer;padding:2px 4px}
+.dorvilo-work-table .work-notes-cell input{min-height:30px;height:30px;font-size:11.5px;padding:2px 6px}
+.dorvilo-work-table .price-inp{padding:4px}
+.dorvilo-work-table .qty-inp{width:36px;height:36px;min-height:36px;padding:0;aspect-ratio:1}
+.work-row-actions{justify-content:center}
+.work-icon-btn{width:36px;height:36px;min-height:36px;font-size:19px;border-color:#F3B28F;color:#C2410C;background:#FFF7F2}
+body.dark .work-icon-btn{background:rgba(217,72,15,.14);border-color:#8A4A2B;color:#FFB59D}
