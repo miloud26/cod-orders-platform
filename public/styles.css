@@ -882,12 +882,20 @@ body.dorvilo-admin .chip.red{color:#C92A2A;background:#FDECEC}
 .dorvilo-strip-head h3{margin:0;font-size:14.5px}
 .drovia-product .orders-table-card{margin-top:12px}
 .drovia-product .grid.two{margin-bottom:12px}
-/* تحديد أحمر واضح مع رمز وتاريخ */
-.dorvilo-sel{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;cursor:pointer;min-width:64px}
-.dorvilo-sel-box{width:24px;height:24px;min-height:24px;accent-color:#D92D20;cursor:pointer;margin:0}
-.dorvilo-sel-code{font-size:11.5px;font-weight:800;color:#10243E;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:center}
+/* مربع تحديد صغير بشكل DORVILO: حجم وموضع ثابتان، التحديد يغيّر
+   اللون وعلامة الصح فقط فلا يتحرك المربع ولا ما حوله أبدًا */
+.dorvilo-sel{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;cursor:pointer;min-width:64px;box-sizing:border-box;line-height:1}
+.dorvilo-sel-box{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-width:18px;min-height:18px;flex:none;box-sizing:border-box;margin:0;padding:0;border:1.5px solid #B9C6D6;border-radius:5px;background:#fff;cursor:pointer;display:grid;place-items:center;transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
+.dorvilo-sel-box::after{content:"";width:9px;height:5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(1px,-1px) scale(0);transition:transform .13s ease}
+.dorvilo-sel-box:hover{border-color:#D9480F;background:#FFF7F2}
+.dorvilo-sel-box:checked{background:#D9480F;border-color:#C2410C;box-shadow:0 1px 4px rgba(194,65,12,.35)}
+.dorvilo-sel-box:checked::after{transform:rotate(-45deg) translate(1px,-1px) scale(1)}
+.dorvilo-sel-box:focus-visible{outline:2px solid #D9480F;outline-offset:2px}
+body.dark .dorvilo-sel-box{background:#10243E;border-color:#49627F}
+body.dark .dorvilo-sel-box:hover{background:rgba(217,72,15,.16);border-color:#D9480F}
+body.dark .dorvilo-sel-box:checked{background:#D9480F;border-color:#F08A4B}
+.dorvilo-sel-code{font-size:11.5px;font-weight:800;color:#10243E;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:center;line-height:1.25}
 body.dark .dorvilo-sel-code{color:#F4F7FA}
-.dorvilo-sel-date{font-size:11px;color:#5B6B7F;font-variant-numeric:tabular-nums}
 .dorvilo-sel-all span{font-size:11.5px;font-weight:800}
 body.dorvilo-admin tr.dorvilo-row-selected td{background:#FDECEC}
 body.dark.dorvilo-admin tr.dorvilo-row-selected td{background:rgba(201,42,42,.16)}
@@ -956,7 +964,7 @@ body.dark .dorvilo-payout-sums b{color:#F4F7FA}
   .dorvilo-payout-row{grid-template-columns:1fr 1fr;grid-template-areas:'id amount' 'parcels ratio' 'badges badges' 'sums sums' 'receipt details';gap:12px;padding:14px}
   .dorvilo-payout-sums{grid-template-columns:1fr 1fr}
   .dorvilo-payout-details{width:100%}
-  .dorvilo-sel-box{width:28px;height:28px;min-height:28px}
+  .dorvilo-sel-box{width:20px;height:20px;min-width:20px;min-height:20px}
 }
 @media(prefers-reduced-motion:reduce){
   .dorvilo-page *,.dorvilo-payout-row *{animation:none!important;transition:none!important}
@@ -1127,9 +1135,9 @@ body.dark .dorvilo-courier-note{color:#FFB59D}
 .dorvilo-work-table th,.dorvilo-work-table td{padding:8px 9px;vertical-align:middle}
 .dorvilo-work-table select,.dorvilo-work-table input{min-height:34px;font-size:12.5px;border-radius:9px}
 .dorvilo-work-table .dorvilo-sel-compact,.dorvilo-work-table-card .dorvilo-sel-all{min-width:48px;width:48px;gap:2px}
-.dorvilo-work-table-card .dorvilo-sel-box{width:18px;height:18px;min-height:18px;flex:none}
+.dorvilo-work-table-card .dorvilo-sel-box{width:16px;height:16px;min-width:16px;min-height:16px;flex:none;border-radius:4.5px}
+.dorvilo-work-table-card .dorvilo-sel-box::after{width:8px;height:4.5px}
 .dorvilo-work-table-card .dorvilo-sel-code{font-size:10.5px;line-height:1.25;white-space:nowrap}
-.dorvilo-work-table-card .dorvilo-sel-date{font-size:10px;line-height:1.25;white-space:nowrap}
 .dorvilo-work-table-card .dorvilo-sel-all span{font-size:10.5px}
 .order-status-bar{position:sticky;top:10px;z-index:18;display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 10px;margin:0 0 10px;border:1px solid #DCE4EE;border-radius:14px;background:rgba(248,250,252,.96);box-shadow:0 1px 2px rgba(15,23,42,.04);overflow:hidden;transition:background-color .22s ease,border-color .22s ease,box-shadow .22s ease}
 .order-status-bar.is-active{border-color:#F3B28F;background:#FFF9F5;box-shadow:0 8px 24px rgba(154,52,18,.1)}
@@ -1191,7 +1199,7 @@ body.dark .work-zone-btn:hover{background:rgba(217,72,15,.16);color:#FFB59D}
 .work-order-card{padding:12px}
 .work-order-card .dorvilo-sel-compact{flex-direction:column;justify-content:flex-start;margin:0}
 @media(max-width:820px){
-  .dorvilo-work-table-card .dorvilo-sel-box{width:20px;height:20px;min-height:20px}
+  .dorvilo-work-table-card .dorvilo-sel-box{width:18px;height:18px;min-width:18px;min-height:18px}
   .order-status-bar{top:8px;min-height:56px;padding:7px 8px;gap:7px;border-radius:13px}
   .order-status-context{flex-basis:92px;min-width:82px;max-width:104px;font-size:11.5px}
   .order-status-chip{min-height:42px;padding:7px 11px;font-size:13px}

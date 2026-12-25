@@ -2954,11 +2954,11 @@ function renderWorkOrders() {
 function ordersTable(orders, fst, en = false, opts = {}) {
   const L = (ar, enText) => en ? enText : ar;
   const admin = isAdmin();
-  // تحديد المدير مثل لقطة ميلود: مربع واضح أحمر عند الاختيار مع رمز
-  // التتبع إن وجد وإلا رقم الطلب، وتاريخ الطلب تحته. غير المدير كما كان.
+  // مربع تحديد صغير بشكل DORVILO مع رمز التتبع إن وجد وإلا رقم
+  // الطلب فقط، بلا تاريخ تحته. غير المدير كما كان.
   const workQueue = !!opts.workQueue;
   const selCell = (o, ship) => (admin || workQueue)
-    ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span><span class="dorvilo-sel-date">${esc(o.day || '')}</span></label>`
+    ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span></label>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''}>`;
   const phoneText = (o) => String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
   const phoneCell = (o) => workQueue
