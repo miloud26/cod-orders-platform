@@ -1097,10 +1097,10 @@ function render() {
   const sidebarMark = document.querySelector('.brand-mark');
   const sidebarBrandText = document.querySelector('.brand-text');
   if (sidebarBrandText) {
-    sidebarBrandText.textContent = dorviloAdminHome ? 'DORVILO' : 'لوحة تحكم البزنس';
-    sidebarBrandText.classList.toggle('dorvilo-brand-text', dorviloAdminHome);
-    if (dorviloAdminHome) { sidebarBrandText.setAttribute('dir', 'ltr'); sidebarBrandText.setAttribute('translate', 'no'); }
-    else { sidebarBrandText.removeAttribute('dir'); sidebarBrandText.removeAttribute('translate'); }
+    // اللوغو فقط بلا اسم نصي مكرر بجانبه؛ الاسم داخل اللوغو نفسه.
+    sidebarBrandText.textContent = dorviloAdminHome ? '' : 'لوحة تحكم البزنس';
+    sidebarBrandText.classList.toggle('dorvilo-brand-text-hidden', dorviloAdminHome);
+    sidebarBrandText.removeAttribute('dir'); sidebarBrandText.removeAttribute('translate');
   }
   if (sidebarMark) {
     if (dorviloAdminHome) {
@@ -1803,7 +1803,7 @@ function renderDashboard() {
           <span class="drovia-date-sep" aria-hidden="true">←</span>
           <label class="sr-only" for="admin-custom-to">${t('تاريخ النهاية', 'End date')}</label>
           <input type="date" id="admin-custom-to" name="admin-custom-to" autocomplete="off" value="${esc(state.adminCustomDraftTo || state.adminCustomTo)}" max="${localDateStr()}" aria-label="${t('تاريخ النهاية', 'End date')}">
-          <button type="button" class="drovia-date-apply" id="admin-custom-apply" title="${t('تطبيق التاريخ', 'Apply dates')}" aria-label="${t('تطبيق التاريخ', 'Apply dates')}">
+          <button type="button" class="drovia-date-apply" id="admin-custom-apply" ${(state.adminCustomDraftFrom || state.adminCustomFrom) ? '' : 'disabled'} title="${t('تطبيق التاريخ', 'Apply dates')}" aria-label="${t('تطبيق التاريخ', 'Apply dates')}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>${t('تطبيق', 'Apply')}</span>
           </button>
         </div>
@@ -1827,13 +1827,13 @@ function renderDashboard() {
       <div class="drovia-tutorials">
         <span class="drovia-tutorials-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5Z"/></svg></span>
         <span class="drovia-tutorials-text"><b>${t('فيديوهات تعليمية', 'Video tutorials')}</b>
-        <small>${t('دروس قصيرة لرفع الطلبات ومتابعة التوصيل والمرتجعات والمدفوعات.', 'Short lessons on uploading orders and tracking deliveries, returns and payments.')}</small></span>
+        <small>${t('دروس قصيرة لإدارة مشاريع التجارة الإلكترونية، من استيراد الطلبات وتأكيدها إلى تنظيم عمليات التوصيل ومتابعة الحالات والمدفوعات وتحليل الأداء.', 'Short lessons for managing e-commerce projects, from importing and confirming orders to organizing delivery operations, tracking statuses and payments, and analyzing performance.')}</small></span>
         <button type="button" class="drovia-tutorials-btn" data-admin-panel="youtube">${t('شاهد الدروس', 'Watch tutorials')}</button>
       </div>
       <div class="drovia-footer-brand">${dorviloLogo('dorvilo-logo-footer')}</div>
       <div class="drovia-footer-bottom">
         <span dir="ltr" translate="no">MILOUD 26 44</span>
-        <span dir="ltr" translate="no">DORVILO © 2022 - 2026</span>
+        <span dir="ltr" translate="no">© 2022 - 2026</span>
         <span dir="ltr">AÏN DEFLA — KHEMIS MILIANA · COMMERCIAL : +213 770 31 26 56</span>
       </div>
     </footer>` : '';
@@ -1919,9 +1919,9 @@ function renderDashboard() {
   document.querySelectorAll('#period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     if (el.dataset.period === 'custom') {
       const from = $('#admin-custom-from')?.value || state.adminCustomFrom;
-      const to = $('#admin-custom-to')?.value || state.adminCustomTo;
-      if (!from || !to || from > to || to > localDateStr()) {
-        toast(t('اختر تاريخ بداية ونهاية صحيحين', 'Choose valid start and end dates'), true, 'warn');
+      const to = $('#admin-custom-to')?.value || localDateStr();
+      if (!from || !validAdminDate(from) || !validAdminDate(to) || from > to || to > localDateStr()) {
+        toast(t('اختر تاريخ بداية صحيحًا', 'Choose a valid start date'), true, 'warn');
         ($('#admin-custom-from') || el).focus();
         return;
       }
@@ -1936,8 +1936,14 @@ function renderDashboard() {
     $('#admin-brand-btn')?.addEventListener('click', toggleSidebar);
     // مسودة التاريخ تبقى كما كتبها المدير عند أي تحديث صامت، ولا تُطبق
     // على الحسابات إلا بزر «تطبيق» وحده.
-    $('#admin-custom-from')?.addEventListener('input', (e) => { state.adminCustomDraftFrom = e.target.value; });
+    const syncDateApply = () => {
+      const apply = $('#admin-custom-apply');
+      if (apply) apply.disabled = !($('#admin-custom-from')?.value || '');
+    };
+    $('#admin-custom-from')?.addEventListener('input', (e) => { state.adminCustomDraftFrom = e.target.value; syncDateApply(); });
+    $('#admin-custom-from')?.addEventListener('change', (e) => { state.adminCustomDraftFrom = e.target.value; syncDateApply(); });
     $('#admin-custom-to')?.addEventListener('input', (e) => { state.adminCustomDraftTo = e.target.value; });
+    syncDateApply();
     document.querySelectorAll('[data-admin-lang]').forEach((el) => el.addEventListener('click', () => {
       state.adminLang = el.dataset.adminLang === 'en' ? 'en' : 'ar';
       localStorage.setItem(`adminLang:${state.user.id}`, state.adminLang);
@@ -1951,9 +1957,10 @@ function renderDashboard() {
     });
     $('#admin-custom-apply')?.addEventListener('click', () => {
       const from = $('#admin-custom-from')?.value || '';
-      const to = $('#admin-custom-to')?.value || '';
-      if (!from || !to || from > to || to > localDateStr()) {
-        toast(t('اختر تاريخ بداية ونهاية صحيحين', 'Choose valid start and end dates'), true, 'warn');
+      // نهاية فارغة تُعتبر اليوم افتراضيًا عند التطبيق.
+      const to = $('#admin-custom-to')?.value || localDateStr();
+      if (!from || !validAdminDate(from) || !validAdminDate(to) || from > to || to > localDateStr()) {
+        toast(t('اختر تاريخ بداية صحيحًا', 'Choose a valid start date'), true, 'warn');
         (!from || from > to ? $('#admin-custom-from') : $('#admin-custom-to'))?.focus();
         return;
       }

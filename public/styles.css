@@ -640,6 +640,7 @@ body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;bo
 .drovia-date-apply{min-height:32px;display:inline-flex;align-items:center;gap:4px;border:0;border-radius:999px;background:var(--dorvilo-primary-dark);color:#fff;cursor:pointer;padding:0 11px;flex:none;font-size:12px;font-weight:800}
 .drovia-date-apply svg{width:16px;height:16px}
 .drovia-date-apply:hover{background:var(--dorvilo-primary-hover)}
+.drovia-date-apply:disabled{background:var(--dorvilo-border);color:var(--dorvilo-muted);cursor:not-allowed;opacity:.65}
 
 /* البطاقات وأفضل المنتجات: grid متوازن */
 .drovia-home .dashboard-top{gap:12px;margin-bottom:12px}
@@ -696,14 +697,16 @@ body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;bo
 .drovia-simple-table th:last-child,.drovia-simple-table td:last-child{text-align:end;font-variant-numeric:tabular-nums}
 
 /* فوتر بسيط */
-.drovia-footer{margin-top:16px}
-.drovia-tutorials{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--dorvilo-surface);border:1px solid var(--dorvilo-border);border-radius:14px}
-.drovia-tutorials-icon{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:10px;background:var(--dorvilo-primary-soft);color:var(--dorvilo-primary-dark)}
-.drovia-tutorials-icon svg{width:20px;height:20px}
-.drovia-tutorials-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.drovia-tutorials-text b{font-size:14.5px;color:var(--dorvilo-ink)}
-.drovia-tutorials-text small{font-size:12.5px;color:var(--dorvilo-muted);line-height:1.7}
-.drovia-tutorials-btn{flex:none;border:0;border-radius:10px;padding:10px 16px;min-height:40px;background:var(--dorvilo-primary-dark);color:#fff;font-weight:800;font-size:13px;cursor:pointer}
+.drovia-footer{margin-top:20px}
+/* عنصر تعليمي معلّق: مرفوع بظل ناعم ومسافة عن الحواف، أكبر قليلًا */
+.drovia-tutorials{display:flex;align-items:center;gap:16px;margin:6px 8px 2px;padding:20px 22px;background:linear-gradient(135deg,var(--dorvilo-primary-soft),var(--dorvilo-surface) 55%);border:1px solid var(--dorvilo-border);border-radius:18px;box-shadow:0 18px 38px rgba(16,36,62,.13),0 4px 12px rgba(16,36,62,.07);transform:translateY(-2px)}
+body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rgba(0,0,0,.3)}
+.drovia-tutorials-icon{width:48px;height:48px;flex:none;display:grid;place-items:center;border-radius:13px;background:var(--dorvilo-surface);border:1px solid var(--dorvilo-border);box-shadow:0 6px 16px rgba(194,65,12,.14);color:var(--dorvilo-primary-dark)}
+.drovia-tutorials-icon svg{width:24px;height:24px}
+.drovia-tutorials-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.drovia-tutorials-text b{font-size:16.5px;color:var(--dorvilo-ink)}
+.drovia-tutorials-text small{font-size:13.5px;color:var(--dorvilo-muted);line-height:1.8}
+.drovia-tutorials-btn{flex:none;border:0;border-radius:12px;padding:12px 20px;min-height:46px;background:var(--dorvilo-primary-dark);color:#fff;font-weight:800;font-size:13.5px;cursor:pointer;box-shadow:0 8px 18px rgba(194,65,12,.28)}
 .drovia-tutorials-btn:hover{background:var(--dorvilo-primary-hover)}
 .drovia-footer-brand{display:flex;justify-content:center;margin-top:14px}
 .dorvilo-logo-footer{height:58px;max-width:min(260px,78vw)}
@@ -749,7 +752,8 @@ body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;bo
   .drovia-home .grid.two{grid-template-columns:1fr}
   .drovia-home .donut-wrap{align-items:center}
   .drovia-home .legend{min-width:0;overflow-wrap:anywhere}
-  .drovia-tutorials{align-items:flex-start;flex-wrap:wrap}
+  .drovia-tutorials{align-items:flex-start;flex-wrap:wrap;margin-inline:4px;padding:17px 16px;gap:12px}
+  .drovia-tutorials-icon{width:44px;height:44px}
   .drovia-tutorials-btn{width:100%}
   .drovia-footer-bottom{flex-direction:column;text-align:center;gap:6px}
 }
@@ -782,7 +786,7 @@ body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;bo
 
 /* نقد ثانٍ: الشعار نفسه زر الجانب، آخر صف بطاقات نصفين متوازنين،
    وبوب أبات استقبال المدير بلوحة الألوان نفسها لا أزرق عام. */
-.brand-text.dorvilo-brand-text{letter-spacing:1.6px;font-weight:850;color:#fff}
+.brand-text.dorvilo-brand-text-hidden{display:none}
 body.drovia-admin-home #sidebar.collapsed .brand{padding-inline:15px;justify-content:center}
 .dorvilo-admin-modal{background:#fff;color:#10243E;border:1px solid #E2E8F0}
 .dorvilo-admin-modal h2{color:#10243E}
