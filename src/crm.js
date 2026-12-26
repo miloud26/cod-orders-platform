@@ -140,9 +140,15 @@ export function attachOrderRisk(db,orders,user=null){
   if(!orders?.length)return orders;
   let profiles=new Map(); try{profiles=new Map(db.prepare('SELECT * FROM phone_profiles').all().map(p=>[p.phone,p]));}catch{}
   let company=[]; try{company=db.prepare(`SELECT status_code,recipient_mobile,recipient_zone,sheet_product_name,description FROM company_shipments`).all();}catch{}
+  // إحصائيات كل هاتف/منطقة/منتج تُحسب مرة واحدة هنا، لا من جديد لكل
+  // طلبية: كان outcomeStats يمسح شحنات المنطقة والمنتج كاملة مع كل
+  // طلبية في bootstrap (طلبات × شحنات) فبطّأ كل رفراش.
   const byPhone=new Map(),byRegion=new Map(),byProduct=new Map();
-  const push=(m,k,v)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
-  for(const s of company){push(byPhone,normalizePhone(s.recipient_mobile),s);push(byRegion,s.recipient_zone,s);push(byProduct,s.sheet_product_name||s.description,s);}
+  const bump=(m,k,code)=>{if(!k)return;let s=m.get(k);if(!s){s={delivered:0,returned:0,decided:0,rate:null};m.set(k,s);}
+    if(code==='DTR')s.delivered++;else if(['RTS','OTR','RCV','RTRN','RJCT'].includes(code))s.returned++;
+    s.decided=s.delivered+s.returned;s.rate=s.decided?s.delivered/s.decided:null;};
+  for(const s of company){bump(byPhone,normalizePhone(s.recipient_mobile),s.status_code);bump(byRegion,s.recipient_zone,s.status_code);bump(byProduct,s.sheet_product_name||s.description,s.status_code);}
+  const emptyStats={delivered:0,returned:0,decided:0,rate:null};
   // عامل التأكيد: مجاميع الهاتف من طلبياته وحده لا من كل طلبيات الرقم
   // عند غيره. بلا user (مدير/داخلي) تبقى المجاميع العامة كما هي.
   const ownPhoneStats=new Map();
@@ -157,10 +163,10 @@ export function attachOrderRisk(db,orders,user=null){
   }
   return orders.map(o=>{
     const phone=normalizePhone(o.phone),profile=profiles.get(phone);
-    const phoneStats=user?.role==='confirmation'?(ownPhoneStats.get(phone)||outcomeStats([]))
-      :profile?{delivered:profile.delivered||0,returned:profile.returned||0,decided:(profile.delivered||0)+(profile.returned||0),rate:profile.delivery_rate==null?null:profile.delivery_rate/100}:outcomeStats(byPhone.get(phone)||[]);
-    const regionStats=outcomeStats(byRegion.get(o.wilaya||o.commune)||[]);
-    const productStats=outcomeStats(byProduct.get(o.product)||[]);
+    const phoneStats=user?.role==='confirmation'?(ownPhoneStats.get(phone)||emptyStats)
+      :profile?{delivered:profile.delivered||0,returned:profile.returned||0,decided:(profile.delivered||0)+(profile.returned||0),rate:profile.delivery_rate==null?null:profile.delivery_rate/100}:(byPhone.get(phone)||emptyStats);
+    const regionStats=byRegion.get(o.wilaya||o.commune)||emptyStats;
+    const productStats=byProduct.get(o.product)||emptyStats;
     const parts=[[phoneStats,.6],[regionStats,.2],[productStats,.2]].filter(([s])=>s.decided>=3&&s.rate!==null);
     const weight=parts.reduce((a,[,w])=>a+w,0);
     const delivery=weight?Math.round(parts.reduce((a,[s,w])=>a+s.rate*w,0)/weight*100):null;

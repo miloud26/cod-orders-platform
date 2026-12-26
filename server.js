@@ -355,13 +355,16 @@ async function backupDb() {
 // الاستعادة أو النسخ، فلا يُستخدم مقبض قاعدة أُغلق واستُبدل ملفه.
 let dbLockHeld = false;
 const dbLockQueue = [];
-function acquireDbLock(timeoutMs = 30000) {
+// أولوية القفل: طلبات المستخدم (رفراش/فتح صفحة) تتقدم على مؤقّتات
+// الخلفية دائمًا، والمزامنة الخلفية تتنازل عن القفل قبل كل جلب خارجي
+// إن كان مستخدم ينتظر، فلا يقف الرفراش خلف سحب شيت/شركة طويل.
+function acquireDbLock(timeoutMs = 30000, priority = 0) {
   return new Promise((resolveLock, rejectLock) => {
     if (dbLockQueue.length >= 250) {
       rejectLock(Object.assign(new Error('الخادم مشغول الآن، حاول مجددًا بعد لحظات'), { status: 503 }));
       return;
     }
-    const waiter = { resolveLock, rejectLock, timer: null, settled: false };
+    const waiter = { resolveLock, rejectLock, timer: null, settled: false, priority };
     waiter.timer = setTimeout(() => {
       if (waiter.settled) return;
       waiter.settled = true;
@@ -376,8 +379,13 @@ function acquireDbLock(timeoutMs = 30000) {
 }
 function pumpDbLock() {
   if (dbLockHeld) return;
-  const waiter = dbLockQueue.shift();
-  if (!waiter) return;
+  let best = -1;
+  for (let i = 0; i < dbLockQueue.length; i++) {
+    if (dbLockQueue[i].settled) continue;
+    if (best < 0 || dbLockQueue[i].priority > dbLockQueue[best].priority) best = i;
+  }
+  if (best < 0) { dbLockQueue.length = 0; return; }
+  const waiter = dbLockQueue.splice(best, 1)[0];
   if (waiter.settled) { pumpDbLock(); return; }
   waiter.settled = true;
   clearTimeout(waiter.timer);
@@ -389,6 +397,19 @@ function pumpDbLock() {
     dbLockHeld = false;
     pumpDbLock();
   });
+}
+// تنازل مؤقّت خلفي عن القفل قبل جلب خارجي طويل إن كان طلب مستخدم
+// ينتظر: يُحرَّر القفل، يخدم المستخدم أولًا، ثم يُستعاد بأولوية خلفية
+// مع فحص Turso وإعادة تفعيل القاعدة الرئيسية قبل متابعة الكتابة.
+function makeDbLockYielder(holder) {
+  return async () => {
+    if (!holder.release) return;
+    if (!dbLockQueue.some((w) => !w.settled && w.priority > 0)) return;
+    holder.release(); holder.release = null;
+    holder.release = await acquireDbLock(120000, -1);
+    await syncDbFromTurso(30000);
+    activateMainDb();
+  };
 }
 // عند الإقلاع: إن كانت نسخة Turso أحدث من المحلية (حتى لو فيها مستخدمون)
 // تُستعاد الأحدث؛ المحلية الأحدث إصدارًا تبقى وتُنسخ عند أول تعديل.
@@ -1818,7 +1839,7 @@ function applyCompanyWebhookNotes() {
   }
   return applied;
 }
-async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false } = {}) {
+async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false, yieldLock = null } = {}) {
   if (companySyncRunning) return { skipped: true, reason: 'running' };
   if (dueOnly && !companySyncDue()) {
     return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
@@ -1836,6 +1857,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
     // آخر شحنة، بكل الحالات مسلمة ومرتجعة وقيد توصيل ومرفوضة.
     for (let page = 1; ; page++) {
       if (page > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
+      await yieldLock?.();
       const remote = await client.listShipments(page, 100);
       if (!remote || !Array.isArray(remote.data)) {
         throw httpError(502, 'رد شركة التوصيل بلا قائمة شحنات صالحة');
@@ -2030,6 +2052,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
     for (const row of needNotes) {
       try {
+        await yieldLock?.();
         const notes = courierNotesOf(await client.shipmentNotes(row.code));
         if (notes.courier || notes.admin) notesFetched++;
         for (const table of ['company_shipments', 'shipments']) {
@@ -2059,6 +2082,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
     for (const row of needFees) {
       try {
+        await yieldLock?.();
         const detail = await client.shipmentDetail(row.code);
         if (detail && saveCompanyShipmentFees(row.code, detail)) feesFetched++;
         else db.prepare(`UPDATE company_shipments SET company_fees_checked_at=?, company_fees_checked_status=? WHERE code=?`)
@@ -2086,6 +2110,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
     for (const row of needSku) {
       try {
+        await yieldLock?.();
         const detail = await client.shipmentDetail(row.code);
         const companySku = extractShipmentSkus(detail).find((v) => catalogSkus.has(v)) || '';
         if (companySku) {
@@ -2355,21 +2380,21 @@ async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 
 // الجلب على بقاء نسخة Vercel حيّة؛ الجلب الفعلي مرة كل 5 دقائق فقط.
 // كل جلب يفحص إصدار Turso أولًا ويُنسخ إن تغيّر شيء، كسحب القنوات تمامًا.
 async function runAutomaticCompanySync() {
-  let release = null;
+  const holder = { release: null };
   try {
-    release = await acquireDbLock();
+    holder.release = await acquireDbLock(120000, -1);
     // غير مستحق: لا رحلة Turso ولا مسك للقفل بلا عمل (كل دقيقة سابقًا)
     activateMainDb();
     if (!companySyncDue()) return;
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
-    await syncCompanyShipments('auto', { dueOnly: true });
+    await syncCompanyShipments('auto', { dueOnly: true, yieldLock: makeDbLockYielder(holder) });
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
       await backupDb();
     }
   } catch (e) { console.warn('تعذر الجلب التلقائي لشحنات شركة التوصيل:', e.message); }
-  finally { release?.(); }
+  finally { holder.release?.(); }
 }
 setTimeout(() => { void runAutomaticCompanySync(); }, 45000).unref?.();
 setInterval(() => { void runAutomaticCompanySync(); }, 60 * 1000).unref?.();
@@ -2404,7 +2429,8 @@ const allPayouts = (withSummary = false) => {
   return rows.map((r) => ({ ...r, summary: byId.get(r.id) || null }));
 };
 let channelSyncRunning = false;
-async function syncChannel(channel, actor = 'auto') {
+async function syncChannel(channel, actor = 'auto', yieldLock = null) {
+  await yieldLock?.();
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
@@ -2420,7 +2446,7 @@ async function syncChannel(channel, actor = 'auto') {
   if (result.inserted > 0) notifyPushLater({ title: 'طلبات جديدة', body: `دخلت ${result.inserted} طلبية جديدة من ${channel.name}`, url: '/orders', tag: 'new-orders', roles: ['admin', 'confirmation'] });
   return { ...result, message: `قناة ${channel.name}: ${msg}` };
 }
-async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
+async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = null } = {}) {
   if (channelSyncRunning) return [];
   channelSyncRunning = true;
   const results = [];
@@ -2431,7 +2457,7 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
     const channels = allChannels().filter((c) => c.active
       && (!dueOnly || !c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore));
     for (const ch of channels) {
-      try { results.push({ channelId: ch.id, ok: true, ...(await syncChannel(ch, actor)) }); }
+      try { results.push({ channelId: ch.id, ok: true, ...(await syncChannel(ch, actor, yieldLock)) }); }
       catch (e) {
         db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
           .run(nowIso(), 'خطأ: ' + e.message, nowIso(), ch.id);
@@ -2446,21 +2472,21 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
 // يفحص إصدار Turso أولًا، ويُرفع dbVersion ويُنسخ إن تغيّر شيء، فلا تختفي
 // القنوات أو الطلبات المسحوبة بكتابة نسخة قديمة فوقها.
 async function runAutomaticChannelSync() {
-  let release = null;
+  const holder = { release: null };
   try {
-    release = await acquireDbLock();
+    holder.release = await acquireDbLock(120000, -1);
     activateMainDb();
     const dueBefore = Date.now() - 150 * 1000;
     if (!allChannels().some((c) => c.active && (!c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore))) return;
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
-    await syncAllChannels('auto', { dueOnly: true });
+    await syncAllChannels('auto', { dueOnly: true, yieldLock: makeDbLockYielder(holder) });
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
       await backupDb();
     }
   } catch (e) { console.warn('تعذر السحب التلقائي لقنوات البيع:', e.message); }
-  finally { release?.(); }
+  finally { holder.release?.(); }
 }
 setTimeout(() => { void runAutomaticChannelSync(); }, 30000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
@@ -2471,7 +2497,7 @@ setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 async function runAutoHideCancelled() {
   let release = null;
   try {
-    release = await acquireDbLock();
+    release = await acquireDbLock(120000, -1);
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
     autoHideCancelledOrders(db);
@@ -2490,7 +2516,7 @@ setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
 async function runAutomaticCrmAutomations() {
   let release = null;
   try {
-    release = await acquireDbLock();
+    release = await acquireDbLock(120000, -1);
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
     runCrmAutomations();
@@ -2940,7 +2966,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 300 });
+      return sendJson(res, 200, { ok: true, version: 301 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -2952,8 +2978,8 @@ const server = createServer(async (req, res) => {
       }
       let access = routeAccess(req, view);
       if (access.status !== 200 && tursoConfigured()) {
-        const releasePageLock = await acquireDbLock();
-        try { await syncDbFromTurso(10000); activateMainDb(); access = routeAccess(req, view); }
+        const releasePageLock = await acquireDbLock(30000, 1);
+        try { await syncDbFromTurso(30000); activateMainDb(); access = routeAccess(req, view); }
         finally { releasePageLock(); }
       }
       if (access.status === 302) return sendRedirect(res, access.location);
@@ -2970,9 +2996,9 @@ const server = createServer(async (req, res) => {
       }
       let access = tenantPageAccess(req, tenant, view);
       if (access.status !== 200 && tursoConfigured()) {
-        const releaseTenantLock = await acquireDbLock();
+        const releaseTenantLock = await acquireDbLock(30000, 1);
         try {
-          await syncDbFromTurso(access.status === 404 ? 0 : 10000);
+          await syncDbFromTurso(access.status === 404 ? 0 : 30000);
           activateMainDb();
           access = tenantPageAccess(req, tenant, view);
         } finally { releaseTenantLock(); }
@@ -3047,7 +3073,7 @@ const server = createServer(async (req, res) => {
       ? await readBody(req, bodyLimitFor(path)) : {};
     // طلبات API متسلسلة داخل العملية، وقبل كل طلب نفحص إصدار Turso: إن
     // سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا فلا نعرض/نبني على قديم.
-    let releaseDbLock = await acquireDbLock();
+    let releaseDbLock = await acquireDbLock(30000, 1);
     let lockHeld = true;
     const releaseOnce = () => { if (lockHeld) { lockHeld = false; releaseDbLock(); } };
     // سحب Ads Manager لا يمسك قفل القاعدة أثناء طلبات Meta (حتى لا تتجمد
@@ -3057,7 +3083,7 @@ const server = createServer(async (req, res) => {
     let requestWorkspaceId = 1;
     const reacquireDbLock = async () => {
       if (!lockHeld) {
-        releaseDbLock = await acquireDbLock();
+        releaseDbLock = await acquireDbLock(30000, 1);
         lockHeld = true;
         await syncDbFromTurso();
         activateWorkspace(requestWorkspaceId);
@@ -3066,11 +3092,11 @@ const server = createServer(async (req, res) => {
     res.once('finish', releaseOnce);
     let ended = false;
     res.once('close', releaseOnce);
-    // فحص إصدار Turso عند كل تعديل فعلي، وللقراءة مرة كل 10 ثوانٍ كحد
+    // فحص إصدار Turso عند كل تعديل فعلي، وللقراءة مرة كل 30 ثانية كحد
     // أقصى، والنبضة بلا فحص إطلاقًا (لا تعدّل إلا آخر ظهور، ونسخها
     // مستثنى أصلًا): كانت كل نبضة/قراءة تمسك القفل برحلة Turso كاملة.
     if (path === '/api/presence') { /* بلا فحص */ }
-    else if (req.method === 'GET') await syncDbFromTurso(10000);
+    else if (req.method === 'GET') await syncDbFromTurso(30000);
     else await syncDbFromTurso();
     activateMainDb(); ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
@@ -3903,7 +3929,10 @@ const server = createServer(async (req, res) => {
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
       const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
       const bootHit = bootstrapCache.get(bootKey);
-      if (bootHit && Date.now() - bootHit.at < 20000) {
+      // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
+      // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
+      // bootstrap كاملًا (~نصف ثانية) رغم أن البيانات لم تتغير.
+      if (bootHit && Date.now() - bootHit.at < 300000) {
         // الرد المضغوط نفسه من الكاش: لا أتمتة ولا صيانة ولا
         // JSON.stringify ولا gzip من جديد (الأتمتة لها مؤقّتها كل دقيقة)
         const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
@@ -3948,7 +3977,7 @@ const server = createServer(async (req, res) => {
         financeDiscrepancies: [],
       };
       const bootBody = JSON.stringify(bootPayload);
-      const bootGz = gzipSync(bootBody, { level: 9 });
+      const bootGz = gzipSync(bootBody, { level: 6 });
       bootstrapCache.set(bootKey, { at: Date.now(), body: bootBody, gz: bootGz });
       if (bootstrapCache.size > 20) bootstrapCache.delete(bootstrapCache.keys().next().value);
       const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');

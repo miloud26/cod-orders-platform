@@ -120,7 +120,7 @@ try {
   for (let i = 0; i < 80; i++) { try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
   let r = await fetch(BASE + '/api/health');
   check('health v294 + CSP صارم + ترويسات',
-    r.status === 200 && (await r.json()).version === 300
+    r.status === 200 && (await r.json()).version === 301
     && (r.headers.get('content-security-policy') || '').includes("script-src 'self'")
     && r.headers.get('x-content-type-options') === 'nosniff'
     && !!r.headers.get('permissions-policy'));
