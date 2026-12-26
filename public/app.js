@@ -616,6 +616,7 @@ function applyRoute() {
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'orders'; state.product = null; }
   else if (((r.view === 'members' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
+  else if (r.view === 'earnings' && !isConfirmation()) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
@@ -1413,7 +1414,6 @@ function renderNav() {
     html += navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
-    html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحي' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
     html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
@@ -3602,7 +3602,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
       const src = { 'round-robin': 'توزيع دوري', product: 'منتج مخصص', manual: 'يدوي',
         'redistributed-round-robin': 'إعادة قسمة دورية بعد تعطيل عامل',
         'redistributed-product': 'إعادة قسمة لعامل المنتج بعد تعطيل عامل',
-        'conf-004-attribution': 'نسبة CONF-004', 'conf-004-delivered-20261226': 'كل المسلمة باسم CONF-004', 'adm-001-delivered-20261226': 'كل المسلمة باسم ADM-001' }[o.assignment_source] || o.assignment_source || '';
+        'conf-004-attribution': 'نسبة CONF-004', 'conf-004-delivered-20261226': 'كل المسلمة باسم CONF-004', 'adm-001-delivered-20261226': 'كل المسلمة باسم ADM-001', 'confirmed-from-20261205-conf-004': 'مؤكدة من 2026-12-05 باسم CONF-004', 'confirmed-before-20261205-adm-001': 'مؤكدة قبل 2026-12-05 باسم ADM-001' }[o.assignment_source] || o.assignment_source || '';
       return item('العامل المسندة إليه', w
         ? `${personDisplayName(w)} (${personCode(w)})${w.active ? '' : ' · معطّل'}${src ? ' · ' + src : ''}${o.assigned_at ? ' · ' + fmtDate(o.assigned_at) : ''}`
         : 'غير مسندة — لا عامل تأكيد نشط');

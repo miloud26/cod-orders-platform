@@ -2818,6 +2818,7 @@ try {
   r = await call('/api/products', { cookie: confirmWorker });
   const workerAccount = await call('/api/account', { cookie: confirmWorker });
   const workerEarningsOwn = await call('/api/workers/me/earnings', { cookie: confirmWorker });
+  const adminEarningsOwn = await call('/api/workers/me/earnings', { cookie: admin });
   const workerManualSync = await call('/api/sync/sheet', { method: 'POST', cookie: confirmWorker, body: {} });
   const workerImport = await call('/api/import/csv', { method: 'POST', cookie: confirmWorker, body: { csv: 'x' } });
   const workerFees = await call('/api/delivery/fees', { method: 'POST', cookie: confirmWorker, body: { recipientZoneId: 1, recipientSubzoneId: 1 } });
@@ -2830,7 +2831,7 @@ try {
   check('عامل التأكيد فعليًا: حسابه وأرباحه فقط، وكل المحجوب 403 من الخادم',
     workerBlocked.every((x) => x.endsWith(':403')) && r.status === 403
       && workerAccount.status === 200 && workerAccount.data.user.role === 'confirmation'
-      && workerEarningsOwn.status === 200
+      && workerEarningsOwn.status === 200 && adminEarningsOwn.status === 403
       && workerManualSync.status === 403 && workerImport.status === 403
       && workerFees.status === 403 && workerHide.status === 403 && workerDelete.status === 403
       && workerNotePatch.status === 200 && workerPricePatch.status === 403 && workerAccountPatch.status === 200,
@@ -2838,7 +2839,8 @@ try {
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
     appJs.includes("const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settings']")
       && appJs.includes("label: 'الطلبات والتتبع'")
-      && appJs.includes("label: 'أرباحي'") && appJs.includes("label: 'حسابي'")
+      && appJs.includes("label: 'أرباحي'") && (appJs.match(/label: 'أرباحي'/g) || []).length === 1
+      && appJs.includes("r.view === 'earnings' && !isConfirmation()") && appJs.includes("label: 'حسابي'")
       && appJs.includes("document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation())")
       && appJs.includes("const canUploadOrders = () => ['admin', 'confirmation']")
       && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
@@ -3029,7 +3031,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=246') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=247') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3515,6 +3517,52 @@ try {
         && earn.stats.delivered === 2 && earn.due === 10
         && second.changedOrders === 0 && second.changedCompanyShipments === 0,
       JSON.stringify({ missing, first, second, rows, company, earn: earn.stats, due: earn.due }));
+    d.close(); }
+  // المؤكدة من 2026-12-05 فقط إلى CONF-004، وقبلها إلى ADM-001
+  { const { openDb } = await import('../src/db.js');
+    const { splitConfirmedAttributionByDate, workerEarnings } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'confirmed-split-20261205.db'));
+    const now = new Date().toISOString();
+    const adm = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code) VALUES('miloud-split','ميلود','x','admin',1,?,'ADM-001')").run(now).lastInsertRowid);
+    const conf = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('conf4-split','عامل أربعة','x','confirmation',1,?,'CONF-004','CONF-004')").run(now).lastInsertRowid);
+    const other = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('other-split','عامل آخر','x','confirmation',1,?,'CONF-009','CONF-009')").run(now).lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,day,created_at,updated_at,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const before = Number(insO.run('split-before','منتج','زبون','0911',110,'مؤكدة','2026-12-04',now,now,conf,conf,conf,'conf-004-attribution').lastInsertRowid);
+    const boundary = Number(insO.run('split-boundary','منتج','زبون','0912',220,'مرفوعة لشركة التوصيل','2026-12-05',now,now,adm,adm,adm,'adm-001-delivered-20261226').lastInsertRowid);
+    const unassignedBefore = Number(insO.run('split-unassigned-before','منتج','زبون','0913',330,'مؤكدة','2026-12-03',now,now,null,null,null,'').lastInsertRowid);
+    const deliveredAfter = Number(insO.run('split-delivered-after','منتج','زبون','0914',440,'','2026-12-07',now,now,null,null,null,'').lastInsertRowid);
+    const otherAfter = Number(insO.run('split-other-after','منتج','زبون','0915',550,'مؤكدة','2026-12-06',now,now,other,other,other,'round-robin').lastInsertRowid);
+    const cancelledAfter = Number(insO.run('split-cancelled-after','منتج','زبون','0916',660,'ملغاة','2026-12-06',now,now,conf,conf,conf,'conf-004-attribution').lastInsertRowid);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(boundary,'SPLIT-1','DTR','تم التسليم',now,now);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(deliveredAfter,'SPLIT-2','DTR','تم التسليم',now,now);
+    try { d.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch {}
+    d.prepare("INSERT INTO company_shipments(code,ref_number,status_code,status_name,delivered_or_returned_date,company_created_at,updated_at,total_amount,attributed_worker_id) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run('SPLIT-1',`ORD-${boundary}`,'DTR','تم التسليم','2026-12-08',now,now,220,adm);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',5,'LYD',?)").run(conf, now);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',5,'LYD',?)").run(adm, now);
+    const first = splitConfirmedAttributionByDate(d);
+    const rows = Object.fromEntries(d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source FROM orders').all().map((o)=>[o.id,o]));
+    const company = d.prepare('SELECT attributed_worker_id,total_amount FROM company_shipments WHERE code=?').get('SPLIT-1');
+    const confEarn = workerEarnings(d, conf);
+    const admEarn = workerEarnings(d, adm);
+    const second = splitConfirmedAttributionByDate(d);
+    check('المؤكدة من 2026-12-05 فقط إلى CONF-004 وقبلها إلى ADM-001 بلا سرقة عامل آخر أو تغيير حالة أو مال',
+      first.count === 4 && first.conf004 === 2 && first.adm001 === 2
+        && first.changedOrders === 4 && first.changedToConf004 === 2 && first.changedToAdm001 === 2
+        && first.changedCompanyShipments === 1 && first.unknownDate === 0
+        && rows[before].assigned_to_id === adm && rows[before].worked_by_id === adm && rows[before].confirmed_by_id === adm
+        && rows[before].assignment_source === 'confirmed-before-20261205-adm-001' && rows[before].status === 'مؤكدة' && rows[before].total === 110
+        && rows[boundary].assigned_to_id === conf && rows[boundary].worked_by_id === conf && rows[boundary].confirmed_by_id === conf
+        && rows[boundary].assignment_source === 'confirmed-from-20261205-conf-004' && rows[boundary].status === 'مرفوعة لشركة التوصيل' && rows[boundary].total === 220
+        && rows[unassignedBefore].assigned_to_id === adm && rows[unassignedBefore].total === 330
+        && rows[deliveredAfter].assigned_to_id === conf && rows[deliveredAfter].status === '' && rows[deliveredAfter].total === 440
+        && rows[otherAfter].assigned_to_id === other && rows[otherAfter].assignment_source === 'round-robin' && rows[otherAfter].total === 550
+        && rows[cancelledAfter].assigned_to_id === conf && rows[cancelledAfter].status === 'ملغاة' && rows[cancelledAfter].total === 660
+        && company.attributed_worker_id === conf && company.total_amount === 220
+        && confEarn.stats.confirmed === 3 && confEarn.stats.delivered === 2 && confEarn.stats.cancelled === 1 && confEarn.due === 10
+        && admEarn.stats.confirmed === 2 && admEarn.stats.delivered === 0 && admEarn.due === 0
+        && second.changedOrders === 0 && second.changedCompanyShipments === 0,
+      JSON.stringify({ first, second, rows, company, confEarn: confEarn.stats, admEarn: admEarn.stats }));
     d.close(); }
   // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
   { const { openDb } = await import('../src/db.js');
