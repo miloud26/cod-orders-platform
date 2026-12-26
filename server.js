@@ -138,9 +138,22 @@ function workspaceOwnerUsername(workspaceId) {
   ensureWorkspaceRegistry();
   return mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(Number(workspaceId))?.owner_username || '';
 }
+// الرابط المخصص يعمل فعليًا اليوم بمسار على النطاق الحالي:
+// https://cod-orders-platform.vercel.app/<username>/overview
+// لأن نطاق vercel.app المجاني لا يدعم wildcard subdomains أصلًا،
+// فصيغة <username>.cod-orders-platform.vercel.app ترجع 403 من Vercel
+// قبل أن تصل المنصة. عند نطاق خاص مع wildcard وتفعيل
+// WILDCARD_DOMAIN_ACTIVE=1 يعود الرابط الفرعي تلقائيًا كما طلبه ميلود.
+function personalPathForWorkspace(workspaceId) {
+  const owner = workspaceOwnerUsername(workspaceId);
+  return owner && !WILDCARD_DOMAIN_ACTIVE ? `/${owner}` : '';
+}
 function personalUrlForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
-  return owner ? `https://${owner}.${PUBLIC_BASE_DOMAIN}/overview` : `https://${PUBLIC_BASE_DOMAIN}/overview`;
+  if (!owner) return `https://${PUBLIC_BASE_DOMAIN}/overview`;
+  return WILDCARD_DOMAIN_ACTIVE
+    ? `https://${owner}.${PUBLIC_BASE_DOMAIN}/overview`
+    : `https://${PUBLIC_BASE_DOMAIN}/${owner}/overview`;
 }
 function hostSubdomain(req) {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
@@ -729,6 +742,12 @@ const usernameError = (v) => {
   }
   return '';
 };
+// اسم مستخدم التسجيل هو رابط صاحب البزنس الفرعي نفسه، فصيغته واحدة
+// في الفحص اللحظي أثناء الكتابة وفي التسجيل النهائي حتى لا يختلفا.
+const RESERVED_SIGNUP_USERNAMES = new Set(['www', 'api', 'admin', 'login', 'signup', 'pricing', 'overview', 'orders', 'support', 'korvex', 'cod-orders-platform']);
+const signupUsernameError = (username) => (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(username) || RESERVED_SIGNUP_USERNAMES.has(username))
+  ? 'اسم المستخدم يكون بالإنجليزية الصغيرة وأرقام وشرطة فقط، 3 إلى 30 حرفًا، لأنه سيكون رابطك الشخصي'
+  : '';
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const validDateOnly = (v) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
@@ -782,8 +801,9 @@ const publicAccount = (row) => row ? {
   displayName: displayName(row), role: row.role, active: !!row.active,
   email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change,
   workspaceId: Number(row.workspace_id) || activeWorkspaceId,
+  personalPath: personalPathForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
   personalUrl: personalUrlForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
-  personalUrlActive: WILDCARD_DOMAIN_ACTIVE,
+  personalUrlActive: !!workspaceOwnerUsername(Number(row.workspace_id) || activeWorkspaceId),
 } : null;
 const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
 // سياسة كلمة مرور قوية للإنشاء والتغيير فقط؛ الحسابات الحالية لا تُقفل،
@@ -2367,9 +2387,15 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
-      const seg = path.replace(/^\//, '').split('/')[0];
-      const isSpa = SPA_ROUTES.includes(seg) || seg === 'product';
+      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','settings'];
+      const segs = path.replace(/^\//, '').split('/');
+      const seg = segs[0];
+      // رابط مخصص بمسار: /<username>/overview و/<username>/orders…
+      // يخدم هيكل المنصة نفسه، والواجهة تتحقق أن البادئة لصاحب
+      // الجلسة فعلًا وتصححها إن كُتبت لغيره.
+      const tenantPath = /^[a-z0-9][a-z0-9-]{2,29}$/.test(seg) && !SPA_ROUTES.includes(seg)
+        && (segs.length === 1 || SPA_ROUTES.includes(segs[1]) || segs[1] === 'product');
+      const isSpa = SPA_ROUTES.includes(seg) || seg === 'product' || tenantPath;
       const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : path.slice(1);
       const publicDir = join(ROOT, 'public');
       const full = resolve(join(publicDir, file));
@@ -2428,7 +2454,7 @@ const server = createServer(async (req, res) => {
       return fail(res, 403, 'هذا الرابط خاص بصاحب بزنس آخر، ادخل من رابطك الشخصي');
     }
     let sessionUser = registryUser;
-    if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup') {
+    if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
       activateWorkspace(requestWorkspaceId);
       const tenantRow = db.prepare('SELECT id, username, role, active FROM users WHERE username=?').get(registryUser.username);
       sessionUser = tenantRow ? { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role, active: !!tenantRow.active, workspaceId: requestWorkspaceId } : null;
@@ -2487,6 +2513,24 @@ const server = createServer(async (req, res) => {
       setSessionCookie(req, res, s.token, s.expires);
       return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
     }
+    if (path === '/api/signup/username-check' && req.method === 'GET') {
+      // تحقق لحظي أثناء الكتابة في signup: نفس صيغة التسجيل النهائي
+      // ونفس سجل المستخدمين، والرد no-store من sendJson فلا نتيجة قديمة.
+      const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      if (!username) return sendJson(res, 200, { username, status: 'empty', available: false, message: '' });
+      const formatError = signupUsernameError(username);
+      if (formatError) return sendJson(res, 200, { username, status: 'invalid', available: false, message: formatError });
+      activateMainDb(); ensureWorkspaceRegistry();
+      if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
+        return sendJson(res, 200, { username, status: 'taken', available: false, message: 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر' });
+      }
+      return sendJson(res, 200, {
+        username, status: 'available', available: true, message: 'اسم المستخدم متاح',
+        personalUrl: WILDCARD_DOMAIN_ACTIVE
+          ? `https://${username}.${PUBLIC_BASE_DOMAIN}/overview`
+          : `https://${PUBLIC_BASE_DOMAIN}/${username}/overview`,
+      });
+    }
     if (path === '/api/signup' && req.method === 'POST') {
       // تسجيل مباشر بأمر ميلود: بلا تحقق هاتف/بريد وبلا موافقة،
       // وتُجهَّز له قاعدة بيانات مستقلة فارغة بكل جداول المنصة منظمة
@@ -2496,10 +2540,8 @@ const server = createServer(async (req, res) => {
       const username = String(body.username || '').trim().toLowerCase();
       const password = String(body.password || '');
       if (!fullName || !phone || !username || !password) return fail(res, 400, 'املأ الاسم الكامل ورقم الهاتف واسم المستخدم وكلمة المرور');
-      if (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(username)
-        || ['www','api','admin','login','signup','pricing','overview','orders','support','korvex','cod-orders-platform'].includes(username)) {
-        return fail(res, 400, 'اسم المستخدم يكون بالإنجليزية الصغيرة وأرقام وشرطة فقط، 3 إلى 30 حرفًا، لأنه سيكون رابطك الشخصي');
-      }
+      const signupFormatError = signupUsernameError(username);
+      if (signupFormatError) return fail(res, 400, signupFormatError);
       activateMainDb(); ensureWorkspaceRegistry();
       if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
       const created = createWorkspaceDatabase({ fullName, phone, username, password });
@@ -2509,7 +2551,7 @@ const server = createServer(async (req, res) => {
       mainDb.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
         .run(createHash('sha256').update(s.token).digest('hex'), registry.id, s.expires, nowIso());
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: WILDCARD_DOMAIN_ACTIVE }, sessionToken: s.token });
+      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: true }, sessionToken: s.token });
     }
     if (path === '/api/login' && req.method === 'POST') {
       const attemptKey = loginAttemptKey(req, body.username);
@@ -2556,6 +2598,26 @@ const server = createServer(async (req, res) => {
       if (activeWorkspaceId > 1) destroySession(mainDb, cookieToken(req));
       res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0');
       return sendJson(res, 200, { ok: true });
+    }
+
+    // --- الاشتراكات: تاب صاحب البزنس (المدير) وحده ---
+    if (path === '/api/subscription' && req.method === 'GET') {
+      if (!need('admin')) return;
+      const row = db.prepare('SELECT plan, status, duration_months, started_at, renews_at, updated_at FROM workspace_subscription WHERE id=1').get();
+      const plans = [
+        { name: 'الأساسية', tagline: 'لبداية منظمة بلا فوضى الشيتات', features: ['تأكيد الطلبيات وحالات المكالمات', 'قنوات البيع وسحب الطلبيات', 'بحث شامل وتاريخ كل طلبية', 'عامل تأكيد ولوحته الخاصة', 'تتبع الشحنات قيد التوصيل'] },
+        { name: 'النمو', tagline: 'لفريق تأكيد يكبر وطلبيات أكثر', features: ['كل الأساسية', 'توزيع دوري على عمال التأكيد', 'تخصص العمال بمنتجات محددة', 'إعادة اتصال مجدولة وتنبيهات', 'ملف ثقة الزبون واحتمال الاستلام', 'إحصائيات كل منتج على حدة'] },
+        { name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', tag: 'الأكثر اختيارًا', features: ['كل النمو', 'مخزون لكل متغير وSKU', 'حسابات دقيقة وفايدة صافية', 'إنفاق Meta وكوست الإعلان والنهائي', 'ملاحظات المندوب وسبب الإرجاع', 'أتمتة وتنبيهات فورية بصوت رن'] },
+        { name: 'المؤسسات', tagline: 'لعمليات كبيرة وفرق متعددة', tag: 'أفضل قيمة', features: ['كل الاحترافية', 'سقف يومي لكل عامل تأكيد', 'أجور العمال: راتب أو عمولة', 'معاملات مالية بتفاصيل كل سحب', 'أولوية في الدعم عبر الواتساب'] },
+      ];
+      return sendJson(res, 200, {
+        current: {
+          plan: row?.plan || '', status: row?.status || 'pending',
+          durationMonths: row?.duration_months ?? null,
+          startedAt: row?.started_at || '', renewsAt: row?.renews_at || '',
+        },
+        plans, durationsMonths: [1, 6, 12], whatsapp: '+213777651022',
+      });
     }
 
     // --- حسابي (صفحة الإعدادات للمدير فقط ضمن قاعدة المدير فقط) ---

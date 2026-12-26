@@ -499,6 +499,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_account_resets (
   reset_by_name TEXT NOT NULL DEFAULT ''
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_worker_resets_user ON worker_account_resets(user_id, reset_at)');
+// اشتراك صاحب البزنس في مساحة عمله: صف واحد، يبدأ غير مفعّل حتى
+// يُتفق على الباقة والدفع، فلا باقة ولا مدة مخترعة لأي مستخدم.
+db.exec(`CREATE TABLE IF NOT EXISTS workspace_subscription (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  plan TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+  duration_months INTEGER, started_at TEXT, renews_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT ''
+)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
 // هوية ثابتة لكل مدير/عامل وربط كل عملية بصاحبها بالمعرف والاسم الكامل

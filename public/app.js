@@ -599,10 +599,35 @@ function preserveUi(fn, opts = {}) {
 }
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'orders', 'search', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
+const ROUTES = ['overview', 'orders', 'search', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'subscriptions', 'settings'];
 const ORDER_FILTER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
+// الرابط المخصص لصاحب البزنس وعماله بمسار على النطاق الحالي
+// (/username/overview) لأنه يعمل فعليًا، بينما الرابط الفرعي
+// username.domain لا يدعمه نطاق vercel.app المجاني. البادئة تبقى
+// في URL أثناء كل تنقل داخل اللوحة حتى لا يختفي الرابط المخصص.
+function urlTenantPrefix() {
+  const parts = location.pathname.replace(/^\//, '').split('/');
+  const first = parts[0] || '';
+  if (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(first) || ROUTES.includes(first) || first === 'product' || first === 'login') return '';
+  return (parts.length === 1 || ROUTES.includes(parts[1]) || parts[1] === 'product') ? `/${first}` : '';
+}
+function personalPrefix() {
+  return state.user?.personalPath || urlTenantPrefix();
+}
 function routeFor(view, product) {
-  return view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
+  const base = view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
+  return personalPrefix() + base;
+}
+// بعد معرفة صاحب الجلسة: URL يحمل بادئته هو حصرًا، فمن دخل من
+// /overview ينتقل لرابطه المخصص، ومن كتب بادئة غيره تُصحح لبادئته.
+function syncPersonalUrl() {
+  if (!state.user || location.pathname === '/login') return;
+  const own = state.user.personalPath || '';
+  const current = urlTenantPrefix();
+  if (own === current) return;
+  const rest = current ? location.pathname.slice(current.length) : location.pathname;
+  const target = own + (rest && rest !== '/' ? rest : '/overview');
+  if (target !== location.pathname) history.replaceState({}, '', target);
 }
 function renderRouteChange(changed) {
   // انتقال مقصود لصفحة أخرى: رسم واحد بلا حفظ/استعادة سكرول الصفحة
@@ -629,7 +654,8 @@ function parseRoute() {
     const clean = location.hash.slice(1);
     history.replaceState({}, '', clean);
   }
-  const parts = location.pathname.replace(/^\//, '').split('/');
+  let parts = location.pathname.replace(/^\//, '').split('/');
+  if (urlTenantPrefix()) parts = parts.slice(1);
   if (parts[0] === 'product' && parts[1]) {
     try { return { view: 'product', product: decodeURIComponent(parts.slice(1).join('/')) }; }
     catch { return { view: 'overview', product: null }; }
@@ -644,7 +670,7 @@ function applyRoute() {
   const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'orders'; state.product = null; }
-  else if (((r.view === 'members' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
+  else if (((r.view === 'members' || r.view === 'channels' || r.view === 'apps' || r.view === 'subscriptions') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'earnings' && !isConfirmation()) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
@@ -670,11 +696,14 @@ window.addEventListener('popstate', () => {
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href^="/"]');
   if (!a || a.target || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0) return;
-  const seg = a.getAttribute('href').split('/')[1];
+  const rawHref = a.getAttribute('href');
+  const prefix = personalPrefix();
+  const href = prefix && rawHref !== prefix && !rawHref.startsWith(`${prefix}/`) ? prefix + rawHref : rawHref;
+  const seg = (prefix && href.startsWith(`${prefix}/`) ? href.slice(prefix.length) : href).split('/')[1];
   if (!ROUTES.includes(seg) && seg !== 'product') return;
   e.preventDefault();
-  const changed = location.pathname !== a.getAttribute('href');
-  if (changed) history.pushState({}, '', a.getAttribute('href'));
+  const changed = location.pathname !== href;
+  if (changed) history.pushState({}, '', href);
   if (state.user && !$('#app').hidden) {
     if (changed) renderRouteChange(true);
     else { applyRoute(); renderNav(); render(); }
@@ -940,8 +969,8 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
 // «الطلبيات» من أول لحظة، لا نظرة عامة ولا عدّادات محذوفة.
 let bootstrapDataReady = false;
 function pageHeading() {
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحي', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'الطلبات والتتبع' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: isAdmin() ? 'الإعدادات' : 'حسابي', search: 'البحث' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'My earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: isAdmin() ? 'Settings' : 'My account', search: 'Search' };
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحي', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'الطلبات والتتبع' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', subscriptions: 'الاشتراكات', settings: isAdmin() ? 'الإعدادات' : 'حسابي', search: 'البحث' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'My earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', subscriptions: 'Subscriptions', settings: isAdmin() ? 'Settings' : 'My account', search: 'Search' };
   const en = state.adminLang === 'en';
   const adminHome = isAdmin() && state.view === 'overview';
   return {
@@ -1077,7 +1106,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user;
     btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
-    if (location.pathname === '/login') history.replaceState({}, '', state.user?.role === 'confirmation' ? '/orders' : '/overview');
+    if (location.pathname === '/login') history.replaceState({}, '', routeFor(state.user?.role === 'confirmation' ? 'orders' : 'overview'));
     await loadApp();
   } catch (err) {
     showAuth(true);
@@ -1283,6 +1312,7 @@ async function loadApp(prefetchedBootstrap = null) {
   // المناطق تُجلب بعد أول عرض عند خمول المتصفح، لا تنافس التحميل
   const loadZones = () => fetch('/zones.json').then((r) => r.json()).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   if ('requestIdleCallback' in window) requestIdleCallback(loadZones, { timeout: 4000 }); else setTimeout(loadZones, 1500);
+  syncPersonalUrl();
   applyRoute(); setPageHeading();
   // هيكل الصفحة المطلوبة نفسها يظهر فورًا بعنوانها وعدّادات «—»، ثم
   // تملؤه البيانات في مكانه؛ لا نظرة عامة ولا صفر أثناء التحميل.
@@ -1481,6 +1511,7 @@ const NAV_ICON_PATHS = {
   apps: '<path d="m3 11 14-6v14L3 13Z"/><path d="M7 13v5a2 2 0 0 0 4 0v-4"/>',
   members: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5a3.5 3.5 0 0 1 0 6.5M21 20c0-2.8-1.9-5.1-4.5-5.8"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  subscriptions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>',
   audit: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
@@ -1524,6 +1555,7 @@ function renderNav() {
     html += navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
+    html += navItem({ view: 'subscriptions', icon: 'subscriptions', label: 'الاشتراكات' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
     html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
@@ -1986,6 +2018,7 @@ function renderNow() {
   if (state.view === 'channels') return preserveUi(renderChannels);
   if (state.view === 'apps') return preserveUi(renderApps);
   if (state.view === 'members') return preserveUi(renderMembers);
+  if (state.view === 'subscriptions') return preserveUi(renderSubscriptions);
   if (state.view === 'settings') return preserveUi(renderSettings);
   renderDashboard();
 }
@@ -4948,6 +4981,52 @@ function syncWorkerProductsFromCatalog() {
     state.usersProducts = names;
   }
   return state.usersProducts || names;
+}
+// تاب الاشتراكات لصاحب البزنس: اشتراكه الحالي من قاعدة بياناته
+// والباقات نفسها في صفحة الأسعار، والسعر يُؤكد عبر الواتساب فلا
+// رقم مخترع. اختيار المدة يغيّر نص رسالة الواتساب فقط.
+async function renderSubscriptions() {
+  if (!state.subscriptionData) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الاشتراكات…</div>';
+  let data = state.subscriptionData;
+  try { data = await api('/api/subscription'); state.subscriptionData = data; }
+  catch (e) { if (!data) { $('#content').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; } }
+  if (state.view !== 'subscriptions') return;
+  const cur = data.current || {};
+  const duration = state.subDuration || 12;
+  const durationLabel = duration === 1 ? 'شهر واحد' : duration === 6 ? '6 أشهر' : '12 شهرًا';
+  const statusLabel = cur.status === 'active' ? 'مفعّل' : cur.status === 'expired' ? 'منتهٍ' : 'غير مفعّل بعد';
+  const daysLeft = cur.renewsAt ? Math.ceil((Date.parse(cur.renewsAt) - Date.now()) / 86400000) : null;
+  const wa = (plan) => `https://wa.me/${String(data.whatsapp || '').replace(/\D/g, '')}?text=${encodeURIComponent(`السلام عليكم، أريد الاشتراك في KORVEX — باقة ${plan} لمدة ${durationLabel}`)}`;
+  $('#content').innerHTML = `
+  <div class="card subs-current">
+    <div>
+      <div class="subs-eyebrow">اشتراكك الحالي</div>
+      <div class="subs-plan-name">${esc(cur.plan || '—')}</div>
+      <div class="cell-sub">${cur.plan ? `المدة: ${cur.durationMonths ? esc(cur.durationMonths) + ' شهرًا' : '—'} · بدأ: ${esc(String(cur.startedAt || '—').slice(0, 10))} · التجديد: ${esc(String(cur.renewsAt || '—').slice(0, 10))}${daysLeft !== null && daysLeft >= 0 ? ` · باقي ${daysLeft} يومًا` : ''}` : 'لم تُفعَّل باقتك بعد. اختر باقة ومدة وراسلنا عبر الواتساب لتفعيلها.'}</div>
+    </div>
+    <span class="chip ${cur.status === 'active' ? 'green' : 'amber'}">${statusLabel}</span>
+  </div>
+  <div class="subs-duration" role="group" aria-label="مدة الاشتراك">
+    ${[1, 6, 12].map((m) => `<button type="button" class="btn ${duration === m ? 'primary' : 'outline'}" data-sub-duration="${m}">${m === 1 ? 'شهر واحد' : m === 6 ? '6 أشهر' : '12 شهرًا'}</button>`).join('')}
+  </div>
+  <div class="subs-grid">
+    ${(data.plans || []).map((plan) => `
+    <article class="card subs-card ${cur.plan === plan.name ? 'is-current' : ''}">
+      ${plan.tag ? `<span class="chip amber subs-tag">${esc(plan.tag)}</span>` : ''}
+      <h3>${esc(plan.name)}</h3>
+      <p class="cell-sub">${esc(plan.tagline || '')}</p>
+      <div class="subs-price"><b>—</b><span>DZD / شهر · السعر يُؤكد عبر الواتساب</span></div>
+      <ul class="subs-features">${(plan.features || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+      ${cur.plan === plan.name && cur.status === 'active'
+        ? '<span class="chip green">باقتك الحالية</span>'
+        : `<a class="btn primary subs-cta" href="${wa(plan.name)}" target="_blank" rel="noopener">اشترك عبر الواتساب</a>`}
+    </article>`).join('')}
+  </div>
+  <p class="cell-sub subs-note">للتواصل عبر الواتساب فقط عبر الرقم <bdi dir="ltr">${esc(data.whatsapp || '')}</bdi> · المقر الجزائر</p>`;
+  document.querySelectorAll('[data-sub-duration]').forEach((btn) => btn.addEventListener('click', () => {
+    state.subDuration = Number(btn.dataset.subDuration);
+    preserveUi(renderSubscriptions);
+  }));
 }
 async function renderMembers() {
   if (!state.usersCache && !document.querySelector('.dorvilo-members')) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الأعضاء…</div>';

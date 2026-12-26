@@ -3290,7 +3290,7 @@ try {
   check('لا رجوع admin is not defined: بطاقة المرتجعة تستعمل adminDash المعرف',
     appJsFinal.includes("adminDash ? 'rgba(201,42,42,.10)'") && !/[^A-Za-z]admin \? 'rgba\(201/.test(appJsFinal));
   check('روابط نظيفة بلا # مع تحويل القديمة وpopstate',
-    appJsFinal.includes("return view === 'product' && product ? `/product/") && appJsFinal.includes('history.replaceState')
+    appJsFinal.includes("const base = view === 'product' && product ? `/product/") && appJsFinal.includes('history.replaceState')
       && appJsFinal.includes("addEventListener('popstate'") && !appJsFinal.includes("location.hash ="));
   const spaRes = await fetch(BASE + '/orders');
   const spaHtml = await spaRes.text();
@@ -4052,7 +4052,22 @@ try {
     `root=${landingRoot.status} overview=${landingOverview.status}`);
   const signupPageRes = await fetch(BASE + '/signup');
   const signupPage = { status: signupPageRes.status, data: await signupPageRes.text() };
+  const usernameCheckFree = await call('/api/signup/username-check?username=signup-owner-1');
+  const usernameCheckReserved = await call('/api/signup/username-check?username=admin');
+  const usernameCheckInvalid = await call('/api/signup/username-check?username=' + encodeURIComponent('AB!'));
   const signupRes = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب بزنس جديد', phone: '+213700000001', username: 'signup-owner-1', password: 'x1' } });
+  const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
+  check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
+    String(signupPage.data).includes('id="username-status"')
+      && String(signupPage.data).includes("usernameInput.addEventListener('input'")
+      && String(signupPage.data).includes('/api/signup/username-check?username=')
+      && String(signupPage.data).includes('اسم المستخدم متاح')
+      && usernameCheckFree.status === 200 && usernameCheckFree.data.status === 'available' && usernameCheckFree.data.available === true
+      && usernameCheckFree.data.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
+      && usernameCheckReserved.data.status === 'invalid' && usernameCheckReserved.data.available === false
+      && usernameCheckInvalid.data.status === 'invalid' && usernameCheckInvalid.data.available === false
+      && usernameCheckTaken.status === 200 && usernameCheckTaken.data.status === 'taken' && usernameCheckTaken.data.available === false,
+    `free=${usernameCheckFree.data.status} reserved=${usernameCheckReserved.data.status} invalid=${usernameCheckInvalid.data.status} taken=${usernameCheckTaken.data.status}`);
   const signupDup = await call('/api/signup', { method: 'POST', body: { fullName: 'آخر', phone: '0700000002', username: 'signup-owner-1', password: 'y2' } });
   const signupLogin = await call('/api/login', { method: 'POST', body: { username: 'signup-owner-1', password: 'x1' } });
   check('صفحة signup بفورم KORVEX وتسجيل مباشر في قاعدة البيانات بلا تحقق ثم دخول فوري',
@@ -4073,17 +4088,37 @@ try {
   const tenantWorkerCreate = await call('/api/users', { method: 'POST', cookie: signupRes.cookie, body: { fullName: 'عامل صاحب جديد', username: 'tenant-worker1', password: 'worker-pass-9', role: 'confirmation' } });
   const tenantWorkerLogin = await call('/api/login', { method: 'POST', body: { username: 'tenant-worker1', password: 'worker-pass-9' } });
   const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
+  const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
+  const personalPathHtml = await personalPathPage.text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=276')).text();
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
-      && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
+      && signupRes.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
       && tenantImport.data.inserted === 1 && tenantBoot1.data.orders.length === 1
-      && signup2.status === 201 && signup2.data.user.personalUrl === 'https://kara21.cod-orders-platform.vercel.app/overview'
+      && signup2.status === 201 && signup2.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/kara21/overview'
       && tenant2Boot.data.orders.length === 0
       && !(mainBootAfterTenants.data.orders||[]).some((o) => o.product === 'منتج مستخدم جديد')
       && tenantWorkerCreate.status === 201 && tenantWorkerLogin.status === 200
-      && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
+      && tenantWorkerLogin.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
+      && signupRes.data.user.personalPath === '/signup-owner-1' && signupRes.data.user.personalUrlActive === true
+      && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=276')
+      && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);
+  const subscriptionAdmin = await call('/api/subscription', { cookie: signupRes.cookie });
+  const subscriptionWorker = await call('/api/subscription', { cookie: tenantWorkerLogin.cookie });
+  const subscriptionsPage = await fetch(BASE + '/signup-owner-1/subscriptions');
+  check('تاب الاشتراكات في لوحة التحكم للمدير فقط: الحالي والباقات بلا سعر مخترع',
+    subscriptionAdmin.status === 200 && subscriptionAdmin.data.current.status === 'pending'
+      && subscriptionAdmin.data.plans.length === 4
+      && subscriptionAdmin.data.plans.map((p) => p.name).join(',') === 'الأساسية,النمو,الاحترافية,المؤسسات'
+      && subscriptionWorker.status === 403
+      && subscriptionsPage.status === 200
+      && appJsPersonal.includes("view: 'subscriptions', icon: 'subscriptions', label: 'الاشتراكات'")
+      && appJsPersonal.includes('async function renderSubscriptions()')
+      && appJsPersonal.includes('اشتراكك الحالي'),
+    `admin=${subscriptionAdmin.status} worker=${subscriptionWorker.status} page=${subscriptionsPage.status}`);
   check('خطأ login يظهر داخل النموذج ولا يغلق نافذة الدخول وبلا رسومات تحميل قبلها',
     appJsFinal.includes('صفحة مستقلة تظهر فورًا بلا رسومات تحميل اللوحة')
       && appJsFinal.includes('function showAuth(preserveForm = false)')

@@ -2389,3 +2389,19 @@ body.dark.worker-view table tbody tr:hover{background:rgba(254,89,5,.08)}
 body.dark.worker-view .earnings-coming-soon{background:#13263F;border-color:#2A3D57}
 @media(max-width:640px){body.worker-view .drovia-current-page h1{font-size:24px}}
 @media(prefers-reduced-motion:reduce){body.worker-view .order-card,body.worker-view .ship-card{transition:none}body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:none}}
+
+/* تاب الاشتراكات */
+.subs-current{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.subs-eyebrow{font-size:13px;font-weight:850;color:var(--dorvilo-primary,#D9480F)}
+.subs-plan-name{font-size:26px;font-weight:950;line-height:1.3}
+.subs-duration{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.subs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.subs-card{position:relative;display:flex;flex-direction:column;gap:8px}
+.subs-card.is-current{border-color:#1E7A46;box-shadow:0 0 0 2px rgba(30,122,70,.18)}
+.subs-tag{align-self:flex-start}
+.subs-price{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.subs-price b{font-size:30px;font-weight:950}
+.subs-features{margin:4px 0 12px;padding-inline-start:20px;line-height:1.9}
+.subs-cta{margin-top:auto;text-align:center}
+.subs-note{margin-top:16px}
+@media(max-width:560px){.subs-grid{grid-template-columns:1fr}.subs-plan-name{font-size:22px}}
