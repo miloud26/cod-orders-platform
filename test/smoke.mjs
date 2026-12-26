@@ -602,7 +602,7 @@ try {
       && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
       && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
-    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=302')
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=303')
       && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
       && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton')
       && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('boot-filters')
@@ -2508,9 +2508,10 @@ try {
   await call(`/api/products/${campProductA.id}`, { method: 'DELETE', cookie: admin });
   await call(`/api/products/${campProductB.id}`, { method: 'DELETE', cookie: admin });
   // ---------- منع الرفع عند نفاد المخزون المعروف ----------
-  // مخزون 0 يمنع، كمية أكبر من الباقي تمنع، مخزون كافٍ يرفع، وبلا كمية
-  // مدخلة («—») يرفع. الجماعي يتخطى الناقص ويخبر عنه، وكل رفع ناجح
-  // ينقص الباقي للطلبية التالية في نفس الدفعة. الشركة والشيت محاكاة محلية.
+  // v303: صفر مدخل صراحة يمنع محليًا؛ كمية مدخلة غير صفرية والباقي
+  // المشتق أقل منها لا تمنع، فالشركة تحكم على مخزونها بـSKU لحظة الرفع
+  // (إعادة تزويدها لا تظهر في حساب المنصة). بلا كمية مدخلة يرفع أيضًا.
+  // الجماعي يتخطى الصفر المدخل ويخبر عنه. الشركة والشيت محاكاة محلية.
   const { encryptSecret } = await import('../src/auth.js');
   const shipDb = openDb(join(tmp, 'test.db'));
   const setShipSetting = shipDb.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
@@ -2568,48 +2569,48 @@ try {
     `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون قليل'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
-  check('كمية أكبر من الباقي تمنع الرفع ولا شحنة للشركة',
-    r.status === 409 && String(r.data.error || '').includes('المنتج غير متوفر في المخزن')
-      && String(r.data.error || '').includes('الباقي 1 قطعة')
-      && deliveryCreateInputs.length === 0,
+  check('كمية أكبر من الباقي المشتق لا تمنع: الشركة تحكم بمخزونها عبر SKU',
+    r.status === 201 && !!r.data.shipment?.code
+      && deliveryCreateInputs.length === 1
+      && deliveryCreateAttempts[0].shipmentProducts?.[0]?.productId === 602,
     `status=${r.status} error=${r.data.error} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون كافٍ'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
   check('طلب مؤكد: SKU المسجل عند الشركة يُقبل بالشكل الصحيح وحده',
-    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 1
-      && deliveryCreateAttempts.length === 1
-      && !('price' in deliveryCreateInputs[0])
-      && !('weight' in deliveryCreateInputs[0])
-      && !('piecesCount' in deliveryCreateInputs[0])
-      && deliveryCreateInputs[0].priceTypeCode === 'EXCLD'
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.price === 200
-      && deliveryCreateInputs[0].shipmentProducts?.[0]?.quantity === 2
-      && !('typeCode' in deliveryCreateInputs[0].shipmentProducts[0])
-      && deliveryCreateInputs[0].notes === 'كافٍ'
-      && deliveryCreateInputs[0].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
+    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 2
+      && deliveryCreateAttempts.length === 3
+      && !('price' in deliveryCreateInputs[1])
+      && !('weight' in deliveryCreateInputs[1])
+      && !('piecesCount' in deliveryCreateInputs[1])
+      && deliveryCreateInputs[1].priceTypeCode === 'EXCLD'
+      && deliveryCreateInputs[1].shipmentProducts?.[0]?.productId === 603
+      && deliveryCreateInputs[1].shipmentProducts?.[0]?.price === 200
+      && deliveryCreateInputs[1].shipmentProducts?.[0]?.quantity === 2
+      && !('typeCode' in deliveryCreateInputs[1].shipmentProducts[0])
+      && deliveryCreateInputs[1].notes === 'كافٍ'
+      && deliveryCreateInputs[1].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   r = await call(`/api/orders/${gateOrders['زبون مجهول'].id}/ship`,
     { method: 'POST', cookie: admin, body: {} });
   check('SKU غير المسجل عند الشركة: محاولة صحيحة ثم رجوع ناجح بلا كسر الرفع',
-    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 2
-      && deliveryCreateAttempts.length === 3
-      && deliveryCreateAttempts[1].shipmentProducts?.[0]?.productId === 604
-      && !('price' in deliveryCreateAttempts[1])
-      && !('weight' in deliveryCreateAttempts[1])
-      && !('piecesCount' in deliveryCreateAttempts[1])
-      && !('typeCode' in deliveryCreateAttempts[1].shipmentProducts[0])
-      && !('shipmentProducts' in deliveryCreateInputs[1])
-      && deliveryCreateInputs[1].price === 500
-      && deliveryCreateInputs[1].piecesCount === 5
-      && deliveryCreateInputs[1].weight >= 1
-      && deliveryCreateAttempts[1].notes === 'غير معروف'
-      && deliveryCreateInputs[1].notes === 'غير معروف'
+    r.status === 201 && !!r.data.shipment?.code && deliveryCreateInputs.length === 3
+      && deliveryCreateAttempts.length === 5
+      && deliveryCreateAttempts[3].shipmentProducts?.[0]?.productId === 604
+      && !('price' in deliveryCreateAttempts[3])
+      && !('weight' in deliveryCreateAttempts[3])
+      && !('piecesCount' in deliveryCreateAttempts[3])
+      && !('typeCode' in deliveryCreateAttempts[3].shipmentProducts[0])
+      && !('shipmentProducts' in deliveryCreateInputs[2])
+      && deliveryCreateInputs[2].price === 500
+      && deliveryCreateInputs[2].piecesCount === 5
+      && deliveryCreateInputs[2].weight >= 1
+      && deliveryCreateAttempts[3].notes === 'غير معروف'
+      && deliveryCreateInputs[2].notes === 'غير معروف'
       && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
-  // الباقي للكافي الآن 3: جماعي أ (2) ينجح فيصير الباقي 1، وجماعي ب (2)
-  // والنافد يُتخطيان ويُخبر عنهما، ولا شحنة لهما عند الشركة
+  // جماعي أ وب يرفعان (الشركة تحكم بمخزونها)، والنافد صفرًا مدخلًا
+  // يُتخطى ويُخبر عنه، ولا شحنة له عند الشركة
   r = await call('/api/orders/ship-bulk', { method: 'POST', cookie: admin, body: {
     orderIds: [gateOrders['زبون جماعي أ'].id, gateOrders['زبون جماعي ب'].id,
       gateOrders['زبون نافد'].id] } });
@@ -2617,16 +2618,14 @@ try {
   check('الرفع الجماعي يتخطى الناقص ويخبر عنه وينقص الباقي داخل الدفعة',
     r.status === 200
       && bulkById[gateOrders['زبون جماعي أ'].id]?.ok === true
-      && bulkById[gateOrders['زبون جماعي ب'].id]?.ok === false
-      && String(bulkById[gateOrders['زبون جماعي ب'].id]?.error || '')
-        .includes('المنتج غير متوفر في المخزن')
+      && bulkById[gateOrders['زبون جماعي ب'].id]?.ok === true
       && bulkById[gateOrders['زبون نافد'].id]?.ok === false
       && String(bulkById[gateOrders['زبون نافد'].id]?.error || '')
         .includes('المنتج غير متوفر في المخزن')
-      && deliveryCreateInputs.length === 3
-      && deliveryCreateAttempts.length === 4
-      && deliveryCreateInputs[2].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[2].notes === 'كافٍ'
+      && deliveryCreateInputs.length === 5
+      && deliveryCreateAttempts.length === 7
+      && deliveryCreateInputs[4].shipmentProducts?.[0]?.productId === 603
+      && deliveryCreateInputs[4].notes === 'كافٍ'
       && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
       && appJs.includes('catch (e) { toast(e.message, true);'),
     JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));
@@ -2638,9 +2637,9 @@ try {
     .filter((x) => Object.values(gateOrders).some((o) => o.id === x.order_id));
   check('الممنوعة بقيت مؤكدة بلا شحنة والمرفوعة وحدها لها شحنات',
     gateAfter['زبون نافد'].status === 'مؤكدة'
-      && gateAfter['زبون قليل'].status === 'مؤكدة'
-      && gateAfter['زبون جماعي ب'].status === 'مؤكدة'
-      && gateShipments.length === 3,
+      && gateAfter['زبون قليل'].status === 'مرفوعة لشركة التوصيل'
+      && gateAfter['زبون جماعي ب'].status === 'مرفوعة لشركة التوصيل'
+      && gateShipments.length === 5,
     JSON.stringify({ statuses: Object.fromEntries(Object.entries(gateAfter)
       .map(([k, o]) => [k, o.status])), shipments: gateShipments.length }));
   // اعتماد SKU وحده: رفع بلا اختيار متغير بمعرفه، أو باسم الشيت وحده،
@@ -3170,7 +3169,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && /\/styles\.css\?v=\d+/.test(indexHtml) && /\/app\.js\?v=\d+/.test(indexHtml) && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes('/brand-dark.css?v=1') && indexHtml.includes('/boot-skeleton.js?v=302') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && /\/styles\.css\?v=\d+/.test(indexHtml) && /\/app\.js\?v=\d+/.test(indexHtml) && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes('/brand-dark.css?v=1') && indexHtml.includes('/boot-skeleton.js?v=303') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -4131,7 +4130,7 @@ try {
   const landingOverviewRes = await fetch(BASE + '/overview', { redirect: 'manual' });
   const landingOverview = { status: landingOverviewRes.status, data: await landingOverviewRes.text() };
   check('رابط root صفحة هبوط KORVEX وتسجيل الدخول يدخل المنصة أو يطلب معلومات الدخول',
-    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=302') && String(landingLogin.data).includes('/login-early.js?v=302') && !String(landingRoot.data).includes('href="/overview"')
+    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=303') && String(landingLogin.data).includes('/login-early.js?v=303') && !String(landingRoot.data).includes('href="/overview"')
       && landingLogin.status === 200 && String(landingLogin.data).includes('الدخول كعامل') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && appJsFinal.includes("location.pathname === '/login'")
       && String(landingRoot.data).includes('تسجيل الدخول') && String(landingRoot.data).includes('class="site-strip"')
@@ -4156,7 +4155,7 @@ try {
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 302 && landingOverviewRes.headers.get('location') === '/login'
       && String(landingLogin.data).includes('id="auth-form"')
-      && String(landingLogin.data).includes('/login-early.js?v=302') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && String(landingLogin.data).includes('/login-early.js?v=303') && String(landingLogin.data).includes('.auth-roles{display:grid')
       && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingLogin.data).includes('data-auth-role="worker"') && String(landingLogin.data).includes('الدخول كعامل')
       && String(landingLogin.data).includes('data-auth-role="owner"') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
@@ -4174,7 +4173,7 @@ try {
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
-      && String(signupPage.data).includes('/signup.js?v=302')
+      && String(signupPage.data).includes('/signup.js?v=303')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('اسم المستخدم متاح')
@@ -4217,7 +4216,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview', { headers: { Cookie: signupRes.cookie } });
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members', { headers: { Cookie: adminW } });
-  const appJsServed = await (await fetch(BASE + '/app.js?v=302')).text();
+  const appJsServed = await (await fetch(BASE + '/app.js?v=303')).text();
   const appJsPersonal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('app.js المخدوم مصغّر مشوّش بلا مصدر أصلي ولا تعليقات',
     appJsServed.length < appJsPersonal.length && !appJsServed.includes('function syncPersonalUrl()')
@@ -4237,7 +4236,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=302')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=303')
       && mainMembersPage.status === 200
       && readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')

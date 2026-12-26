@@ -355,7 +355,7 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
 }
 
 // الرجوع للشكل الناجح يكون فقط عند رفض صريح متعلق بمنتج الشركة:
-// معرف غير مسجل عندها، مخزونها غير كافٍ، أو حقل محظور مع
+// معرف غير مسجل عندها أو حقل محظور مع
 // shipmentProducts. أخطاء الشبكة/المهلة لا ترجع، حتى لا تُنشأ شحنة ثانية
 // إن كانت الأولى قد وصلت الشركة ولم يصلنا ردها.
 export function isShipmentProductRejection(error) {
@@ -367,8 +367,8 @@ export function isShipmentProductRejection(error) {
       && /محظور|prohibited|not allowed/i.test(text)) return true;
     if (/^input\.shipmentProducts\.\d+\.productId$/.test(key)
       && /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS|غير موجود|not exist|not found/i.test(text)) return true;
-    if (/^input\.shipmentProducts\.\d+\.quantity$/.test(key)
-      && /لا يوجد كمية كافية|insufficient|not enough/i.test(text)) return true;
+    // نفاد مخزون الشركة ليس سبب رجوع: الرجوع بلا SKU ينشئ شحنة رغم
+    // أن مخزون الشركة صفر، فيُلغى حكم الشركة على مخزونها (v303).
     if (/^input\.shipmentProducts\.\d+\.typeCode$/.test(key)
       && /محظور|prohibited|not allowed/i.test(text)) return true;
   }
@@ -834,6 +834,17 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
     : null;
   const remaining = variantInventory?.remaining ?? inventoryProduct?.inventory?.remaining ?? null;
   if (remaining === null) return { known: false, quantity, remaining: null };
+  const entered = variantInventory?.initial ?? inventoryProduct?.inventory?.initial ?? null;
+  // v303: باقي المنصة مشتق (مدخلة − مرفوع بعد لحظة ضبط قديمة) وAPI
+  // الشركة لا يعيد مخزونًا للقراءة، فإعادة التزويد عند الشركة لا تظهر
+  // هنا ويصير الباقي صفرًا والمخزون اليدوي في المنصة والشركة موجودًا
+  // (طلب 899: مدخلة 15 والباقي 0). ما دامت الكمية المدخلة ليست صفرًا
+  // والمتغير له SKU يُرسل في shipmentProducts، فالشركة هي الحكم على
+  // مخزونها لحظة الرفع: تقبل إن وُجد وترفض صراحة إن نفد، ورفضها لا
+  // يرجع لرفع بلا SKU. الصفر المدخل صراحة ما زال يمنع قبل الإرسال.
+  if (entered !== null && entered > 0 && /^\d+$/.test(String(resolved?.variant?.sku || ''))) {
+    return { known: true, quantity, remaining, entered, carrierAuthoritative: true };
+  }
   if (remaining < quantity) {
     const label = resolved?.variant?.variant_name
       ? `${product.sheet_name} — ${resolved.variant.variant_name}`
