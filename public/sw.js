@@ -1,6 +1,6 @@
 // KORVEX service worker: هيكل الواجهة فقط، لا بيانات طلبات أبدًا.
-const CACHE = 'dorvilo-shell-v239';
-const SHELL = ['/', '/overview', '/orders', '/index.html', '/manifest.webmanifest', '/icon.svg', '/styles.css?v=90', '/brand.css?v=3', '/app.js?v=239'];
+const CACHE = 'dorvilo-shell-v240';
+const SHELL = ['/', '/overview', '/orders', '/index.html', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/styles.css?v=90', '/brand.css?v=3', '/app.js?v=240'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
@@ -19,7 +19,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let data = { title: 'KORVEX', body: '', url: '/overview' };
   try { data = { ...data, ...e.data.json() }; } catch { if (e.data) data.body = e.data.text(); }
-  e.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: '/icon.svg', badge: '/icon.svg', tag: data.tag || 'dorvilo', data: { url: data.url || '/overview' }, dir: 'rtl', lang: 'ar' }));
+  e.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: '/favicon.svg', badge: '/favicon.svg', tag: data.tag || 'dorvilo', data: { url: data.url || '/overview' }, dir: 'rtl', lang: 'ar' }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
