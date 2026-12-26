@@ -54,6 +54,7 @@ function ensureWorkspaceRegistry() {
   try { mainDb.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
   mainDb.prepare("INSERT OR IGNORE INTO workspaces(id, owner_username, db_blob, created_at, updated_at) VALUES(1, '', NULL, ?, ?)")
     .run(nowIso(), nowIso());
+  try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
 }
 function activateMainDb() {
   if (tenantDb) { try { tenantDb.close(); } catch { /* مغلقة */ } tenantDb = null; tenantDbPath = ''; }
@@ -138,22 +139,20 @@ function workspaceOwnerUsername(workspaceId) {
   ensureWorkspaceRegistry();
   return mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(Number(workspaceId))?.owner_username || '';
 }
-// الرابط المخصص يعمل فعليًا اليوم بمسار على النطاق الحالي:
-// https://cod-orders-platform.vercel.app/<username>/overview
-// لأن نطاق vercel.app المجاني لا يدعم wildcard subdomains أصلًا،
-// فصيغة <username>.cod-orders-platform.vercel.app ترجع 403 من Vercel
-// قبل أن تصل المنصة. عند نطاق خاص مع wildcard وتفعيل
-// WILDCARD_DOMAIN_ACTIVE=1 يعود الرابط الفرعي تلقائيًا كما طلبه ميلود.
-function personalPathForWorkspace(workspaceId) {
-  const owner = workspaceOwnerUsername(workspaceId);
-  return owner && !WILDCARD_DOMAIN_ACTIVE ? `/${owner}` : '';
+// الرابط الشخصي بصيغة subdomain حرفيًا كما طلب ميلود:
+// https://<username>.cod-orders-platform.vercel.app/overview
+// تنبيه بنية تحتية: Vercel لا يخدم wildcard تحت vercel.app (لا شهادة
+// ولا توجيه لـ*.<project>.vercel.app)، فيعمل الرابط فعليًا فقط عند
+// نطاق خاص مع *.domain وWILDCARD_DOMAIN_ACTIVE=1؛ قبلها personalUrl
+// بالصيغة المطلوبة لكن personalUrlActive=false فلا يُحوَّل المستخدم
+// إلى مضيف ميت، ويدخل المنصة على النطاق الرئيسي.
+function personalPathForWorkspace() {
+  return '';
 }
 function personalUrlForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
   if (!owner) return `https://${PUBLIC_BASE_DOMAIN}/overview`;
-  return WILDCARD_DOMAIN_ACTIVE
-    ? `https://${owner}.${PUBLIC_BASE_DOMAIN}/overview`
-    : `https://${PUBLIC_BASE_DOMAIN}/${owner}/overview`;
+  return `https://${owner}.${PUBLIC_BASE_DOMAIN}/overview`;
 }
 function hostSubdomain(req) {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
@@ -167,10 +166,16 @@ function reopenDb(version = 0) {
   ensureDbVersion(db, version);
   invalidateBootstrapCache();
 }
-async function syncDbFromTurso() {
+// فحص Turso رحلة شبكة تمسك قفل القاعدة: لا يُعاد إن فُحص قبل لحظات.
+// التعديلات تفرض الفحص (maxAgeMs=0) حتى لا تُبنى على نسخة قديمة،
+// والقراءات والمؤقّتات تقبل فحصًا عمره ثوانٍ فلا تتزاحم على القفل.
+let lastTursoSyncCheckAt = 0;
+async function syncDbFromTurso(maxAgeMs = 0) {
   if (activeWorkspaceId > 1) { persistActiveWorkspace(); activateMainDb(); }
   ensureWorkspaceRegistry();
   if (!tursoConfigured()) return null;
+  if (maxAgeMs > 0 && Date.now() - lastTursoSyncCheckAt < maxAgeMs) return null;
+  lastTursoSyncCheckAt = Date.now();
   const result = await tursoSyncIfNewer(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
   return result;
@@ -238,7 +243,7 @@ function touchPresence(userId, persist = false) {
   try {
     const row = db.prepare('SELECT last_seen_at FROM users WHERE id = ?').get(userId);
     const stored = row?.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-    if (now - stored >= 20000) {
+    if (now - stored >= 60000) {
       db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(new Date(now).toISOString(), userId);
     }
   } catch { /* الحضور لا يكسر أي طلب */ }
@@ -803,7 +808,7 @@ const publicAccount = (row) => row ? {
   workspaceId: Number(row.workspace_id) || activeWorkspaceId,
   personalPath: personalPathForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
   personalUrl: personalUrlForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
-  personalUrlActive: !!workspaceOwnerUsername(Number(row.workspace_id) || activeWorkspaceId),
+  personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(Number(row.workspace_id) || activeWorkspaceId),
 } : null;
 const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
 // سياسة كلمة مرور قوية للإنشاء والتغيير فقط؛ الحسابات الحالية لا تُقفل،
@@ -1942,7 +1947,10 @@ async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 
 async function runAutomaticCompanySync() {
   const release = await acquireDbLock();
   try {
-    await syncDbFromTurso();
+    // غير مستحق: لا رحلة Turso ولا مسك للقفل بلا عمل (كل دقيقة سابقًا)
+    activateMainDb();
+    if (!companySyncDue()) return;
+    await syncDbFromTurso(30000);
     const before = totalChanges(db);
     await syncCompanyShipments('auto', { dueOnly: true });
     if (totalChanges(db) !== before) {
@@ -1952,7 +1960,7 @@ async function runAutomaticCompanySync() {
   } catch (e) { console.warn('تعذر الجلب التلقائي لشحنات شركة التوصيل:', e.message); }
   finally { release(); }
 }
-setTimeout(() => { void runAutomaticCompanySync(); }, 10000).unref?.();
+setTimeout(() => { void runAutomaticCompanySync(); }, 45000).unref?.();
 setInterval(() => { void runAutomaticCompanySync(); }, 60 * 1000).unref?.();
 
 // ---------- قنوات البيع: سحب Google Sheets كل 3 دقائق، الجديد فقط ----------
@@ -2028,7 +2036,10 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
 async function runAutomaticChannelSync() {
   const release = await acquireDbLock();
   try {
-    await syncDbFromTurso();
+    activateMainDb();
+    const dueBefore = Date.now() - 150 * 1000;
+    if (!allChannels().some((c) => c.active && (!c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore))) return;
+    await syncDbFromTurso(30000);
     const before = totalChanges(db);
     await syncAllChannels('auto', { dueOnly: true });
     if (totalChanges(db) !== before) {
@@ -2038,7 +2049,7 @@ async function runAutomaticChannelSync() {
   } catch (e) { console.warn('تعذر السحب التلقائي لقنوات البيع:', e.message); }
   finally { release(); }
 }
-setTimeout(() => { void runAutomaticChannelSync(); }, 5000).unref?.();
+setTimeout(() => { void runAutomaticChannelSync(); }, 30000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 
 // الملغاة تُخفى افتراضيًا وحدها بعد 24 ساعة من إلغائها: مؤقّت خادم كل
@@ -2047,7 +2058,7 @@ setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 async function runAutoHideCancelled() {
   const release = await acquireDbLock();
   try {
-    await syncDbFromTurso();
+    await syncDbFromTurso(30000);
     const before = totalChanges(db);
     autoHideCancelledOrders(db);
     if (totalChanges(db) !== before) {
@@ -2065,7 +2076,7 @@ setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
 async function runAutomaticCrmAutomations() {
   const release = await acquireDbLock();
   try {
-    await syncDbFromTurso();
+    await syncDbFromTurso(30000);
     const before = totalChanges(db);
     runCrmAutomations();
     if (totalChanges(db) !== before) {
@@ -2075,7 +2086,7 @@ async function runAutomaticCrmAutomations() {
   } catch (e) { console.warn('تعذرت أتمتة CRM التلقائية:', e.message); }
   finally { release(); }
 }
-setTimeout(() => { void runAutomaticCrmAutomations(); }, 15000).unref?.();
+setTimeout(() => { void runAutomaticCrmAutomations(); }, 60000).unref?.();
 setInterval(() => { void runAutomaticCrmAutomations(); }, 60 * 1000).unref?.();
 
 // ---------- Ads Manager: سحب أوتوماتيكي كل 15 دقيقة + حفظ اللقطات ----------
@@ -2353,7 +2364,7 @@ async function runAutomaticMetaSync() {
     let duePresets = [];
     const release = await acquireDbLock();
     try {
-      await syncDbFromTurso();
+      await syncDbFromTurso(30000);
       const sources = collectMetaSources();
       if (!sources.length) return;
       const accounts = metaSourceAccounts(sources);
@@ -2368,13 +2379,12 @@ async function runAutomaticMetaSync() {
   } finally { metaAutoCycleRunning = false; }
 }
 setTimeout(() => { void runAutomaticMetaSync(); },
-  Math.min(META_AUTO_INTERVAL_MS, 10000)).unref?.();
+  Math.min(META_AUTO_INTERVAL_MS, 45000)).unref?.();
 setInterval(() => { void runAutomaticMetaSync(); }, META_AUTO_INTERVAL_MS).unref?.();
 
 // ---------- الخادم ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
 
-let lastSyncCheckAt = 0;
 const staticCache = new Map();
 let lastBootstrapMaintenanceAt = 0;
 const server = createServer(async (req, res) => {
@@ -2419,6 +2429,27 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, headers); return res.end(entry.buf);
     }
 
+    // فحص اسم المستخدم لحظي (هدف ميلود: 0.1 ثانية كحد أقصى): قراءة
+    // محلية متزامنة من سجل المستخدمين، بلا قفل قاعدة وبلا رحلة Turso
+    // وبلا انتظار نسخ/سحب جارٍ. التسجيل النهائي وحده تحت القفل مع
+    // فحص Turso، فلا يمر اسم مأخوذ ولو سبقته نسخة خادم أخرى.
+    if (path === '/api/signup/username-check' && req.method === 'GET') {
+      const startedAt = performance.now();
+      const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      let payload;
+      if (!username) payload = { username, status: 'empty', available: false, message: '' };
+      else if (signupUsernameError(username)) {
+        payload = { username, status: 'invalid', available: false, message: signupUsernameError(username) };
+      } else if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
+        payload = { username, status: 'taken', available: false, message: 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر' };
+      } else {
+        payload = { username, status: 'available', available: true, message: 'اسم المستخدم متاح',
+          personalUrl: `https://${username}.${PUBLIC_BASE_DOMAIN}/overview` };
+      }
+      res.setHeader('Server-Timing', `username-check;dur=${(performance.now() - startedAt).toFixed(2)}`);
+      return sendJson(res, 200, payload);
+    }
+
     // طلبات API متسلسلة داخل العملية، وقبل كل طلب نفحص إصدار Turso: إن
     // سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا فلا نعرض/نبني على قديم.
     let releaseDbLock = await acquireDbLock();
@@ -2440,11 +2471,12 @@ const server = createServer(async (req, res) => {
     res.once('finish', releaseOnce);
     let ended = false;
     res.once('close', () => { if (ended) releaseOnce(); });
-    // تسريع: فحص إصدار Turso عند كل تعديل، وللقراءة مرة كل 2.5 ثانية كحد أقصى
-    if (req.method !== 'GET' || Date.now() - lastSyncCheckAt > 2500) {
-      await syncDbFromTurso();
-      lastSyncCheckAt = Date.now();
-    }
+    // فحص إصدار Turso عند كل تعديل فعلي، وللقراءة مرة كل 10 ثوانٍ كحد
+    // أقصى، والنبضة بلا فحص إطلاقًا (لا تعدّل إلا آخر ظهور، ونسخها
+    // مستثنى أصلًا): كانت كل نبضة/قراءة تمسك القفل برحلة Turso كاملة.
+    if (path === '/api/presence') { /* بلا فحص */ }
+    else if (req.method === 'GET') await syncDbFromTurso(10000);
+    else await syncDbFromTurso();
     activateMainDb(); ensureWorkspaceRegistry();
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const registryUser = userFromSession(mainDb, cookieToken(req), APP_SECRET);
@@ -2513,24 +2545,6 @@ const server = createServer(async (req, res) => {
       setSessionCookie(req, res, s.token, s.expires);
       return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
     }
-    if (path === '/api/signup/username-check' && req.method === 'GET') {
-      // تحقق لحظي أثناء الكتابة في signup: نفس صيغة التسجيل النهائي
-      // ونفس سجل المستخدمين، والرد no-store من sendJson فلا نتيجة قديمة.
-      const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
-      if (!username) return sendJson(res, 200, { username, status: 'empty', available: false, message: '' });
-      const formatError = signupUsernameError(username);
-      if (formatError) return sendJson(res, 200, { username, status: 'invalid', available: false, message: formatError });
-      activateMainDb(); ensureWorkspaceRegistry();
-      if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
-        return sendJson(res, 200, { username, status: 'taken', available: false, message: 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر' });
-      }
-      return sendJson(res, 200, {
-        username, status: 'available', available: true, message: 'اسم المستخدم متاح',
-        personalUrl: WILDCARD_DOMAIN_ACTIVE
-          ? `https://${username}.${PUBLIC_BASE_DOMAIN}/overview`
-          : `https://${PUBLIC_BASE_DOMAIN}/${username}/overview`,
-      });
-    }
     if (path === '/api/signup' && req.method === 'POST') {
       // تسجيل مباشر بأمر ميلود: بلا تحقق هاتف/بريد وبلا موافقة،
       // وتُجهَّز له قاعدة بيانات مستقلة فارغة بكل جداول المنصة منظمة
@@ -2551,7 +2565,7 @@ const server = createServer(async (req, res) => {
       mainDb.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
         .run(createHash('sha256').update(s.token).digest('hex'), registry.id, s.expires, nowIso());
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: true }, sessionToken: s.token });
+      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: WILDCARD_DOMAIN_ACTIVE }, sessionToken: s.token });
     }
     if (path === '/api/login' && req.method === 'POST') {
       const attemptKey = loginAttemptKey(req, body.username);
@@ -3129,6 +3143,16 @@ const server = createServer(async (req, res) => {
       if (!need('read')) return;
       // صيانة دورية لا مع كل تحميل: الإخفاء التلقائي له مؤقّته أيضًا،
       // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
+      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
+      const bootHit = bootstrapCache.get(bootKey);
+      if (bootHit && Date.now() - bootHit.at < 20000) {
+        // الرد المضغوط نفسه من الكاش: لا أتمتة ولا صيانة ولا
+        // JSON.stringify ولا gzip من جديد (الأتمتة لها مؤقّتها كل دقيقة)
+        const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...(useGz ? { 'Content-Encoding': 'gzip' } : {}) });
+        return res.end(useGz ? bootHit.gz : bootHit.body);
+      }
       if (Date.now() - lastBootstrapMaintenanceAt > 15 * 60 * 1000) {
         lastBootstrapMaintenanceAt = Date.now();
         autoHideCancelledOrders(db);
@@ -3136,15 +3160,6 @@ const server = createServer(async (req, res) => {
       }
       detectStoredCompanyPayoutOnce();
       runCrmAutomations();
-      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${totalChanges(db)}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
-      const bootHit = bootstrapCache.get(bootKey);
-      if (bootHit && Date.now() - bootHit.at < 20000) {
-        // الرد المضغوط نفسه من الكاش: لا JSON.stringify ولا gzip من جديد
-        const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...(useGz ? { 'Content-Encoding': 'gzip' } : {}) });
-        return res.end(useGz ? bootHit.gz : bootHit.body);
-      }
       const ordersRaw = visibleOrders(user);
       const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map((row) => {
         const { sheet_data, dedupe_key, ...o } = row;

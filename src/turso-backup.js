@@ -14,12 +14,12 @@ const URL_ = () => (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//
 const TOKEN = () => process.env.TURSO_AUTH_TOKEN || '';
 export const tursoConfigured = () => !!(URL_() && TOKEN());
 
-async function pipeline(requests) {
+async function pipeline(requests, timeoutMs = 10000) {
   const res = await fetch(`${URL_()}/v2/pipeline`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${TOKEN()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ requests: [...requests, { type: 'close' }] }),
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Turso HTTP ${res.status}`);
@@ -56,9 +56,22 @@ async function ensureTables() {
   await pipeline([exec('ALTER TABLE __db_backup_meta ADD COLUMN db_version INTEGER NOT NULL DEFAULT 0')]).catch(() => { /* موجود */ });
   tablesEnsured = true;
 }
+// قراءة الميتا هي فحص كل طلب/إقلاع: SELECT واحد بمهلة قصيرة، بلا DDL
+// (CREATE/ALTER) في المسار الساخن — الـDDL عند كل إقلاع بارد كان ينتظر
+// قفل كتابة Turso أثناء نسخ تعديل آخر حتى مهلة 10 ثوانٍ كاملة، فيتجمّد
+// login وbootstrap خلفه. الجداول موجودة منذ زمن؛ لا تُنشأ إلا إن غابت فعلًا.
 async function readMeta() {
-  await ensureTables();
-  const metaRes = await pipeline([exec('SELECT gen, sha256, size, db_version, updated_at FROM __db_backup_meta WHERE id = 1')]);
+  const select = () => pipeline(
+    [exec('SELECT gen, sha256, size, db_version, updated_at FROM __db_backup_meta WHERE id = 1')], 3000);
+  let metaRes;
+  try { metaRes = await select(); }
+  catch (e) {
+    if (!/no such (table|column)/i.test(e.message || '')) throw e;
+    tablesEnsured = false;
+    await ensureTables();
+    metaRes = await select();
+  }
+  tablesEnsured = true;
   const meta = metaRes[0]?.response?.result?.rows?.[0];
   if (!meta) return null;
   return { gen: cell(meta, 0), sha256: cell(meta, 1), size: Number(cell(meta, 2)), version: Number(cell(meta, 3) || 0), updatedAt: cell(meta, 4) || '' };
@@ -92,19 +105,34 @@ async function downloadMeta(meta, dbPath) {
   return meta;
 }
 async function recordHistory(meta, label = '') {
-  if (!meta?.gen) return;
+  return recordHistoryMany([{ meta, label }]);
+}
+// تسجيل الجيلين (السابق والجديد) في pipeline واحد بدل رحلتين متسلسلتين
+// أثناء انتظار رد التعديل (login مثلًا) لاكتمال النسخ.
+async function recordHistoryMany(entries) {
+  const rows = entries.filter((e) => e.meta?.gen);
+  if (!rows.length) return;
   // الاحتفاظ مضمون لا أفضل جهد: فشل التسجيل يفشل النسخ ويُبلَّغ
   // للمدير، ولا يُبتلع بصمت. إعادة محاولة قصيرة لأعطال عابرة.
   let lastError;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await pipeline([exec(
+      await pipeline(rows.map(({ meta, label = '' }) => exec(
         'INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label) VALUES(?,?,?,?,?,?)',
-        [meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || new Date().toISOString(), label])]);
+        [meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || new Date().toISOString(), label])));
       return;
     } catch (e) { lastError = e; }
   }
-  throw new Error(`تعذر تسجيل جيل النسخة الاحتياطية ${meta.gen} في الأجيال المحفوظة: ${lastError?.message || lastError}`);
+  throw new Error(`تعذر تسجيل جيل النسخة الاحتياطية ${rows[0].meta.gen} في الأجيال المحفوظة: ${lastError?.message || lastError}`);
+}
+// تنظيف الأجيال الزائدة ليس في مسار رد المستخدم: مرة كل 10 دقائق كحد
+// أقصى لكل نسخة خادم (ويُؤجَّل بعد الإقلاع)، فلا SELECT+DELETEs مع كل
+// تعديل. تجاوز 30 جيلًا مؤقتًا لا يفقد بيانات، بل يحتفظ بأكثر فقط.
+let lastPruneAt = Date.now();
+async function pruneHistoryThrottled(currentGen) {
+  if (Date.now() - lastPruneAt < 10 * 60 * 1000) return;
+  lastPruneAt = Date.now();
+  await pruneHistory(currentGen);
 }
 async function pruneHistory(currentGen) {
   // فشل التنظيف يُبلَّغ أيضًا بدل ابتلاعه: الأجيال الزائدة تبقى
@@ -171,7 +199,7 @@ export async function tursoSnapshotNow(db, dbPath, label = 'pre-restore') {
   await pipeline(reqs);
   const entry = { gen, sha256: hash, size: buf.length, version, updatedAt: new Date().toISOString(), label };
   await recordHistory(entry, label);
-  await pruneHistory(meta?.gen);
+  await pruneHistoryThrottled(meta?.gen);
   return { ok: true, action: 'snapshot', ...entry };
 }
 async function restoreMeta(meta, dbPath) {
@@ -276,15 +304,14 @@ async function backupOnce(db, dbPath) {
   const chunks = [];
   for (let i = 0; i < b64.length; i += 200000) chunks.push(b64.slice(i, i + 200000));
   const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
-  const reqs = [...CREATE];
+  const reqs = [];
   chunks.forEach((c, i) => reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i, c])));
   await pipeline(reqs);
   // نسجل الجيل السابق والجديد في الأجيال المحفوظة قبل تحريك المؤشر:
   // إن ماتت العملية في المنتصف يبقى الجيلان قابلين للاسترجاع،
   // وفشل التسجيل يوقف النسخ قبل أن يضيع السابق.
   const newEntry = { gen, sha256: hash, size: buf.length, version: localVersion, updatedAt: new Date().toISOString() };
-  if (meta) await recordHistory(meta);
-  await recordHistory(newEntry);
+  await recordHistoryMany([{ meta }, { meta: newEntry }]);
   const pointer = meta
     ? exec('UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=? WHERE id=1 AND gen=? AND db_version=?',
       [gen, hash, buf.length, localVersion, newEntry.updatedAt, meta.gen, meta.version])
@@ -308,7 +335,7 @@ async function backupOnce(db, dbPath) {
   lastKnownGen = gen;
   lastKnownVersion = localVersion;
   // الجيلان سُجلا قبل تحريك المؤشر أعلاه؛ هنا يُنظَّف ما زاد عن الحد فقط.
-  await pruneHistory(gen);
+  await pruneHistoryThrottled(gen);
   console.log(`تم النسخ الاحتياطي إلى Turso (الإصدار ${localVersion}، ${chunks.length} جزء)`);
   return { ok: true, action: 'backed-up', version: localVersion, dbClosed: false };
 }

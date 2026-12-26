@@ -34,7 +34,6 @@ button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3p
 <main class="shell">
   <a href="/" aria-label="KORVEX — الصفحة الرئيسية"><span class="logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span></a>
   <h1>إنشاء حسابك</h1>
-  <p class="sub">سجّل مباشرة وادخل منصتك، بلا أي تحقق.</p>
   <form class="card" id="signup-form">
     <label>الاسم الكامل<input id="full-name" name="fullName" autocomplete="name" required></label>
     <label>رقم الهاتف<input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" required></label>
@@ -46,8 +45,8 @@ button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3p
   <p class="login">عندك حساب؟ <a href="/login">تسجيل الدخول</a></p>
 </main>
 <script>
-// تحقق لحظي من اسم المستخدم أثناء الكتابة: صيغة محلية فورًا، ثم فحص
-// الخادم بعد توقف قصير، وردّ أي كتابة قديمة يُهمل حتى لا يطغى على الأحدث.
+// تحقق لحظي من اسم المستخدم أثناء الكتابة: بلا تأخير إطلاقًا،
+// وردّ أي كتابة قديمة يُهمل حتى لا يطغى على الأحدث.
 var usernameInput=document.getElementById('username');
 var usernameStatus=document.getElementById('username-status');
 var signupBtn=document.getElementById('signup-submit');
@@ -95,22 +94,8 @@ function checkUsernameNow(){
     setUsernameStatus('unknown','تعذر التحقق الآن، سيتحقق النظام عند التسجيل');
   });
 }
-usernameInput.addEventListener('input',function(){
-  clearTimeout(usernameTimer);
-  usernameTimer=setTimeout(checkUsernameNow,250);
-  // إظهار «جارٍ التحقق» أو خطأ الصيغة فورًا بلا انتظار الخادم
-  var username=usernameInput.value.trim().toLowerCase();
-  if(username&&(/^[a-z0-9][a-z0-9-]{2,29}$/.test(username)&&RESERVED_USERNAMES.indexOf(username)===-1)){
-    usernameSeq++; if(usernameAbort) usernameAbort.abort();
-    setUsernameStatus('checking','جارٍ التحقق من اسم المستخدم…');
-  }else if(username){
-    usernameSeq++; if(usernameAbort) usernameAbort.abort();
-    setUsernameStatus('invalid','✕ اسم المستخدم بالإنجليزية الصغيرة وأرقام وشرطة فقط، 3 إلى 30 حرفًا');
-  }else{
-    usernameSeq++; if(usernameAbort) usernameAbort.abort();
-    setUsernameStatus('empty','');
-  }
-});
+// بلا أي تأخير: الفحص ينطلق مع كل حرف فورًا، والطلب السابق يُلغى
+usernameInput.addEventListener('input',checkUsernameNow);
 if(usernameInput.value.trim()) checkUsernameNow();
 document.getElementById('signup-form').addEventListener('submit', async function(e){
   e.preventDefault();

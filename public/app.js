@@ -1014,6 +1014,7 @@ function renderRouteSkeleton() {
 // شاشة الدخول أو هيكل اللوحة، فلا صفحة بيضاء أثناء انتظار البيانات.
 function hideBoot() { const b = $('#boot'); if (b) b.remove(); }
 async function init() {
+  window.__korvexAppReady = true;
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
   // صفحة /login حقيقية: زر الدخول في الهبوط يفتحها دائمًا ببطاقتي
   // العامل وصاحب البزنس، حتى لو توجد جلسة مسجلة، فلا يدخل مباشرة
@@ -1081,7 +1082,9 @@ function showAuth(preserveForm = false) {
   } else {
     let savedRole = '';
     try { savedRole = localStorage.authRoleChoice || ''; } catch { /* بلا اختيار محفوظ */ }
-    if (location.pathname !== '/login' && (savedRole === 'worker' || savedRole === 'owner')) selectAuthRole(savedRole, false);
+    // اختيار ضُغط قبل وصول app.js يبقى كما هو، لا يُخفى النموذج من جديد
+    if (window.__korvexAuthRole === 'worker' || window.__korvexAuthRole === 'owner') selectAuthRole(window.__korvexAuthRole, false);
+    else if (location.pathname !== '/login' && (savedRole === 'worker' || savedRole === 'owner')) selectAuthRole(savedRole, false);
     else {
       $('#auth-subtitle').textContent = 'اختر نوع الدخول للمتابعة';
       $('#auth-form').hidden = true;
@@ -3123,7 +3126,10 @@ async function renderPwaActions() {
   if (pwaSnap) restoreUiState(pwaSnap);
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // التسجيل وتثبيت هيكل الكاش بعد هدوء التحميل، لا يزاحم bootstrap
+  const registerSw = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (document.readyState === 'complete') setTimeout(registerSw, 3000);
+  else window.addEventListener('load', () => setTimeout(registerSw, 3000), { once: true });
 }
 
 // شكل تاب الطلبيات نفسه حرفيًا لكل منتج في إحصائيات المنتجات:
@@ -5976,7 +5982,9 @@ init().catch((e) => { document.body.innerHTML = `<div class="empty">تعذر ت�
 // دقائق، شركة وAds كل 5 دقائق) يمنع تكرار الجلب مع تعدد الحسابات
 // المفتوحة، ومؤقّتات الخادم نفسها تعمل ولو أُغلقت الواجهة.
 let sourcesAutoSyncRunning = false;
-let lastSourcesSyncAt = 0;
+// يبدأ العدّ من فتح الصفحة: أول دورة مصادر بعد 3 دقائق، لا فور أول
+// focus/رجوع للتبويب فتزاحم تحميل اللوحة الأولى على قفل الخادم
+let lastSourcesSyncAt = Date.now();
 async function syncSourcesAutomatic(dueOnly = true) {
   if (!state.user || sourcesAutoSyncRunning) return;
   if (document.visibilityState === 'hidden') return;

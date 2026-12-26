@@ -4043,6 +4043,8 @@ try {
       && !String(landingRoot.data).includes('MILOUD 26 44 · AÏN DEFLA — KHEMIS MILIANA')
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 200 && String(landingOverview.data).includes('id="auth-form"')
+      && String(landingLogin.data).includes('__korvexAuthRole') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingOverview.data).includes('data-auth-role="worker"') && String(landingOverview.data).includes('الدخول كعامل')
       && String(landingOverview.data).includes('data-auth-role="owner"') && String(landingOverview.data).includes('الدخول كصاحب بزنس')
       && String(landingOverview.data).indexOf('الدخول كعامل') < String(landingOverview.data).indexOf('الدخول كصاحب بزنس')
@@ -4063,7 +4065,7 @@ try {
       && String(signupPage.data).includes('/api/signup/username-check?username=')
       && String(signupPage.data).includes('اسم المستخدم متاح')
       && usernameCheckFree.status === 200 && usernameCheckFree.data.status === 'available' && usernameCheckFree.data.available === true
-      && usernameCheckFree.data.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
+      && usernameCheckFree.data.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
       && usernameCheckReserved.data.status === 'invalid' && usernameCheckReserved.data.available === false
       && usernameCheckInvalid.data.status === 'invalid' && usernameCheckInvalid.data.available === false
       && usernameCheckTaken.status === 200 && usernameCheckTaken.data.status === 'taken' && usernameCheckTaken.data.available === false,
@@ -4090,19 +4092,19 @@ try {
   const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=276')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=277')).text();
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
-      && signupRes.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
+      && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
       && tenantImport.data.inserted === 1 && tenantBoot1.data.orders.length === 1
-      && signup2.status === 201 && signup2.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/kara21/overview'
+      && signup2.status === 201 && signup2.data.user.personalUrl === 'https://kara21.cod-orders-platform.vercel.app/overview'
       && tenant2Boot.data.orders.length === 0
       && !(mainBootAfterTenants.data.orders||[]).some((o) => o.product === 'منتج مستخدم جديد')
       && tenantWorkerCreate.status === 201 && tenantWorkerLogin.status === 200
-      && tenantWorkerLogin.data.user.personalUrl === 'https://cod-orders-platform.vercel.app/signup-owner-1/overview'
-      && signupRes.data.user.personalPath === '/signup-owner-1' && signupRes.data.user.personalUrlActive === true
-      && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=276')
+      && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
+      && signupRes.data.user.personalPath === '' && signupRes.data.user.personalUrlActive === false
+      && tenantWorkerLogin.data.user.personalPath === ''
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=277')
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);
