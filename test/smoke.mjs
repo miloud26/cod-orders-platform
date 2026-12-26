@@ -3061,7 +3061,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=97') && indexHtml.includes('/app.js?v=255') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=97') && indexHtml.includes('/app.js?v=256') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3506,10 +3506,10 @@ try {
     const rows = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source FROM orders ORDER BY id').all();
     const company = d.prepare('SELECT code,status_code,total_amount,attributed_worker_id FROM company_shipments ORDER BY code').all();
     const second = attributeAllDeliveredToConf004(d);
-    check('كل المسلمة كليًا إلى CONF-004 وتظهر في أرباحه بلا ازدواج أو تغيير حالة أو مال',
+    check('كل المسلمة كليًا إلى CONF-004 لكن أرباحها صفر وبياناتها فقط من 2026-12-26 بلا تغيير حالة أو مال',
       missing.found === false && first.deliveredOrders === 2 && first.deliveredCompanyShipments === 3
         && first.unlinkedCompanyShipments === 1 && first.totalDelivered === 3 && second.already === true
-        && earn.stats.delivered === 3 && earn.stats.confirmed === 3 && earn.basisCount === 3 && earn.due === 15
+        && earn.stats.delivered === 0 && earn.stats.confirmed === 0 && earn.basisCount === 0 && earn.due === 0
         && rows[0].assigned_to_id === wid && rows[1].assigned_to_id === wid && rows[2].assigned_to_id === other
         && rows[0].status === 'مرفوعة لشركة التوصيل' && rows[0].total === 110 && rows[1].total === 220
         && company.filter((x) => x.status_code === 'DTR').every((x) => x.attributed_worker_id === wid)
@@ -3591,8 +3591,8 @@ try {
         && rows[otherAfter].assigned_to_id === other && rows[otherAfter].assignment_source === 'round-robin' && rows[otherAfter].total === 550
         && rows[cancelledAfter].assigned_to_id === conf && rows[cancelledAfter].status === 'ملغاة' && rows[cancelledAfter].total === 660
         && company.attributed_worker_id === conf && company.total_amount === 220
-        && confEarn.stats.confirmed === 3 && confEarn.stats.delivered === 2 && confEarn.stats.cancelled === 1 && confEarn.due === 10
-        && admEarn.stats.confirmed === 2 && admEarn.stats.delivered === 0 && admEarn.due === 0
+        && confEarn.stats.confirmed === 0 && confEarn.stats.delivered === 0 && confEarn.stats.cancelled === 0 && confEarn.due === 0
+        && admEarn.stats.confirmed === 4 && admEarn.stats.delivered === 2 && admEarn.due === 10
         && second.changedOrders === 0 && second.changedCompanyShipments === 0,
       JSON.stringify({ first, second, rows, company, confEarn: confEarn.stats, admEarn: admEarn.stats }));
     d.close(); }
@@ -3673,7 +3673,7 @@ try {
       first.firstFix === true && first.totalDelivered === 94 && first.deliveredConf004 === 85 && first.deliveredAdm001 === 9
         && first.unlinkedCompanyAdm001 === 1
         && second.changedOrders === 0 && second.deliveredConf004 === 85 && second.deliveredAdm001 === 9
-        && confEarn.stats.delivered === 85 && confEarn.due === 425
+        && confEarn.stats.delivered === 0 && confEarn.due === 0
         && third.totalDelivered === 95 && third.deliveredConf004 === 85 && third.deliveredAdm001 === 10
         && freshRow.assigned_to_id === adm && freshRow.worked_by_id === adm && freshRow.confirmed_by_id === adm
         && freshRow.status === 'مرفوعة لشركة التوصيل' && freshRow.total === 777
@@ -3687,10 +3687,10 @@ try {
     d.prepare("UPDATE orders SET assigned_to_id=?,worked_by_id=?,confirmed_by_id=?,assignment_source='adm-001-delivered-20261226' WHERE assignment_source='delivered-85-conf-004-20261226'").run(adm, adm, adm);
     const healed = workerEarnings(d, conf);
     const healedRows = d.prepare('SELECT assigned_to_id FROM orders').all();
-    check('أرباح CONF-004 تعيد الـ85 قبل الحساب ولو مسحتها نسخة أقدم إلى ADM-001',
-      healed.stats.delivered === 85 && healed.due === 425
-        && healedRows.filter((o) => o.assigned_to_id === conf).length === 85
-        && healedRows.filter((o) => o.assigned_to_id === adm).length === 9,
+    check('أرباح CONF-004 صفر مستلمة ولو أعادت نسخة أقدم مسلمة سابقة إليها',
+      healed.stats.delivered === 0 && healed.due === 0
+        && healedRows.filter((o) => o.assigned_to_id === conf).length === 0
+        && healedRows.filter((o) => o.assigned_to_id === adm).length === 94,
       JSON.stringify({ delivered: healed.stats.delivered, due: healed.due }));
     d.close(); }
   // صورة ميلود الحية بعد v250: CONF-004 Sara مؤكدة وطلبياتها ظاهرة
@@ -3720,11 +3720,11 @@ try {
     const after = fixDeliveredAttribution85(d);
     const earnAfter = workerEarnings(d, conf);
     const fresh = d.prepare("SELECT attributed_worker_id,total_amount FROM company_shipments WHERE code='D85U-FRESH'").get();
-    check('أرباح Sara تظهر 85 مستلمة و170 LYD ولو المسلمة شحنات شركة غير مرتبطة والقائمة ناقصة',
-      earn.stats.delivered === 85 && earn.basisCount === 85 && earn.due === 170
-        && company.filter((x) => x.attributed_worker_id === conf).length === 85
-        && company.filter((x) => x.attributed_worker_id === adm).length === 5
-        && after.deliveredConf004 === 85 && earnAfter.stats.delivered === 85 && earnAfter.due === 170
+    check('أرباح Sara صفر مستلمة وصفر LYD وبياناتها فقط من اليوم ولو المسلمة شحنات شركة غير مرتبطة',
+      earn.stats.delivered === 0 && earn.basisCount === 0 && earn.due === 0 && earn.stats.assigned === 0
+        && company.filter((x) => x.attributed_worker_id === conf).length === 0
+        && company.filter((x) => x.attributed_worker_id === adm).length === 90
+        && after.deliveredConf004 === 85 && earnAfter.stats.delivered === 0 && earnAfter.due === 0
         && fresh.attributed_worker_id === adm && fresh.total_amount === 777,
       JSON.stringify({ earn: earn.stats, due: earn.due, after, earnAfter: earnAfter.stats, fresh }));
     d.close(); }
@@ -3953,6 +3953,46 @@ try {
     membersProducts.status === 200
       && JSON.stringify(membersProducts.data.products) === JSON.stringify(catalogNames),
     `users=${JSON.stringify(membersProducts.data.products)} catalog=${JSON.stringify(catalogNames)}`);
+  // قاعدة ميلود الأخيرة: Sara CONF-004 صفر مستلمة والعد من اليوم
+  { const { openDb } = await import('../src/db.js');
+    const { zeroConf004DeliveredBeforeToday, workerEarnings } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'conf004-zero-today.db'));
+    const now = new Date().toISOString();
+    const adm = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code) VALUES('miloud-zero','ميلود','x','admin',1,?,'ADM-001')").run(now).lastInsertRowid);
+    const conf = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('sara-zero','Sara','x','confirmation',1,?,'CONF-004','CONF-004')").run(now).lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,day,created_at,updated_at,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const insS = d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)");
+    const old1 = Number(insO.run('zero-old-1','منتج','زبون','0911',110,'مرفوعة لشركة التوصيل','2026-12-20',now,now,conf,conf,conf,'delivered-85-conf-004-20261226').lastInsertRowid);
+    const old2 = Number(insO.run('zero-old-2','منتج','زبون','0912',220,'مؤكدة','2026-12-25',now,now,conf,conf,conf,'round-robin').lastInsertRowid);
+    insS.run(old1,'ZERO-1','DTR','تم التسليم',now,now);
+    try { d.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch {}
+    const insC = d.prepare("INSERT INTO company_shipments(code,ref_number,status_code,status_name,delivered_or_returned_date,company_created_at,updated_at,total_amount,attributed_worker_id) VALUES(?,?,?,?,?,?,?,?,?)");
+    insC.run('ZERO-1',`ORD-${old1}`,'DTR','تم التسليم','2026-12-21',now,now,110,conf);
+    insC.run('ZERO-9','','DTR','تم التسليم','2026-12-21',now,now,990,conf);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',2,'LYD',?)").run(conf, now);
+    const first = zeroConf004DeliveredBeforeToday(d);
+    const earn0 = workerEarnings(d, conf);
+    const rows0 = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id FROM orders ORDER BY id').all();
+    const company0 = d.prepare('SELECT code,total_amount,attributed_worker_id FROM company_shipments ORDER BY code').all();
+    // مسلمة جديدة من اليوم منسوبة إليها: يبدأ عدّها ولا تُحذف.
+    const fresh = Number(insO.run('zero-fresh','منتج','زبون','0913',330,'مرفوعة لشركة التوصيل','2026-12-26',now,now,conf,conf,conf,'round-robin').lastInsertRowid);
+    insS.run(fresh,'ZERO-FRESH','DTR','تم التسليم',now,now);
+    insC.run('ZERO-FRESH',`ORD-${fresh}`,'DTR','تم التسليم','2026-12-26',now,now,330,conf);
+    const second = zeroConf004DeliveredBeforeToday(d);
+    const earn1 = workerEarnings(d, conf);
+    const freshRow = d.prepare('SELECT status,total,assigned_to_id,worked_by_id,confirmed_by_id FROM orders WHERE id=?').get(fresh);
+    check('Sara CONF-004 صفر مستلمة سابقة والعد من اليوم وبياناتها فقط من اليوم بلا تغيير حالة أو مال',
+      first.strippedOrders === 1 && first.strippedCompanyShipments === 2 && first.deliveredFromToday === 0
+        && earn0.stats.delivered === 0 && earn0.stats.assigned === 0 && earn0.stats.confirmed === 0 && earn0.due === 0
+        && rows0[0].assigned_to_id === adm && rows0[0].worked_by_id === adm && rows0[0].confirmed_by_id === adm
+        && rows0[0].status === 'مرفوعة لشركة التوصيل' && rows0[0].total === 110
+        && rows0[1].assigned_to_id === conf && rows0[1].total === 220
+        && company0.every((x) => x.attributed_worker_id === adm)
+        && second.strippedOrders === 0 && second.strippedCompanyShipments === 0 && second.deliveredFromToday === 1
+        && earn1.stats.delivered === 1 && earn1.stats.assigned === 1 && earn1.due === 2
+        && freshRow.assigned_to_id === conf && freshRow.status === 'مرفوعة لشركة التوصيل' && freshRow.total === 330,
+      JSON.stringify({ first, second, earn0: earn0.stats, earn1: earn1.stats, rows0, company0, freshRow }));
+    d.close(); }
   const crmSearch = await call('/api/crm/search?q=' + encodeURIComponent(crmBoot.data.orders[0]?.phone || '09'), { cookie: adminW });
   check('بحث CRM بالهاتف/أي بيانات يعيد طلبية وتاريخها قابل للفتح',
     crmSearch.status === 200 && Array.isArray(crmSearch.data.orders) && Array.isArray(crmSearch.data.companyShipments));

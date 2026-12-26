@@ -562,6 +562,104 @@ export function fixDeliveredAttribution85(db) {
     return result;
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
 }
+// طلب ميلود 2026-12-26 أخيرًا (يلغي قاعدة الـ85): Sara CONF-004
+// تصبح صفر طلبات مستلمة ويبدأ العد من اليوم 2026-12-26، ويُحذف
+// معرفها من كل الطلبات المستلمة السابقة حتى لا تُعرض لها، وتُعرض
+// طلبياتها وبياناتها لاحقًا فقط من اليوم. عمليًا: كل مسلمة سابقة
+// لليوم (أو بلا تاريخ تسليم معروف) منسوبة إليها تُنقل إلى ADM-001
+// في assigned/worked/confirmed وشحنات الشركة، دون تغيير أي حالة أو
+// مبلغ؛ والمسلمة من اليوم فصاعدًا المنسوبة إليها تبقى لها وتُحسب.
+// تُعاد عند الإقلاع ومزامنة الشركة وwebhook وقبل حساب أرباحها، وبلا
+// كتابة إن لم يبقَ لها مسلمة سابقة.
+export const CONF004_ZERO_FROM_DAY = '2026-12-26';
+export const CONF004_ZERO_KEY = 'zeroConf004DeliveredFrom20261226';
+export const ADM001_PREVIOUS_DELIVERED_SOURCE = 'previous-delivered-adm-001-20261226';
+export function zeroConf004DeliveredBeforeToday(db) {
+  ensurePersonCodes(db);
+  try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
+  const conf = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='confirmation' AND (person_code='CONF-004' OR worker_code='CONF-004') ORDER BY id LIMIT 1`).get();
+  const adm = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='admin' AND (person_code='ADM-001' OR worker_code='ADM-001') ORDER BY id LIMIT 1`).get();
+  if (!conf || !adm) return { done: false, found: false, foundConf004: !!conf, foundAdm001: !!adm,
+    fromDay: CONF004_ZERO_FROM_DAY, strippedOrders: 0, strippedCompanyShipments: 0, deliveredFromToday: 0 };
+  const localShips = db.prepare('SELECT order_id, code, status_code, created_at, updated_at FROM shipments').all();
+  const deliveredDayByOrder = new Map();
+  const orderByCode = new Map();
+  for (const sh of localShips) {
+    if (sh.code) orderByCode.set(sh.code, sh.order_id);
+    if (sh.status_code === 'DTR')
+      deliveredDayByOrder.set(sh.order_id, algiersDay(sh.updated_at || sh.created_at || ''));
+  }
+  let companyDelivered = [];
+  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id,
+      delivered_or_returned_date, delivery_date, company_created_at, updated_at
+    FROM company_shipments WHERE status_code='DTR'`).all(); } catch { /* لا جدول شركة */ }
+  const companyOrderId = (cs) => {
+    const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
+    return refId || orderByCode.get(cs.code) || 0;
+  };
+  const companyDay = (cs) => {
+    const raw = String(cs.delivered_or_returned_date || cs.delivery_date || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    return algiersDay(cs.updated_at || cs.company_created_at || '');
+  };
+  const companyDatedOrders = new Set();
+  for (const cs of companyDelivered) {
+    const orderId = companyOrderId(cs);
+    if (!orderId) continue;
+    const day = companyDay(cs);
+    // تاريخ تسليم الشركة أدق من تحديث الصف المحلي إن وُجد.
+    if (day) { deliveredDayByOrder.set(orderId, day); companyDatedOrders.add(orderId); }
+    else if (!deliveredDayByOrder.has(orderId)) deliveredDayByOrder.set(orderId, '');
+  }
+  const orders = db.prepare(`SELECT id, day, created_at, confirmed_at,
+      assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
+    .filter((o) => deliveredDayByOrder.has(o.id));
+  // بلا تاريخ تسليم من الشركة، يوم الطلبية هو المرجع لا تحديث الصف
+  // المحلي الذي قد يكون مزامنة اليوم لمسلمة سابقة.
+  for (const o of orders) {
+    if (companyDatedOrders.has(o.id)) continue;
+    const day = String(o.day || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) deliveredDayByOrder.set(o.id, day);
+  }
+  const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assignment_source=?,
+    worked_by_id=?, confirmed_by_id=? WHERE id=?`);
+  const updCompany = db.prepare("UPDATE company_shipments SET attributed_worker_id=? WHERE code=? AND status_code='DTR'");
+  let strippedOrders = 0, strippedCompanyShipments = 0, deliveredFromToday = 0;
+  const deliveredOrderIds = new Set(orders.map((o) => o.id));
+  db.exec('BEGIN');
+  try {
+    for (const o of orders) {
+      const hers = [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].includes(conf.id);
+      const day = deliveredDayByOrder.get(o.id) || '';
+      if (hers && day >= CONF004_ZERO_FROM_DAY) { deliveredFromToday++; continue; }
+      if (!hers) continue;
+      upd.run(adm.id, ADM001_PREVIOUS_DELIVERED_SOURCE, adm.id, adm.id, o.id);
+      strippedOrders++;
+    }
+    for (const cs of companyDelivered) {
+      if (Number(cs.attributed_worker_id) !== Number(conf.id)) continue;
+      const orderId = companyOrderId(cs);
+      const linked = orderId && deliveredOrderIds.has(orderId);
+      const day = linked ? (deliveredDayByOrder.get(orderId) || '') : companyDay(cs);
+      if (day >= CONF004_ZERO_FROM_DAY) { if (!linked) deliveredFromToday++; continue; }
+      strippedCompanyShipments += updCompany.run(adm.id, cs.code).changes;
+    }
+    const result = { done: true, found: true, fromDay: CONF004_ZERO_FROM_DAY,
+      strippedOrders, strippedCompanyShipments, deliveredFromToday };
+    if (strippedOrders || strippedCompanyShipments) {
+      try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(adm.id, displayName(adm), 'ADM-001', displayName(adm),
+        adm.username || '', 'admin', 'تصفير مسلمة CONF-004 والعد من اليوم', 'user', String(conf.id),
+        `حُذف معرف CONF-004 من ${strippedOrders} طلبية مسلمة سابقة و${strippedCompanyShipments} شحنة شركة مسلمة سابقة ونُقلت إلى ADM-001، والعد لها من ${CONF004_ZERO_FROM_DAY}`, nowIso()); } catch { /* التدقيق لا يكسر التصفير */ }
+    }
+    if (strippedOrders || strippedCompanyShipments || !getSetting(db, CONF004_ZERO_KEY))
+      setSetting(db, CONF004_ZERO_KEY, JSON.stringify({ ...result, at: nowIso() }));
+    db.exec('COMMIT');
+    return result;
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
+}
 // ملف حرفي لكل هاتف: يُعاد حسابه من الطلبات والشحنات ويُحفظ، فيتحدث
 // كلما ظهر الرقم نفسه أو تغيرت حالة شحنته. القاعدة المعلنة للتنبيه:
 // غير موثوق إن مرتجعات>=2 ونسبة الاستلام<50% أو ملغاة>=3؛
@@ -664,7 +762,12 @@ export function refreshPhoneProfiles(db) {
   return out;
 }
 export function workerStats(db, workerId, from = '', to = '') {
-  const inRange = (day) => (!from || String(day || '') >= from) && (!to || String(day || '') <= to);
+  // Sara CONF-004: طلبياتها وبياناتها تُعرض فقط من 2026-12-26،
+  // فلا تظهر لها أي بيانات سابقة في أرباحها مهما كان فلتر الفترة.
+  const workerCode = db.prepare('SELECT person_code, worker_code FROM users WHERE id=?').get(workerId);
+  const isConf004 = workerCode?.person_code === 'CONF-004' || workerCode?.worker_code === 'CONF-004';
+  const effectiveFrom = isConf004 && (!from || from < CONF004_ZERO_FROM_DAY) ? CONF004_ZERO_FROM_DAY : from;
+  const inRange = (day) => (!effectiveFrom || String(day || '') >= effectiveFrom) && (!to || String(day || '') <= to);
   // خط بداية إعادة التعيين: كل عدّاد يُحسب من حدثه هو بعد لحظة التفعيل،
   // فطلبية أُكّدت قبلها وسُلّمت بعدها تُحسب مستلمة لا مؤكدة، والعكس.
   const baseline = latestWorkerReset(db, workerId)?.reset_at || '';
@@ -698,7 +801,7 @@ export function workerStats(db, workerId, from = '', to = '') {
     // تعيين حسابه، فلا تختفي من أرباحه.
     const allDelivered = [CONF004_DELIVERED_SOURCE, ADM001_DELIVERED_SOURCE,
       CONF004_CONFIRMED_FROM_SOURCE, ADM001_CONFIRMED_BEFORE_SOURCE,
-      CONF004_DELIVERED_85_SOURCE, ADM001_DELIVERED_REST_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
+      CONF004_DELIVERED_85_SOURCE, ADM001_DELIVERED_REST_SOURCE, ADM001_PREVIOUS_DELIVERED_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
     if (allDelivered || afterReset(workAt)) assigned++;
     if ((isConfirmedStatus(o.status) || o.confirmed_by_id === workerId)
       && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
@@ -728,13 +831,11 @@ export function workerEarnings(db, workerId, from = '', to = '') {
   ensureWorkerCodes(db);
   const user = publicPerson(db.prepare('SELECT id,username,full_name,person_code,role,active,worker_code,product_assignment_enabled,assigned_product,last_seen_at,created_at FROM users WHERE id=?').get(workerId));
   if (!user) return null;
-  // صورة ميلود 2026-12-26: أرباح CONF-004 أظهرت مستلمة 0 رغم تثبيت
-  // الـ85. السبب أن تصحيح الـ85 كان يعمل عند الإقلاع فقط: نسخة خادم
-  // أقدم أو استعادة قاعدة أحدث أثناء الطلب تعيد المسلمة إلى ADM-001
-  // ولا يُعاد التصحيح قبل الحساب. هنا يُعاد تطبيقه قبل حساب أرباحها
-  // مباشرة فتظهر الـ85 وعمولتها دائمًا، وبلا كتابة إن كانت صحيحة.
+  // طلب ميلود 2026-12-26 أخيرًا: Sara CONF-004 صفر مستلمة والعد من
+  // اليوم، فيُحذف معرفها من كل مسلمة سابقة قبل حساب أرباحها مباشرة
+  // حتى لا تعود للظهور ولو أعادتها نسخة أقدم أو استعادة قاعدة.
   if (user.personCode === 'CONF-004') {
-    try { fixDeliveredAttribution85(db); } catch (e) { console.warn('تعذر تصحيح نسبة الـ85 قبل حساب الأرباح:', e.message); }
+    try { zeroConf004DeliveredBeforeToday(db); } catch (e) { console.warn('تعذر تصفير مسلمة CONF-004 قبل حساب الأرباح:', e.message); }
   }
   const comp = db.prepare('SELECT * FROM worker_compensation WHERE user_id=?').get(workerId)
     || { type: 'commission', basis: 'delivered', amount: 0, currency: 'LYD' };

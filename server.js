@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004, attributeAllDeliveredToAdm001, splitConfirmedAttributionByDate, fixDeliveredAttribution85, DELIVERED_85_KEY } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
@@ -380,24 +380,13 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
 ensurePersonCodes(db); ensureCrmTables(db);
-// طلب ميلود 2026-12-25: كل الطلبات المستلمة/المؤكدة الحالية باسم CONF-004،
-// مرة واحدة عند أول إقلاع يوجد فيه، دون تغيير حالات أو مبالغ.
-attributeReceivedOrdersToConf004(db);
-// طلب ميلود 2026-12-26: كل المسلمة كليًا باسم CONF-004 حتى تظهر في أرباحه،
-// مرة واحدة، دون تغيير حالات أو أموال.
-attributeAllDeliveredToConf004(db);
-// طلب ميلود 2026-12-26 لاحقًا: كل المسلمة مسنودة إليه ADM-001 ويُغيَّر
-// معرف العامل فيها إلى ADM-001، دون تغيير حالات أو أموال.
-attributeAllDeliveredToAdm001(db);
-// طلب ميلود 2026-12-26 لاحقًا: المؤكدة المسنودة إلى CONF-004 هي
-// المؤكدة من 2026-12-05 فقط، وقبل ذلك مسنودة إلى ADM-001. والمسلمة
-// من المؤكدة بداية من 2026-12-05 كلها إلى CONF-004، وباقي المسلمة
-// إلى ADM-001.
-splitConfirmedAttributionByDate(db, { skipDelivered: !!getSetting(db, DELIVERED_85_KEY) });
-// طلب ميلود 2026-12-26 أخيرًا: 85 طلبًا مسلمًا لـCONF-004 وباقي
-// المسلمة له ADM-001، ومن الآن العد له مباشرة فكل مسلمة جديدة
-// تُسند إلى ADM-001 ولا تُضاف إلى CONF-004.
-fixDeliveredAttribution85(db);
+// طلب ميلود 2026-12-26: المؤكدة غير المسلمة من 2026-12-05 إلى
+// CONF-004 وقبلها إلى ADM-001؛ المسلمة لا تُمس هنا أبدًا.
+splitConfirmedAttributionByDate(db, { skipDelivered: true });
+// طلب ميلود 2026-12-26 أخيرًا (يلغي الـ85): Sara CONF-004 صفر
+// مستلمة والعد من اليوم، ويُحذف معرفها من كل مسلمة سابقة حتى لا
+// تُعرض لها، وبياناتها لاحقًا فقط من اليوم.
+zeroConf004DeliveredBeforeToday(db);
 // الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
 autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
@@ -1583,9 +1572,9 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       changed++;
     }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
-    // مسلمة جديدة من الشركة تُسند فورًا حسب تصحيح الـ85: إلى ADM-001
-    // مباشرة، ولا تُضاف إلى CONF-004.
-    try { fixDeliveredAttribution85(db); } catch (e) { console.warn('تعذر تصحيح نسبة المسلمة بعد مزامنة الشركة:', e.message); }
+    // بعد مزامنة الشركة: مسلمة سابقة لليوم لا تبقى باسم CONF-004،
+    // والمسلمة من اليوم المنسوبة إليها تبقى لها ويبدأ عدّها.
+    try { zeroConf004DeliveredBeforeToday(db); } catch (e) { console.warn('تعذر تصفير مسلمة CONF-004 بعد مزامنة الشركة:', e.message); }
     const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
     return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout,
       pagesFetched, remoteTotal: remoteTotal || checked, statusCounts,
@@ -2532,7 +2521,7 @@ const server = createServer(async (req, res) => {
           notes: body.notes || '', cancellationReasonId: body.cancellationReasonId ?? null,
         }, 'webhook');
         if (body.shipmentStatusCode === 'DTR') {
-          try { fixDeliveredAttribution85(db); } catch { /* المزامنة التالية تصحح النسبة */ }
+          try { zeroConf004DeliveredBeforeToday(db); } catch { /* المزامنة التالية تصحح النسبة */ }
         }
       }
       // ملاحظة رجل التوصيل عند قرار الحالة (ومنها الرجوع النهائي) وسبب
