@@ -2858,10 +2858,10 @@ try {
   const workerNotePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { order_notes: 'ملاحظة عامل التأكيد' } });
   const workerPricePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { price: 1 } });
   const workerAccountPatch = await call('/api/account', { method: 'PATCH', cookie: confirmWorker, body: { fullName: 'عامل التأكيد الأول' } });
-  check('عامل التأكيد فعليًا: حسابه وأرباحه فقط، وكل المحجوب 403 من الخادم',
+  check('عامل التأكيد فعليًا: حسابه فقط وأرباحي Coming Soon محجوبة، وكل المحجوب 403 من الخادم',
     workerBlocked.every((x) => x.endsWith(':403')) && r.status === 403
       && workerAccount.status === 200 && workerAccount.data.user.role === 'confirmation'
-      && workerEarningsOwn.status === 200 && adminEarningsOwn.status === 403
+      && workerEarningsOwn.status === 403 && !('earnings' in workerEarningsOwn.data) && adminEarningsOwn.status === 403
       && workerManualSync.status === 403 && workerImport.status === 403
       && workerFees.status === 403 && workerHide.status === 403 && workerDelete.status === 403
       && workerNotePatch.status === 200 && workerPricePatch.status === 403 && workerAccountPatch.status === 200,
@@ -3061,7 +3061,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=100') && indexHtml.includes('/app.js?v=259') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=101') && indexHtml.includes('/app.js?v=260') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3393,7 +3393,7 @@ try {
     d.close(); }
   await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
     body: { compensation: { type: 'commission', basis: 'delivered', amount: 7, currency: 'LYD' } } });
-  let earn = (await call('/api/workers/me/earnings', { cookie: distDCookie })).data.earnings;
+  let earn = (await call(`/api/workers/${wIds.distD}/earnings`, { cookie: adminW })).data.earnings;
   const earnDeliveredOk = earn.due === 7 && earn.stats.delivered === 1 && earn.stats.confirmed === 1
     && earn.user.worker_code === `CONF-${String(wIds.distD).padStart(3,'0')}`;
   await call(`/api/users/${wIds.distD}`, { method: 'PATCH', cookie: adminW,
@@ -3403,10 +3403,11 @@ try {
   await call(`/api/users/${wIds.distA}`, { method: 'PATCH', cookie: adminW,
     body: { compensation: { type: 'salary', basis: 'delivered', amount: 1500, currency: 'LYD' } } });
   const distACookie = (await call('/api/login', { method: 'POST', body: { username: 'distA', password: 'distA-pass-1' } })).cookie;
-  const earnSalary = (await call('/api/workers/me/earnings', { cookie: distACookie })).data.earnings;
+  const earnSalary = (await call(`/api/workers/${wIds.distA}/earnings`, { cookie: adminW })).data.earnings;
+  const earnComingSoon = await call('/api/workers/me/earnings', { cookie: distACookie });
   const earnOtherForbidden = await call(`/api/workers/${wIds.distD}/earnings`, { cookie: distACookie });
-  check('أرباحي: عمولة مستلمة ومؤكدة وراتب، والعامل لا يرى أرباح غيره',
-    earnDeliveredOk && earnConfirmedOk && earnSalary.due === 1500 && earnOtherForbidden.status === 403,
+  check('أرباحي: عمولة مستلمة ومؤكدة وراتب عند المدير، وللعامل Coming Soon محجوبة ولا يرى أرباح غيره',
+    earnDeliveredOk && earnConfirmedOk && earnSalary.due === 1500 && earnOtherForbidden.status === 403 && earnComingSoon.status === 403 && !('earnings' in earnComingSoon.data),
     JSON.stringify({ earn, salary: earnSalary.due }));
   // إعادة تعيين حساب العامل: خط بداية جديد دون حذف طلبية أو عملية أو مفاهمة
   const resetForbidden = await call(`/api/workers/${wIds.distD}/reset-account`, { method: 'POST', cookie: distDCookie, body: {} });
@@ -3926,7 +3927,7 @@ try {
       && Array.isArray(perfEvents.data.payoutShipments)
       && perfPhone?.status === 200 && !!perfPhone.data.profile);
   check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحي',
-    appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-dropdown') && appJsFinal.includes('prod-check') && appJsFinal.includes('salary-mode') && appJsFinal.includes('comp-salary-amount-field') && appJsFinal.includes('مبلغ الراتب') && appJsFinal.includes('salary-earnings-card') && appJsFinal.includes('earn-confirmed is-dumb') && appJsFinal.includes('earn-delivered is-dumb') && droviaStylesCss.includes('.earnings-counters .is-dumb{pointer-events:none') && droviaStylesCss.includes('.commission-earnings-amount{font-size:44px;font-weight:900;color:#B23A08') && droviaStylesCss.includes('body.dorvilo-admin .salary-earnings-head h3,body.dark.dorvilo-admin .salary-earnings-head h3{margin:2px 0 0;font-size:22px;line-height:1.3;color:#FFFFFF') && !appJsFinal.includes('worker-reset') && droviaStylesCss.includes('.member-work-grid.salary-mode .comp-currency-field{grid-column:1/-1}')
+    appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-dropdown') && appJsFinal.includes('prod-check') && appJsFinal.includes('salary-mode') && appJsFinal.includes('comp-salary-amount-field') && appJsFinal.includes('مبلغ الراتب') && appJsFinal.includes('Coming Soon') && appJsFinal.includes('earnings-coming-soon') && !appJsFinal.includes('/api/workers/me/earnings') && !appJsFinal.includes('راتبك الشهري الثابت') && droviaStylesCss.includes('.earnings-counters .is-dumb{pointer-events:none') && droviaStylesCss.includes('.commission-earnings-amount{font-size:44px;font-weight:900;color:#B23A08') && droviaStylesCss.includes('body.dorvilo-admin .salary-earnings-head h3,body.dark.dorvilo-admin .salary-earnings-head h3{margin:2px 0 0;font-size:22px;line-height:1.3;color:#FFFFFF') && !appJsFinal.includes('worker-reset') && droviaStylesCss.includes('.member-work-grid.salary-mode .comp-currency-field{grid-column:1/-1}')
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
       && appJsFinal.includes("label: 'أرباحي'") && appJsFinal.includes('renderEarnings') && !appJsFinal.includes('أرباح المستلمة:') && !appJsFinal.includes('المستحق المعروض كبيرًا') && !appJsFinal.includes('أرباحك') && !appJsFinal.includes('اكتب اسم المنتج كما هو في الشيت') && appJsFinal.includes('page-title-icon') && droviaStylesCss.includes('.drovia-current-page h1{font-size:26px') && droviaStylesCss.includes('.member-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')
       && droviaStylesCss.includes('.nav-dropdown { margin: 0; }') && droviaStylesCss.includes('.nav-dropdown summary { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; color:#E5E7EB; padding:10px 12px;') && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));

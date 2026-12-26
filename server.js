@@ -3710,12 +3710,10 @@ const server = createServer(async (req, res) => {
       return '';
     };
     if (path === '/api/workers/me/earnings' && req.method === 'GET') {
+      // أرباحي مخفية عن العمال مؤقتًا (Coming Soon): لا أرقام تخرج للعامل
+      // حتى من الخادم. المدير وحده يرى أرباح العامل من بطاقته.
       if (!need('read')) return;
-      if (!isConfirmation(user)) return fail(res, 403, 'أرباحي لعامل التأكيد فقط');
-      const rangeError = earningsRangeError();
-      if (rangeError) return fail(res, 400, rangeError);
-      return sendJson(res, 200, { earnings: workerEarnings(db, user.id,
-        String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || '')) });
+      return fail(res, 403, 'Coming Soon');
     }
     const workerEarningsMatch = path.match(/^\/api\/workers\/(\d+)\/earnings$/);
     if (workerEarningsMatch && req.method === 'GET') {

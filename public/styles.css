@@ -2301,3 +2301,12 @@ body.dorvilo-admin .salary-earnings-head h3,body.dark.dorvilo-admin .salary-earn
   .salary-earnings-card{padding:18px}
   .salary-earnings-amount{font-size:38px}
 }
+
+/* أرباحي للعمال: Coming Soon فقط */
+.earnings-coming-soon-page{display:grid;place-items:center;min-height:52vh}
+.earnings-coming-soon{display:grid;place-items:center;gap:14px;width:min(520px,100%);padding:52px 24px;text-align:center}
+.earnings-coming-soon-icon{display:grid;place-items:center;width:64px;height:64px;border-radius:18px;background:#FDECE4;color:#C2410C}
+.earnings-coming-soon-icon svg{width:32px;height:32px}
+body.dorvilo-admin .earnings-coming-soon h3,body.dark.dorvilo-admin .earnings-coming-soon h3{margin:0;font-size:34px;line-height:1.2;font-weight:900;letter-spacing:.5px;color:#10243E}
+body.dark .earnings-coming-soon-icon{background:rgba(254,89,5,.16);color:#FC7B0D}
+body.dark.dorvilo-admin .earnings-coming-soon h3{color:#E3F2FF}
