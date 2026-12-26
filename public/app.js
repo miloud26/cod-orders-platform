@@ -2919,7 +2919,7 @@ async function renderEarnings() {
   if (state.view !== 'earnings') return;
   const c = e.compensation, st = e.stats;
   const salaryMode = c.type === 'salary';
-  $('#content').innerHTML = `<div class="dorvilo-page ${salaryMode ? 'salary-earnings-page' : ''}">
+  $('#content').innerHTML = `<div class="dorvilo-page earnings-page ${salaryMode ? 'salary-earnings-page' : ''}">
     ${salaryMode ? `<section class="salary-earnings-card" aria-label="راتبك الشهري">
       <div class="salary-earnings-head"><span class="salary-earnings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
       <div><div class="salary-earnings-kicker">أرباحي · ${esc(personDisplayName(e.user))} <span dir="ltr">${esc(personCode(e.user))}</span></div>
@@ -2937,13 +2937,13 @@ async function renderEarnings() {
       <div class="commission-earnings-amount">${!c.amount ? '—' : fmt(e.due) + ' ' + esc(c.currency)}</div>
       <div class="muted">${c.amount ? `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}` : `مبلغ العمولة غير مضبوط بعد من المدير · المحسوبة ${e.basisCount}`}</div>
     </div>`}
-    <div class="work-counters">
-      <div class="work-counter"><b>${st.assigned}</b><span>طلبياتك</span></div>
-      <div class="work-counter"><b>${st.confirmed}</b><span>مؤكدة</span></div>
-      <div class="work-counter"><b>${st.delivered}</b><span>مستلمة</span></div>
-      <div class="work-counter warn"><b>${st.returned}</b><span>مرتجعة</span></div>
-      <div class="work-counter"><b>${st.confirmationRate === null ? '—' : st.confirmationRate + '%'}</b><span>نسبة تأكيدك</span></div>
-      <div class="work-counter"><b>${st.deliveryRate === null ? '—' : st.deliveryRate + '%'}</b><span>نسبة توصيلك</span></div>
+    <div class="work-counters earnings-counters">
+      <div class="work-counter earn-counter"><b>${st.assigned}</b><span>طلبياتك</span></div>
+      <div class="work-counter earn-counter earn-confirmed is-dumb"><b>${st.confirmed}</b><span>مؤكدة</span></div>
+      <div class="work-counter earn-counter earn-delivered is-dumb"><b>${st.delivered}</b><span>مستلمة</span></div>
+      <div class="work-counter earn-counter warn"><b>${st.returned}</b><span>مرتجعة</span></div>
+      <div class="work-counter earn-counter"><b>${st.confirmationRate === null ? '—' : st.confirmationRate + '%'}</b><span>نسبة تأكيدك</span></div>
+      <div class="work-counter earn-counter"><b>${st.deliveryRate === null ? '—' : st.deliveryRate + '%'}</b><span>نسبة توصيلك</span></div>
     </div>
   </div>`;
   $('#earn-apply')?.addEventListener('click', (e) => {
