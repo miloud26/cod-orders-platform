@@ -13,6 +13,9 @@ export const normName = (v) => String(v ?? '').trim().toLowerCase()
   .replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
 export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
+// هوية SKU رقمية واحدة في كل مكان: 00123 و123 معرف واحد، فلا تُنسب
+// شحنة لمتغير في العرض وتضيع عنه عند الرفع أو العكس.
+export const normSku = (v) => String(v ?? '').trim().replace(/^0+(?=\d)/, '');
 
 // أسماء المنتجات عند شركة التوصيل مقابل اسمها في الشيت: وصف الشحنة القديمة
 // «عباية» أو «فيست» وحده لا يطابق اسم الشيت، وبدون هذا الربط لا تصل
@@ -417,7 +420,7 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
   for (const product of catalog || []) {
     bySheet.set(normName(product.sheet_name), product);
     for (const variant of product.variants || []) {
-      if (variant.sku) bySku.set(String(variant.sku), { product, variant });
+      if (variant.sku) bySku.set(normSku(variant.sku), { product, variant });
       if (variant.id !== undefined) variantById.set(String(variant.id), { product, variant });
       const name = normName(variant.variant_name);
       if (name && !byVariantName.has(name)) byVariantName.set(name, { product, variant });
@@ -468,9 +471,9 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     const order = codeOrder
       || (x.ref_number ? orderByRef.get(x.ref_number) : null) || null;
     const companySku = [x.product_id, x.productId, ...rawSkus]
-      .map((v) => String(v ?? '').trim()).find((v) => v && bySku.has(v)) || '';
-    const resolvedSku = String(explicitSkuOfOrder(codeOrder) || explicitSkuOfOrder(order)
-      || x.sku || companySku || '').trim();
+      .map((v) => normSku(v)).find((v) => v && bySku.has(v)) || '';
+    const resolvedSku = normSku(explicitSkuOfOrder(codeOrder) || explicitSkuOfOrder(order)
+      || x.sku || companySku || '');
     const hit = resolvedSku ? bySku.get(resolvedSku) : null;
     const product = hit?.product
       || (order ? bySheet.get(normName(order.product)) : null)
@@ -570,7 +573,7 @@ export function aggregateCatalogStats(catalog, companyShipments = [], orders = [
   const byVariantName = new Map();
   for (const p of result) {
     for (const v of p.variants) {
-      if (v.sku) bySku.set(String(v.sku), { product: p, variant: v });
+      if (v.sku) bySku.set(normSku(v.sku), { product: p, variant: v });
       const n = normName(v.variant_name);
       if (n && !byVariantName.has(n)) byVariantName.set(n, { product: p, variant: v });
     }
@@ -582,10 +585,8 @@ export function aggregateCatalogStats(catalog, companyShipments = [], orders = [
     // المتغير بمعرف SKU وحده؛ بلا معرف يدخل الشحنة مجموع منتجها
     // «غير مصنّف» ولا تُنسب لمتغير بمقاس الشيت أو الوصف تخمينًا.
     let target = null;
-    const sku = x.sku ?? x.product_id ?? x.productId;
-    if (sku !== undefined && sku !== null && String(sku) && bySku.has(String(sku))) {
-      target = bySku.get(String(sku));
-    }
+    const sku = normSku(x.sku ?? x.product_id ?? x.productId);
+    if (sku && bySku.has(sku)) target = bySku.get(sku);
     if (!target) {
       const order = (x.code ? orderByCode.get(String(x.code).trim()) : null)
         || (x.ref_number ? orderByRef.get(x.ref_number) : null);
@@ -683,10 +684,11 @@ export function setProductStock(db, id, initial) {
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
   if (!product) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
   const value = cleanStockInitial(initial);
-  if ((product.stock_initial ?? null) !== value) {
-    db.prepare('UPDATE products SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
-      .run(value, value === null ? null : nowIso(), nowIso(), Number(id));
-  }
+  // الحفظ الصريح يعني «هذا هو المخزون الحالي الآن» حتى لو كان الرقم نفسه:
+  // إعادة إدخال نفس الكمية تُجدّد لحظة الضبط، وإلا بقي الباقي صفرًا
+  // بحركة قديمة رغم أن مخزون المنصة والشركة ليس صفرًا (v302).
+  db.prepare('UPDATE products SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
+    .run(value, value === null ? null : nowIso(), nowIso(), Number(id));
   return listCatalog(db).find((p) => p.id === Number(id));
 }
 
@@ -695,10 +697,10 @@ export function setVariantStock(db, variantId, initial) {
   const variant = db.prepare('SELECT * FROM product_variants WHERE id = ?').get(Number(variantId));
   if (!variant) throw Object.assign(new Error('المتغير غير موجود'), { status: 404 });
   const value = cleanStockInitial(initial);
-  if ((variant.stock_initial ?? null) !== value) {
-    db.prepare('UPDATE product_variants SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
-      .run(value, value === null ? null : nowIso(), nowIso(), Number(variantId));
-  }
+  // كما في مخزون المنتج: الحفظ الصريح كمية حالية الآن، وتجديد لحظة
+  // الضبط واجب حتى عند نفس الرقم (v302).
+  db.prepare('UPDATE product_variants SET stock_initial=?, stock_baseline_at=?, updated_at=? WHERE id=?')
+    .run(value, value === null ? null : nowIso(), nowIso(), Number(variantId));
   return listCatalog(db).find((p) => p.id === variant.product_id);
 }
 
@@ -737,8 +739,17 @@ function addInventoryMovement(inv, x, pieces) {
 }
 function finishInventory(inv) {
   if (inv.initial !== null && inv.initial !== undefined) {
-    inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
-    inv.remainingAfterReturns = inv.remaining + inv.returningPieces;
+    if (!inv.baselineAt || !Number.isFinite(Date.parse(inv.baselineAt))) {
+      // كمية مدخلة بلا لحظة ضبط معروفة (بيانات قبل عمود اللحظة): هي
+      // المخزون الحالي كما أدخلها ميلود، فلا تُخصم منها حركة تاريخية
+      // مجهولة العمر حتى تصير صفرًا وهي ليست صفرًا (v302). لحظة الضبط
+      // تُثبَّت عند إقلاع القاعدة فتُخصم الحركة اللاحقة وحدها.
+      inv.remaining = inv.initial;
+      inv.remainingAfterReturns = inv.initial;
+    } else {
+      inv.remaining = Math.max(0, inv.initial - inv.uploadedPieces + inv.returnedPieces);
+      inv.remainingAfterReturns = inv.remaining + inv.returningPieces;
+    }
   }
   return inv;
 }
@@ -757,7 +768,7 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
         baselineAt: v.stock_baseline_at || null,
       })),
     }));
-    const variantBySku = new Map(variants.map((v) => [String(v.sku), v]));
+    const variantBySku = new Map(variants.map((v) => [normSku(v.sku), v]));
     const anyVariantStock = variants.some((v) => v.inventory.initial !== null);
     const unassigned = emptyInventory();
     const legacy = !anyVariantStock && (product.stock_initial ?? null) !== null;
@@ -768,7 +779,7 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
     }
     for (const x of enriched) {
       if (x.status_code === 'RJCT') continue;
-      const variant = x.sku ? variantBySku.get(String(x.sku)) : null;
+      const variant = x.sku ? variantBySku.get(normSku(x.sku)) : null;
       const mine = !!variant
         || normName(x.sheet_product_name) === normName(product.sheet_name);
       if (!mine) continue;
@@ -813,7 +824,11 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
   const product = resolved?.product
     || (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
   if (!product) return { known: false, quantity, remaining: null };
-  const inventoryProduct = computeCatalogInventory([product], companyShipments || [], orders || [])[0];
+  // نفس حساب صفحة المخزون حرفيًا: الكتالوج كاملًا لا المنتج وحده، حتى
+  // لا يختلف الباقي عند الرفع عنه في العرض (v302).
+  const inventoryProduct = computeCatalogInventory(catalog || [product], companyShipments || [], orders || [])
+    .find((p) => Number(p.id) === Number(product.id))
+    || computeCatalogInventory([product], companyShipments || [], orders || [])[0];
   const variantInventory = resolved?.variant
     ? inventoryProduct?.variants?.find((v) => Number(v.id) === Number(resolved.variant.id))?.inventory
     : null;
@@ -823,8 +838,11 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
     const label = resolved?.variant?.variant_name
       ? `${product.sheet_name} — ${resolved.variant.variant_name}`
       : product.sheet_name;
+    const initial = variantInventory?.initial ?? inventoryProduct?.inventory?.initial ?? null;
     throw Object.assign(new Error(
-      `الطلب ${order.id}: المنتج غير متوفر في المخزن (${label}) — الباقي ${remaining} قطعة والطلبية تحتاج ${quantity} قطعة`),
+      `الطلب ${order.id}: المنتج غير متوفر في المخزن (${label}) — الباقي ${remaining} قطعة`
+      + `${initial !== null ? ` من كمية مدخلة ${initial}` : ''} والطلبية تحتاج ${quantity} قطعة`
+      + ' — إن كان مخزون شركة التوصيل مختلفًا حدّث كمية المتغير في «المخزون» ثم أعد الرفع'),
     { status: 409 });
   }
   return { known: true, quantity, remaining };
@@ -839,14 +857,14 @@ export function deliveredPurchaseCost(catalog, deliveredShipments = [], piecesOf
   const bySku = new Map();
   for (const product of catalog || []) {
     for (const variant of product.variants || []) {
-      if (variant.sku) bySku.set(String(variant.sku), { product, variant });
+      if (variant.sku) bySku.set(normSku(variant.sku), { product, variant });
     }
   }
   let cost = 0;
   let known = true;
   let catalogLinked = 0;
   for (const x of deliveredShipments || []) {
-    let hit = x.sku ? bySku.get(String(x.sku)) : null;
+    let hit = x.sku ? bySku.get(normSku(x.sku)) : null;
     let product = hit?.product || null;
     const desc = baseDescription(x.description);
     const sheetName = normName(x.sheet_product_name);

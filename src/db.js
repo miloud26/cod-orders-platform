@@ -393,6 +393,18 @@ for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER']
 for (const [col, type] of [['purchase_price','REAL'],['stock_initial','INTEGER'],['stock_baseline_at','TEXT']]) {
   try { db.exec(`ALTER TABLE product_variants ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
+// v302: كمية مخزون مدخلة بلا لحظة ضبط (قبل عمود اللحظة) تُثبَّت لحظتها
+// الآن مرة واحدة، فهي المخزون الحالي ولا تُخصم منها حركة تاريخية
+// مجهولة العمر حتى تصير صفرًا عند الرفع وهي ليست صفرًا.
+try {
+  const stamp = new Date().toISOString();
+  db.prepare(`UPDATE products SET stock_baseline_at=?
+    WHERE stock_initial IS NOT NULL
+      AND (stock_baseline_at IS NULL OR stock_baseline_at='')`).run(stamp);
+  db.prepare(`UPDATE product_variants SET stock_baseline_at=?
+    WHERE stock_initial IS NOT NULL
+      AND (stock_baseline_at IS NULL OR stock_baseline_at='')`).run(stamp);
+} catch { /* جداول قديمة بلا أعمدة مخزون بعد */ }
 // تتبع حضور العمال لايف: آخر نبضة من متصفح المستخدم، إضافة فقط
 try { db.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT'); } catch { /* موجود */ }
 // إبطال الجلسات الموقّعة عند تغيير كلمة المرور: رقم جيل الجلسة لكل مستخدم،

@@ -1314,8 +1314,10 @@ async function shipOrder(order, params, actor) {
   }
   // المخزون المعروف صفرًا أو أقل من كمية الطلبية: لا رفع ولا شحنة للشركة،
   // والخطأ يظهر توستًا أحمر في المفرد والجماعي. بلا كمية مدخلة لا منع.
+  // نفس صفوف شحنات الشركة التي تحسب منها صفحة المخزون الباقي، حتى
+  // لا يقول الرفع «المخزون 0» والعرض يقول غير ذلك (v302).
   assertShipmentStockAvailable(catalog,
-    db.prepare('SELECT * FROM company_shipments').all(), ordersForLink(), order, resolvedVariant);
+    allCompanyShipmentsLight(), ordersForLink(), order, resolvedVariant);
   const shipmentDescription = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
   const weights = publicSettings().productWeights;
   const weight = Number(params.weight || weights[order.product] || 1);
@@ -2966,7 +2968,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 301 });
+      return sendJson(res, 200, { ok: true, version: 302 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

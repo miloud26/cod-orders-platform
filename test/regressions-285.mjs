@@ -54,7 +54,7 @@ try{
  r=await call('/api/users',{method:'POST',cookie:mainAdmin,body:{fullName:'سرقة اسم',username:'reg-owner-285',password:'Steal-pass-285',role:'admin'}});
  check('مساحة 1 لا تنشئ اسمًا تملكه شركة',r.status===409,`status=${r.status}`);
  r=await fetch(BASE+'/api/health'); const health=await r.json();
- check('health endpoint',r.status===200&&health.ok===true&&health.version===301,JSON.stringify(health));
+ check('health endpoint',r.status===200&&health.ok===true&&health.version===302,JSON.stringify(health));
  check('ترويسات أمان',r.headers.get('x-content-type-options')==='nosniff'&&r.headers.get('x-frame-options')==='DENY');
  r=await call('/api/import/csv',{method:'POST',cookie:owner,body:{csv:'x'.repeat(11*1024*1024)}});
  check('جسم زائد 413 بلا تعليق القفل',r.status===413,`status=${r.status}`);
