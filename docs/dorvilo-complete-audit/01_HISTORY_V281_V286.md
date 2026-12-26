@@ -33,4 +33,4 @@
 - خمسة متخصصين جدد + إعادة استغلال؛ التفاصيل والأدلة في docs/dorvilo-final-readiness/.
 - أبرز: حذف افتراضيات Apps Script/Accuratess المضمّنة، APP_SECRET قوي وHKDF/enc2، كوكي فقط وCSP script-src self، jti وصف جلسة إلزامي للجدد، حدود معدل وCSRF/JSON، SSRF/redirect/streaming، webhook timing-safe ومنع تراجع نهائي، tracking آمن، Push anti-theft، جسم قبل القفل وطابور محدود وscrypt غير متزامن، روابط 302/403/404 بروابط آمنة محليًا وVercel، تسربات داخل الشركة، Docker مصلّب.
 - أدلة محلية: npm test ‏437 فحصًا exit 0؛ security-286 ‏71/71؛ operations-100 إعادة تشغيل كاملة exit 0 ‏(1067/0، p95=1711ms).
-- حالة النشر تُكتب في 00_INDEX بعد الدفع والتحقق الحي من الوكيل الأب؛ لا يُدّعى حي قبل ذلك.
+- دُفع إلى GitHub main commit `d0f026b6aa03d076526f317742cb3199a5e6af4a` ‏2026-12-26 بعد موافقة ميلود على البطاقة؛ التحقق الحي بالمتصفح بانتظار الوكيل الأب ولا يُدّعى قبل ذلك.
