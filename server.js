@@ -18,6 +18,11 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
+// قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
+// الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
+// في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
+const CUSTOMER_PRICE_ZONES = (deliveryZonesStatic.zones || []).filter((z) =>
+  ![151, 153].includes(Number(z.id)) && !/^دخل الشرك/.test(String(z.name || '').trim()));
 import { safeTrackingUrl, readLimitedJson, isAllowedPushEndpoint, assertSafeOutboundUrl } from './src/url-safety.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -1231,7 +1236,7 @@ async function shipOrder(order, params, actor) {
   let zoneId = params.zoneId || order.zone_id;
   let subzoneId = params.subzoneId || order.subzone_id;
   if (!zoneId || !subzoneId) {
-    const z = deliveryZonesStatic.zones.find((x) => x.name.trim() === String(order.wilaya || order.commune || '').trim());
+    const z = CUSTOMER_PRICE_ZONES.find((x) => x.name.trim() === String(order.wilaya || order.commune || '').trim());
     if (z) { zoneId = zoneId || z.id;
       const sub = z.subzones.find((x) => x.name.trim() === String(order.subzone_name || order.commune || '').trim());
       if (sub) subzoneId = subzoneId || sub.id; }
@@ -1241,7 +1246,7 @@ async function shipOrder(order, params, actor) {
   if (!zoneId || !subzoneId) throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بزر تعديل في جدول الطلبات`);
   // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
-  const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
+  const zoneObj = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(zoneId));
   const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
   if (!zoneObj || !subzoneObj) {
     throw httpError(400, `الطلب ${order.id}: المنطقة الفرعية لا تنتمي للمنطقة المختارة عند شركة التوصيل`);
@@ -1413,7 +1418,7 @@ async function shipOrder(order, params, actor) {
   try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة، لم يُرسل الرفع للشيت:', e.message); }
   if (cfg && (cfg.appsScriptPushUrl || cfg.appsScriptUrl)) {
     sendOrderToSheet(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName,
-      { ...order, zone_id: Number(zoneId), subzone_id: Number(subzoneId) }, deliveryZonesStatic.zones)
+      { ...order, zone_id: Number(zoneId), subzone_id: Number(subzoneId) }, CUSTOMER_PRICE_ZONES)
       .catch((e) => console.warn('فشل إرسال الطلبية إلى الشيت:', e.message));
   }
   return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
@@ -2935,7 +2940,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 299 });
+      return sendJson(res, 200, { ok: true, version: 300 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4347,8 +4352,31 @@ const server = createServer(async (req, res) => {
       const wilaya = body.wilaya !== undefined ? String(body.wilaya ?? '').slice(0, 200) : order.wilaya;
       const commune = body.commune !== undefined ? String(body.commune ?? '').slice(0, 200) : order.commune;
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name ?? '').slice(0, 200) : (order.subzone_name || '');
-      const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
-      const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
+      let zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
+      let subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
+      // تعديل المنطقة من جدول الطلبيات: قائمة أسعار العميل المدعومة فقط.
+      // أي منطقة/فرعية خارجها (أو فرعية لا تنتمي لمنطقتها) تُرفض،
+      // والأسماء ورسم التوصيل تُؤخذ من القائمة نفسها لا من المتصفح.
+      let zoneWilaya = wilaya, zoneCommune = commune, zoneSubzoneName = subzoneName;
+      let zoneDelevery = delevery, zoneTotal = total;
+      if (body.zone_id !== undefined || body.subzone_id !== undefined
+        || body.wilaya !== undefined || body.commune !== undefined || body.subzone_name !== undefined) {
+        const zoneObj = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(zoneId));
+        const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
+        if (!zoneObj || !subzoneObj) {
+          return fail(res, 400, 'اختر منطقة ومنطقة فرعية من قائمة أسعار العميل المدعومة عند شركة التوصيل');
+        }
+        zoneId = Number(zoneObj.id); subzoneId = Number(subzoneObj.id);
+        zoneWilaya = String(zoneObj.name).trim();
+        zoneCommune = String(subzoneObj.name).trim();
+        zoneSubzoneName = String(subzoneObj.name).trim();
+        const fee = Number(subzoneObj.fee);
+        // رسم الفرعية من قائمة العميل، مع حفظ التوصيل المجاني (0) كما هو
+        if (Number.isFinite(fee) && delevery !== 0) {
+          zoneDelevery = fee;
+          if (price !== null) zoneTotal = price + fee;
+        }
+      }
       const patchAt = nowIso();
       const confirmTransition = status !== order.status && isConfirmedStatus(status)
         && !isConfirmedStatus(order.status);
@@ -4362,22 +4390,22 @@ const server = createServer(async (req, res) => {
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
         hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
         updated_at=? WHERE id=?`)
-        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId,
+        .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId,
           confirmTransition ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
           isCancelledStatus(status) && status !== order.status ? 1 : 0, patchAt,
           !isCancelledStatus(status) ? 1 : 0,
           (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
           patchAt, order.id);
-      if (price !== (order.price ?? null) || delevery !== (order.delevery ?? null) || total !== order.total) {
+      if (price !== (order.price ?? null) || zoneDelevery !== (order.delevery ?? null) || zoneTotal !== order.total) {
         const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;
         addEvent(db, order.id, { type: 'price', from: money(order.price, order.delevery, order.total),
-          to: money(price, delevery, total), source: 'manual', actor: user });
+          to: money(price, zoneDelevery, zoneTotal), source: 'manual', actor: user });
       }
-      if (wilaya !== order.wilaya || commune !== order.commune || subzoneName !== (order.subzone_name || '')
+      if (zoneWilaya !== order.wilaya || zoneCommune !== order.commune || zoneSubzoneName !== (order.subzone_name || '')
         || zoneId !== order.zone_id || subzoneId !== order.subzone_id) {
         addEvent(db, order.id, { type: 'zone',
           from: `${order.wilaya || ''} / ${order.commune || ''} / ${order.subzone_name || ''}`,
-          to: `${wilaya || ''} / ${commune || ''} / ${subzoneName || ''}`, source: 'manual', actor: user });
+          to: `${zoneWilaya || ''} / ${zoneCommune || ''} / ${zoneSubzoneName || ''}`, source: 'manual', actor: user });
       }
       if (quantity !== order.quantity) addEvent(db, order.id, { type: 'quantity', from: String(order.quantity), to: String(quantity), source: 'manual', actor: user });
       if (variant !== (order.variant || '')) addEvent(db, order.id, { type: 'variant', from: order.variant || '', to: variant, source: 'manual', actor: user });
@@ -4587,10 +4615,10 @@ const server = createServer(async (req, res) => {
 
     if ((path === '/api/delivery/zones' || path === '/api/delivery/subzones') && req.method === 'GET') {
       if (!need('read')) return;
-      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => url.searchParams.get('full') === '1'
+      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: CUSTOMER_PRICE_ZONES.map((z) => url.searchParams.get('full') === '1'
         ? { id: z.id, name: z.name, subzones: (z.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) }
         : { id: z.id, name: z.name }) });
-      const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
+      const z = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
       return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
     }
     // --- شركة التوصيل ---
@@ -4670,8 +4698,8 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة
-        if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
-        const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
+        if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: CUSTOMER_PRICE_ZONES.map((z) => ({ id: z.id, name: z.name })) });
+        const z = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
         return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
       }
       if (path === '/api/delivery/fees' && req.method === 'POST') {

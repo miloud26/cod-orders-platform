@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node test/smoke.mjs && node test/turso-backup.mjs && node test/regressions-285.mjs && node test/security-286.mjs && node test/agent16-ui-contract.mjs && node test/agent16-http-ui.mjs && node test/frontend-protection-288.mjs && node test/identity-status-carrier-296.mjs",
+    "test": "node test/smoke.mjs && node test/turso-backup.mjs && node test/regressions-285.mjs && node test/security-286.mjs && node test/agent16-ui-contract.mjs && node test/agent16-http-ui.mjs && node test/frontend-protection-288.mjs && node test/identity-status-carrier-296.mjs && node test/customer-price-zones-300.mjs",
     "test:operations-100": "node test/operations-100.mjs",
     "build:frontend": "node scripts/build-frontend.mjs",
     "test:exposure": "node test/source-exposure-289.mjs"
