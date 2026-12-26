@@ -1282,6 +1282,7 @@ async function refresh(silent = false, prefetchedBootstrap = null) {
   api('/api/delivery/products').then((r) => { if (r?.products) state.companyProducts = r.products; }).catch(() => {});
   if (data.user) { state.user = data.user; renderUserBox(); maybeForcePasswordChange(); }
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [], workers: data.workers || [], notifications: data.notifications || [], callbacksDue: data.callbacksDue || [], financeDiscrepancies: data.financeDiscrepancies || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  syncWorkerProductsFromCatalog();
   dingNewNotifications(state.notifications);
   bootstrapDataReady = true;
   // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
@@ -4120,7 +4121,7 @@ function renderProducts() {
       const r = editingCatalogId
         ? await api(`/api/products/${editingCatalogId}`, { method: 'PATCH', body })
         : await api('/api/products', { method: 'POST', body });
-      state.catalog = r.productCatalog || state.catalog;
+      state.catalog = r.productCatalog || state.catalog; syncWorkerProductsFromCatalog();
       state.metaCampaigns = null; state.metaByProduct = null; state.metaPeriod = null;
       editingCatalogId = null; resetCatalogDraftRows();
       markUiDraftsReset($('#catalog-form'));
@@ -4140,7 +4141,7 @@ function renderProducts() {
     el.disabled = true;
     try {
       const r = await api(`/api/products/${el.dataset.delCatalog}`, { method: 'DELETE' });
-      state.catalog = r.productCatalog || [];
+      state.catalog = r.productCatalog || []; syncWorkerProductsFromCatalog();
       if (editingCatalogId === Number(el.dataset.delCatalog)) editingCatalogId = null;
       toast('حُذف المنتج من قسم المنتجات بنجاح');
       renderNav(); preserveUi(renderProducts);
@@ -4241,7 +4242,7 @@ function renderInventory() {
     try {
       const r = await api(`/api/products/variants/${el.dataset.variantId}/stock`, { method: 'PATCH',
         body: { initial: el.value === '' ? null : Number(el.value) } });
-      state.catalog = r.productCatalog || state.catalog; markUiDraftsReset(el); toast('حُفظت كمية المتغير'); render();
+      state.catalog = r.productCatalog || state.catalog; syncWorkerProductsFromCatalog(); markUiDraftsReset(el); toast('حُفظت كمية المتغير'); render();
     } catch (e) { toast(e.message, true); el.value = el.defaultValue; el.disabled = false; }
   }));
   document.querySelectorAll('.stock-inp').forEach((el) => el.addEventListener('change', async () => {
@@ -4847,12 +4848,36 @@ function renderPayouts() {
 }
 
 // ---------- الأعضاء ----------
+// قائمة منتجات خانة العامل هي قائمة تاب المنتجات حرفيًا: تُزامَن من
+// state.catalog عند كل bootstrap وكل إضافة/تعديل/حذف منتج، فينعكس
+// أي تحديث في المنتجات في خانة العامل مباشرة.
+function catalogProductNames() {
+  return (state.catalog || []).map((pr) => pr.sheet_name).filter(Boolean);
+}
+function syncWorkerProductsFromCatalog() {
+  const names = catalogProductNames();
+  const sig = names.join('\n');
+  if (sig !== state._workerProductsCatalogSig) {
+    state._workerProductsCatalogSig = sig;
+    state.usersProducts = names;
+  }
+  return state.usersProducts || names;
+}
 async function renderMembers() {
   if (!state.usersCache && !document.querySelector('.dorvilo-members')) $('#content').innerHTML = '<div class="empty">جارٍ تحميل الأعضاء…</div>';
   const first = state.usersCache ? { users: state.usersCache, products: state.usersProducts || [] } : await api('/api/users');
   if (state.view !== 'members') return;
-  const users = first.users; state.usersCache = users; state.usersProducts = first.products || state.usersProducts || [];
-  api('/api/users').then((r) => { state.usersCache = r.users; state.usersProducts = r.products || []; }).catch(() => {});
+  const users = first.users; state.usersCache = users;
+  if (first.products) state.usersProducts = first.products;
+  const workerProducts = syncWorkerProductsFromCatalog();
+  api('/api/users').then((r) => {
+    state.usersCache = r.users;
+    const fresh = r.products || [];
+    if (JSON.stringify(fresh) !== JSON.stringify(state.usersProducts || [])) {
+      state.usersProducts = fresh;
+      if (state.view === 'members' && !document.querySelector('.prod-dropdown[open]')) preserveUi(renderMembers);
+    }
+  }).catch(() => {});
   const onlineCount = users.filter((u) => u.online).length;
   $('#content').innerHTML = `<div class="dorvilo-page dorvilo-members">
     <form class="card member-add" id="add-user"><h3>إضافة عامل جديد</h3>
@@ -4866,7 +4891,7 @@ async function renderMembers() {
       <button class="btn green member-add-btn" type="submit">إضافة العضو</button></div></form>
     <div class="member-list-head"><h3>الأعضاء <span class="count">(${users.length})</span></h3>
       <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></div>
-    <div class="member-cards">${users.map((u) => { const isSelf = Number(u.id) === Number(state.user?.id); let chosenProducts=[]; try { chosenProducts=JSON.parse(u.assigned_products||'[]'); } catch {} if (u.assigned_product && !chosenProducts.includes(u.assigned_product)) chosenProducts.push(u.assigned_product); const salaryMode = u.earnings?.compensation.type === 'salary'; return `<article class="card member-card">
+    <div class="member-cards">${users.map((u) => { const isSelf = Number(u.id) === Number(state.user?.id); let chosenProducts=[]; try { chosenProducts=JSON.parse(u.assigned_products||'[]'); } catch {} if (u.assigned_product && !chosenProducts.includes(u.assigned_product)) chosenProducts.push(u.assigned_product); chosenProducts = chosenProducts.filter((pr) => workerProducts.includes(pr)); const salaryMode = u.earnings?.compensation.type === 'salary'; return `<article class="card member-card">
       <div class="member-card-head">
         <div class="member-identity"><span data-presence="${u.id}">${presenceCell(u)}</span>
           <div><div class="cell-main">${esc(personDisplayName(u))} ${isSelf ? '<span class="chip">أنت</span>' : ''} ${personCode(u) ? `<span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</div>
@@ -4889,7 +4914,7 @@ async function renderMembers() {
               <svg class="prod-dropdown-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
             <div class="prod-dropdown-menu" role="listbox" aria-multiselectable="true" aria-label="المنتجات">
-              ${(state.usersProducts || []).map((pr) => `<label class="prod-option"><input type="checkbox" class="prod-check" data-id="${u.id}" value="${esc(pr)}" ${chosenProducts.includes(pr) ? 'checked' : ''} ${u.product_assignment_enabled ? '' : 'disabled'}><span>${esc(pr)}</span></label>`).join('') || '<div class="prod-dropdown-empty">لا منتجات بعد</div>'}
+              ${workerProducts.map((pr) => `<label class="prod-option"><input type="checkbox" class="prod-check" data-id="${u.id}" value="${esc(pr)}" ${chosenProducts.includes(pr) ? 'checked' : ''} ${u.product_assignment_enabled ? '' : 'disabled'}><span>${esc(pr)}</span></label>`).join('') || '<div class="prod-dropdown-empty">لا منتجات بعد</div>'}
             </div>
           </details></div>
         <label class="member-field member-cap-field"><span>سقف يومي (فارغ = بلا سقف)</span><input class="daily-cap" data-id="${u.id}" type="number" min="0" step="1" value="${u.daily_cap ?? ''}"></label>
@@ -4925,6 +4950,10 @@ async function renderMembers() {
     try {
       const r = await api('/api/users', { timeoutMs: 10000 });
       state.usersCache = r.users;
+      if (JSON.stringify(r.products || []) !== JSON.stringify(state.usersProducts || [])) {
+        state.usersProducts = r.products || [];
+        if (!document.querySelector('.prod-dropdown[open]')) { preserveUi(renderMembers); return; }
+      }
       for (const u of r.users) {
         const cell = document.querySelector(`[data-presence="${u.id}"]`);
         if (cell) cell.innerHTML = presenceCell(u);

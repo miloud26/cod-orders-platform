@@ -3782,8 +3782,9 @@ const server = createServer(async (req, res) => {
             online: !!u.active && lastMs > 0 && now - lastMs <= 60000,
             seconds_ago: lastMs ? Math.max(0, Math.round((now - lastMs) / 1000)) : null };
         });
-      const products = [...new Set([...listCatalog(db).map((x)=>x.sheet_name),
-          ...db.prepare("SELECT DISTINCT product FROM orders WHERE product<>''").all().map((x)=>x.product)].filter(Boolean))].sort();
+      // قائمة منتجات خانة العامل هي قائمة تاب المنتجات حرفيًا،
+      // فأي إضافة/تعديل/حذف هناك ينعكس فيها مباشرة.
+      const products = listCatalog(db).map((x)=>x.sheet_name).filter(Boolean);
         const enriched = users.map((u) => u.role === 'confirmation'
           ? { ...u, earnings: workerEarnings(db, u.id) } : u);
         return sendJson(res, 200, { users: enriched, products, serverNow: now });
