@@ -294,12 +294,16 @@ export function attributeAllDeliveredToAdm001(db) {
 }
 // طلب ميلود 2026-12-26 لاحقًا: المؤكدة المسنودة إلى CONF-004 هي
 // المؤكدة من 2026-12-05 فقط، والمؤكدة قبل ذلك مسنودة إلى ADM-001.
-// تاريخ الطلبية المؤكدة هو day الذي تُحسب به إحصائيات/أرباح العامل،
-// وعند غيابه confirmed_at ثم created_at. تُسوّى فقط المؤكدة/المسلمة
-// المنسوبة سابقًا بأوامر النسبة الجماعية أو لأحد المعرفين أو غير
-// المسندة، فلا يُسرق عمل عامل تأكيد آخر. تُعاد عند كل إقلاع بعد نسبة
-// كل المسلمة إلى ADM-001 حتى تبقى الحدود ثابتة للمسلمة الجديدة أيضًا،
-// دون تغيير أي حالة أو مبلغ، وبلا كتابة إن كانت النسبة صحيحة أصلًا.
+// ثم أكد أن الطلبيات المسلمة من المؤكدة بداية من 2026-12-05 كلها
+// إلى CONF-004، وباقي المسلمة إلى ADM-001. تاريخ الطلبية المؤكدة هو
+// day الذي تُحسب به إحصائيات/أرباح العامل، وعند غيابه confirmed_at ثم
+// created_at. المؤكدة غير المسلمة تُسوّى فقط إن كانت منسوبة سابقًا
+// بأوامر النسبة الجماعية أو لأحد المعرفين أو غير مسندة، فلا يُسرق عمل
+// عامل تأكيد آخر؛ أما المسلمة فتُسوّى كلها حرفيًا مهما كان مسندها
+// الحالي، وشحنة الشركة المسلمة غير المرتبطة بطلبية محلية من «باقي
+// المسلمة» فتبقى ADM-001. تُعاد عند كل إقلاع بعد نسبة كل المسلمة إلى
+// ADM-001 حتى تبقى الحدود ثابتة للمسلمة الجديدة أيضًا، دون تغيير أي
+// حالة أو مبلغ، وبلا كتابة إن كانت النسبة صحيحة أصلًا.
 export const CONFIRMED_ATTRIBUTION_CUTOFF = '2026-12-05';
 export const CONF004_CONFIRMED_FROM_SOURCE = 'confirmed-from-20261205-conf-004';
 export const ADM001_CONFIRMED_BEFORE_SOURCE = 'confirmed-before-20261205-adm-001';
@@ -333,7 +337,8 @@ export function splitConfirmedAttributionByDate(db) {
   const orders = db.prepare(`SELECT id, status, day, created_at, updated_at, assigned_at, worked_at, confirmed_at,
       assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
     .filter((o) => isConfirmedStatus(o.status) || deliveredIds.has(o.id))
-    .filter((o) => blanketSources.has(o.assignment_source)
+    .filter((o) => deliveredIds.has(o.id)
+      || blanketSources.has(o.assignment_source)
       || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => targetIds.has(id))
       || (!o.assigned_to_id && !o.worked_by_id && !o.confirmed_by_id));
   const dateOf = (o) => {
@@ -346,38 +351,48 @@ export function splitConfirmedAttributionByDate(db) {
     confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
   const updCompany = db.prepare('UPDATE company_shipments SET attributed_worker_id=? WHERE code=? AND status_code=\'DTR\'');
   let conf004 = 0, adm001 = 0, changedOrders = 0, changedToConf004 = 0, changedToAdm001 = 0;
+  let deliveredConf004 = 0, deliveredAdm001 = 0, unlinkedCompanyAdm001 = 0;
   let changedCompanyShipments = 0, unknownDate = 0;
   const targetByOrder = new Map();
   db.exec('BEGIN');
   try {
     for (const o of orders) {
       const date = dateOf(o);
-      if (!date) { unknownDate++; continue; }
-      const toConf = date >= CONFIRMED_ATTRIBUTION_CUTOFF;
+      const delivered = deliveredIds.has(o.id);
+      if (!date && !delivered) { unknownDate++; continue; }
+      if (!date) unknownDate++;
+      const toConf = !!date && date >= CONFIRMED_ATTRIBUTION_CUTOFF;
       const worker = toConf ? conf : adm;
       const source = toConf ? CONF004_CONFIRMED_FROM_SOURCE : ADM001_CONFIRMED_BEFORE_SOURCE;
       targetByOrder.set(o.id, worker.id);
       if (toConf) conf004++; else adm001++;
+      if (delivered && toConf) deliveredConf004++;
+      if (delivered && !toConf) deliveredAdm001++;
       if (o.assigned_to_id === worker.id && o.worked_by_id === worker.id
         && o.confirmed_by_id === worker.id && o.assignment_source === source) continue;
-      const at = o.confirmed_at || o.worked_at || o.assigned_at || `${date}T00:00:00.000Z`;
-      upd.run(worker.id, at, source, worker.id, at, worker.id, at, o.id);
+      const at = o.confirmed_at || o.worked_at || o.assigned_at
+        || (date ? `${date}T00:00:00.000Z` : nowIso());
+      const confirmedAt = o.confirmed_at || (date ? `${date}T00:00:00.000Z` : null);
+      upd.run(worker.id, at, source, worker.id, at, worker.id, confirmedAt, o.id);
       changedOrders++;
       if (toConf) changedToConf004++; else changedToAdm001++;
     }
     for (const cs of companyDelivered) {
-      const workerId = targetByOrder.get(companyOrderId(cs));
-      if (!workerId || Number(cs.attributed_worker_id) === Number(workerId)) continue;
+      const orderId = companyOrderId(cs);
+      const workerId = targetByOrder.get(orderId) || adm.id;
+      if (!targetByOrder.has(orderId)) unlinkedCompanyAdm001++;
+      if (Number(cs.attributed_worker_id) === Number(workerId)) continue;
       changedCompanyShipments += updCompany.run(workerId, cs.code).changes;
     }
     const result = { done: true, found: true, cutoff: CONFIRMED_ATTRIBUTION_CUTOFF,
       count: conf004 + adm001, conf004, adm001, changedOrders, changedToConf004,
-      changedToAdm001, changedCompanyShipments, unknownDate };
+      changedToAdm001, deliveredConf004, deliveredAdm001, unlinkedCompanyAdm001,
+      changedCompanyShipments, unknownDate };
     if (changedOrders || changedCompanyShipments) {
       try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(adm.id, displayName(adm), 'ADM-001', displayName(adm),
         adm.username || '', 'admin', 'تقسيم نسبة المؤكدة حسب التاريخ', 'user', String(adm.id),
-        `${conf004} مؤكدة من ${CONFIRMED_ATTRIBUTION_CUTOFF} باسم CONF-004 و${adm001} قبلها باسم ADM-001`, nowIso()); } catch { /* التدقيق لا يكسر النسبة */ }
+        `${conf004} مؤكدة من ${CONFIRMED_ATTRIBUTION_CUTOFF} باسم CONF-004 و${adm001} قبلها باسم ADM-001؛ منها مسلمة ${deliveredConf004} إلى CONF-004 و${deliveredAdm001} إلى ADM-001`, nowIso()); } catch { /* التدقيق لا يكسر النسبة */ }
     }
     if (changedOrders || changedCompanyShipments || !getSetting(db, CONFIRMED_ATTRIBUTION_KEY))
       setSetting(db, CONFIRMED_ATTRIBUTION_KEY, JSON.stringify({ ...result, at: nowIso() }));
