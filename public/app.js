@@ -66,6 +66,15 @@ const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u03
   .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 // بحث واحد في الطلبيات والتتبع والبحث: الهاتف بـ09 أو 9 أو +218،
 // والعربية بلا همزات/تاء مربوطة، وكود التتبع بأي حالة أحرف.
+// عرض الهاتف الليبي محليًا دائمًا: 0912111054 لا +218912111054،
+// مهما كانت صيغته المخزنة (09 أو 9 أرقام أو +218 أو 00218).
+const displayPhone = (v) => {
+  let d = String(v ?? '').replace(/\D/g, '');
+  if (d.startsWith('00218')) d = d.slice(5);
+  else if (d.startsWith('218')) d = d.slice(3);
+  if (d.startsWith('0')) d = d.slice(1);
+  return d ? '0' + d : '';
+};
 const searchHit = (query, ...vals) => {
   const q = normStatus(query);
   if (!q) return true;
@@ -3103,7 +3112,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   const selCell = (o, ship) => (admin || workQueue)
     ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span></label>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}">`;
-  const phoneText = (o) => String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
+  const phoneText = (o) => displayPhone(o.phone);
   // شارة تاريخ الهاتف: النسبة أولًا ثم ✓ التوصيل بالأخضر و× الروتور
   // بالأحمر، والصفر لا يُعرض أبدًا (لا ✓0 ولا ×0)، ولون الشارة نفسه
   // تدريجي من الأحمر إلى الأخضر حسب النسبة (hue = النسبة × 1.2).
@@ -3584,7 +3593,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
     const payouts = data.payoutShipments || [];
     const pp = orderPriceParts(o);
     const chosen = chosenCatalogVariant(o);
-    const phone = String(o.phone || '').replace(/\D/g, '').replace(/^218/, '').replace(/^0/, '').replace(/^/, '0');
+    const phone = displayPhone(o.phone);
     let sheetCells = [];
     try { const parsed = JSON.parse(o.sheet_data || '[]'); if (Array.isArray(parsed)) sheetCells = parsed.map((x) => String(x ?? '').trim()).filter(Boolean); } catch { /* صف شيت غير صالح */ }
     const assignment = isAdmin() ? (() => {
@@ -4300,7 +4309,7 @@ function renderShipments() {
   const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && searchHit(cSearch, x.code, x.ref_number, x.recipient_name, x.recipient_mobile, x.recipient_zone, x.recipient_subzone, sheetProductNameOf(x), x.description, x.status_name, x.status_code));
   const cRows = isPhoneViewport() ? '' : csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(fmtDateTime(x.company_created_at))}</div></td>
-      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
+      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(displayPhone(x.recipient_mobile))} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${companyNoteHtml(x)}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
       ${confirmationView ? '' : `<td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
@@ -4327,7 +4336,7 @@ function renderShipments() {
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" dir="ltr" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a></div>
         <div class="cell-sub">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '—')}</div>
-        <div class="cell-sub" dir="ltr" style="text-align:right">${esc(x.recipient_mobile || '')}</div>
+        <div class="cell-sub" dir="ltr" style="text-align:right">${esc(displayPhone(x.recipient_mobile))}</div>
         <div class="cell-sub">${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</div></td>
       <td><div class="cell-main">${esc(sheetProductNameOf(x) || '—')}</div></td>
       <td><span class="pill" style="background:${shipColorAdmin(x.status_code)}">${esc(x.status_name || x.status_code)}</span>
@@ -4343,7 +4352,7 @@ function renderShipments() {
         <span class="pill work-ship-status" style="background:${adminCard ? shipColorAdmin(x.status_code) : (SHIP_COLORS[x.status_code] || '#9AA3AB')}">${esc(x.status_name || x.status_code)}</span></div>
       <div class="ship-card-name">${esc(x.recipient_name || '—')}</div>
       <div class="ship-card-product">${esc(sheetProductNameOf(x) || '—')}</div>
-      <div class="ship-card-meta"><span dir="ltr">${esc(x.recipient_mobile || '')}</span><span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
+      <div class="ship-card-meta"><span dir="ltr">${esc(displayPhone(x.recipient_mobile))}</span><span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
       ${x.attempts != null ? `<div class="cell-sub">محاولات: ${esc(x.attempts)}</div>` : ''}${companyNoteHtml(x)}
       ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${priceOrDash(x.price)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount || x.delivered_amount || 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
       <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
@@ -4445,7 +4454,7 @@ function renderShipments() {
       // والبنود تُعرض بأسمائها وقيمها دون جمع أو طرح من عندنا.
       const effDue = Number(d.customerDue) || 0;
       openModal(`<h3>شحنة ${esc(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
-        ${row('الزبون', d.recipientName)}${row('الهاتف', d.recipientMobile)}${row('العنوان', d.recipientAddress)}
+        ${row('الزبون', d.recipientName)}${row('الهاتف', displayPhone(d.recipientMobile))}${row('العنوان', d.recipientAddress)}
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
         ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
         ${confirmationView ? '' : `${row('سعر البيع', priceOrDash(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
