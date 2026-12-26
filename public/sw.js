@@ -1,6 +1,6 @@
 // KORVEX service worker: هيكل الواجهة فقط، لا بيانات طلبات أبدًا.
-const CACHE = 'dorvilo-shell-v232';
-const SHELL = ['/', '/overview', '/orders', '/index.html', '/manifest.webmanifest', '/icon.svg', '/styles.css?v=86', '/brand.css?v=2', '/app.js?v=232'];
+const CACHE = 'dorvilo-shell-v233';
+const SHELL = ['/', '/overview', '/orders', '/index.html', '/manifest.webmanifest', '/icon.svg', '/styles.css?v=87', '/brand.css?v=2', '/app.js?v=233'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

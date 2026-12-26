@@ -2103,3 +2103,19 @@ input:focus,select:focus,textarea:focus{box-shadow:var(--shadow-focus)}
 html[dir="ltr"] .drovia-simple-table th:first-child,
 html[dir="ltr"] .drovia-simple-table td:first-child{
   box-shadow:6px 0 8px -6px rgba(16,36,62,.14)}
+
+/* ناف بار الحاسوب ثابت أعلى الصفحة: sticky يحجز مكانه في التدفق
+   فلا قفز ولا تداخل مع المحتوى، وخلفيته تمتد بعرض منطقة العمل
+   كلها حتى لا يمر المحتوى بجانبه على الشاشات الواسعة، بينما تبقى
+   بطاقته محاذية لعرض المحتوى 1440 واستدارتها 14 كبقية البطاقات
+   وأزرارها الداخلية 10. الهاتف لا يُمس. */
+@media(min-width:821px){
+  html{scroll-padding-top:111px}
+  #dorvilo-bar{position:sticky;top:0;z-index:35;max-width:none;
+    min-height:99px;margin:0;
+    padding:14px max(20px,calc((100% - 1440px)/2 + 20px)) 8px}
+  .drovia-topbar{border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+  .drovia-brand,.drovia-icon-btn{border-radius:var(--radius-sm)}
+  .settings-nav{top:111px}
+  .settings-section{scroll-margin-top:111px}
+}
