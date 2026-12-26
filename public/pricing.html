@@ -63,7 +63,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
 <header class="site-strip"><div class="wrap site-strip-in">
   <a class="site-brand" href="/" aria-label="KORVEX"><span class="top-mark dorvilo-mark-img" aria-hidden="true"></span><span>KORVEX</span></a>
   <nav class="top-links" aria-label="روابط الصفحة"><a href="/#services">خدماتنا</a><a href="/#how">كيف يعمل</a><a class="on" href="/pricing">الأسعار</a><a href="/#contact">تواصل معنا</a></nav>
-  <div class="site-actions"><a class="btn btn-outline btn-small" href="/login">تسجيل الدخول</a><a class="btn btn-primary btn-small" href="https://wa.me/213777651022?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%A7%D9%84%D8%AA%D8%B3%D8%AC%D9%8A%D9%84%20%D9%81%D9%8A%20KORVEX" target="_blank" rel="noopener">التسجيل</a></div>
+  <div class="site-actions"><a class="btn btn-outline btn-small" href="/login">تسجيل الدخول</a><a class="btn btn-primary btn-small" href="/signup">التسجيل</a></div>
 </div></header>
 
 <main>
@@ -146,7 +146,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   <div class="faq-list">
     <details><summary>كيف أختار الباقة المناسبة؟</summary><p>حسب حجم طلبياتك وفريق التأكيد عندك. راسلنا عبر الواتساب وسنقترح عليك الباقة المناسبة بلا التزام.</p></details>
     <details><summary>هل يمكنني تبديل الباقة لاحقًا؟</summary><p>نعم، يمكنك طلب الترقية أو التخفيض عبر الواتساب، وتُضبط باقتك حسب احتياج مشروعك.</p></details>
-    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل عبر الواتساب فقط على الرقم <bdi dir="ltr">+213777651022</bdi>، ونتفق معك على الباقة والمدة وطريقة الدفع قبل تفعيل حسابك.</p></details>
+    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل مباشرة من صفحة التسجيل بلا أي تحقق، والدفع والباقة نتفق عليهما عبر الواتساب على الرقم <bdi dir="ltr">+213777651022</bdi>.</p></details>
     <details><summary>هل KORVEX متجر إلكتروني؟</summary><p>لا. KORVEX منصة CRM متخصصة في تسيير التأكيد والتوصيل والحسابات، من دخول الطلب إلى شحنه وتسليمه وتحصيل ماله.</p></details>
     <details><summary>هل يوجد دعم؟</summary><p>نعم، الدعم عبر الواتساب، وأولوية الدعم لباقة المؤسسات.</p></details>
   </div>
@@ -154,9 +154,9 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
 
 <section class="cta"><div class="wrap">
   <h2>جاهز تدير مشروعك بالأرقام؟</h2>
-  <p>سجّل عبر الواتساب وسنفعّل لك حسابك، أو ادخل بحسابك الحالي مباشرة.</p>
+  <p>سجّل مباشرة وادخل منصتك، أو ادخل بحسابك الحالي.</p>
   <div class="row">
-    <a class="btn btn-primary" href="https://wa.me/213777651022?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%A7%D9%84%D8%AA%D8%B3%D8%AC%D9%8A%D9%84%20%D9%81%D9%8A%20KORVEX" target="_blank" rel="noopener">التسجيل</a>
+    <a class="btn btn-primary" href="/signup">التسجيل</a>
     <a class="btn btn-outline" href="/login">تسجيل الدخول</a>
   </div>
 </div></section>
@@ -168,7 +168,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   function refresh(){
     document.querySelectorAll('.plan-cta').forEach(function(a){
       var text='السلام عليكم، أريد التسجيل في KORVEX — باقة '+a.dataset.plan+' لمدة '+duration;
-      a.href='https://wa.me/213777651022?text='+encodeURIComponent(text);
+      a.href='/signup';
     });
   }
   document.querySelectorAll('.duration button').forEach(function(btn){

@@ -664,11 +664,11 @@ function setSessionCookie(req, res, token, expires) {
 // البريد والصورة لا يرجعان إلا لصاحبهما (me/login/bootstrap/account)،
 // ولا يدخلان قائمة الأعضاء أبدًا، وكلمة المرور لا ترجع بأي صيغة.
 const accountRow = (id) => db.prepare(
-  'SELECT id, username, role, active, email, full_name, person_code, worker_code, avatar_data, password_must_change, created_at FROM users WHERE id = ?').get(id);
+  'SELECT id, username, role, active, email, phone, full_name, person_code, worker_code, avatar_data, password_must_change, created_at FROM users WHERE id = ?').get(id);
 const publicAccount = (row) => row ? {
   id: row.id, username: row.username, fullName: row.full_name || '', personCode: row.person_code || row.worker_code || '',
   displayName: displayName(row), role: row.role, active: !!row.active,
-  email: row.email || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change,
+  email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change,
 } : null;
 const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
 // سياسة كلمة مرور قوية للإنشاء والتغيير فقط؛ الحسابات الحالية لا تُقفل،
@@ -2253,7 +2253,7 @@ const server = createServer(async (req, res) => {
       const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = SPA_ROUTES.includes(seg) || seg === 'product';
-      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : isSpa ? 'index.html' : path.slice(1);
+      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : path.slice(1);
       const publicDir = join(ROOT, 'public');
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
@@ -2262,7 +2262,7 @@ const server = createServer(async (req, res) => {
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
-        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' ? 'no-cache' : 'public, max-age=3600';
+        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'signup.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
       // عند كل فتح، خاصة app.js وbrand.css الكبيرين.
       let entry = staticCache.get(full);
@@ -2352,6 +2352,28 @@ const server = createServer(async (req, res) => {
         .run(String(username).trim(), cleanFullName(body.fullName), hashPassword(password), 'admin', 1, nowIso());
       ensurePersonCodes(db);
       const s = createSession(db, { id: Number(info.lastInsertRowid), username: String(username).trim(), role: 'admin' }, APP_SECRET);
+      setSessionCookie(req, res, s.token, s.expires);
+      return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
+    }
+    if (path === '/api/signup' && req.method === 'POST') {
+      // تسجيل مباشر بأمر ميلود: بلا تحقق هاتف/بريد وبلا موافقة،
+      // الحساب يُنشأ في قاعدة البيانات ويدخل المنصة فورًا.
+      const fullName = cleanFullName(body.fullName);
+      const phone = String(body.phone || '').trim();
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      if (!fullName || !phone || !username || !password) return fail(res, 400, 'املأ الاسم الكامل ورقم الهاتف واسم المستخدم وكلمة المرور');
+      if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) return fail(res, 409, 'اسم المستخدم مستعمل، اختر اسمًا آخر');
+      let info;
+      try {
+        info = db.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, active, created_at) VALUES(?,?,?,?,?,?,?)')
+          .run(username, fullName, phone, hashPassword(password), 'admin', 1, nowIso());
+      } catch (e) {
+        if (/UNIQUE|unique/.test(String(e.message))) return fail(res, 409, 'اسم المستخدم مستعمل، اختر اسمًا آخر');
+        throw e;
+      }
+      ensurePersonCodes(db);
+      const s = createSession(db, { id: Number(info.lastInsertRowid), username, role: 'admin' }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
       return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
     }

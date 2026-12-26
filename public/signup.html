@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>التسجيل — KORVEX</title>
+<meta name="description" content="أنشئ حسابك في KORVEX لتسيير التأكيد والتوصيل والحسابات.">
+<meta name="theme-color" content="#F3F5F7">
+<link rel="icon" href="/favicon-light.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon-dark.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="/brand.css?v=3">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 20px;background:repeating-linear-gradient(135deg,#F8FAFC 0 150px,#EEF3F7 150px 300px);color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
+.shell{width:min(520px,100%);text-align:center}.logo{width:min(360px,82vw);aspect-ratio:864/234;margin:0 auto;display:block}
+h1{margin:18px 0 4px;font-size:30px;font-weight:950}.sub{margin:0 0 24px;color:#5B6B7F;font-weight:650}
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:18px;box-shadow:0 24px 56px rgba(16,36,62,.13);padding:30px;text-align:start}
+label{display:block;font-weight:850;font-size:14px;margin-bottom:16px}
+input{display:block;width:100%;margin-top:7px;min-height:48px;padding:11px 14px;border:1.5px solid #D7DEE5;border-radius:10px;background:#fff;color:#10243E;font:inherit;font-weight:700;transition:border-color .15s ease,box-shadow .15s ease}
+input:focus{outline:none;border-color:#F04E02;box-shadow:0 0 0 4px rgba(240,78,2,.14)}
+button{width:100%;min-height:50px;border:1.5px solid #FE5905;border-radius:10px;background:linear-gradient(180deg,#FE6A1F,#F04E02);color:#fff;font:inherit;font-weight:950;cursor:pointer;box-shadow:0 12px 26px rgba(254,89,5,.28);transition:transform .15s ease,box-shadow .15s ease,opacity .15s ease}
+button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 16px 32px rgba(254,89,5,.34)}button:disabled{opacity:.65;cursor:wait}
+button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
+.error{margin:0 0 16px;padding:12px 14px;border:1px solid #F3B4B4;border-radius:10px;background:#FDECEC;color:#9B1C1C;font-weight:800}
+.login{margin:20px 0 0;color:#5B6B7F;font-weight:700}.login a{color:#C2410C;font-weight:950;text-decoration:none}.login a:hover{text-decoration:underline}
+@media(max-width:560px){body{padding:18px 14px}.card{padding:24px 20px}h1{font-size:26px}}
+@media(prefers-reduced-motion:reduce){button,input{transition:none}button:hover{transform:none}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <a href="/" aria-label="KORVEX — الصفحة الرئيسية"><span class="logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span></a>
+  <h1>إنشاء حسابك</h1>
+  <p class="sub">سجّل مباشرة وادخل منصتك، بلا أي تحقق.</p>
+  <form class="card" id="signup-form">
+    <label>الاسم الكامل<input id="full-name" name="fullName" autocomplete="name" required></label>
+    <label>رقم الهاتف<input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" required></label>
+    <label>اسم المستخدم<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>كلمة المرور<input id="password" name="password" type="password" autocomplete="new-password" required></label>
+    <p class="error" id="signup-error" role="alert" hidden></p>
+    <button type="submit" id="signup-submit">التسجيل والدخول</button>
+  </form>
+  <p class="login">عندك حساب؟ <a href="/login">تسجيل الدخول</a></p>
+</main>
+<script>
+document.getElementById('signup-form').addEventListener('submit', async function(e){
+  e.preventDefault();
+  var btn=document.getElementById('signup-submit');
+  var err=document.getElementById('signup-error');
+  if(btn.disabled) return;
+  err.hidden=true; btn.disabled=true; btn.textContent='جارٍ إنشاء حسابك…';
+  try{
+    var res=await fetch('/api/signup',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      fullName:document.getElementById('full-name').value.trim(),
+      phone:document.getElementById('phone').value.trim(),
+      username:document.getElementById('username').value.trim(),
+      password:document.getElementById('password').value
+    })});
+    var data=await res.json().catch(function(){return {}});
+    if(!res.ok) throw new Error(data.error||'تعذر إنشاء الحساب');
+    if(data.sessionToken) localStorage.sessionToken=data.sessionToken;
+    btn.textContent='تم التسجيل، جارٍ دخول المنصة…';
+    location.href='/overview';
+  }catch(error){
+    err.textContent=error.message; err.hidden=false;
+    btn.disabled=false; btn.textContent='التسجيل والدخول';
+  }
+});
+</script>
+</body>
+</html>

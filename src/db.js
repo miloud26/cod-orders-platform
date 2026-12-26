@@ -376,6 +376,7 @@ try { db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAU
 // إضافة فقط لقواعد موجودة فلا يُمسح أي حساب أو بيانات عند التحديث.
 try { db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN person_code TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
