@@ -583,7 +583,7 @@ body.drovia-admin-home .btn.ghost-light{border-color:rgba(255,255,255,.28)}
 .dorvilo-logo-img{display:block;aspect-ratio:864/234;user-select:none}
 .initial-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:64px 16px;text-align:center;color:var(--muted);font-weight:650}
 .dorvilo-logo-loading{width:min(320px,76vw)}
-body.dark .dorvilo-logo-loading{background:#fff;border-radius:14px;padding:10px 14px;box-sizing:border-box}
+body.dark .dorvilo-logo-loading{box-sizing:border-box}
 .initial-loading-spin{width:32px;height:32px;border-radius:50%;border:4px solid #d7dee5;border-top-color:#D9480F;animation:bootspin .8s linear infinite}
 .drovia-home{
   --dorvilo-primary:#D9480F;--dorvilo-primary-dark:#C2410C;--dorvilo-primary-hover:#9A3412;--dorvilo-primary-soft:#FDECE4;
@@ -609,10 +609,10 @@ body.dark .drovia-home .chip{color:#FFB59D}
 .drovia-topbar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;min-height:54px;padding:8px 12px;background:var(--dorvilo-surface);border:1px solid var(--dorvilo-border);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
 .drovia-brand{display:flex;align-items:center;min-width:0;min-height:40px;border:1px solid transparent;border-radius:12px;background:transparent;cursor:pointer;padding:2px 4px}
 .drovia-brand:hover{background:var(--dorvilo-soft);border-color:var(--dorvilo-border)}
-/* الشعار الرسمي كاملًا بالاسم، بحجم لا يضخم الشريط؛ في الليلي على
-   سطح أبيض مستدير حتى يبقى الكحلي مقروءًا بلا تغيير ألوانه. */
+/* الشعار الرسمي كاملًا بالاسم، بحجم لا يضخم الشريط؛ في الليلي
+   نفس الشكل بألوان ليلية: أبيض مزرق وبرتقالي فاتح بلا بلاطة. */
 .dorvilo-logo-topbar{height:42px;max-width:196px}
-body.dark .dorvilo-logo-img{background:#fff;border-radius:9px;padding:2px 7px;box-sizing:border-box}
+body.dark .dorvilo-logo-img,body.dark .dorvilo-mark-img,html.boot-dark .dorvilo-logo-img,html.boot-dark .dorvilo-mark-img{background-color:transparent;filter:invert(1) hue-rotate(190deg) saturate(.92) brightness(1.04);box-sizing:border-box}
 .drovia-center-actions{display:flex;align-items:center;justify-content:center;gap:6px}
 .drovia-icon-btn{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--dorvilo-border);border-radius:10px;background:var(--dorvilo-soft);color:var(--dorvilo-muted);cursor:pointer;padding:0;transition:color .15s,border-color .15s,background .15s}
 .drovia-icon-btn svg{width:18px;height:18px}
@@ -1082,7 +1082,7 @@ body.dark .account-avatar{border-color:#2A3D57}
 }
 
 .auth-logo-img{width:min(280px,80vw);margin-bottom:16px}
-body.dark .auth-logo-img{background:#fff;border-radius:12px;padding:8px 12px;box-sizing:border-box}
+body.dark .auth-logo-img{box-sizing:border-box}
 
 body.dorvilo-admin .period-pill{background:#F3F5F7;color:#5B6B7F;border:1px solid #E2E8F0;opacity:1}
 body.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C2410C;color:#fff;box-shadow:none}
@@ -1735,20 +1735,19 @@ body.dark .btn.danger{color:#FFA8A8;border-color:#7A3434;background:rgba(201,42,
 .auth-logo{background:#C2410C}
 .timeline-item::before{background:#D9480F}
 
-/* الشعار: أبعاد من العرض ونسبته ثابتة، وفي الليلي بلاطة بيضاء
-   بحواف وحشوة متسقة حوله كله لا قصّ ولا كحلي على كحلي */
+/* الشعار: أبعاد من العرض ونسبته ثابتة، وفي الليلي نفس الشكل
+   بألوان ليلية مباشرة على السطح الداكن بلا بلاطة ولا قصّ */
 .dorvilo-logo-img{box-sizing:border-box}
 .dorvilo-logo-topbar{width:min(196px,44vw);height:auto;max-width:44vw}
 .dorvilo-logo-footer{width:min(260px,78vw);height:auto;max-width:78vw}
 .auth-logo-img{width:min(280px,80vw);height:auto}
 .dorvilo-logo-loading{width:min(320px,76vw);height:auto}
 body.dark .dorvilo-logo-img,html.boot-dark .dorvilo-logo-img{
-  background-color:#fff;border-radius:10px;padding:4px 10px;
-  box-shadow:0 0 0 1px rgba(255,138,92,.35)}
+  background-color:transparent;padding:0;box-shadow:none}
 body.dark .auth-logo-img,body.dark .dorvilo-logo-footer,
-body.dark .dorvilo-logo-loading{padding:8px 14px;border-radius:14px}
+body.dark .dorvilo-logo-loading{padding:0}
 body.dark .brand-mark.dorvilo-sidebar-toggle{
-  background:#fff;border:1px solid rgba(255,138,92,.55)}
+  background:transparent;border:1px solid transparent}
 
 /* سايد بار المنتجات: القائمة لها سقف وسكرولها الخاص فلا تدفع بقية
    الروابط خارج الشاشة، والاسم الطويل يُختصر بدل دفع العدّاد/السهم */

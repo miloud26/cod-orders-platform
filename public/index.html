@@ -28,10 +28,10 @@
   if(bootDark)document.documentElement.classList.add('boot-dark');
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=240" as="script">
-<link rel="preload" href="/styles.css?v=90" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/app.js?v=241" as="script">
+<link rel="preload" href="/styles.css?v=91" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=90"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
+<noscript><link rel="stylesheet" href="/styles.css?v=91"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -44,7 +44,7 @@ html.boot-dark #boot{background:#0E1B2C;color:#F4F7FA}
 .boot-head{display:flex;align-items:center;gap:16px;min-height:58px;padding:8px 12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
 html.boot-dark .boot-head{background:#16283F;border-color:#2A3D57}
 #boot .boot-logo{width:min(220px,52vw);aspect-ratio:864/234;display:block;flex:none}
-html.boot-dark #boot .boot-logo{background:#fff;border-radius:10px;padding:6px 10px}
+html.boot-dark #boot .boot-logo{background-color:transparent;filter:invert(1) hue-rotate(190deg) saturate(.92) brightness(1.04)}
 .boot-title{font-size:19px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .boot-spin{width:24px;height:24px;flex:none;margin-inline-start:auto;border-radius:50%;border:3px solid #D7DEE5;border-top-color:#D9480F;animation:bootspin .8s linear infinite}
 @keyframes bootspin{to{transform:rotate(360deg)}}
@@ -123,6 +123,6 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
-<script defer src="/app.js?v=240"></script>
+<script defer src="/app.js?v=241"></script>
 </body>
 </html>
