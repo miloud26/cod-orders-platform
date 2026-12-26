@@ -4106,7 +4106,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members');
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=281')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=282')).text();
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4121,7 +4121,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=281')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=282')
       && mainMembersPage.status === 200
       && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
@@ -4189,6 +4189,17 @@ try {
       && appJsPersonal.includes("document.title = `${state.authRole === 'owner' ? 'الدخول كصاحب بزنس' : 'الدخول كعامل'} — KORVEX`;")
       && !appJsPersonal.includes('⏳') && !droviaStylesCss.includes('⏳')
       && appJsPersonal.includes("btn.matches('[data-auth-role], button[type=\"submit\"]')"));
+  const passwordPromptBefore = await call('/api/me', { cookie: tenantWorkerLogin.cookie });
+  const passwordPromptAck = await call('/api/account/password-prompt/ack', { method: 'POST', cookie: tenantWorkerLogin.cookie, body: {} });
+  const passwordPromptAfter = await call('/api/me', { cookie: tenantWorkerLogin.cookie });
+  check('نافذة غيّر كلمة المرور أول مرة فقط بعلامة خادم لكل عامل ومساحة عمل',
+    passwordPromptBefore.data.user?.passwordMustChange === true
+      && passwordPromptBefore.data.user?.passwordPromptSeen === false
+      && passwordPromptAck.status === 200
+      && passwordPromptAfter.data.user?.passwordPromptSeen === true
+      && appJsPersonal.includes("api('/api/account/password-prompt/ack'")
+      && !appJsPersonal.includes('pwChangePromptSeen:'),
+    `before=${passwordPromptBefore.data.user?.passwordPromptSeen} ack=${passwordPromptAck.status} after=${passwordPromptAfter.data.user?.passwordPromptSeen}`);
   const crmAudit = await call('/api/crm/audit', { cookie: adminW });
   const crmAuto = await call('/api/crm/automation', { cookie: adminW });
   const crmFin = await call('/api/crm/finance-discrepancies', { cookie: adminW });

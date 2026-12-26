@@ -1576,19 +1576,19 @@ async function refresh(silent = false, prefetchedBootstrap = null) {
 
 
 let passwordChangePromptedFor = null;
-// نافذة «غيّر كلمة المرور» أول مرة فقط من جهة الواجهة: تُعلَّم في
-// localStorage لكل مستخدم عند أول عرض، فلا تعود في كل دخول ولو بقي
-// حقل الخادم passwordMustChange (أو أي اسم لاحق له) مفعّلًا. تغييرها
-// فعليًا من «حسابي» يبقى متاحًا دائمًا.
+// نافذة «غيّر كلمة المرور» أول مرة فقط لكل فرض جديد: علامة الرؤية
+// محفوظة في قاعدة بيانات حسابه على الخادم، لا في متصفح واحد، فلا
+// تعود عند كل دخول أو جهاز، وتعود مرة واحدة فقط إن فرض المدير
+// تغييرًا جديدًا لاحقًا. تغييرها من «حسابي» يبقى متاحًا دائمًا.
 function maybeForcePasswordChange() {
   const mustChange = state.user?.passwordMustChange || state.user?.mustChangePassword
     || state.user?.password_change_required;
-  if (!mustChange || passwordChangePromptedFor === state.user.id) return;
-  const seenKey = `pwChangePromptSeen:${state.user.id || state.user.username || ''}`;
-  try { if (localStorage.getItem(seenKey)) return; } catch { /* بلا تخزين: مرة الجلسة */ }
+  const promptKey = `${state.user?.workspaceId || ''}:${state.user?.id || ''}:${state.user?.username || ''}`;
+  if (!mustChange || state.user?.passwordPromptSeen || passwordChangePromptedFor === promptKey) return;
   if ($('#modal-root')?.children.length) return;
-  passwordChangePromptedFor = state.user.id;
-  try { localStorage.setItem(seenKey, '1'); } catch { /* مرة الجلسة تكفي */ }
+  passwordChangePromptedFor = promptKey;
+  state.user.passwordPromptSeen = true;
+  api('/api/account/password-prompt/ack', { method: 'POST', body: {} }).catch(() => {});
   openModal(`<h2>غيّر كلمة المرور</h2>
     <p class="muted" style="line-height:1.9">كلمة مرورك الحالية لا تستوفي سياسة الحماية أو عيّنها المدير لك. غيّرها بنفسك الآن: 10 أحرف على الأقل وفيها حرف ورقم. حسابك لا يُقفل.</p>
     <form id="force-password-form">

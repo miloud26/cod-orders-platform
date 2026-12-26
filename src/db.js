@@ -390,6 +390,7 @@ try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NUL
 // تنبيه تغيير كلمة المرور يُعرض مرة: لحظة رؤيته تُحفظ على الحساب نفسه
 // فلا يعود عند كل دخول، ويُصفَّر عند فرض تغيير جديد (password_must_change=1).
 try { db.exec('ALTER TABLE users ADD COLUMN password_prompt_seen_at TEXT'); } catch { /* موجود */ }
+try { db.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1'); } catch { /* موجود */ }
 // سقف يومي: NULL وحده بلا سقف و0 سقف فعلي صفر؛ تخصص منتجات من الكتالوج فقط
 try { db.exec('ALTER TABLE users ADD COLUMN daily_cap INTEGER'); } catch { /* موجود */ }
