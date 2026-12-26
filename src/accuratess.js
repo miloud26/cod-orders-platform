@@ -14,8 +14,8 @@ export const SHIPMENT_STATUS_AR = {
 export class Accuratess {
   constructor({ endpoint, username, password }) {
     this.endpoint = endpoint || 'https://forsan.lg.accuratess.com:8443/graphql';
-    this.username = username || '';
-    this.password = password || '';
+    this.username = String(username || '').trim();
+    this.password = String(password || '').trim();
     this.token = '';
   }
   get configured() { return !!(this.username && this.password); }

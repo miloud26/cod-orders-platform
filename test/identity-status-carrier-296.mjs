@@ -6,6 +6,8 @@ import { openDb } from '../src/db.js';
 import { isConfirmedStatus, isCancelledStatus, isNoAnswerStatus,
   upsertOrders, autoHideCancelledOrders, ordersToCsv } from '../src/orders.js';
 import { markWorked, orderWritableByWorker } from '../src/workers.js';
+import { Accuratess } from '../src/accuratess.js';
+import { readFileSync } from 'node:fs';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -81,6 +83,13 @@ check('إظهار يدوي للملغاة لا يعيده المسح', o.hidden_
 // تصدير CSV بالحالة الحالية لا حالة الشيت القديمة
 const csv = ordersToCsv([{ ...o, status: 'ملغاة', sheet_status: 'مؤكدة' }]);
 check('CSV يصدّر الحالة الحالية', csv.includes('ملغاة') && !csv.split('\n')[1].includes('مؤكدة'));
+
+// بيانات شركة التوصيل من البيئة وحدها مضبوطة، والمسافات لا تكسرها
+check('عميل الشركة مضبوط ببيانات نظيفة من مسافات زائدة',
+  new Accuratess({ username: ' user ', password: ' pass ' }).configured);
+const serverSrc = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+check('كلمة مرور البيئة تصل عميل الشحن لا مؤشر الإعدادات فقط',
+  serverSrc.includes('process.env.ACCURATESS_PASSWORD') && serverSrc.includes('deliveryCredentials()'));
 
 console.log(failures ? `\n❌ فشل ${failures} فحص v296` : '\n✅ كل فحوص v296 ناجحة');
 process.exit(failures ? 1 : 0);

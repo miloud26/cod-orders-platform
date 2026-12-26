@@ -611,11 +611,24 @@ if (totalChanges(db) !== bootChanges) {
 
 // لا روابط قدرية ولا أسماء حسابات مدمجة في الكود: التكاملات من
 // الإعدادات المشفرة أو متغيرات البيئة فقط، والغياب يفشل مغلقًا.
+function deliveryCredentials() {
+  const username = String(getSetting(db, 'accuratessUsername') || (activeWorkspaceId > 1 ? '' : process.env.ACCURATESS_USERNAME || '')).trim();
+  let password = decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc'));
+  // v297: كلمة مرور البيئة مصدر معتمد لمساحة العمل الرئيسية مثل اسم
+  // المستخدم تمامًا. غيابها من العميل كان يجعل الرفع يفشل «غير مضبوطة»
+  // رغم أن الإعدادات تعرض «مربوطة». إن تعذّر فك المحفوظة (تغيّر
+  // APP_SECRET) نستعمل البيئة ونعيد تشفيرها بالمفتاح الحالي للشفاء.
+  if (!password && activeWorkspaceId === 1 && process.env.ACCURATESS_PASSWORD) {
+    password = String(process.env.ACCURATESS_PASSWORD).trim();
+    if (password) { try { setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, password)); } catch { /* البيئة تكفي للتشغيل */ } }
+  }
+  return { username, password: String(password || '').trim() };
+}
 function deliveryClient() {
+  const { username, password } = deliveryCredentials();
   return new Accuratess({
     endpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
-    username: getSetting(db, 'accuratessUsername') || (activeWorkspaceId > 1 ? '' : process.env.ACCURATESS_USERNAME || ''),
-    password: decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc')),
+    username, password,
   });
 }
 function vapidKeys() {
@@ -717,7 +730,7 @@ function publicSettings() {
     sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
-    deliveryConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')) : !!((getSetting(db, 'accuratessUsername') || process.env.ACCURATESS_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
+    deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
     productWeights, studies,
     // الحسابات القديمة في الإعدادات + حسابات تطبيقات Meta Ads، بلا تكرار
@@ -1264,7 +1277,7 @@ async function shipOrder(order, params, actor) {
     // يكون السعر داخل shipmentProducts، وفي الرجوع يكون price في الأعلى.
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
-    senderAddress: '.', senderMobile: getSetting(db, 'accuratessUsername') || (activeWorkspaceId === 1 ? process.env.ACCURATESS_USERNAME || '' : ''),
+    senderAddress: '.', senderMobile: deliveryCredentials().username,
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     size: { length: 30, width: 20, height: 10 },
@@ -2884,7 +2897,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 296 });
+      return sendJson(res, 200, { ok: true, version: 297 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
