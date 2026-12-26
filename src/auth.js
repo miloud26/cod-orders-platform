@@ -66,12 +66,12 @@ function userFromSignedToken(db, token, secret) {
   let data;
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
   if (!data.u || ![...ROLES, ...LEGACY_ROLES].includes(data.r) || !data.exp || data.exp < nowIso()) return null;
-  const existing = db.prepare('SELECT id, username, role, active, session_epoch FROM users WHERE username = ?').get(data.u);
+  const existing = db.prepare('SELECT id, username, role, active, session_epoch, workspace_id FROM users WHERE username = ?').get(data.u);
   if (existing) {
     // تغيير كلمة المرور يرفع جيل الجلسة فيبطل كل توكن موقّع سابق،
     // حتى لو بقي التوكن محفوظًا في متصفح العامل.
     if ((Number(data.e) || 0) !== (Number(existing.session_epoch) || 0)) return null;
-    return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true } : null;
+    return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true, workspaceId: Number(existing.workspace_id) || 1 } : null;
   }
   // قاعدة مصفّرة تمامًا (لا مستخدمين): أعد إنشاء حساب صاحب الجلسة الموقّعة
   // حتى تعمل المنصة دون إعداد أول مدير من جديد. كلمة المرور غير معروفة هنا،
@@ -89,11 +89,11 @@ export function userFromSession(db, token, secret = '') {
       .get(tokenHash, nowIso());
     if (revoked) return null;
   } catch { /* قاعدة قديمة بلا جدول الإلغاء */ }
-  const row = db.prepare(`SELECT u.id, u.username, u.role, u.active, s.expires_at
+  const row = db.prepare(`SELECT u.id, u.username, u.role, u.active, u.workspace_id, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
   if (row) {
     if (!row.active || row.expires_at < nowIso()) return null;
-    return { id: row.id, username: row.username, role: row.role, active: !!row.active };
+    return { id: row.id, username: row.username, role: row.role, active: !!row.active, workspaceId: Number(row.workspace_id) || 1 };
   }
   return userFromSignedToken(db, token, secret);
 }

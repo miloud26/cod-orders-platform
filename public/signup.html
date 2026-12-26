@@ -34,7 +34,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3p
   <form class="card" id="signup-form">
     <label>الاسم الكامل<input id="full-name" name="fullName" autocomplete="name" required></label>
     <label>رقم الهاتف<input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" required></label>
-    <label>اسم المستخدم<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>اسم المستخدم (سيكون رابطك الشخصي)<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
     <label>كلمة المرور<input id="password" name="password" type="password" autocomplete="new-password" required></label>
     <p class="error" id="signup-error" role="alert" hidden></p>
     <button type="submit" id="signup-submit">التسجيل والدخول</button>
@@ -59,7 +59,8 @@ document.getElementById('signup-form').addEventListener('submit', async function
     if(!res.ok) throw new Error(data.error||'تعذر إنشاء الحساب');
     if(data.sessionToken) localStorage.sessionToken=data.sessionToken;
     btn.textContent='تم التسجيل، جارٍ دخول المنصة…';
-    location.href='/overview';
+    btn.textContent='تم التسجيل، رابطك الشخصي: '+(data.user&&data.user.personalUrl?data.user.personalUrl:'');
+    location.href=(data.user&&data.user.personalUrlActive&&data.user.personalUrl)?data.user.personalUrl:'/overview';
   }catch(error){
     err.textContent=error.message; err.hidden=false;
     btn.disabled=false; btn.textContent='التسجيل والدخول';

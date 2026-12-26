@@ -575,6 +575,7 @@ export const CONF004_ZERO_FROM_DAY = '2026-12-26';
 export const CONF004_ZERO_KEY = 'zeroConf004DeliveredFrom20261226';
 export const ADM001_PREVIOUS_DELIVERED_SOURCE = 'previous-delivered-adm-001-20261226';
 export function zeroConf004DeliveredBeforeToday(db) {
+  if (Number(getSetting(db, 'workspaceId') || 1) > 1) return { done: false, found: false, tenant: true };
   ensurePersonCodes(db);
   try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
   const conf = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users

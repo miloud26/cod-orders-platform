@@ -4063,6 +4063,27 @@ try {
       && signupRes.data.user?.phone === '+213700000001' && !!signupRes.data.sessionToken
       && signupDup.status === 409 && signupLogin.status === 200,
     `page=${signupPage.status} signup=${signupRes.status} dup=${signupDup.status} login=${signupLogin.status}`);
+  const tenantBoot0 = await call('/api/bootstrap', { cookie: signupRes.cookie });
+  const tenantCsv = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n2026-12-26,منتج مستخدم جديد,زبون جديد,0912345678,طرابلس,طرابلس,1,,100,10,110,';
+  const tenantImport = await call('/api/import/csv', { method: 'POST', cookie: signupRes.cookie, body: { csv: tenantCsv } });
+  const tenantBoot1 = await call('/api/bootstrap', { cookie: signupRes.cookie });
+  const signup2 = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب ثان', phone: '0700000003', username: 'kara21', password: 'z3' } });
+  const tenant2Boot = await call('/api/bootstrap', { cookie: signup2.cookie });
+  const mainBootAfterTenants = await call('/api/bootstrap', { cookie: admin });
+  const tenantWorkerCreate = await call('/api/users', { method: 'POST', cookie: signupRes.cookie, body: { fullName: 'عامل صاحب جديد', username: 'tenant-worker1', password: 'worker-pass-9', role: 'confirmation' } });
+  const tenantWorkerLogin = await call('/api/login', { method: 'POST', body: { username: 'tenant-worker1', password: 'worker-pass-9' } });
+  const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
+  check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
+    tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
+      && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
+      && tenantImport.data.inserted === 1 && tenantBoot1.data.orders.length === 1
+      && signup2.status === 201 && signup2.data.user.personalUrl === 'https://kara21.cod-orders-platform.vercel.app/overview'
+      && tenant2Boot.data.orders.length === 0
+      && !(mainBootAfterTenants.data.orders||[]).some((o) => o.product === 'منتج مستخدم جديد')
+      && tenantWorkerCreate.status === 201 && tenantWorkerLogin.status === 200
+      && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
+      && wrongHost.status === 403,
+    `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);
   check('خطأ login يظهر داخل النموذج ولا يغلق نافذة الدخول وبلا رسومات تحميل قبلها',
     appJsFinal.includes('صفحة مستقلة تظهر فورًا بلا رسومات تحميل اللوحة')
       && appJsFinal.includes('function showAuth(preserveForm = false)')
