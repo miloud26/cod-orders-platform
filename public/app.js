@@ -1222,6 +1222,42 @@ const presenceCell = (u) => `<span class="presence ${u.online ? 'on' : 'off'}">
 let pendingSilentRefresh = false;
 let lastBootstrapSignature = '';
 let bootstrapRendered = false;
+// صوت رنّ للإشعار الجديد داخل المنصة: WebAudio مولّد بلا ملف خارجي،
+// يُفتح بعد أول تفاعل للمستخدم كما تفرض المتصفحات، وكل إشعار يرن مرة
+// واحدة فقط مهما تكرر التحديث الصامت.
+let notifAudioCtx = null, notifAudioUnlocked = false, seenNotifIds = null, lastNotifDingAt = 0;
+function unlockNotifAudio() {
+  if (notifAudioUnlocked) return;
+  try {
+    notifAudioCtx = notifAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (notifAudioCtx.state === 'suspended') notifAudioCtx.resume();
+    notifAudioUnlocked = true;
+  } catch { /* الصوت لا يكسر المنصة */ }
+}
+document.addEventListener('pointerdown', unlockNotifAudio, { passive: true });
+document.addEventListener('keydown', unlockNotifAudio);
+function dingNewNotifications(rows) {
+  const ids = new Set((rows || []).map((n) => n.id));
+  if (seenNotifIds === null) { seenNotifIds = ids; return; } // أول تحميل: بلا صوت
+  const fresh = (rows || []).some((n) => !n.read_at && !seenNotifIds.has(n.id));
+  seenNotifIds = ids;
+  if (!fresh || !notifAudioUnlocked || !notifAudioCtx) return;
+  if (Date.now() - lastNotifDingAt < 3000) return;
+  lastNotifDingAt = Date.now();
+  try {
+    const t0 = notifAudioCtx.currentTime;
+    [880, 1318.5].forEach((freq, i) => {
+      const osc = notifAudioCtx.createOscillator(), gain = notifAudioCtx.createGain();
+      osc.type = 'sine'; osc.frequency.value = freq;
+      const at = t0 + i * 0.14;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.16, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+      osc.connect(gain).connect(notifAudioCtx.destination);
+      osc.start(at); osc.stop(at + 0.5);
+    });
+  } catch { /* الصوت لا يكسر المنصة */ }
+}
 async function refresh(silent = false, prefetchedBootstrap = null) {
   // منتجات الشركة تُطلب بالتوازي مع bootstrap لا بعده، فلا رحلة شبكة
   // إضافية متسلسلة تؤخر أول عرض للبيانات.
@@ -1230,6 +1266,7 @@ async function refresh(silent = false, prefetchedBootstrap = null) {
   api('/api/delivery/products').then((r) => { if (r?.products) state.companyProducts = r.products; }).catch(() => {});
   if (data.user) { state.user = data.user; renderUserBox(); maybeForcePasswordChange(); }
   Object.assign(state, { orders: data.orders, shipments: data.shipments, companyShipments: data.companyShipments || [], products: data.products, catalog: data.productCatalog || [], settings: data.settings, statuses: data.statuses, channels: data.channels || [], payouts: data.payouts || [], workers: data.workers || [], notifications: data.notifications || [], callbacksDue: data.callbacksDue || [], financeDiscrepancies: data.financeDiscrepancies || [] }); if (data.zones?.length) window._zonesCache = data.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones }));
+  dingNewNotifications(state.notifications);
   bootstrapDataReady = true;
   // تحديث صامت حرفيًا: إن لم تتغير البيانات المعروضة لا إعادة رسم
   // إطلاقًا، فلا ينتبه صاحب الشغل أن الواجهة تحدثت. وقت آخر سحب
