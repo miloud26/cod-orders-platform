@@ -2806,7 +2806,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 294 });
+      return sendJson(res, 200, { ok: true, version: 295 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4023,7 +4023,7 @@ const server = createServer(async (req, res) => {
       }
       const status = body.status;
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
-      const upd = db.prepare('UPDATE orders SET status=?, confirmed_at=CASE WHEN ? THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?');
+      const upd = db.prepare('UPDATE orders SET status=?, confirmed_at=CASE WHEN ? AND confirmed_at IS NULL THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?');
       let count = 0; const skipped = [];
       db.exec('BEGIN');
       try { for (const id of ids) {
@@ -4135,7 +4135,7 @@ const server = createServer(async (req, res) => {
       const patchAt = nowIso();
       const confirmTransition = status !== order.status && isConfirmedStatus(status)
         && status !== 'مرفوعة لشركة التوصيل';
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, confirmed_at=CASE WHEN ? THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?')
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, confirmed_at=CASE WHEN ? AND confirmed_at IS NULL THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?')
         .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, confirmTransition ? 1 : 0, patchAt, patchAt, order.id);
       if (price !== (order.price ?? null) || delevery !== (order.delevery ?? null) || total !== order.total) {
         const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;

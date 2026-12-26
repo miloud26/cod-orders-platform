@@ -575,17 +575,18 @@ try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person_code ON users(
   return db;
 }
 
-// ترميم تاريخ تأكيد المؤكدة التاريخية مرة واحدة لكل قاعدة (v294).
-// السبب: confirmed_at أُضيف متأخرًا، فمُلئت القديمة بتاريخ دخولها
-// النظام عند إعادة سحب الشيت جماعيًا (حدث created/created_at) أو
-// بتاريخ آخر تحديث عند نسبة العمال (updated_at)، فصارت كل المرفوعة
-// تاريخيًا «مؤكدة آخر 3 أيام» (324، نسبة 395.1%).
-// القاعدة: حدث حالة تأكيد حقيقي (يدوي/جماعي/نظام) هو تاريخ التأكيد؛
-// وبلا حدث حقيقي فالبديل الأصدق يوم الطلبية في الشيت (day) ثم تاريخ
-// إنشاء شحنتها عند الشركة، ولا يُستعمل created_at/updated_at لقديمة.
-// الختم المعقول القريب من يوم الشيت (±يومين) يبقى كما هو، والتأكيد
-// الحقيقي اللاحق لا يمسه الترميم لأنه مرة واحدة بمفتاح إعدادات.
-export const CONFIRMED_AT_REPAIR_KEY = 'repairConfirmedAtBackfill20261226v294';
+// ترميم تاريخ تأكيد المؤكدة التاريخية مرة واحدة لكل قاعدة (v295).
+// v294 أصلح 324 آخر 3 أيام لكن بقي اليوم 47 مؤكدة (335.7%) مقابل
+// واردة 14 ومرفوعة 2: لأنه أخذ *أحدث* حدث تأكيد، فأحداث الاستعادة
+// الجماعية وإعادة التأكيد في 2026-12-26 صارت تاريخ التأكيد، ولأن
+// مزامنة تأكيد الشيت (v290) ختمت طلبيات قديمة مؤكدة في الشيت منذ
+// زمن بلحظة ملاحظتها اليوم. القاعدة النهائية: confirmed_at هو أقدم
+// دليل تأكيد حقيقي: أقدم انتقال يدوي/جماعي من غير مؤكدة إلى مؤكدة
+// (لا إعادة تأكيد بعد شحنة أو بعد تأكيد سابق)، وإلا ملاحظة الشيت
+// إن كانت قريبة من يوم الطلبية وإلا يوم الشيت نفسه، وسقفه تاريخ
+// إنشاء الشحنة عند الشركة حتمًا. عامل يؤكد طلبية قديمة اليوم يدويًا
+// بلا أي دليل تأكيد سابق يبقى تأكيده اليوم كما هو.
+export const CONFIRMED_AT_REPAIR_KEY = 'repairConfirmedAtBackfill20261226v295';
 const normStatusDb = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
   .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
@@ -607,30 +608,36 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   const orders = db.prepare(
     'SELECT id, status, day, created_at, confirmed_at FROM orders').all()
     .filter((o) => isConfirmedDb(o.status));
-  // أحدث حدث تأكيد حقيقي لكل طلبية: انتقال حالة فعلي داخل المنصة،
-  // لا حدث إنشاء عند سحب الشيت ولا مزامنة تأكيد الشيت الأولى (تلك
-  // لحظة ملاحظة لا لحظة تأكيد، وبها خُتمت القديمة بتاريخ حديث).
-  const genuine = new Map();
+  // كل أدلة التأكيد لكل طلبية مرتبة زمنيًا: انتقال يدوي/جماعي حقيقي،
+  // وملاحظة شيت (إنشاء مؤكدة أو مزامنة تأكيد)، وأي حدث آخر لمؤكدة.
+  const genuine = new Map();   // أقدم انتقال يدوي/جماعي من غير مؤكدة
+  const sheetSeen = new Map(); // أقدم ملاحظة شيت/قناة مؤكدة
+  const anySeen = new Map();   // أقدم حدث لمؤكدة من أي مصدر
+  const keepEarliest = (map, id, at) => {
+    const prev = map.get(id);
+    if (!prev || Date.parse(at) < Date.parse(prev)) map.set(id, at);
+  };
   for (const e of db.prepare(
-    "SELECT order_id, to_value, source, created_at FROM order_events WHERE type = 'status'").all()) {
-    if (!isConfirmedDb(e.to_value)) continue;
-    if (['sheet', 'channel'].includes(String(e.source || ''))) continue;
-    const prev = genuine.get(e.order_id);
-    if (!prev || Date.parse(e.created_at) > Date.parse(prev)) genuine.set(e.order_id, e.created_at);
+    "SELECT order_id, type, from_value, to_value, source, created_at FROM order_events WHERE type IN ('status','created')").all()) {
+    if (!isConfirmedDb(e.to_value) || Number.isNaN(Date.parse(e.created_at))) continue;
+    keepEarliest(anySeen, e.order_id, e.created_at);
+    const src = String(e.source || '');
+    if (src === 'sheet' || src === 'channel') keepEarliest(sheetSeen, e.order_id, e.created_at);
+    else if (e.type === 'status' && (src === 'manual' || src === 'bulk')
+      && !isConfirmedDb(e.from_value)) keepEarliest(genuine, e.order_id, e.created_at);
   }
-  // تاريخ إنشاء الشحنة عند الشركة: التأكيد قبله حتمًا، فهو حد أعلى
-  // صادق لطلبية مرفوعة بلا يوم شيت، بخلاف تاريخ تحديث الصف المحلي.
+  // تاريخ إنشاء الشحنة عند الشركة: التأكيد قبله حتمًا، فهو سقف صادق.
   const shippedAt = new Map();
   try {
     for (const s of db.prepare(
       "SELECT ref_number, company_created_at FROM company_shipments WHERE ref_number LIKE 'ORD-%'").all()) {
       const id = Number(String(s.ref_number).slice(4));
-      if (id && s.company_created_at) shippedAt.set(id, s.company_created_at);
+      if (id && s.company_created_at) keepEarliest(shippedAt, id, s.company_created_at);
     }
   } catch { /* لا جدول شركة بعد */ }
   try {
     for (const s of db.prepare('SELECT order_id, created_at FROM shipments').all()) {
-      if (s.created_at && !shippedAt.has(s.order_id)) shippedAt.set(s.order_id, s.created_at);
+      if (s.created_at) keepEarliest(shippedAt, s.order_id, s.created_at);
     }
   } catch { /* لا جدول شحنات بعد */ }
   const upd = db.prepare('UPDATE orders SET confirmed_at = ? WHERE id = ?');
@@ -638,26 +645,41 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   db.exec('BEGIN');
   try {
     for (const o of orders) {
-      const eventAt = genuine.get(o.id);
-      if (eventAt) {
-        if (o.confirmed_at !== eventAt) { upd.run(eventAt, o.id); changed++; fromEvent++; }
-        else kept++;
-        continue;
-      }
       const day = String(o.day || '').trim();
       const validDay = /^\d{4}-\d{2}-\d{2}$/.test(day)
         && !Number.isNaN(Date.parse(`${day}T00:00:00.000Z`));
-      const proxy = validDay ? `${day}T00:00:00.000Z` : (shippedAt.get(o.id) || null);
-      if (!proxy) { kept++; continue; }
-      const cur = o.confirmed_at ? Date.parse(o.confirmed_at) : NaN;
-      const proxyMs = Date.parse(proxy);
-      // ختم قريب من يوم الشيت معقول (دخلت وتأكدت في أيامه) فيبقى؛
-      // الختم البعيد بعده بأكثر من يومين هو ختم الملء الرجعي الحديث.
-      if (!Number.isNaN(cur) && cur >= proxyMs - 864e5 && cur <= proxyMs + 2 * 864e5) {
-        kept++; continue;
+      const dayProxy = validDay ? `${day}T00:00:00.000Z` : null;
+      const shipAt = shippedAt.get(o.id) || null;
+      const genAt = genuine.get(o.id) || null;
+      const sheetAt = sheetSeen.get(o.id) || null;
+      const anyAt = anySeen.get(o.id) || null;
+      let chosen = null, kind = '';
+      // انتقال يدوي/جماعي حقيقي يبقى إلا إن سبقه دليل تأكيد أقدم
+      // (ملاحظة شيت/حدث آخر/شحنة) فهو استعادة أو إعادة تأكيد لا أوله.
+      const priorEvidence = [sheetAt, anyAt && anyAt !== genAt ? anyAt : null, shipAt]
+        .filter(Boolean).some((at) => genAt && Date.parse(at) < Date.parse(genAt));
+      if (genAt && !priorEvidence) { chosen = genAt; kind = 'event'; }
+      else if (sheetAt && (!dayProxy || Date.parse(sheetAt) <= Date.parse(dayProxy) + 2 * 864e5)) {
+        chosen = sheetAt; kind = 'event';
+      } else if (dayProxy) { chosen = dayProxy; kind = 'day'; }
+      else if (genAt) { chosen = genAt; kind = 'event'; }
+      else if (shipAt) { chosen = shipAt; kind = 'shipment'; }
+      else if (anyAt) { chosen = anyAt; kind = 'event'; }
+      if (!chosen) { kept++; continue; }
+      // السقف: لا تأكيد بعد رفع الشحنة عند الشركة أبدًا.
+      if (shipAt && Date.parse(chosen) > Date.parse(shipAt)) {
+        chosen = dayProxy && Date.parse(dayProxy) <= Date.parse(shipAt) ? dayProxy : shipAt;
+        kind = chosen === shipAt ? 'shipment' : 'day';
       }
-      upd.run(proxy, o.id); changed++;
-      if (validDay) fromDay++; else fromShipment++;
+      // ختم حالي قريب من يوم الشيت ومعقول يبقى بوقته الدقيق، ما لم
+      // يتجاوز سقف الشحنة أو يكون حدثًا حقيقيًا أقدم منه مثبتًا.
+      const cur = o.confirmed_at ? Date.parse(o.confirmed_at) : NaN;
+      if (kind === 'day' && !Number.isNaN(cur)
+        && cur >= Date.parse(chosen) - 864e5 && cur <= Date.parse(chosen) + 2 * 864e5
+        && (!shipAt || cur <= Date.parse(shipAt))) { kept++; continue; }
+      if (o.confirmed_at === chosen) { kept++; continue; }
+      upd.run(chosen, o.id); changed++;
+      if (kind === 'event') fromEvent++; else if (kind === 'day') fromDay++; else fromShipment++;
     }
     db.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value`)

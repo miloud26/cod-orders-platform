@@ -915,14 +915,21 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const confirmFromSheet = (existing, o) => {
     if (!confirmSync || !existing || !isConfirmedStatus(o.status)) return false;
     if (isConfirmedStatus(existing.status) || isCancelledStatus(existing.status)) return false;
-    const at = nowIso();
+    // لحظة ملاحظة تأكيد الشيت ليست لحظة التأكيد لطلبية قديمة مؤكدة
+    // في الشيت منذ زمن (v295: 47 مؤكدة اليوم/335.7%): القديمة
+    // بيوم شيتها، والقريبة من يومها بلحظة الملاحظة.
+    const seenAt = nowIso();
+    const sheetDay = /^\d{4}-\d{2}-\d{2}$/.test(String(existing.day || o.day || ''))
+      ? String(existing.day || o.day) : '';
+    const at = sheetDay && (Date.parse(seenAt.slice(0, 10)) - Date.parse(sheetDay)) > 2 * 864e5
+      ? `${sheetDay}T00:00:00.000Z` : seenAt;
     db.prepare(`UPDATE orders SET status='مؤكدة', sheet_status=?,
       confirmed_at=?, updated_at=? WHERE id=?`)
-      .run(o.sheet_status || o.status || 'مؤكدة', at, at, existing.id);
+      .run(o.sheet_status || o.status || 'مؤكدة', at, seenAt, existing.id);
     addEvent(db, existing.id, { type: 'status', from: existing.status || '',
       to: 'مؤكدة', source, actor,
       note: 'حُفظت مؤكدة في قاعدة البيانات من عمود حالة الطلب في الشيت' });
-    existing.status = 'مؤكدة';
+    existing.status = 'مؤكدة'; existing.confirmed_at = at;
     statusChanged++;
     return true;
   };
