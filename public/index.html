@@ -8,18 +8,15 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0E1B2C">
 <meta name="color-scheme" content="light dark">
 <link rel="manifest" href="/manifest.webmanifest">
-<!-- أيقونة تبويب Chrome تتأقلم مع لون التبويب: علامة اللوغو
-     القديمة الداكنة للتبويب الفاتح، والجديدة الفاتحة للتبويب
-     المظلم، عبر media على الرابط نفسه (ما يفهمه Chrome) لا
-     داخل SVG وحده. ?v=2 يكسر كاش الأيقونة القديم. -->
+
 <link rel="icon" href="/favicon-light.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon-dark.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/favicon.svg?v=2">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<script src="/boot-route.js?v=287"></script>
-<link rel="preload" href="/app.js?v=287" as="script">
+<script src="/boot-route.js?v=288"></script>
+<link rel="preload" href="/app.js?v=288" as="script">
 <link rel="stylesheet" href="/styles.css?v=106">
 <link rel="stylesheet" href="/brand.css?v=3">
 <style>
@@ -88,7 +85,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   <div class="boot-head"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-title" id="boot-title"></div><div class="boot-spin" aria-hidden="true"></div></div>
   <div class="boot-skeleton" id="boot-skeleton"></div>
 </div></div>
-<script src="/boot-skeleton.js?v=287"></script>
+<script src="/boot-skeleton.js?v=288"></script>
 <div id="auth" class="auth-wrap" hidden>
   <div class="auth-shell">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
@@ -117,7 +114,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </div>
 </div>
 
-<script src="/login-early.js?v=287"></script>
+<script src="/login-early.js?v=288"></script>
 <div id="app" hidden>
   <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
   <aside id="sidebar" aria-label="الجانب">
@@ -131,9 +128,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </aside>
   <div id="scrim" hidden aria-hidden="true"></div>
   <main id="main">
-    <!-- الشريط الجديد KORVEX لكل الأدوار وكل الواجهات (الاستثناء
-         الصريح): بلا شريط بحث قديم. يُرسم محتواه من app.js حتى
-         تتطابق اللغة والوضع واسم الصفحة الحالية. -->
+    
     <div id="dorvilo-bar"></div>
     <div class="drovia-current-page" id="current-page"><span class="page-title-icon" id="page-title-icon" aria-hidden="true"></span><h1 id="page-title"></h1><span id="page-subtitle"></span></div>
     <section id="content" tabindex="-1" aria-label="محتوى الصفحة"></section>
@@ -142,7 +137,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script src="/bootstrap-early.js?v=287"></script>
-<script defer src="/app.js?v=287"></script>
+<script src="/bootstrap-early.js?v=288"></script>
+<script defer src="/app.js?v=288"></script>
 </body>
 </html>

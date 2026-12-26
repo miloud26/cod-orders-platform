@@ -1,0 +1,688 @@
+{
+  "generatedAt": "2026-12-26T09:51:54.119Z",
+  "durationMs": 88660,
+  "metrics": {
+    "accountsCreated": 100,
+    "logins": 100,
+    "logouts": 100,
+    "sessionsRevoked": 100,
+    "workflowsOk": 1067,
+    "workflowsFailed": 0,
+    "ordersImported": 10000,
+    "ordersUpdated": 85,
+    "exports": 5,
+    "payouts": 5,
+    "products": 5,
+    "tasks": 5,
+    "securityAttempts": 455,
+    "securityBlocked": 440
+  },
+  "concurrency": {
+    "5": {
+      "ok": 5,
+      "ms": 134
+    },
+    "10": {
+      "ok": 10,
+      "ms": 332
+    },
+    "25": {
+      "ok": 25,
+      "ms": 790
+    },
+    "50": {
+      "ok": 50,
+      "ms": 1524
+    },
+    "100": {
+      "ok": 100,
+      "ms": 3167
+    }
+  },
+  "latencyMs": {
+    "p50": 284,
+    "p95": 1711,
+    "p99": 2800,
+    "requests": 1465
+  },
+  "companies": [
+    {
+      "company": 1,
+      "owner": "ops-owner-1",
+      "users": [
+        {
+          "username": "ops-owner-1",
+          "functionalRole": "owner",
+          "actualRole": "admin",
+          "personCode": null
+        },
+        {
+          "username": "ops-c1-manager-1",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-002"
+        },
+        {
+          "username": "ops-c1-manager-2",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-003"
+        },
+        {
+          "username": "ops-c1-confirmation-1",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-004"
+        },
+        {
+          "username": "ops-c1-confirmation-2",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-005"
+        },
+        {
+          "username": "ops-c1-confirmation-3",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-006"
+        },
+        {
+          "username": "ops-c1-confirmation-4",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-007"
+        },
+        {
+          "username": "ops-c1-confirmation-5",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-008"
+        },
+        {
+          "username": "ops-c1-confirmation-6",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-009"
+        },
+        {
+          "username": "ops-c1-confirmation-7",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-010"
+        },
+        {
+          "username": "ops-c1-confirmation-8",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-011"
+        },
+        {
+          "username": "ops-c1-confirmation-9",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-012"
+        },
+        {
+          "username": "ops-c1-confirmation-10",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-013"
+        },
+        {
+          "username": "ops-c1-delivery-1",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-014"
+        },
+        {
+          "username": "ops-c1-delivery-2",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-015"
+        },
+        {
+          "username": "ops-c1-delivery-3",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-016"
+        },
+        {
+          "username": "ops-c1-finance-1",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-017"
+        },
+        {
+          "username": "ops-c1-finance-2",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-018"
+        },
+        {
+          "username": "ops-c1-marketing-1",
+          "functionalRole": "marketing",
+          "actualRole": "confirmation",
+          "personCode": "CONF-019"
+        },
+        {
+          "username": "ops-c1-viewer-1",
+          "functionalRole": "viewer",
+          "actualRole": "confirmation",
+          "personCode": "CONF-020"
+        }
+      ],
+      "orders": 2000
+    },
+    {
+      "company": 2,
+      "owner": "ops-owner-2",
+      "users": [
+        {
+          "username": "ops-owner-2",
+          "functionalRole": "owner",
+          "actualRole": "admin",
+          "personCode": null
+        },
+        {
+          "username": "ops-c2-manager-1",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-002"
+        },
+        {
+          "username": "ops-c2-manager-2",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-003"
+        },
+        {
+          "username": "ops-c2-confirmation-1",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-004"
+        },
+        {
+          "username": "ops-c2-confirmation-2",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-005"
+        },
+        {
+          "username": "ops-c2-confirmation-3",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-006"
+        },
+        {
+          "username": "ops-c2-confirmation-4",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-007"
+        },
+        {
+          "username": "ops-c2-confirmation-5",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-008"
+        },
+        {
+          "username": "ops-c2-confirmation-6",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-009"
+        },
+        {
+          "username": "ops-c2-confirmation-7",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-010"
+        },
+        {
+          "username": "ops-c2-confirmation-8",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-011"
+        },
+        {
+          "username": "ops-c2-confirmation-9",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-012"
+        },
+        {
+          "username": "ops-c2-confirmation-10",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-013"
+        },
+        {
+          "username": "ops-c2-delivery-1",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-014"
+        },
+        {
+          "username": "ops-c2-delivery-2",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-015"
+        },
+        {
+          "username": "ops-c2-delivery-3",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-016"
+        },
+        {
+          "username": "ops-c2-finance-1",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-017"
+        },
+        {
+          "username": "ops-c2-finance-2",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-018"
+        },
+        {
+          "username": "ops-c2-marketing-1",
+          "functionalRole": "marketing",
+          "actualRole": "confirmation",
+          "personCode": "CONF-019"
+        },
+        {
+          "username": "ops-c2-viewer-1",
+          "functionalRole": "viewer",
+          "actualRole": "confirmation",
+          "personCode": "CONF-020"
+        }
+      ],
+      "orders": 2000
+    },
+    {
+      "company": 3,
+      "owner": "ops-owner-3",
+      "users": [
+        {
+          "username": "ops-owner-3",
+          "functionalRole": "owner",
+          "actualRole": "admin",
+          "personCode": null
+        },
+        {
+          "username": "ops-c3-manager-1",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-002"
+        },
+        {
+          "username": "ops-c3-manager-2",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-003"
+        },
+        {
+          "username": "ops-c3-confirmation-1",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-004"
+        },
+        {
+          "username": "ops-c3-confirmation-2",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-005"
+        },
+        {
+          "username": "ops-c3-confirmation-3",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-006"
+        },
+        {
+          "username": "ops-c3-confirmation-4",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-007"
+        },
+        {
+          "username": "ops-c3-confirmation-5",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-008"
+        },
+        {
+          "username": "ops-c3-confirmation-6",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-009"
+        },
+        {
+          "username": "ops-c3-confirmation-7",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-010"
+        },
+        {
+          "username": "ops-c3-confirmation-8",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-011"
+        },
+        {
+          "username": "ops-c3-confirmation-9",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-012"
+        },
+        {
+          "username": "ops-c3-confirmation-10",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-013"
+        },
+        {
+          "username": "ops-c3-delivery-1",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-014"
+        },
+        {
+          "username": "ops-c3-delivery-2",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-015"
+        },
+        {
+          "username": "ops-c3-delivery-3",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-016"
+        },
+        {
+          "username": "ops-c3-finance-1",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-017"
+        },
+        {
+          "username": "ops-c3-finance-2",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-018"
+        },
+        {
+          "username": "ops-c3-marketing-1",
+          "functionalRole": "marketing",
+          "actualRole": "confirmation",
+          "personCode": "CONF-019"
+        },
+        {
+          "username": "ops-c3-viewer-1",
+          "functionalRole": "viewer",
+          "actualRole": "confirmation",
+          "personCode": "CONF-020"
+        }
+      ],
+      "orders": 2000
+    },
+    {
+      "company": 4,
+      "owner": "ops-owner-4",
+      "users": [
+        {
+          "username": "ops-owner-4",
+          "functionalRole": "owner",
+          "actualRole": "admin",
+          "personCode": null
+        },
+        {
+          "username": "ops-c4-manager-1",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-002"
+        },
+        {
+          "username": "ops-c4-manager-2",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-003"
+        },
+        {
+          "username": "ops-c4-confirmation-1",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-004"
+        },
+        {
+          "username": "ops-c4-confirmation-2",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-005"
+        },
+        {
+          "username": "ops-c4-confirmation-3",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-006"
+        },
+        {
+          "username": "ops-c4-confirmation-4",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-007"
+        },
+        {
+          "username": "ops-c4-confirmation-5",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-008"
+        },
+        {
+          "username": "ops-c4-confirmation-6",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-009"
+        },
+        {
+          "username": "ops-c4-confirmation-7",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-010"
+        },
+        {
+          "username": "ops-c4-confirmation-8",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-011"
+        },
+        {
+          "username": "ops-c4-confirmation-9",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-012"
+        },
+        {
+          "username": "ops-c4-confirmation-10",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-013"
+        },
+        {
+          "username": "ops-c4-delivery-1",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-014"
+        },
+        {
+          "username": "ops-c4-delivery-2",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-015"
+        },
+        {
+          "username": "ops-c4-delivery-3",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-016"
+        },
+        {
+          "username": "ops-c4-finance-1",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-017"
+        },
+        {
+          "username": "ops-c4-finance-2",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-018"
+        },
+        {
+          "username": "ops-c4-marketing-1",
+          "functionalRole": "marketing",
+          "actualRole": "confirmation",
+          "personCode": "CONF-019"
+        },
+        {
+          "username": "ops-c4-viewer-1",
+          "functionalRole": "viewer",
+          "actualRole": "confirmation",
+          "personCode": "CONF-020"
+        }
+      ],
+      "orders": 2000
+    },
+    {
+      "company": 5,
+      "owner": "ops-owner-5",
+      "users": [
+        {
+          "username": "ops-owner-5",
+          "functionalRole": "owner",
+          "actualRole": "admin",
+          "personCode": null
+        },
+        {
+          "username": "ops-c5-manager-1",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-002"
+        },
+        {
+          "username": "ops-c5-manager-2",
+          "functionalRole": "manager",
+          "actualRole": "admin",
+          "personCode": "ADM-003"
+        },
+        {
+          "username": "ops-c5-confirmation-1",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-004"
+        },
+        {
+          "username": "ops-c5-confirmation-2",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-005"
+        },
+        {
+          "username": "ops-c5-confirmation-3",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-006"
+        },
+        {
+          "username": "ops-c5-confirmation-4",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-007"
+        },
+        {
+          "username": "ops-c5-confirmation-5",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-008"
+        },
+        {
+          "username": "ops-c5-confirmation-6",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-009"
+        },
+        {
+          "username": "ops-c5-confirmation-7",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-010"
+        },
+        {
+          "username": "ops-c5-confirmation-8",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-011"
+        },
+        {
+          "username": "ops-c5-confirmation-9",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-012"
+        },
+        {
+          "username": "ops-c5-confirmation-10",
+          "functionalRole": "confirmation",
+          "actualRole": "confirmation",
+          "personCode": "CONF-013"
+        },
+        {
+          "username": "ops-c5-delivery-1",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-014"
+        },
+        {
+          "username": "ops-c5-delivery-2",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-015"
+        },
+        {
+          "username": "ops-c5-delivery-3",
+          "functionalRole": "delivery",
+          "actualRole": "confirmation",
+          "personCode": "CONF-016"
+        },
+        {
+          "username": "ops-c5-finance-1",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-017"
+        },
+        {
+          "username": "ops-c5-finance-2",
+          "functionalRole": "finance",
+          "actualRole": "confirmation",
+          "personCode": "CONF-018"
+        },
+        {
+          "username": "ops-c5-marketing-1",
+          "functionalRole": "marketing",
+          "actualRole": "confirmation",
+          "personCode": "CONF-019"
+        },
+        {
+          "username": "ops-c5-viewer-1",
+          "functionalRole": "viewer",
+          "actualRole": "confirmation",
+          "personCode": "CONF-020"
+        }
+      ],
+      "orders": 2000
+    }
+  ],
+  "failures": [],
+  "failureCount": 0,
+  "tmpDb": "/tmp/korvex-ops100-f6Rx16"
+}

@@ -64,7 +64,7 @@ check('signup.html: نموذج التسجيل بحقوله وحالة اسم ا�
     .every((id) => html['signup.html'].includes(`id="${id}"`)));
 
 // app.js: ترجمة نحوية فقط (لا تنفيذ) + تطابق معرفات DOM
-const appJs = read('app.js');
+const appJs = readFileSync(join(ROOT, 'frontend-src', 'app.js'), 'utf8'); // المصدر القابل للقراءة محليًا؛ public/ مصغّر مشوّش
 let compiles = true;
 try { new Script(appJs, { filename: 'app.js' }); } catch (e) { compiles = false; console.log(e.message); }
 check('app.js: يُترجم نحويًا بلا خطأ (vm.Script، بلا تنفيذ)', compiles,

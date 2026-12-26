@@ -23,3 +23,7 @@ google-credentials*.json
 /memory:
 data/
 !data/.gitkeep
+
+# مصدر الواجهة القابل للقراءة: محلي فقط، لا يُدفع (public/ مصغّر مشوّش)
+frontend-src/
+node_modules/

@@ -2737,6 +2737,10 @@ const server = createServer(async (req, res) => {
       const isSpa = (decodedSegs.length === 1 && SPA_ROUTES.includes(seg))
         || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1])
         || tenantRoute;
+      // لا source maps ولا ملفات إعدادات/مصدر عبر الرابط العام أبدًا
+      if (/\.(map|env|ya?ml|toml|lock|md|mjs|cjs|ts|tsx|jsx)$/i.test(staticFile) || staticFile.startsWith('.')) {
+        return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+      }
       if (['index.html','landing.html','pricing.html','signup.html'].includes(staticFile)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
@@ -2766,7 +2770,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 287 });
+      return sendJson(res, 200, { ok: true, version: 288 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4319,7 +4323,9 @@ const server = createServer(async (req, res) => {
 
     if ((path === '/api/delivery/zones' || path === '/api/delivery/subzones') && req.method === 'GET') {
       if (!need('read')) return;
-      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
+      if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => url.searchParams.get('full') === '1'
+        ? { id: z.id, name: z.name, subzones: (z.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) }
+        : { id: z.id, name: z.name }) });
       const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
       return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
     }

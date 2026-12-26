@@ -1,0 +1,17 @@
+KORVEX v288 frontend source protection — evidence 2026-12-26
+Before: GET /app.js?v=287 served readable original source 482,627 bytes, 561 comments,
+readable identifiers (isAdmin x61), public /zones.json 31,347 bytes with senderZoneId/serviceId.
+After (local isolated server, unauthenticated):
+  /api/health -> 200 {"ok":true,"version":288}
+  /app.js?v=288 -> 200 316,884 bytes, single line, mangled identifiers, no comments,
+    no sourceMappingURL; head: "use strict";const e=(e,t=document)=>...
+  /app.js.map -> 404 Arabic not-found
+  /zones.json -> 200 {"zones":[]} (13 bytes)
+  /api/delivery/zones?full=1 unauthenticated -> 401
+  /server.js, /package.json, /.env -> 404
+Build: frontend-src/ (local only, gitignored, not pushed) -> scripts/build-frontend.mjs
+  terser compress+mangle toplevel, comments:false, sourceMap:false; CSS/HTML comments stripped.
+Tests: npm test exit 0, 478 checks incl. test/frontend-protection-288.mjs (34 checks).
+Residual: GitHub repo miloud26/cod-orders-platform is PUBLIC (verified 2026-12-26);
+  original source remains in repo history until repo is made private. Minification is
+  obfuscation, not encryption: browser must receive executable JS.

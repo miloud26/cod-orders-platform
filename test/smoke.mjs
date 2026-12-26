@@ -305,11 +305,11 @@ try {
       && workerPresence.seconds_ago <= 60 && adminPresence?.online === true && r.status === 401,
     `worker=${JSON.stringify(workerPresence)} noLogin=${r.status}`);
   check('نبضة الحضور وخانة نشط في الواجهة',
-    readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes("api('/api/presence'")
-      && readFileSync(join(ROOT, 'public/app.js'), 'utf8').includes('data-presence='));
+    readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8').includes("api('/api/presence'")
+      && readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8').includes('data-presence='));
   // تحديث البيانات وحدها في الواجهة كل 5 دقائق: مؤقّت صامت في مكانه،
   // والجلب نفسه (bootstrap) قراءة فقط فلا يضاعف الطلبيات ولا يمسحها
-  const appJsAuto = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const appJsAuto = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   const boot1 = await call('/api/bootstrap', { cookie: admin });
   const boot2 = await call('/api/bootstrap', { cookie: admin });
   const bootIds = (b) => (b.data.orders || []).map((o) => o.id).sort((x, y) => x - y).join(',');
@@ -370,7 +370,7 @@ try {
       && r.data.stats.total === totalBeforeUpload
       && r.data.stats.confirmed === confirmedBeforeUpload + 1,
     `total=${r.data.stats.total} confirmed=${r.data.stats.confirmed}`);
-  const appJs = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('المرفوعة مخفية من صفوف جدول الطلبات فقط',
     /function filteredOrders\(\) \{[\s\S]*?if \(isUploadedOrder\(o\)\) return false;/.test(appJs)
       && appJs.includes("rows: scoped.map((o) => orderRow(o, fmt(o.total || 0)))")
@@ -566,7 +566,7 @@ try {
     ...variants.map((status, i) => ({ id: i + 1, status, total: 100 })),
     { id: 5, status: 'غير مؤكدة', total: 100 },
   ], []);
-  const appJs2 = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const appJs2 = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('صيغ التأكيد كلها مؤكدة واحدة وغير مؤكدة لا تُحسب',
     variants.every((v) => isConfirmedStatus(v) && canonicalStatus(v) === 'مؤكدة')
       && !isConfirmedStatus('غير مؤكدة') && canonicalStatus('غير مؤكدة') === 'غير مؤكدة'
@@ -608,7 +608,7 @@ try {
       `hidden=${row?.hidden_from_table} tombstones=${tomb}`);
     db2.close();
   }
-  const appJsHide = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const appJsHide = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('الواجهة: حذف افتراضي فردي لكل طلبية وبلا زر إخفاء المحددة أو إظهار المخفية والجدول يستثني المخفية',
     appJsHide.includes('hide-btn') && appJsHide.includes('حذف افتراضي من الجدول فقط')
       && !appJsHide.includes('إخفاء المحددة من الجدول') && !appJsHide.includes('bulk-hide-btn')
@@ -629,10 +629,10 @@ try {
       && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
       && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
-    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=287')
-      && readFileSync(join(ROOT, 'public/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
-      && readFileSync(join(ROOT, 'public/boot-skeleton.js'), 'utf8').includes('orders-skeleton')
-      && readFileSync(join(ROOT, 'public/boot-skeleton.js'), 'utf8').includes('boot-filters')
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=288')
+      && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
+      && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton')
+      && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('boot-filters')
       && !indexHtmlBoot.includes('boot-counter')
       && !indexHtmlBoot.includes('<b id="page-title">نظرة عامة</b>')
       && indexHtmlBoot.includes('class="boot-logo dorvilo-logo-img"') && indexHtmlBoot.includes('/brand.css?v=3') && indexHtmlBoot.includes('<title>KORVEX — لوحة تحكم البزنس</title>') && !indexHtmlBoot.includes('dorvilo-logo.png')
@@ -3068,7 +3068,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && /\/styles\.css\?v=\d+/.test(indexHtml) && /\/app\.js\?v=\d+/.test(indexHtml) && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && readFileSync(join(ROOT, 'public/boot-route.js'), 'utf8').includes('/brand-dark.css?v=1') && indexHtml.includes('/boot-skeleton.js?v=287') && readFileSync(join(ROOT, 'public/boot-route.js'), 'utf8').includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && readFileSync(join(ROOT, 'public/boot-skeleton.js'), 'utf8').includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && /\/styles\.css\?v=\d+/.test(indexHtml) && /\/app\.js\?v=\d+/.test(indexHtml) && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes('/brand-dark.css?v=1') && indexHtml.includes('/boot-skeleton.js?v=288') && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3292,7 +3292,7 @@ try {
       && settingsSeg.includes('id="account-full-name"') && settingsSeg.includes('personDisplayName'));
 
   // --- حزمة: إصلاح admin، روابط نظيفة، CRM، PWA، أمان، سرعة ---
-  const appJsFinal = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+  const appJsFinal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   const serverJsFinal = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('لا رجوع admin is not defined: بطاقة المرتجعة تستعمل adminDash المعرف',
     appJsFinal.includes("adminDash ? 'rgba(201,42,42,.10)'") && !/[^A-Za-z]admin \? 'rgba\(201/.test(appJsFinal));
@@ -3309,7 +3309,7 @@ try {
   const gzRes = await fetch(BASE + '/app.js?v=201', { headers: { 'Accept-Encoding': 'gzip' } });
   check('كاش أصول مرقمة + gzip', gzRes.headers.get('cache-control')?.includes('immutable') && gzRes.headers.get('content-encoding') === 'gzip');
   const manifest = JSON.parse(readFileSync(join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
-  const swJs = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  const swJs = readFileSync(join(ROOT, 'frontend-src/sw.js'), 'utf8');
   check('PWA manifest/service worker هيكل فقط لا API',
     manifest.start_url === '/overview' && manifest.icons.length >= 1 && swJs.includes("startsWith('/api/')")
       && swJs.includes("addEventListener('push'") && swJs.includes('notificationclick'));
@@ -4029,7 +4029,7 @@ try {
   const landingOverviewRes = await fetch(BASE + '/overview', { redirect: 'manual' });
   const landingOverview = { status: landingOverviewRes.status, data: await landingOverviewRes.text() };
   check('رابط root صفحة هبوط KORVEX وتسجيل الدخول يدخل المنصة أو يطلب معلومات الدخول',
-    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=287') && String(landingLogin.data).includes('/login-early.js?v=287') && !String(landingRoot.data).includes('href="/overview"')
+    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=288') && String(landingLogin.data).includes('/login-early.js?v=288') && !String(landingRoot.data).includes('href="/overview"')
       && landingLogin.status === 200 && String(landingLogin.data).includes('الدخول كعامل') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && appJsFinal.includes("location.pathname === '/login'")
       && String(landingRoot.data).includes('تسجيل الدخول') && String(landingRoot.data).includes('class="site-strip"')
@@ -4054,7 +4054,7 @@ try {
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 302 && landingOverviewRes.headers.get('location') === '/login'
       && String(landingLogin.data).includes('id="auth-form"')
-      && String(landingLogin.data).includes('/login-early.js?v=287') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && String(landingLogin.data).includes('/login-early.js?v=288') && String(landingLogin.data).includes('.auth-roles{display:grid')
       && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingLogin.data).includes('data-auth-role="worker"') && String(landingLogin.data).includes('الدخول كعامل')
       && String(landingLogin.data).includes('data-auth-role="owner"') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
@@ -4072,10 +4072,10 @@ try {
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
-      && String(signupPage.data).includes('/signup.js?v=287')
-      && readFileSync(join(ROOT, 'public/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
-      && readFileSync(join(ROOT, 'public/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
-      && readFileSync(join(ROOT, 'public/signup.js'), 'utf8').includes('اسم المستخدم متاح')
+      && String(signupPage.data).includes('/signup.js?v=288')
+      && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
+      && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
+      && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('اسم المستخدم متاح')
       && usernameCheckFree.status === 200 && usernameCheckFree.data.status === 'available' && usernameCheckFree.data.available === true
       && usernameCheckFree.data.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
       && usernameCheckReserved.data.status === 'invalid' && usernameCheckReserved.data.available === false
@@ -4115,7 +4115,12 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview', { headers: { Cookie: signupRes.cookie } });
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members', { headers: { Cookie: adminW } });
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=287')).text();
+  const appJsServed = await (await fetch(BASE + '/app.js?v=288')).text();
+  const appJsPersonal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
+  check('app.js المخدوم مصغّر مشوّش بلا مصدر أصلي ولا تعليقات',
+    appJsServed.length < appJsPersonal.length && !appJsServed.includes('function syncPersonalUrl()')
+      && !appJsServed.includes('sourceMappingURL') && appJsServed.trim().split('\n').length <= 2,
+    `served=${appJsServed.length} source=${appJsPersonal.length}`);
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4130,9 +4135,9 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=287')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=288')
       && mainMembersPage.status === 200
-      && readFileSync(join(ROOT, 'public/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
+      && readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
       && appJsPersonal.includes('if (!own || own === current) return true;')
       && wrongHost.status === 403,
@@ -4168,8 +4173,8 @@ try {
   const tenantApiUnknown = await fetch(BASE + '/api/tenant-page?tenant=testuserxyz123', { headers: { cookie: adminW } });
   const apiNotFoundPage = await fetch(BASE + '/api/not-found');
   const vercelConfig = readFileSync(join(ROOT, 'vercel.json'), 'utf8');
-  const signupSource = String(signupPage.data) + readFileSync(join(ROOT, 'public/signup.js'), 'utf8');
-  const indexSource = readFileSync(join(ROOT, 'public/index.html'), 'utf8') + readFileSync(join(ROOT, 'public/login-early.js'), 'utf8');
+  const signupSource = String(signupPage.data) + readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8');
+  const indexSource = readFileSync(join(ROOT, 'public/index.html'), 'utf8') + readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8');
   check('رابط مخصص وهمي أو مسار مجهول 404 ورابط بزنس آخر 403 بلا تحويل صامت للوحة الجلسة',
     unknownTenantPage.status === 404 && unknownTenantHtml.includes('الرابط غير موجود')
       && unknownSinglePage.status === 404 && unknownSingleHtml.includes('الرابط غير موجود')
@@ -4298,7 +4303,7 @@ try {
       && !appJsFinal.slice(appJsFinal.indexOf('async function renderSearch'), appJsFinal.indexOf('function searchResultsHtml')).includes('notificationListHtml')
       && appJsFinal.includes('const phoneView = isPhoneViewport()')
       && appJsFinal.includes('__dorviloBootstrap')
-      && readFileSync(join(ROOT, 'public/bootstrap-early.js'), 'utf8').includes('__dorviloBootstrap'));
+      && readFileSync(join(ROOT, 'frontend-src/bootstrap-early.js'), 'utf8').includes('__dorviloBootstrap'));
   r = await call('/api/bootstrap');
   check('رفض بدون تسجيل دخول', r.status === 401);
 } finally {
