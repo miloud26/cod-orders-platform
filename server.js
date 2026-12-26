@@ -2253,7 +2253,7 @@ const server = createServer(async (req, res) => {
       const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = SPA_ROUTES.includes(seg) || seg === 'product';
-      const file = path === '/' ? 'landing.html' : isSpa ? 'index.html' : path.slice(1);
+      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : isSpa ? 'index.html' : path.slice(1);
       const publicDir = join(ROOT, 'public');
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
@@ -2262,7 +2262,7 @@ const server = createServer(async (req, res) => {
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
-        : file === 'index.html' || file === 'landing.html' ? 'no-cache' : 'public, max-age=3600';
+        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
       // عند كل فتح، خاصة app.js وbrand.css الكبيرين.
       let entry = staticCache.get(full);

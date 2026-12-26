@@ -13,6 +13,10 @@
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#fff;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
 a{color:inherit}.wrap{width:min(1180px,calc(100% - 40px));margin:0 auto}
 .top-mark{width:38px;height:38px;flex:none;display:block}
+.site-strip{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-bottom:1px solid #EEF2F6}
+.site-strip-in{display:flex;align-items:center;gap:18px;min-height:66px}
+.site-brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:950;letter-spacing:.4px}
+.site-actions{display:flex;align-items:center;gap:10px;margin-inline-start:auto}
 .top-links{display:flex;gap:24px;margin-inline-start:auto;font-size:13.5px;font-weight:700;color:#33475F}
 .top-links a{text-decoration:none}.top-links a:hover{color:#C2410C}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 26px;border-radius:9px;border:1.5px solid #FE5905;font-weight:900;font-size:14px;text-decoration:none;transition:transform .15s ease,box-shadow .15s ease,background .15s ease,color .15s ease}
@@ -104,11 +108,16 @@ footer{background:radial-gradient(900px 380px at 50% -120px,rgba(240,78,2,.22),t
 .contact-meta{margin-top:22px;color:#9FB0C3;font-size:13px;font-weight:700}
 .foot-bottom{margin-top:64px;border-top:1px solid #262626;padding:24px 0;text-align:center;color:#8FA3B8;font-size:12.5px;font-weight:700}
 @media(max-width:900px){.split{grid-template-columns:1fr;gap:44px}.cards{grid-template-columns:repeat(2,1fr)}.steps{grid-template-columns:repeat(2,1fr)}.steps:before{display:none}}
-@media(max-width:560px){section{padding:64px 0}.hero{padding:58px 0 70px}.hero-cta .btn{width:100%}.cards{grid-template-columns:1fr}.steps{grid-template-columns:1fr}.dash-body{grid-template-columns:1fr}.dash-side{display:none}.dash-kpis{grid-template-columns:1fr}.mock-badge{inset-inline-start:8px}.contact-card{padding:36px 20px 32px}.contact-card h2{font-size:29px}.contact-phone{font-size:21px;padding:13px 26px}}
+@media(max-width:760px){.top-links{display:none}.site-brand span{display:none}.site-actions .btn{padding-inline:16px}}@media(max-width:560px){section{padding:64px 0}.hero{padding:58px 0 70px}.hero-cta .btn{width:100%}.cards{grid-template-columns:1fr}.steps{grid-template-columns:1fr}.dash-body{grid-template-columns:1fr}.dash-side{display:none}.dash-kpis{grid-template-columns:1fr}.mock-badge{inset-inline-start:8px}.contact-card{padding:36px 20px 32px}.contact-card h2{font-size:29px}.contact-phone{font-size:21px;padding:13px 26px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.card,.contact-phone{transition:none}.btn:hover,.card:hover,.contact-phone:hover{transform:none}}
 </style>
 </head>
 <body>
+<header class="site-strip"><div class="wrap site-strip-in">
+  <a class="site-brand" href="/" aria-label="KORVEX"><span class="top-mark dorvilo-mark-img" aria-hidden="true"></span><span>KORVEX</span></a>
+  <nav class="top-links" aria-label="روابط الصفحة"><a href="#services">خدماتنا</a><a href="#how">كيف يعمل</a><a href="/pricing">الأسعار</a><a href="#contact">تواصل معنا</a></nav>
+  <div class="site-actions"><a class="btn btn-outline btn-small" href="/login">تسجيل الدخول</a><a class="btn btn-primary btn-small" href="https://wa.me/213777651022?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%A7%D9%84%D8%AA%D8%B3%D8%AC%D9%8A%D9%84%20%D9%81%D9%8A%20KORVEX" target="_blank" rel="noopener">التسجيل</a></div>
+</div></header>
 <main>
 <section class="hero"><div class="wrap">
   <span class="hero-logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>

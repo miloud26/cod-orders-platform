@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الأسعار — KORVEX</title>
+<meta name="description" content="باقات KORVEX لتسيير التأكيد والتوصيل والحسابات، في حدود خدمات المنصة.">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="/favicon-light.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon-dark.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="/brand.css?v=3">
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#F8FAFC;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
+a{color:inherit}.wrap{width:min(1180px,calc(100% - 40px));margin:0 auto}
+.site-strip{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-bottom:1px solid #EEF2F6}
+.site-strip-in{display:flex;align-items:center;gap:18px;min-height:66px}.top-mark{width:38px;height:38px;flex:none;display:block}
+.site-brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:950;letter-spacing:.4px}
+.top-links{display:flex;gap:24px;margin-inline-start:auto;font-size:13.5px;font-weight:700;color:#33475F}.top-links a{text-decoration:none}.top-links a:hover,.top-links a.on{color:#C2410C}
+.site-actions{display:flex;align-items:center;gap:10px;margin-inline-start:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 26px;border-radius:9px;border:1.5px solid #FE5905;font-weight:900;font-size:14px;text-decoration:none;transition:transform .15s ease,box-shadow .15s ease,background .15s ease,color .15s ease}
+.btn-primary{background:linear-gradient(180deg,#FE6A1F,#F04E02);color:#fff;box-shadow:0 10px 24px rgba(254,89,5,.28)}.btn-primary:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(254,89,5,.34)}
+.btn-outline{background:#fff;color:#10243E}.btn-outline:hover{color:#C2410C;transform:translateY(-2px);box-shadow:0 10px 22px rgba(16,36,62,.10)}
+.btn-small{min-height:38px;padding:7px 20px;font-size:13px}.btn:focus-visible,a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
+.hero{text-align:center;padding:76px 0 58px;background:repeating-linear-gradient(135deg,#fff 0 150px,#F7F9FB 150px 300px)}
+.eyebrow{color:#F04E02;font-size:17px;font-weight:950;margin:0 0 10px}
+h1{margin:0 auto 14px;max-width:780px;font-size:clamp(34px,5vw,54px);line-height:1.3;font-weight:950}.accent{color:#F04E02}
+.hero p{margin:0 auto;max-width:680px;color:#5B6B7F;font-size:16.5px;font-weight:650}
+.duration{display:inline-flex;gap:4px;margin-top:36px;padding:5px;background:#EEF2F6;border-radius:999px}
+.duration button{border:0;background:transparent;color:#5B6B7F;font:inherit;font-size:13.5px;font-weight:900;padding:9px 22px;border-radius:999px;cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+.duration button.on{background:#fff;color:#10243E;box-shadow:0 6px 16px rgba(16,36,62,.12)}
+.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:54px 0 86px;align-items:stretch}
+.plan{position:relative;display:flex;flex-direction:column;background:#fff;border:1px solid #E6EDF4;border-radius:18px;padding:30px 26px;box-shadow:0 18px 42px rgba(16,36,62,.07);transition:transform .16s ease,box-shadow .16s ease}
+.plan:hover{transform:translateY(-4px);box-shadow:0 24px 52px rgba(16,36,62,.12)}
+.plan.featured{background:linear-gradient(165deg,#17365C,#10243E 58%,#2A1608);color:#fff;border-color:#10243E;box-shadow:0 28px 62px rgba(16,36,62,.28)}
+.plan .tag{position:absolute;top:-14px;inset-inline-start:50%;transform:translateX(50%);white-space:nowrap;background:#F04E02;color:#fff;font-size:12px;font-weight:950;padding:5px 16px;border-radius:999px;box-shadow:0 10px 22px rgba(240,78,2,.34)}
+.plan h2{margin:0;font-size:21px;font-weight:950}.plan .for{margin:4px 0 20px;color:#5B6B7F;font-size:13px;font-weight:700}.plan.featured .for{color:#B8C4D4}
+.price{display:flex;align-items:baseline;gap:8px}.price b{font-size:42px;line-height:1;font-weight:950;color:#F04E02}.plan.featured .price b{color:#FF8A5C}.price span{color:#5B6B7F;font-size:13px;font-weight:800}.plan.featured .price span{color:#B8C4D4}
+.price-note{margin:8px 0 22px;color:#8FA3B8;font-size:12.5px;font-weight:700}
+.plan .btn{width:100%;margin-bottom:24px}.plan.featured .btn{background:#fff;color:#10243E;border-color:#fff;box-shadow:none}
+.plan ul{list-style:none;margin:0;padding:20px 0 0;border-top:1px solid #EEF2F6;display:grid;gap:12px;font-size:13.5px;font-weight:750}.plan.featured ul{border-color:rgba(255,255,255,.16)}
+.plan li{display:flex;gap:9px;align-items:flex-start}.plan li:before{content:"✓";flex:none;width:19px;height:19px;margin-top:2px;border-radius:50%;background:#E7F4EC;color:#14663A;display:grid;place-items:center;font-size:11px;font-weight:950}
+.compare{padding:86px 0;background:#fff}.center{text-align:center}.lead{color:#5B6B7F;font-weight:650;max-width:640px;margin:0 auto}
+.compare h2,.faq h2{margin:0 0 14px;font-size:clamp(28px,3.6vw,40px);line-height:1.35;font-weight:950}
+.table-wrap{margin-top:46px;overflow-x:auto;border:1px solid #E6EDF4;border-radius:16px;box-shadow:0 18px 42px rgba(16,36,62,.06)}
+table{width:100%;min-width:760px;border-collapse:collapse;font-size:14px;background:#fff}
+th,td{padding:14px 18px;border-bottom:1px solid #EEF2F6;text-align:center}th{background:#F3F5F7;font-weight:950}
+th:first-child,td:first-child{text-align:start;font-weight:800}tr.group td{background:#FDECE4;color:#9A3412;font-weight:950;text-align:start}
+.yes{color:#14663A;font-weight:950}.no{color:#C92A2A;font-weight:950}.muted{color:#5B6B7F;font-weight:800}
+.faq{padding:86px 0}.faq-list{width:min(760px,100%);margin:42px auto 0;display:grid;gap:12px}
+details{background:#fff;border:1px solid #E6EDF4;border-radius:14px;padding:18px 22px}summary{cursor:pointer;font-weight:950;list-style:none}summary::-webkit-details-marker{display:none}
+summary:after{content:"⌄";float:inline-end;color:#F04E02;font-size:20px;line-height:1}details p{margin:12px 0 0;color:#5B6B7F;font-weight:650}
+.cta{padding:78px 0;text-align:center;color:#fff;background:radial-gradient(900px 380px at 50% -120px,rgba(240,78,2,.34),transparent 62%),linear-gradient(165deg,#17365C,#10243E 58%,#2A1608)}
+.cta h2{margin:0 0 12px;font-size:clamp(28px,3.6vw,40px);font-weight:950}.cta p{margin:0 auto 30px;color:#C4D3E4;font-weight:700;max-width:620px}
+.cta .row{display:flex;flex-wrap:wrap;justify-content:center;gap:14px}.cta .btn-outline{background:transparent;color:#fff;border-color:rgba(255,255,255,.55)}
+footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-size:12.5px;font-weight:700}
+@media(max-width:1000px){.plans{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.top-links{display:none}.site-brand span{display:none}.site-actions .btn{padding-inline:16px}}
+@media(max-width:560px){.plans{grid-template-columns:1fr;padding-top:42px}.hero{padding:56px 0 44px}.duration button{padding-inline:15px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.plan,.duration button{transition:none}.btn:hover,.plan:hover{transform:none}}
+</style>
+</head>
+<body>
+<header class="site-strip"><div class="wrap site-strip-in">
+  <a class="site-brand" href="/" aria-label="KORVEX"><span class="top-mark dorvilo-mark-img" aria-hidden="true"></span><span>KORVEX</span></a>
+  <nav class="top-links" aria-label="روابط الصفحة"><a href="/#services">خدماتنا</a><a href="/#how">كيف يعمل</a><a class="on" href="/pricing">الأسعار</a><a href="/#contact">تواصل معنا</a></nav>
+  <div class="site-actions"><a class="btn btn-outline btn-small" href="/login">تسجيل الدخول</a><a class="btn btn-primary btn-small" href="https://wa.me/213777651022?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%A7%D9%84%D8%AA%D8%B3%D8%AC%D9%8A%D9%84%20%D9%81%D9%8A%20KORVEX" target="_blank" rel="noopener">التسجيل</a></div>
+</div></header>
+
+<main>
+<section class="hero"><div class="wrap">
+  <p class="eyebrow">الأسعار</p>
+  <h1>باقات مرنة على قدر <span class="accent">حجم مشروعك</span></h1>
+  <p>اختر مدة الاشتراك والباقة المناسبة لعملك في التأكيد والتوصيل والحسابات. السعر النهائي يُؤكد معك عبر الواتساب حسب احتياج مشروعك.</p>
+  <div class="duration" role="group" aria-label="مدة الاشتراك">
+    <button type="button" data-duration="شهر واحد">شهر واحد</button>
+    <button type="button" data-duration="6 أشهر">6 أشهر</button>
+    <button type="button" class="on" data-duration="12 شهرًا">12 شهرًا</button>
+  </div>
+</div></section>
+
+<section><div class="wrap"><div class="plans">
+  <article class="plan">
+    <h2>الأساسية</h2><p class="for">لبداية منظمة بلا فوضى الشيتات</p>
+    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
+    <a class="btn btn-primary plan-cta" data-plan="الأساسية" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
+    <ul><li>تأكيد الطلبيات وحالات المكالمات</li><li>قنوات البيع وسحب الطلبيات</li><li>بحث شامل وتاريخ كل طلبية</li><li>عامل تأكيد ولوحته الخاصة</li><li>تتبع الشحنات قيد التوصيل</li></ul>
+  </article>
+  <article class="plan">
+    <h2>النمو</h2><p class="for">لفريق تأكيد يكبر وطلبيات أكثر</p>
+    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
+    <a class="btn btn-primary plan-cta" data-plan="النمو" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
+    <ul><li>كل الأساسية</li><li>توزيع دوري على عمال التأكيد</li><li>تخصص العمال بمنتجات محددة</li><li>إعادة اتصال مجدولة وتنبيهات</li><li>ملف ثقة الزبون واحتمال الاستلام</li><li>إحصائيات كل منتج على حدة</li></ul>
+  </article>
+  <article class="plan featured">
+    <span class="tag">الأكثر اختيارًا</span>
+    <h2>الاحترافية</h2><p class="for">لإدارة كاملة بالأرقام من الطلب إلى المال</p>
+    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
+    <a class="btn btn-primary plan-cta" data-plan="الاحترافية" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
+    <ul><li>كل النمو</li><li>مخزون لكل متغير وSKU</li><li>حسابات دقيقة وفايدة صافية</li><li>إنفاق Meta وكوست الإعلان والنهائي</li><li>ملاحظات المندوب وسبب الإرجاع</li><li>أتمتة وتنبيهات فورية بصوت رن</li></ul>
+  </article>
+  <article class="plan">
+    <span class="tag">أفضل قيمة</span>
+    <h2>المؤسسات</h2><p class="for">لعمليات كبيرة وفرق متعددة</p>
+    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
+    <a class="btn btn-primary plan-cta" data-plan="المؤسسات" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
+    <ul><li>كل الاحترافية</li><li>سقف يومي لكل عامل تأكيد</li><li>أجور العمال: راتب أو عمولة</li><li>معاملات مالية بتفاصيل كل سحب</li><li>أولوية في الدعم عبر الواتساب</li></ul>
+  </article>
+</div></div></section>
+
+<section class="compare"><div class="wrap">
+  <div class="center"><p class="eyebrow">المقارنة الكاملة</p><h2>قارن الباقات واختر ما يناسبك</h2><p class="lead">المزايا في حدود خدمات KORVEX الحالية: التأكيد والتوصيل والحسابات.</p></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>المزايا</th><th>الأساسية</th><th>النمو</th><th>الاحترافية</th><th>المؤسسات</th></tr></thead>
+    <tbody>
+      <tr class="group"><td colspan="5">الطلبيات والتأكيد</td></tr>
+      <tr><td>إدارة الطلبيات وحالات التأكيد</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>قنوات البيع وسحب الطلبيات بلا تكرار</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>بحث شامل وتاريخ الطلبية كاملًا</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>إعادة اتصال مجدولة</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>ملف ثقة الزبون واحتمال الاستلام</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="5">التوصيل</td></tr>
+      <tr><td>رفع المؤكدة لشركة التوصيل بالـSKU</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>تتبع الشحنات قيد التوصيل</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>ملاحظات المندوب وسبب الإرجاع</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="5">المنتجات والمخزون</td></tr>
+      <tr><td>إحصائيات كل منتج على حدة</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>مخزون لكل متغير وSKU</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="5">الحسابات والإعلانات</td></tr>
+      <tr><td>المبلغ المستحق والمحصّل</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>الفايدة الصافية بأدق تفاصيل الحسابية</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>إنفاق Meta وكوست الإعلان والكوست النهائي</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>معاملات مالية بتفاصيل كل سحب</td><td class="no">✕</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="5">الفريق والأتمتة</td></tr>
+      <tr><td>لوحة خاصة لكل عامل تأكيد</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>توزيع دوري وتخصص بالمنتجات</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>سقف يومي وأجور العمال</td><td class="no">✕</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
+      <tr><td>أتمتة وتنبيهات فورية</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="5">الدعم</td></tr>
+      <tr><td>الدعم عبر الواتساب</td><td class="muted">أساسي</td><td class="muted">أساسي</td><td class="muted">متقدم</td><td class="muted">أولوية</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="faq"><div class="wrap">
+  <div class="center"><p class="eyebrow">الأسئلة الشائعة</p><h2>أسئلة تتكرر قبل التسجيل</h2></div>
+  <div class="faq-list">
+    <details><summary>كيف أختار الباقة المناسبة؟</summary><p>حسب حجم طلبياتك وفريق التأكيد عندك. راسلنا عبر الواتساب وسنقترح عليك الباقة المناسبة بلا التزام.</p></details>
+    <details><summary>هل يمكنني تبديل الباقة لاحقًا؟</summary><p>نعم، يمكنك طلب الترقية أو التخفيض عبر الواتساب، وتُضبط باقتك حسب احتياج مشروعك.</p></details>
+    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل عبر الواتساب فقط على الرقم <bdi dir="ltr">+213777651022</bdi>، ونتفق معك على الباقة والمدة وطريقة الدفع قبل تفعيل حسابك.</p></details>
+    <details><summary>هل KORVEX متجر إلكتروني؟</summary><p>لا. KORVEX منصة CRM متخصصة في تسيير التأكيد والتوصيل والحسابات، من دخول الطلب إلى شحنه وتسليمه وتحصيل ماله.</p></details>
+    <details><summary>هل يوجد دعم؟</summary><p>نعم، الدعم عبر الواتساب، وأولوية الدعم لباقة المؤسسات.</p></details>
+  </div>
+</div></section>
+
+<section class="cta"><div class="wrap">
+  <h2>جاهز تدير مشروعك بالأرقام؟</h2>
+  <p>سجّل عبر الواتساب وسنفعّل لك حسابك، أو ادخل بحسابك الحالي مباشرة.</p>
+  <div class="row">
+    <a class="btn btn-primary" href="https://wa.me/213777651022?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%A7%D9%84%D8%AA%D8%B3%D8%AC%D9%8A%D9%84%20%D9%81%D9%8A%20KORVEX" target="_blank" rel="noopener">التسجيل</a>
+    <a class="btn btn-outline" href="/login">تسجيل الدخول</a>
+  </div>
+</div></section>
+</main>
+<footer>KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026</footer>
+<script>
+(function(){
+  var duration='12 شهرًا';
+  function refresh(){
+    document.querySelectorAll('.plan-cta').forEach(function(a){
+      var text='السلام عليكم، أريد التسجيل في KORVEX — باقة '+a.dataset.plan+' لمدة '+duration;
+      a.href='https://wa.me/213777651022?text='+encodeURIComponent(text);
+    });
+  }
+  document.querySelectorAll('.duration button').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      document.querySelectorAll('.duration button').forEach(function(b){b.classList.remove('on')});
+      btn.classList.add('on'); duration=btn.dataset.duration; refresh();
+    });
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>
