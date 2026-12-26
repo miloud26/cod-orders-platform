@@ -1824,8 +1824,8 @@ function renderDashboard() {
   const adminProduct = isAdmin() && state.view === 'product';
   const adminDash = adminHome || adminProduct;
   const productView = state.view === 'product' && !!state.product;
-  const productWork = productView ? buildWorkOrders(state.product, adminEn) : null;
   const adminEn = adminDash && state.adminLang === 'en';
+  const productWork = productView ? buildWorkOrders(state.product, adminEn) : null;
   const t = (ar, en) => adminEn ? en : ar;
   const scopedAll = scopedOrders();
   // الواردة: ما دخل المنصة من كل قنوات البيع، بتاريخ الطلبية أو لحظة دخولها إن غاب التاريخ
