@@ -210,14 +210,11 @@ try {
   check('خروج المدير يلغي جلسته', r.status === 200 && !afterLogout.data.user,
     `logout=${r.status} me.user=${JSON.stringify(afterLogout.data.user || null)}`);
 
-  // تغيير حالة طلبية له sheet_row يدفع تحديثًا للشيت في الخلفية
-  // (سلوك مقصود في server.js)؛ هنا يجب أن يصل للمحاكاة المحلية
-  // وحدها، وألا يصل أي طلب لشركة توصيل/Meta/Turso إطلاقًا.
-  for (let i = 0; i < 20 && integrationHits === 0; i++) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  check('التكامل الوحيد: دفع شيت واحد للمحاكاة المحلية، لا خارجي',
-    integrationHits === 1 && integrationPaths[0] === 'POST /exec',
+  // طلبية CSV لها sheet_row من ملفها لا من الشيت الرئيسي: تغيير
+  // حالتها لا يكتب فوق صف طلبية أخرى في الشيت الرئيسي إطلاقًا.
+  await new Promise((r) => setTimeout(r, 500));
+  check('طلبية CSV لا تدفع للشيت الرئيسي ولا أي تكامل خارجي',
+    integrationHits === 0,
     `hits=${integrationHits} ${integrationPaths.join(' ; ')}`);
 } finally {
   server.kill('SIGTERM');

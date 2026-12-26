@@ -89,10 +89,28 @@ export async function readSheetRows(sa, spreadsheetId, sheetName = 'Sheet1') {
 }
 
 // كتابة راجعة: L حالة الطلب، M عدد الاتصالات، N ملاحظات؛ K مجموع لا يُمس
-export async function writeOrderBack(sa, spreadsheetId, sheetName, sheetRow, { status, calls, notes }) {
+export async function writeOrderBack(sa, spreadsheetId, sheetName, sheetRow, { status, calls, notes, phone = '' }) {
   const row = Number(sheetRow);
   if (!Number.isInteger(row) || row < 2 || row > 1000000) {
     throw Object.assign(new Error('رقم صف Google Sheet غير صالح'), { status: 400 });
+  }
+  if (phone) {
+    // تحقق هوية الصف بهاتف الزبون قبل الكتابة: انزياح الصفوف لا يكتب
+    // حالة طلبية فوق طلبية أخرى.
+    const phoneKey = (v) => {
+      let d = String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c))
+        .replace(/\.0+$/, '').replace(/\D/g, '');
+      if (d.startsWith('00218')) d = d.slice(5);
+      else if (d.startsWith('218') && d.length > 10) d = d.slice(3);
+      return d.replace(/^0+/, '');
+    };
+    const checkRange = encodeURIComponent(`${cleanSheetName(sheetName)}!D${row}`);
+    const check = await sheetsFetch(sa,
+      `https://sheets.googleapis.com/v4/spreadsheets/${cleanSpreadsheetId(spreadsheetId)}/values/${checkRange}`);
+    const sheetPhone = check.values?.[0]?.[0] ?? '';
+    if (phoneKey(sheetPhone) !== phoneKey(phone)) {
+      throw Object.assign(new Error('صف Google Sheet لا يطابق هاتف الطلبية — لم تُكتب الحالة'), { status: 409 });
+    }
   }
   const range = encodeURIComponent(`${cleanSheetName(sheetName)}!L${row}:N${row}`);
   await sheetsFetch(sa,

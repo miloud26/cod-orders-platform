@@ -178,7 +178,6 @@ export function openDb(dbPath) {
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants(sku) WHERE sku <> '';
     -- أسماء حملات المنتج في Ads Manager: يعرف النظام كل حملة مسحوبة لأي
     -- منتج فيحسب فقط بياناته، وإن كانت أكثر من حملة جمعها كلها له.
     CREATE TABLE IF NOT EXISTS product_campaigns (
@@ -303,6 +302,23 @@ export function openDb(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_payout_shipments_payout ON payout_shipments(payout_id);
     CREATE INDEX IF NOT EXISTS idx_payout_shipments_code ON payout_shipments(code);
+    -- انتقال paidToCustomer يُحفظ هنا لحظة رصده قبل أي كتابة أخرى،
+    -- فلا يضيع السحب إن فشلت صفحة لاحقة من مزامنة الشركة.
+    CREATE TABLE IF NOT EXISTS company_payout_pending (
+      code TEXT PRIMARY KEY,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      detected_at TEXT NOT NULL
+    );
+    -- محاولة رفع غامضة (timeout/رد ضائع): تمنع إعادة الرفع وتكرار
+    -- الشحنة حتى تحسمها مزامنة الشركة بمرجع ORD-<id>.
+    CREATE TABLE IF NOT EXISTS shipment_attempts (
+      order_id INTEGER PRIMARY KEY,
+      ref_number TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending',
+      error TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
 for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
@@ -554,6 +570,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS workspace_subscription (
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
+// معرفات الشحنات/الطلبات: كود التتبع فريد فلا تتكرر شحنة، ومرجع
+// ORD-<id> وحالة/تواريخ الشركة مفهرسة لبحثها وحساب خاناتها.
+try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_shipments_code_unique ON shipments(code) WHERE code <> ''"); } catch { /* أكواد مكررة قديمة: لا كسر إقلاع */ }
+db.exec('CREATE INDEX IF NOT EXISTS idx_shipments_order ON shipments(order_id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_company_ref ON company_shipments(ref_number)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_company_status_created ON company_shipments(status_code, company_created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_company_delivered_date ON company_shipments(delivered_or_returned_date)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(phone)');
+try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants(sku) WHERE sku <> ''"); } catch { /* SKU مكرر قديم: لا كسر إقلاع، يُصلح من قسم المنتجات */ }
 // هوية ثابتة لكل مدير/عامل وربط كل عملية بصاحبها بالمعرف والاسم الكامل
 // لقطة وقت العملية، إضافة فقط فلا تُمسح حسابات أو سجلات قديمة.
 for (const [table,col,type] of [
@@ -595,11 +620,11 @@ const normStatusDb = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u
 const isConfirmedDb = (status) => {
   const st = normStatusDb(status);
   if (!st) return false;
-  if (st === 'مرفوعه لشركه التوصيل') return true;
+  if (['مرفوعه لشركه التوصيل','مرفوعه','تم رفعها','تم الرفع','تم التسليم','مسلمه'].includes(st)) return true;
   if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(st)) return false;
+  if (/(^| )(not|unconfirmed|pending|awaiting|waiting|later)( |$)/.test(st)) return false;
   if (st.includes('ملغ') || st.includes('الغاء')) return false;
-  return st.includes('موكد') || st.includes('تاكيد') || st.includes('اكد') || st.includes('اكيد')
-    || /(^| )confirm/.test(st);
+  return st.includes('موكد') || st.includes('تاكيد') || /(^| )اكد( |$)/.test(st) || /(^| )confirm(ed|ation)?( |$)/.test(st);
 };
 export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
@@ -631,7 +656,7 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   try {
     for (const s of db.prepare(
       "SELECT ref_number, company_created_at FROM company_shipments WHERE ref_number LIKE 'ORD-%'").all()) {
-      const id = Number(String(s.ref_number).slice(4));
+      const id = Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number))?.[1] || 0);
       if (id && s.company_created_at) keepEarliest(shippedAt, id, s.company_created_at);
     }
   } catch { /* لا جدول شركة بعد */ }

@@ -7,11 +7,12 @@ export const CALLBACK_DELAY_HOURS = {'لم يتم الرد':2,'مغلق':2,'خا
 const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون حالة';
   const n=x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u064b-\u065f\u0670\u0640]/g,'')
     .replace(/[إأآٱ]/g,'ا').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/ة/g,'ه').replace(/ى/g,'ي');
-  if(n.includes('ملغ')||n.includes('الغاء'))return 'ملغاة';
-  if(n==='مرفوعه لشركه التوصيل')return 'مرفوعة لشركة التوصيل';
+  if(!/(^|\s)(غير|ليس|ليست|لم|لا|not)(\s|$)/.test(n.toLowerCase())&&(n.includes('ملغ')||n.includes('الغاء')||/(^|\s)cancel/.test(n.toLowerCase())))return 'ملغاة';
+  if(['مرفوعه لشركه التوصيل','مرفوعه','تم رفعها','تم الرفع'].includes(n))return 'مرفوعة لشركة التوصيل';
   // «لم يتم التأكيد/غير مؤكدة» ليست مؤكدة ولو احتوت كلمة التأكيد
   if(/(^|\s)(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|قيد|يحتاج)(\s|$)/.test(n))return x;
-  if(n.includes('موكد')||n.includes('تاكيد')||n.includes('اكد'))return 'مؤكدة'; return x;};
+  if(/(^|\s)(not|unconfirmed|pending|awaiting|waiting|later)(\s|$)/.test(n.toLowerCase()))return x;
+  if(n.includes('موكد')||n.includes('تاكيد')||/(^|\s)اكد(\s|$)/.test(n)||/(^|\s)confirm(ed|ation)?(\s|$)/.test(n.toLowerCase()))return 'مؤكدة'; return x;};
 export { canonical as canonicalOrderStatus };
 
 export function ensureCrmTables(db){
@@ -230,11 +231,11 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
       if(orderIds.has(r.order_id)&&r.code)scopedCodes.add(r.code);}catch{}}
   let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
     FROM company_shipments ORDER BY updated_at DESC`).all()
-    .filter((x)=>!orderIds||orderIds.has(Number(String(x.ref_number||'').replace(/^ORD-/,'')))||scopedCodes.has(x.code))
+    .filter((x)=>!orderIds||orderIds.has(Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number||''))?.[1] || 0))||scopedCodes.has(x.code))
     .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
     .slice(0,100);}catch{}
   const byId=new Map(orders.map(o=>[o.id,o]));
-  for(const s of company){const id=Number(String(s.ref_number||'').replace(/^ORD-/,''));if(id&&!byId.has(id)&&(!orderIds||orderIds.has(id))){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
+  for(const s of company){const id=Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number||''))?.[1] || 0);if(id&&!byId.has(id)&&(!orderIds||orderIds.has(id))){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
   let result=[...byId.values()].slice(0,100);
   return {orders:result,companyShipments:company};
 }

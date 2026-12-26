@@ -249,8 +249,19 @@ const errorResult = (e, extra = {}) => makeResult({
 
 // تصنيف المحلي مقابل ميتا Turso والأصل المعروف.
 function localHasUsers(db) {
-  try { return Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n) > 0; }
-  catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
+  // «فارغة» تعني غياب بيانات العمل كلها لا المستخدمين وحدهم: طلبات
+  // أو إعدادات محلية بلا مستخدمين فرع يُحفظ كتعارض لا يُستبدل بصمت.
+  try {
+    for (const table of ['users', 'orders', 'shipments', 'company_shipments',
+      'products', 'payouts', 'sales_channels', 'workspaces']) {
+      try {
+        if (Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n) > 0) return true;
+      } catch { /* جدول غائب في مخطط أقدم */ }
+    }
+    const settings = db.prepare(
+      "SELECT COUNT(*) AS n FROM settings WHERE key NOT IN ('dbVersion') AND value <> ''").get();
+    return Number(settings.n) > 0;
+  } catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
 }
 function classify(meta, localVersion, base, db) {
   if (!meta) return { kind: 'no-meta' };

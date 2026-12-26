@@ -27,6 +27,9 @@ export class Accuratess {
     try { res = await safeFetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }, { label: 'رابط شركة التوصيل', maxBytes: 20 * 1024 * 1024 }); }
     catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message), { status: 502 }); }
     const data = await res.json().catch(() => ({}));
+    // نجاح جزئي: الشحنة أُنشئت ورجع خطأ مصاحب — الكود إثبات إنشاء،
+    // فلا رمي ولا fallback ينشئ شحنة ثانية لنفس الطلبية.
+    if (data?.data?.saveShipment?.code) return data.data;
     if (data.errors?.length) {
       const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));
       // رفض تحقق من مدخلاتنا خطأ طلب واضح، وباقي أخطاء الشركة بوابة 502 لا 500
@@ -35,6 +38,9 @@ export class Accuratess {
       throw err;
     }
     if (!res.ok) throw Object.assign(new Error(`شركة التوصيل: HTTP ${res.status}`), { status: 502 });
+    if (!data || typeof data !== 'object' || !data.data || typeof data.data !== 'object') {
+      throw Object.assign(new Error('رد شركة التوصيل غير صالح (بلا data)'), { status: 502 });
+    }
     return data.data;
   }
 
@@ -212,8 +218,10 @@ export class Accuratess {
 // لا يُخترع سبب: إن لم يصل شيء ترجع ''.
 export function courierNotesOf(detail) {
   const clean = (v) => String(v || '').trim();
-  const hist = Array.isArray(detail?.history) ? detail.history : [];
-  // أحدث سجل فيه ملاحظة هو المرجع، فلا تتقدم ملاحظة قديمة على سبب أحدث
+  const hist = (Array.isArray(detail?.history) ? [...detail.history] : [])
+    .sort((a, b) => Date.parse(a?.createdAt || 0) - Date.parse(b?.createdAt || 0));
+  // أحدث سجل فيه ملاحظة هو المرجع، فلا تتقدم ملاحظة قديمة على سبب أحدث.
+  // notes العليا ملاحظة التاجر للسائق لا ملاحظة الساعي، فلا تُعرض كذلك.
   let courier = '', admin = '';
   for (let i = hist.length - 1; i >= 0; i--) {
     if (clean(hist[i]?.notes) || clean(hist[i]?.adminNotes)) {
@@ -221,7 +229,7 @@ export function courierNotesOf(detail) {
     }
   }
   return {
-    courier: courier || clean(detail?.notes),
+    courier,
     admin: admin || clean(detail?.adminNotes),
   };
 }

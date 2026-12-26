@@ -130,10 +130,15 @@ function cleanVariants(variants) {
     // إبقاء الاسم المحفوظ، وإرساله فارغًا يعني مسحه صراحة.
     const hasName = !!obj && (obj.variant_name !== undefined || obj.name !== undefined);
     const variantName = String(obj ? (obj.variant_name ?? obj.name ?? '') : '').trim().slice(0, 200);
-    const sku = String((obj ? (obj.sku ?? obj.productId ?? '') : v) ?? '').trim();
-    if (!sku) continue; // صف فارغ في النموذج
-    if (!/^\d+$/.test(sku)) {
+    const rawSku = String((obj ? (obj.sku ?? obj.productId ?? '') : v) ?? '').trim();
+    if (!rawSku) continue; // صف فارغ في النموذج
+    if (!/^\d+$/.test(rawSku)) {
       throw Object.assign(new Error('المعرف المدخل يجب أن يكون رقمًا كما هو عند شركة التوصيل'), { status: 400 });
+    }
+    // هوية رقمية واحدة: 00123 و123 معرف واحد، وبلا فقدان دقة JS
+    const sku = rawSku.replace(/^0+(?=\d)/, '');
+    if (!Number.isSafeInteger(Number(sku))) {
+      throw Object.assign(new Error('معرف SKU أكبر من الحد الآمن للإرسال الرقمي لشركة التوصيل'), { status: 400 });
     }
     if (seenSku.has(sku)) throw Object.assign(new Error('هذا المعرف مكرر داخل نفس المنتج'), { status: 400 });
     seenSku.add(sku);
@@ -267,22 +272,22 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
   const explicitHit = (hit) => (!hit || !orderProduct || hit.product.id === orderProduct.id ? hit : null);
   const chosenVariantId = String(order?.notes || '').trim().match(/^variant:(\d+)$/i)?.[1];
   if (chosenVariantId) {
-    const hit = explicitHit(findVariant((v) => Number(v.id) === Number(chosenVariantId)));
-    if (hit) return hit;
+    return explicitHit(findVariant((v) => Number(v.id) === Number(chosenVariantId)));
   }
   if (params.variantId) {
-    const hit = explicitHit(findVariant((v) => Number(v.id) === Number(params.variantId)));
-    if (hit) return hit;
+    return explicitHit(findVariant((v) => Number(v.id) === Number(params.variantId)));
   }
   if (params.sku) {
-    const hit = explicitHit(findVariant((v) => String(v.sku) === String(params.sku)));
-    if (hit) return hit;
+    const wanted = String(params.sku).trim().replace(/^0+(?=\d)/, '');
+    return explicitHit(findVariant((v) =>
+      String(v.sku).replace(/^0+(?=\d)/, '') === wanted));
   }
   const chosen = baseDescription(order?.notes);
   const chosenSku = chosen.match(/^(?:sku\s*)?(\d+)$/)?.[1];
   if (chosenSku) {
-    const hit = explicitHit(findVariant((v) => String(v.sku) === chosenSku));
-    if (hit) return hit;
+    const wanted = chosenSku.replace(/^0+(?=\d)/, '');
+    return explicitHit(findVariant((v) =>
+      String(v.sku).replace(/^0+(?=\d)/, '') === wanted));
   }
   const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
   if (!product || !product.variants?.length) return null;
@@ -351,12 +356,20 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
 // shipmentProducts. أخطاء الشبكة/المهلة لا ترجع، حتى لا تُنشأ شحنة ثانية
 // إن كانت الأولى قد وصلت الشركة ولم يصلنا ردها.
 export function isShipmentProductRejection(error) {
-  const validationKeys = (error?.graphqlErrors || [])
-    .flatMap((e) => Object.keys(e?.extensions?.validation || {}));
-  if (validationKeys.some((key) => key.startsWith('input.shipmentProducts')
-    || ['input.weight', 'input.piecesCount', 'input.price'].includes(key))) return true;
-  return /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS|لا يوجد كمية كافية|shipment\s*products.*محظور|input\.(?:weight|pieces\s*count|price).*محظور/i
-    .test(String(error?.message || ''));
+  const entries = (error?.graphqlErrors || []).flatMap((e) =>
+    Object.entries(e?.extensions?.validation || {}));
+  for (const [key, messages] of entries) {
+    const text = (Array.isArray(messages) ? messages : [messages]).join(' ');
+    if (['input.weight', 'input.piecesCount', 'input.price'].includes(key)
+      && /محظور|prohibited|not allowed/i.test(text)) return true;
+    if (/^input\.shipmentProducts\.\d+\.productId$/.test(key)
+      && /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS|غير موجود|not exist|not found/i.test(text)) return true;
+    if (/^input\.shipmentProducts\.\d+\.quantity$/.test(key)
+      && /لا يوجد كمية كافية|insufficient|not enough/i.test(text)) return true;
+    if (/^input\.shipmentProducts\.\d+\.typeCode$/.test(key)
+      && /محظور|prohibited|not allowed/i.test(text)) return true;
+  }
+  return /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS/.test(String(error?.message || ''));
 }
 
 // استخراج معرفات المنتجات من رد شركة التوصيل إن وُجدت مستقبلًا في أي شكل
@@ -376,8 +389,7 @@ export function extractShipmentSkus(raw) {
     if (!node || typeof node !== 'object' || depth > 5) return;
     if (Array.isArray(node)) { node.forEach((x) => visit(x, depth + 1)); return; }
     for (const [key, value] of Object.entries(node)) {
-      if (['sku', 'productId', 'product_id', 'productCode', 'productSku', 'skuId',
-        'variantId', 'variant_id', 'itemId', 'item_id'].includes(key)) add(value);
+      if (['sku', 'productId', 'product_id', 'productCode', 'productSku', 'skuId'].includes(key)) add(value);
       else if (['shipmentProducts', 'shipmentProduct', 'products', 'items', 'lines',
         'product', 'productVariant', 'variant'].includes(key)) visit(value, depth + 1);
     }
@@ -455,12 +467,10 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     const codeOrder = x.code ? orderByCode.get(String(x.code).trim()) : null;
     const order = codeOrder
       || (x.ref_number ? orderByRef.get(x.ref_number) : null) || null;
-    const textSkus = [x.company_notes, x.notes, x.description]
-      .map((v) => String(v || '').match(/\bSKU\s*[:#-]?\s*(\d+)\b/i)?.[1] || '');
-    const companySku = [x.product_id, x.productId, ...rawSkus, ...textSkus]
+    const companySku = [x.product_id, x.productId, ...rawSkus]
       .map((v) => String(v ?? '').trim()).find((v) => v && bySku.has(v)) || '';
-    const resolvedSku = String(explicitSkuOfOrder(codeOrder) || x.sku || companySku
-      || explicitSkuOfOrder(order) || '').trim();
+    const resolvedSku = String(explicitSkuOfOrder(codeOrder) || explicitSkuOfOrder(order)
+      || x.sku || companySku || '').trim();
     const hit = resolvedSku ? bySku.get(resolvedSku) : null;
     const product = hit?.product
       || (order ? bySheet.get(normName(order.product)) : null)

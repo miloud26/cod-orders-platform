@@ -6,14 +6,14 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
@@ -75,7 +75,10 @@ function ensureWorkspaceRegistry() {
   try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
 }
 function activateMainDb() {
-  if (tenantDb) { try { tenantDb.close(); } catch { /* مغلقة */ } tenantDb = null; tenantDbPath = ''; }
+  if (tenantDb) {
+    try { persistActiveWorkspace(); } catch (e) { console.warn('تعذر حفظ قاعدة المستأجر قبل الإغلاق:', e.message); }
+    try { tenantDb.close(); } catch { /* مغلقة */ } tenantDb = null; tenantDbPath = '';
+  }
   db = mainDb; activeWorkspaceId = 1;
 }
 function syncRegistryUsersFromTenant() {
@@ -124,7 +127,9 @@ function activateWorkspace(workspaceId) {
   tenantDbPath = join(dir, `workspace-${id}.db`);
   const blob = Buffer.from(row.db_blob);
   const hash = createHash('sha256').update(blob).digest('hex');
-  if (tenantBlobHashes.get(id) !== hash || !existsSync(tenantDbPath)) {
+  const localHash = existsSync(tenantDbPath)
+    ? createHash('sha256').update(readFileSync(tenantDbPath)).digest('hex') : '';
+  if (tenantBlobHashes.get(id) !== hash || localHash !== hash) {
     writeFileSync(tenantDbPath, blob);
     for (const suffix of ['-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* لا ملف */ } }
     tenantBlobHashes.set(id, hash);
@@ -289,6 +294,7 @@ function hostSubdomain(req) {
 function reopenDb(version = 0) {
   activateMainDb();
   try { mainDb.close(); } catch { /* مغلق أصلًا عند الاستعادة */ }
+  tenantBlobHashes.clear();
   mainDb = openDb(DB_PATH); db = mainDb; ensureWorkspaceRegistry();
   ensureDbVersion(db, version);
   invalidateBootstrapCache();
@@ -425,120 +431,15 @@ try {
     setSetting(db, CONFIRMED_AT_REPAIR_KEY, getSetting(db, CONFIRMED_AT_REPAIR_KEY));
 } catch { /* لا يكسر الإقلاع */ }
 let bootMigrated = false;
-// محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
-// يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
-if (!getSetting(db, 'deleteOrders20261219b')) {
-  db.exec(`DELETE FROM order_events; DELETE FROM shipments; DELETE FROM orders;
-    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
-  setSetting(db, 'deleteOrders20261219b', '1');
-}
-if (!getSetting(db, 'wipeForChannels20261219')) {
-  db.exec(`DELETE FROM shipments; DELETE FROM company_shipments;
-    DELETE FROM order_events; DELETE FROM orders;
-    DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
-  setSetting(db, 'wipeForChannels20261219', '1');
-  setSetting(db, 'revertOneConfirmed20261216', '1');
-  setSetting(db, 'migrateConfirmed20261216', '1');
-  bootMigrated = true;
-}
-if (!getSetting(db, 'revertOneConfirmed20261216')) {
-  const one = db.prepare("SELECT id FROM orders WHERE status='مرفوعة لشركة التوصيل' AND id NOT IN (SELECT order_id FROM shipments) ORDER BY id DESC LIMIT 1").get();
-  if (one) db.prepare("UPDATE orders SET status='مؤكدة' WHERE id=?").run(one.id);
-  setSetting(db, 'revertOneConfirmed20261216', '1');
-  bootMigrated = true;
-}
-if (!getSetting(db, 'migrateConfirmed20261216')) {
-  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل' WHERE status='مؤكدة'").run();
-  setSetting(db, 'migrateConfirmed20261216', '1');
-  bootMigrated = true;
-}
-// تنظيف مرة واحدة (2026-12-19): خانة «المنتج» فارغة دائمًا حتى يملأها شخص
-// بمنتج من شركة التوصيل. الطلبات القديمة غير المرفوعة التي تحمل لونًا/مقاسًا
-// في الخانة: تُحفظ القيمة في «المقاسات والألوان» إن كانت فارغة، ثم تُفرغ الخانة.
-// المنتج المختار يدويًا من منتجات الشركة يبقى، والمرفوعة لا تُمسّ.
-// إن لم تكن منتجات الشركة معروفة بعد لا يعمل التنظيف ولا يُعلَّم، فيُعاد لاحقًا.
-if (!getSetting(db, 'clearLegacyProductField20261219')) {
-  const companyProducts = [...new Set(db.prepare("SELECT DISTINCT description FROM company_shipments WHERE description <> ''").all()
-    .map((r) => String(r.description).replace(/\s*[×x]\s*\d+.*$/i, '').trim()).filter(Boolean))];
-  if (companyProducts.length) {
-    const legacy = db.prepare(`SELECT id, notes, variant FROM orders
-      WHERE TRIM(COALESCE(notes, '')) <> '' AND status <> 'مرفوعة لشركة التوصيل'
-        AND id NOT IN (SELECT order_id FROM shipments)`).all()
-      .filter((o) => !companyProducts.includes(String(o.notes).trim()));
-    for (const o of legacy) {
-      const keepVariant = String(o.variant || '').trim() ? o.variant : String(o.notes).trim();
-      db.prepare('UPDATE orders SET notes=\'\', variant=?, updated_at=? WHERE id=?').run(keepVariant, nowIso(), o.id);
-      addEvent(db, o.id, { type: 'notes', from: o.notes, to: '', source: 'system', actor: 'system', note: 'أُفرغت خانة المنتج: القيمة القديمة لون/مقاس وليست منتج شركة توصيل' });
-    }
-    setSetting(db, 'clearLegacyProductField20261219', '1');
-    bootMigrated = true;
-  }
-}
-// حذف كامل مرة واحدة (2026-12-19): بدء العمل الحقيقي — الطلبيات فقط.
-// يبقي المستخدمين والإعدادات والدراسات وقنوات البيع وشحنات الشركة كما هي.
-// مهم: الحذف عبر deleteOrders حتى تبقى شواهد الحذف (deleted_orders)، وإلا
-// أعاد سحب قنوات البيع كل 3 دقائق إدخال نفس صفوف الشيت من جديد.
-if (!getSetting(db, 'wipeOrdersRealWork20261219b')) {
-  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
-  db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
-  setSetting(db, 'wipeOrdersRealWork20261219b', '1');
-  bootMigrated = true;
-}
-// إعادة الحذف مرة واحدة (2026-12-19 مساءً): النسخة الأولى مسحت شواهد الحذف
-// فعادت الطلبيات مع سحب القنوات. هذه تمسح الطلبيات الحالية مع إبقاء الشواهد،
-// فلا تعود صفوف الشيت القديمة، والطلبات الجديدة بعد النشر تدخل عاديًا.
-if (!getSetting(db, 'wipeOrdersRealWork20261219c')) {
-  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
-  db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('orders','shipments','order_events');`);
-  setSetting(db, 'wipeOrdersRealWork20261219c', '1');
-  bootMigrated = true;
-}
-// تصفير مرة واحدة (2026-12-23): حذف سجل الطلبات كله وبيانات شركة التوصيل
-// فقط لإعادة جلبها بلا خلط، وتصفير معلومات الشيت بحذف الطلبات نفسها.
-// الحذف عبر deleteOrders حتى تبقى شواهد الحذف فلا تعود صفوف الشيت القديمة.
-// يبقى حرفيًا: المستخدمون والإعدادات والدراسات وقنوات البيع والمنتجات
-// ومتغيرات SKU والمعاملات المالية payouts (لا تُحذف أبدًا). تُمسح لقطات
-// الإحصائيات لأنها مبنية على بيانات الشركة المحذوفة وتُعاد من الجلب الجديد.
-// يُصفَّر توقيت جلب الشركة حتى تُجلب بياناتها عند أول فحص بعد الإقلاع،
-// ويُعلَّم كشف سحب اليوم منجزًا حتى لا يُسجَّل سحب محفوظ أصلًا مرة ثانية
-// عند إعادة جلب شحنات مدفوعة؛ السحبات الجديدة تُكشف من انتقالها كالمعتاد.
-if (!getSetting(db, 'wipeOrdersAndCompany20261223')) {
-  deleteOrders(db, db.prepare('SELECT id FROM orders').all().map((r) => r.id), 'system-wipe');
-  db.exec(`DELETE FROM order_events;
-    DELETE FROM shipments;
-    DELETE FROM company_shipments;
-    DELETE FROM company_paid_shipments;
-    DELETE FROM catalog_stats_snapshots;
-    DELETE FROM sqlite_sequence
-      WHERE name IN ('orders','shipments','order_events','catalog_stats_snapshots');`);
-  setSetting(db, 'companyShipmentsLastSyncAt', '');
-  if (!getSetting(db, 'companyPayoutBackfill20261220')) {
-    setSetting(db, 'companyPayoutBackfill20261220', nowIso());
-  }
-  setSetting(db, 'wipeOrdersAndCompany20261223', '1');
-  bootMigrated = true;
-}
-// تصفير مرة واحدة (2026-12-23 مساءً): ميلود يريد العمل من الصفر —
-// سحب صفوف الشيت من جديد كاملة بحالة العمود L والعمل عليها في المنصة،
-// وبيانات شركة التوصيل تُجلب من جديد من الصفر. الشواهد الباقية من الحذف
-// السابق تجعل السحب يتخطى صفوف الشيت كمحذوفة، فتُمسح الشواهد وبيانات
-// الشركة ولقطات إحصائياتها فقط، ولا يُمس أي شيء آخر حرفيًا (مستخدمون،
-// قنوات، منتجات/SKU، payouts المحفوظة، إعدادات). يُصفَّر توقيت جلب
-// الشركة حتى تُجلب عند أول فحص بعد الإقلاع، ويُعلَّم كشف سحب اليوم
-// منجزًا حتى لا يُسجَّل سحب محفوظ أصلًا مرة ثانية عند إعادة الجلب.
-// بعد هذا التصفير الواحد تعود الشواهد تعمل طبيعيًا لأي حذف لاحق.
-if (!getSetting(db, 'clearDeletedOrdersTombstones20261223')) {
-  db.exec(`DELETE FROM deleted_orders;
-    DELETE FROM company_shipments;
-    DELETE FROM company_paid_shipments;
-    DELETE FROM catalog_stats_snapshots;
-    DELETE FROM sqlite_sequence WHERE name IN ('catalog_stats_snapshots');`);
-  setSetting(db, 'companyShipmentsLastSyncAt', '');
-  if (!getSetting(db, 'companyPayoutBackfill20261220')) {
-    setSetting(db, 'companyPayoutBackfill20261220', nowIso());
-  }
-  setSetting(db, 'clearDeletedOrdersTombstones20261223', '1');
-  bootMigrated = true;
+// ترحيلات/تصفيرات مؤرخة منجزة في الإنتاج (2026-12-16..23): لا تُعاد
+// أبدًا على قاعدة مسترجعة أو جديدة بلا مفاتيحها — غياب المفتاح يُعلَّم
+// منجزًا فقط دون مسح أو تحويل حالة واحدة.
+for (const key of ['deleteOrders20261219b', 'wipeForChannels20261219',
+  'revertOneConfirmed20261216', 'migrateConfirmed20261216',
+  'clearLegacyProductField20261219', 'wipeOrdersRealWork20261219b',
+  'wipeOrdersRealWork20261219c', 'wipeOrdersAndCompany20261223',
+  'clearDeletedOrdersTombstones20261223']) {
+  if (!getSetting(db, key)) { setSetting(db, key, '1'); bootMigrated = true; }
 }
 // تنظيف مرة واحدة (2026-12-24) بأمر ميلود: حذف كل الطلبات المكررة من
 // قاعدة البيانات عند أول إقلاع بعد النشر. النسخ دخلت لأن الشيت كان
@@ -781,6 +682,24 @@ function sheetConfig() {
     appsScriptToken: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc')) || getSetting(db, 'appsScriptToken') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_TOKEN || ''),
     appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_PUSH_URL || ''),
   };
+}
+// كتابة حالة/اتصالات/ملاحظات في الشيت الرئيسي لطلبات الشيت وحده
+// (source='sheet' بلا قناة): صف CSV/قناة برقم صف مشابه لا يكتب فوق
+// صف طلبية أخرى في الشيت الرئيسي. الهاتف يُرسل ليتحقق منه السكربت.
+function pushOrdersToSheet(orders) {
+  let cfg = null;
+  try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة:', e.message); return ''; }
+  if (!cfg || !(cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) return '';
+  for (const order of orders) {
+    if (!order.sheet_row || order.channel_id || (order.source && order.source !== 'sheet')) continue;
+    const payload = { status: order.status, calls: order.calls, notes: order.notes,
+      phone: order.phone, product: order.product, orderId: order.id };
+    const push = (cfg.appsScriptUrl || cfg.appsScriptPushUrl)
+      ? pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, payload)
+      : writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, payload);
+    push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
+  }
+  return '';
 }
 function publicSettings() {
   let productWeights = {}, studies = [], adAccounts = [];
@@ -1187,6 +1106,35 @@ const catalogWithStats = (orders, companyShipments, opts = {}) => {
 };
 
 // ---------- منطق الشحن ----------
+// رفع فعلي = شحنة محلية أو مرجع ORD-<id> عند الشركة. نص الحالة وحده
+// لا يثبت رفعًا، ووجود الشحنة يجمّد حالة الطلبية عند «مرفوعة».
+function orderCarrierShipment(orderId) {
+  const local = db.prepare('SELECT * FROM shipments WHERE order_id=? ORDER BY id LIMIT 1').get(orderId);
+  if (local) return local;
+  try {
+    return db.prepare('SELECT * FROM company_shipments WHERE ref_number=? ORDER BY company_created_at LIMIT 1')
+      .get(`ORD-${orderId}`) || null;
+  } catch { return null; }
+}
+function ensureShipmentAttempts() {
+  db.exec(`CREATE TABLE IF NOT EXISTS shipment_attempts (
+    order_id INTEGER PRIMARY KEY, ref_number TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+}
+function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', code = '') {
+  const order = db.prepare('SELECT id, status FROM orders WHERE id=?').get(orderId);
+  if (!order || order.status === UPLOADED_STATUS) return false;
+  const at = companyCreatedAt && Number.isFinite(Date.parse(companyCreatedAt))
+    ? companyCreatedAt : nowIso();
+  db.prepare(`UPDATE orders SET status=?, confirmed_at=COALESCE(confirmed_at, ?),
+    cancelled_at=NULL, updated_at=? WHERE id=?`)
+    .run(UPLOADED_STATUS, at, nowIso(), orderId);
+  addEvent(db, orderId, { type: 'status', from: order.status || '', to: UPLOADED_STATUS,
+    source: 'delivery', actor,
+    note: code ? `شحنة شركة التوصيل ${code}` : 'شحنة موجودة عند شركة التوصيل' });
+  return true;
+}
 async function shipOrder(order, params, actor) {
   params = params && typeof params === 'object' ? params : {};
   for (const [field, label] of [['serviceId', 'خدمة الشحن'], ['zoneId', 'المنطقة'],
@@ -1212,12 +1160,21 @@ async function shipOrder(order, params, actor) {
       throw httpError(400, `حقل ${field} طويل جدًا`);
     }
   }
-  // حالة الشيت حرفيًا: مؤكدة/تم التأكيد كلها تأكيد، والمرفوعة لا تُرفع ثانية
-  if (!isConfirmedStatus(order.status) || order.status === 'مرفوعة لشركة التوصيل') {
+  // حالة الشيت حرفيًا: مؤكدة/تم التأكيد كلها تأكيد. «مرفوعة» بلا شحنة
+  // فعلية فخ قديم لا يمنع الرفع الحقيقي؛ الممنوع شحنة/مرجع شركة موجود.
+  if (!isConfirmedStatus(order.status)) {
     throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
   }
-  if (db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id)) {
+  if (orderCarrierShipment(order.id)) {
     throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+  }
+  ensureShipmentAttempts();
+  if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
+    throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة غامضة عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة أولًا لحسمها بمرجع ORD-${order.id}`);
+  }
+  if (!Number.isInteger(Number(order.quantity)) || Number(order.quantity) < 1
+    || Number(order.quantity) > 100000) {
+    throw httpError(400, `الطلب ${order.id}: الكمية يجب أن تكون عددًا صحيحًا موجبًا`);
   }
   const serviceId = params.serviceId || 1;
   let zoneId = params.zoneId || order.zone_id;
@@ -1235,6 +1192,9 @@ async function shipOrder(order, params, actor) {
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
   const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
   const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
+  if (!zoneObj || !subzoneObj) {
+    throw httpError(400, `الطلب ${order.id}: المنطقة الفرعية لا تنتمي للمنطقة المختارة عند شركة التوصيل`);
+  }
   const deliveryFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
     ? Number(order.delevery)
     : (subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null);
@@ -1242,7 +1202,8 @@ async function shipOrder(order, params, actor) {
   const productPrice = order.price !== null && order.price !== undefined && order.price !== ''
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
-  if (productPrice === null) throw httpError(400, `الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
+  if (productPrice === null || !Number.isFinite(productPrice) || productPrice < 0
+    || productPrice > 100000000) throw httpError(400, `الطلب ${order.id}: سعر المنتج غير صالح أو سعر شحن المنطقة الفرعية غير معروف — حدّد السعر والمنطقة الفرعية`);
   // ربط SKU: يُرسل مع كل طلبية أولًا بالشكل الصحيح الذي تفرضه أخطاء
   // خادم الشركة الحي: shipmentProducts وحده بلا weight/piecesCount/price
   // في الأعلى وبلا typeCode داخل المنتج. إن رفضته الشركة صراحة لأن
@@ -1271,7 +1232,9 @@ async function shipOrder(order, params, actor) {
     || !/^\d+$/.test(String(resolvedVariant.variant.sku))) {
     throw httpError(400, `الطلب ${order.id}: اختر المتغير بمعرف SKU في خانة «المنتج» أولًا — المتغير يُحدَّد بمعرفه وحده، وإن لم يكن مسجلًا سجّله بمعرفه في قسم «المنتجات» ثم اختره`);
   }
-  if (!order.phone) throw httpError(400, 'رقم هاتف الزبون مفقود');
+  if (!order.phone || !/^09\d{8}$/.test(normalizePhone(params.phone || order.phone))) {
+    throw httpError(400, 'رقم هاتف الزبون مفقود أو غير صالح للرفع');
+  }
   // المخزون المعروف صفرًا أو أقل من كمية الطلبية: لا رفع ولا شحنة للشركة،
   // والخطأ يظهر توستًا أحمر في المفرد والجماعي. بلا كمية مدخلة لا منع.
   assertShipmentStockAvailable(catalog,
@@ -1313,6 +1276,8 @@ async function shipOrder(order, params, actor) {
     quantity: order.quantity,
     weight,
   });
+  db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
+    VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
   let created = null; let lastErr = null;
   for (const recipientMobile of phoneFormats) {
     try {
@@ -1329,10 +1294,27 @@ async function shipOrder(order, params, actor) {
       break;
     } catch (e) {
       lastErr = e;
-      if (!/recipient ?mobile|رقم هاتف/i.test(e.message)) throw e;
+      if (/recipient ?mobile|رقم هاتف/i.test(e.message) && e.status === 400) continue;
+      // رفض تحقق صريح = لم تُنشأ شحنة: تُمسح المحاولة ويُسمح بالتصحيح.
+      // غيره (مهلة/شبكة/502) غامض: تبقى المحاولة مانعة للتكرار.
+      if (e.status === 400 && e.graphqlErrors?.length) {
+        db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+      } else {
+        db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
+          .run(String(e.message || '').slice(0, 500), nowIso(), order.id);
+      }
+      throw e;
     }
   }
-  if (!created) throw lastErr || httpError(502, 'فشل إنشاء الشحنة عند شركة التوصيل');
+  if (!created) {
+    db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+    throw lastErr || httpError(502, 'فشل إنشاء الشحنة عند شركة التوصيل');
+  }
+  if (!String(created.code || '').trim()) {
+    db.prepare("UPDATE shipment_attempts SET state='ambiguous', error='رد بلا كود تتبع', updated_at=? WHERE order_id=?")
+      .run(nowIso(), order.id);
+    throw httpError(502, 'شركة التوصيل ردّت بلا كود تتبع — لم تُعلَّم الطلبية مرفوعة ولا تعيد الرفع، زامِن الشركة لحسم المحاولة بمرجعها');
+  }
   let shippingFee = deliveryFee;
   try {
     const fees = await client.fees({
@@ -1342,6 +1324,8 @@ async function shipOrder(order, params, actor) {
     if (fees) shippingFee = (fees.delivery || 0) + (fees.weight || 0) + (fees.collection || 0);
   } catch { /* الرسوم اختيارية عند الرفع */ }
   const statusCode = created?.status?.code || 'PKR';
+  db.exec('BEGIN');
+  try {
   db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
     subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
@@ -1370,6 +1354,9 @@ async function shipOrder(order, params, actor) {
       resolvedVariant?.variant?.sku ? `SKU ${resolvedVariant.variant.sku}` : '',
       `${zoneName} / ${subzoneName}`].filter(Boolean).join(' · '),
   });
+  db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+  db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
   // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
   let cfg = null;
   try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة، لم يُرسل الرفع للشيت:', e.message); }
@@ -1386,17 +1373,23 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
   // التحديث التلقائي كل دقيقة: لا كتابة إن لم يتغير شيء فعليًا،
   // وإلا بدت القاعدة "معدَّلة" كل دقيقة وأُعيد نسخها كاملة إلى Turso.
   const sameAmount = (a, b) => a == null || Number(a) === Number(b);
+  const noteChanged = (notes && notes !== (shipment.company_notes || ''))
+    || (cancellationReasonId != null && Number(cancellationReasonId) !== Number(shipment.cancellation_reason_id));
   if (shipment.status_code === statusCode && shipment.status_name === name
     && sameAmount(deliveredAmount, shipment.delivered_amount)
     && sameAmount(collectedAmount, shipment.collected_amount)
     && (paidToCustomer ? 1 : shipment.paid_to_customer) === shipment.paid_to_customer
-    && (!trackingUrl || trackingUrl === shipment.tracking_url)) return;
+    && (!trackingUrl || trackingUrl === shipment.tracking_url) && !noteChanged) return;
   db.prepare(`UPDATE shipments SET status_code=?, status_name=?,
     delivered_amount=COALESCE(?, delivered_amount), collected_amount=COALESCE(?, collected_amount),
-    paid_to_customer=?, tracking_url=COALESCE(NULLIF(?, ''), tracking_url), updated_at=? WHERE id=?`)
+    paid_to_customer=?, tracking_url=COALESCE(NULLIF(?, ''), tracking_url),
+    company_notes=CASE WHEN ? <> '' THEN ? ELSE company_notes END,
+    cancellation_reason_id=COALESCE(?, cancellation_reason_id),
+    updated_at=? WHERE id=?`)
     .run(statusCode, name, deliveredAmount ?? null, collectedAmount ?? null,
-      paidToCustomer ? 1 : shipment.paid_to_customer, safeTrackingUrl(trackingUrl), nowIso(), shipment.id);
-  if (shipment.status_code !== statusCode) {
+      paidToCustomer ? 1 : shipment.paid_to_customer, safeTrackingUrl(trackingUrl),
+      notes || '', notes || '', cancellationReasonId ?? null, nowIso(), shipment.id);
+  if (shipment.status_code !== statusCode || noteChanged) {
     addEvent(db, shipment.order_id, {
       type: 'delivery_status', from: shipment.status_name || shipment.status_code,
       to: name, source, actor,
@@ -1478,7 +1471,7 @@ function payoutOrderId(row) {
 }
 function insertPayoutShipment(payoutId, row, allocatedAmount, linkSource) {
   const cols = ['payout_id', 'code', 'order_id', 'amount', 'shipment_amount', 'link_source', 'linked_at', ...PAYOUT_SHIPMENT_FIELDS];
-  const shipmentAmount = row.shipment_amount ?? row.amount ?? row.customer_due ?? null;
+  const shipmentAmount = row.customer_due ?? row.due_amount ?? row.shipment_amount ?? row.amount ?? null;
   const info = db.prepare(`INSERT OR IGNORE INTO payout_shipments(${cols.join(', ')})
     VALUES(${cols.map(() => '?').join(',')})`).run(
     payoutId, row.code, payoutOrderId(row), roundMoney(allocatedAmount),
@@ -1645,31 +1638,59 @@ function payoutDetails(id) {
     complete: Math.abs(roundMoney(payout.amount - allocatedTotal)) <= 0.005,
   } };
 }
+function ensureCompanyPayoutPending() {
+  db.exec(`CREATE TABLE IF NOT EXISTS company_payout_pending (
+    code TEXT PRIMARY KEY, payload_json TEXT NOT NULL DEFAULT '{}', detected_at TEXT NOT NULL)`);
+}
 function recordDetectedCompanyPayout(candidates) {
-  const fresh = (candidates || []).filter((c) => c.code
+  ensureCompanyPayoutPending();
+  const dueOf = (c) => {
+    const v = c.customer_due ?? c.due_amount ?? c.amount;
+    return v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+  };
+  const fresh = (candidates || []).filter((c) => c.code && dueOf(c) !== null
     && !db.prepare('SELECT code FROM company_paid_shipments WHERE code = ?').get(c.code));
   if (!fresh.length) return null;
-  const amount = Math.round(fresh.reduce((a, c) => a + (Number(c.amount) || 0), 0) * 100) / 100;
+  const amount = Math.round(fresh.reduce((a, c) => a + dueOf(c), 0) * 100) / 100;
+  // مجموع غير موجب (مرتجعات وحدها): تبقى معلّقة لتقاصّ مع دفعة قادمة
+  if (amount <= 0) return null;
   const today = algiersToday();
   let payoutId = null;
-  if (amount > 0) {
+  db.exec('BEGIN');
+  try {
     const info = db.prepare(`INSERT INTO payouts(amount, payout_date, period, period_from, period_to, reference, note, created_by, source, created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?)`).run(amount, today, 'all', null, null,
       `${fresh.length} شحنة مدفوعة`, 'كُشف تلقائيًا من paidToCustomer في بيانات شركة التوصيل',
       'شركة التوصيل', 'company', nowIso());
     payoutId = Number(info.lastInsertRowid);
-  }
-  const cols = ['code', 'amount', 'payout_id', 'detected_date', 'created_at', ...PAYOUT_SHIPMENT_FIELDS];
-  const ins = db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(${cols.join(', ')})
-    VALUES(${cols.map(() => '?').join(',')})`);
-  for (const c of fresh) {
-    ins.run(c.code, Number(c.amount) || 0, payoutId, today, nowIso(),
-      ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(c, f)));
-  }
-  if (payoutId) for (const c of fresh) insertPayoutShipment(payoutId, c, c.amount, 'original_company');
-  const payout = payoutId ? db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId) : null;
+    const cols = ['code', 'amount', 'payout_id', 'detected_date', 'created_at', ...PAYOUT_SHIPMENT_FIELDS];
+    const ins = db.prepare(`INSERT OR IGNORE INTO company_paid_shipments(${cols.join(', ')})
+      VALUES(${cols.map(() => '?').join(',')})`);
+    for (const c of fresh) {
+      ins.run(c.code, dueOf(c), payoutId, today, nowIso(),
+        ...PAYOUT_SHIPMENT_FIELDS.map((f) => payoutShipmentValue(c, f)));
+      insertPayoutShipment(payoutId, { ...c, customer_due: dueOf(c) }, dueOf(c), 'original_company');
+      db.prepare('DELETE FROM company_payout_pending WHERE code=?').run(c.code);
+    }
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId);
   if (payout) notifyPushLater({ title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, roles: ['admin'] });
   return payout;
+}
+function processPendingCompanyPayouts() {
+  ensureCompanyPayoutPending();
+  const rows = db.prepare('SELECT payload_json FROM company_payout_pending ORDER BY detected_at, code').all();
+  if (!rows.length) return null;
+  const candidates = rows.map((r) => { try { return JSON.parse(r.payload_json); } catch { return null; } })
+    .filter(Boolean)
+    .map((c) => {
+      // مستحق أحدث من الشركة إن وصل بعد الرصد (تفاصيل/قائمة لاحقة)
+      const stored = db.prepare('SELECT customer_due FROM company_shipments WHERE code=?').get(c.code);
+      return stored?.customer_due !== null && stored?.customer_due !== undefined
+        ? { ...c, customer_due: stored.customer_due } : c;
+    });
+  return recordDetectedCompanyPayout(candidates);
 }
 function detectStoredCompanyPayoutOnce() {
   if (getSetting(db, 'companyPayoutBackfill20261220')) return null;
@@ -1749,7 +1770,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
   const client = deliveryClient();
   if (!client.configured) return { skipped: true, reason: 'not-configured' };
   companySyncRunning = true;
-  let checked = 0, changed = 0, imported = 0, pagesFetched = 0, remoteTotal = 0;
+  let checked = 0, changed = 0, imported = 0, pagesFetched = 0, remoteTotal = 0, remoteLastPage = 0, syncComplete = false;
   const seenCodes = new Set(); const statusCounts = {};
   const paidTransitions = [];
   const catalog = listCatalog(db);
@@ -1760,8 +1781,13 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
     for (let page = 1; ; page++) {
       if (page > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
       const remote = await client.listShipments(page, 100);
+      if (!remote || !Array.isArray(remote.data)) {
+        throw httpError(502, 'رد شركة التوصيل بلا قائمة شحنات صالحة');
+      }
       pagesFetched++;
+      const seenBeforePage = seenCodes.size;
       remoteTotal = Number(remote?.paginatorInfo?.total) || remoteTotal;
+      remoteLastPage = Number(remote?.paginatorInfo?.lastPage) || remoteLastPage;
       for (const r of remote?.data || []) {
         if (!r.code || seenCodes.has(r.code)) continue;
         seenCodes.add(r.code);
@@ -1779,8 +1805,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           sheet_product_name: existingCompany?.sheet_product_name || '', raw_json: rawJson,
         }], ordersForLinkRows)[0];
         if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
-          paidTransitions.push({
-            code: r.code, amount: r.customerDue,
+          const candidate = {
+            code: r.code, due_amount: r.customerDue ?? null,
             status_code: r.status?.code || '', status_name: r.status?.name || '',
             ref_number: r.refNumber || '', price: r.price ?? null,
             total_amount: r.totalAmount ?? null, delivery_fees: r.deliveryFees ?? null,
@@ -1793,28 +1819,26 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             recipient_subzone: r.recipientSubzone?.name || '',
             service_name: r.service?.name || '', description: r.description || '',
             sku: linked.sku || '', sheet_product_name: linked.sheet_product_name || '',
-            company_created_at: r.createdAt || null, company_notes: r.notes || '',
+            company_created_at: r.createdAt || null, company_notes: '',
             cancellation_reason_id: r.cancellationReasonId ?? null,
-            amount: r.amount ?? null, extra_weight_fees: r.extraWeightFees ?? null,
+            company_amount: r.amount ?? null, extra_weight_fees: r.extraWeightFees ?? null,
             collection_fees: r.collectionFees ?? null, collected_fees: r.collectedFees ?? null,
             all_due_fees: r.allDueFees ?? null, returning_due_fees: r.returningDueFees ?? null,
             returned_value: r.returnedValue ?? null, post_fees: r.postFees ?? null,
             tax: r.tax ?? null, delivery_commission: r.deliveryCommission ?? null,
             customer_due: r.customerDue ?? null,
-          });
+          };
+          paidTransitions.push(candidate);
+          // حفظ دائم لحظة الرصد: فشل صفحة لاحقة لا يضيّع السحب
+          ensureCompanyPayoutPending();
+          db.prepare(`INSERT OR IGNORE INTO company_payout_pending(code, payload_json, detected_at)
+            VALUES(?,?,?)`).run(r.code, JSON.stringify(candidate), nowIso());
         }
         if (existingCompany?.raw_json !== rawJson) {
           changed++;
           db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, company_notes, amount, extra_weight_fees, collection_fees, returning_due_fees, returned_value, post_fees, tax, delivery_commission, price_type_code, company_updated_at, delivery_date, raw_json, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=COALESCE(excluded.price, company_shipments.price), total_amount=COALESCE(excluded.total_amount, company_shipments.total_amount), delivery_fees=COALESCE(excluded.delivery_fees, company_shipments.delivery_fees), delivered_amount=COALESCE(excluded.delivered_amount, company_shipments.delivered_amount), collected_amount=COALESCE(excluded.collected_amount, company_shipments.collected_amount), collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=COALESCE(excluded.customer_due, company_shipments.customer_due), pending_collection_amount=COALESCE(excluded.pending_collection_amount, company_shipments.pending_collection_amount), return_fees=COALESCE(excluded.return_fees, company_shipments.return_fees), all_due_fees=COALESCE(excluded.all_due_fees, company_shipments.all_due_fees), collected_fees=COALESCE(excluded.collected_fees, company_shipments.collected_fees), attempts=excluded.attempts, description=excluded.description, amount=COALESCE(excluded.amount, company_shipments.amount), extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees), collection_fees=COALESCE(excluded.collection_fees, company_shipments.collection_fees), returning_due_fees=COALESCE(excluded.returning_due_fees, company_shipments.returning_due_fees), returned_value=COALESCE(excluded.returned_value, company_shipments.returned_value), post_fees=COALESCE(excluded.post_fees, company_shipments.post_fees), tax=COALESCE(excluded.tax, company_shipments.tax), delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission), price_type_code=CASE WHEN excluded.price_type_code <> '' THEN excluded.price_type_code ELSE company_shipments.price_type_code END, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, company_updated_at=COALESCE(excluded.company_updated_at, company_shipments.company_updated_at), delivery_date=COALESCE(excluded.delivery_date, company_shipments.delivery_date), sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, safeTrackingUrl(r.trackingUrl), r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', r.notes || '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
-        }
-        if (r.notes && r.notes !== existingCompany?.company_notes) {
-          const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments sh ON sh.order_id=o.id WHERE sh.code=? OR o.id=?').get(r.code,Number(String(r.refNumber||'').replace(/^ORD-/,''))||-1);
-          if(notifyCourierNote(db,{code:r.code,note:r.notes,order:linkedOrder}).created){
-            notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${r.code}: ${String(r.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${r.code}`,roles:['admin','confirmation']});
-            if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${r.code}: ${String(r.notes).slice(0,300)}`);
-          }
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=CASE WHEN excluded.ref_number <> '' THEN excluded.ref_number ELSE company_shipments.ref_number END, status_code=CASE WHEN excluded.status_code <> '' THEN excluded.status_code ELSE company_shipments.status_code END, status_name=CASE WHEN excluded.status_name <> '' THEN excluded.status_name ELSE company_shipments.status_name END, price=COALESCE(excluded.price, company_shipments.price), total_amount=COALESCE(excluded.total_amount, company_shipments.total_amount), delivery_fees=COALESCE(excluded.delivery_fees, company_shipments.delivery_fees), delivered_amount=COALESCE(excluded.delivered_amount, company_shipments.delivered_amount), collected_amount=COALESCE(excluded.collected_amount, company_shipments.collected_amount), collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=COALESCE(excluded.delivered_or_returned_date, company_shipments.delivered_or_returned_date), tracking_url=CASE WHEN excluded.tracking_url <> '' THEN excluded.tracking_url ELSE company_shipments.tracking_url END, company_created_at=COALESCE(excluded.company_created_at, company_shipments.company_created_at), recipient_name=CASE WHEN excluded.recipient_name <> '' THEN excluded.recipient_name ELSE company_shipments.recipient_name END, recipient_mobile=CASE WHEN excluded.recipient_mobile <> '' THEN excluded.recipient_mobile ELSE company_shipments.recipient_mobile END, recipient_address=CASE WHEN excluded.recipient_address <> '' THEN excluded.recipient_address ELSE company_shipments.recipient_address END, recipient_zone=CASE WHEN excluded.recipient_zone <> '' THEN excluded.recipient_zone ELSE company_shipments.recipient_zone END, recipient_subzone=CASE WHEN excluded.recipient_subzone <> '' THEN excluded.recipient_subzone ELSE company_shipments.recipient_subzone END, service_name=CASE WHEN excluded.service_name <> '' THEN excluded.service_name ELSE company_shipments.service_name END, customer_due=COALESCE(excluded.customer_due, company_shipments.customer_due), pending_collection_amount=COALESCE(excluded.pending_collection_amount, company_shipments.pending_collection_amount), return_fees=COALESCE(excluded.return_fees, company_shipments.return_fees), all_due_fees=COALESCE(excluded.all_due_fees, company_shipments.all_due_fees), collected_fees=COALESCE(excluded.collected_fees, company_shipments.collected_fees), attempts=COALESCE(excluded.attempts, company_shipments.attempts), description=CASE WHEN excluded.description <> '' THEN excluded.description ELSE company_shipments.description END, amount=COALESCE(excluded.amount, company_shipments.amount), extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees), collection_fees=COALESCE(excluded.collection_fees, company_shipments.collection_fees), returning_due_fees=COALESCE(excluded.returning_due_fees, company_shipments.returning_due_fees), returned_value=COALESCE(excluded.returned_value, company_shipments.returned_value), post_fees=COALESCE(excluded.post_fees, company_shipments.post_fees), tax=COALESCE(excluded.tax, company_shipments.tax), delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission), price_type_code=CASE WHEN excluded.price_type_code <> '' THEN excluded.price_type_code ELSE company_shipments.price_type_code END, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, company_updated_at=COALESCE(excluded.company_updated_at, company_shipments.company_updated_at), delivery_date=COALESCE(excluded.delivery_date, company_shipments.delivery_date), sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, safeTrackingUrl(r.trackingUrl), r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
         }
         if (existingCompany && existingCompany.status_code !== r.status?.code
             && ['DEX', 'RTS', 'OTR', 'RCV', 'RTRN'].includes(r.status?.code)) {
@@ -1865,12 +1889,19 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
               deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
               paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
               branchName: r.branch?.name || '', originBranchName: r.originBranch?.name || '',
-              attempts: r.attempts ?? null, notes: r.notes || '',
+              attempts: r.attempts ?? null, notes: '',
             }, 'delivery', actor);
+            markOrderUploaded(byCode.order_id, r.createdAt, actor, r.code);
           }
           continue;
         }
         const existing = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
+        if (existing && existing.code && existing.code !== r.code) {
+          // شحنة شركة ثانية لنفس الطلبية: لا تُدمج حالتها على الأولى
+          console.warn('شحنة شركة ثانية لطلبية واحدة، لم تُدمج:', order.id, existing.code, r.code);
+          markOrderUploaded(order.id, r.createdAt, actor, r.code);
+          continue;
+        }
         if (!existing) {
           db.prepare(`INSERT INTO shipments(order_id, code, ref_number, status_code, status_name,
             delivered_amount, collected_amount, paid_to_customer, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
@@ -1893,14 +1924,40 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             deliveredAmount: r.deliveredAmount, collectedAmount: r.collectedAmount,
             paidToCustomer: r.paidToCustomer, trackingUrl: r.trackingUrl,
             branchName: r.branch?.name || '', originBranchName: r.originBranch?.name || '',
-            attempts: r.attempts ?? null, notes: r.notes || '',
+            attempts: r.attempts ?? null, notes: '',
           }, 'delivery', actor);
         }
+        markOrderUploaded(order.id, r.createdAt, actor, r.code);
       }
       const info = remote?.paginatorInfo;
       const hasMore = info ? (info.hasMorePages ?? (Number(info.currentPage) < Number(info.lastPage)))
         : (remote?.data || []).length >= 100;
-      if (!hasMore || !(remote?.data || []).length) break;
+      if (!hasMore) { syncComplete = true; break; }
+      if (!(remote?.data || []).length) break;
+      if (seenCodes.size === seenBeforePage) break; // صفحة مكررة بلا جديد
+    }
+    // حسم محاولات الرفع الغامضة: مرجع موجود عند الشركة = أُنشئت،
+    // وسحب مكتمل بلا مرجع = لم تُنشأ فيُسمح بالرفع من جديد.
+    ensureShipmentAttempts();
+    for (const a of db.prepare('SELECT * FROM shipment_attempts').all()) {
+      const found = db.prepare('SELECT code, company_created_at FROM company_shipments WHERE ref_number=?').get(a.ref_number);
+      if (found) {
+        markOrderUploaded(a.order_id, found.company_created_at, actor, found.code);
+        db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(a.order_id);
+      } else if (syncComplete) {
+        db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(a.order_id);
+      }
+    }
+    // بعد سحب كامل: «مرفوعة» بلا شحنة ولا مرجع شركة رفع وهمي قديم
+    // يرجع مؤكدة بانتظار الرفع الفعلي فلا يبقى محبوسًا مخفيًا.
+    for (const o of syncComplete ? db.prepare(`SELECT id FROM orders WHERE status=?
+      AND id NOT IN (SELECT order_id FROM shipments)
+      AND ('ORD-' || id) NOT IN (SELECT ref_number FROM company_shipments)`).all(UPLOADED_STATUS) : []) {
+      db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), o.id);
+      addEvent(db, o.id, { type: 'status', from: UPLOADED_STATUS, to: 'مؤكدة',
+        source: 'delivery', actor,
+        note: 'لا شحنة لها عند شركة التوصيل بعد سحب كامل: رجعت بانتظار الرفع الفعلي' });
+      changed++;
     }
     applyCompanyWebhookNotes();
     // ملاحظة رجل التوصيل للمرتجعات: notes في القائمة ملاحظة التاجر للسائق
@@ -1987,12 +2044,12 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
         .run(nowIso(), row.status_code, row.code);
       changed++;
     }
-    setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
+    if (syncComplete) setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
     // بعد مزامنة الشركة: مسلمة سابقة لليوم لا تبقى باسم CONF-004،
     // والمسلمة من اليوم المنسوبة إليها تبقى لها ويبدأ عدّها.
     try { if (activeWorkspaceId === 1) zeroConf004DeliveredBeforeToday(db); } catch (e) { console.warn('تعذر تصفير مسلمة CONF-004 بعد مزامنة الشركة:', e.message); }
-    const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
-    return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout,
+    const detectedPayout = processPendingCompanyPayouts() || detectStoredCompanyPayoutOnce();
+    return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout, syncComplete,
       pagesFetched, remoteTotal: remoteTotal || checked, statusCounts,
       ...(collectCodes ? { codes: [...seenCodes] } : {}),
       lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt'),
@@ -2007,6 +2064,13 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
 // ولا تغيير لحالة طلبية المنصة اليدوية: المكتوب بيانات الشركة فقط.
 function saveCompanyShipmentFullDetail(code, detail) {
   if (!code || !detail) return { historyCount: 0, historyInserted: 0 };
+  if (detail.code && detail.code !== code) {
+    throw httpError(502, `تفاصيل شركة التوصيل لكود آخر (${detail.code}) غير المطلوب (${code})`);
+  }
+  db.prepare(`INSERT OR IGNORE INTO company_shipments(code, ref_number, status_code, status_name,
+    company_created_at, company_updated_at, raw_json, updated_at) VALUES(?,?,?,?,?,?,?,?)`)
+    .run(code, detail.refNumber || '', detail.status?.code || '', detail.status?.name || '',
+      detail.createdAt || null, detail.updatedAt || null, JSON.stringify(detail), nowIso());
   saveCompanyShipmentFees(code, detail);
   const notes = courierNotesOf(detail);
   const history = Array.isArray(detail.history) ? detail.history : [];
@@ -2100,6 +2164,20 @@ function saveCompanyShipmentFullDetail(code, detail) {
         WHERE code=?`).run(linked.sku || '', linked.sku || '',
         linked.sheet_product_name || '', linked.sheet_product_name || '', code);
     }
+  }
+  const local = db.prepare('SELECT * FROM shipments WHERE code=?').get(code);
+  if (local && detail.status?.code) {
+    updateShipmentStatus(local, {
+      statusCode: detail.status.code, statusName: detail.status.name,
+      deliveredAmount: detail.deliveredAmount, collectedAmount: detail.collectedAmount,
+      paidToCustomer: detail.paidToCustomer, trackingUrl: detail.trackingUrl,
+      branchName: detail.branch?.name || '', originBranchName: detail.originBranch?.name || '',
+      attempts: detail.attempts ?? null, notes: notes.courier || '',
+      cancellationReasonId: detail.cancellationReasonId ?? null,
+    }, 'delivery', 'system');
+    markOrderUploaded(local.order_id, detail.createdAt, 'system', code);
+  } else if (/^ORD-\d+$/.test(detail.refNumber || '')) {
+    markOrderUploaded(Number(detail.refNumber.slice(4)), detail.createdAt, 'system', code);
   }
   return { historyCount: history.length, historyInserted };
 }
@@ -2806,7 +2884,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 295 });
+      return sendJson(res, 200, { ok: true, version: 296 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3296,7 +3374,7 @@ const server = createServer(async (req, res) => {
         return fail(res, 400, 'معرف الشحنة في webhook غير صالح');
       }
       if (body.shipmentStatusCode !== undefined
-        && (typeof body.shipmentStatusCode !== 'string' || !/^[A-Z]{2,8}$/.test(body.shipmentStatusCode))) {
+        && (typeof body.shipmentStatusCode !== 'string' || !(body.shipmentStatusCode in SHIPMENT_STATUS_AR))) {
         return fail(res, 400, 'كود حالة الشحنة في webhook غير صالح');
       }
       if (body.deliveredAmount !== undefined && body.deliveredAmount !== null
@@ -3315,20 +3393,49 @@ const server = createServer(async (req, res) => {
         && (typeof body.refNumber !== 'string' || body.refNumber.length > 64)) {
         return fail(res, 400, 'مرجع الشحنة في webhook غير صالح');
       }
-      const shipment = db.prepare('SELECT * FROM shipments WHERE code = ? OR id = ?')
-        .get(String(body.shipmentCode || ''), Number(body.shipmentId) || -1);
+      // الهوية بكود التتبع أو مرجع ORD-<id> فقط: shipmentId معرف عند
+      // الشركة لا معرف صفنا المحلي، فلا يُطابَق به أبدًا.
+      const whCodeIn = String(body.shipmentCode || '').trim();
+      const whRef = String(body.refNumber || '').trim();
+      const refOrderId = /^ORD-(\d+)$/.exec(whRef)?.[1];
+      let shipment = whCodeIn
+        ? db.prepare('SELECT * FROM shipments WHERE code = ?').get(whCodeIn) : null;
+      if (!shipment && refOrderId) {
+        shipment = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(Number(refOrderId));
+      }
+      if (shipment && whCodeIn && shipment.code && shipment.code !== whCodeIn) {
+        return fail(res, 409, 'كود الشحنة لا يطابق مرجعها في webhook');
+      }
+      if (shipment && refOrderId && Number(refOrderId) !== shipment.order_id) {
+        return fail(res, 409, 'مرجع الشحنة لا يطابق كودها في webhook');
+      }
       const terminalStatuses = ['DTR', 'RTRN', 'RJCT'];
       const replayRegression = shipment && terminalStatuses.includes(shipment.status_code)
-        && body.shipmentStatusCode && !terminalStatuses.includes(body.shipmentStatusCode);
+        && body.shipmentStatusCode && body.shipmentStatusCode !== shipment.status_code;
       if (shipment && body.shipmentStatusCode && !replayRegression) {
         updateShipmentStatus(shipment, {
           statusCode: body.shipmentStatusCode,
-          deliveredAmount: body.deliveredAmount ?? null, collectedAmount: body.deliveredAmount ?? null,
+          deliveredAmount: body.shipmentStatusCode === 'DTR' ? (body.deliveredAmount ?? null) : null,
+          collectedAmount: null, // webhook لا يرسل المحصّل: لا يُخترع من المسلم
           notes: body.notes || '', cancellationReasonId: body.cancellationReasonId ?? null,
         }, 'webhook');
+        markOrderUploaded(shipment.order_id, null, 'webhook', shipment.code);
         if (body.shipmentStatusCode === 'DTR') {
           try { if (activeWorkspaceId === 1) zeroConf004DeliveredBeforeToday(db); } catch { /* المزامنة التالية تصحح النسبة */ }
         }
+      }
+      // شركة التوصيل مصدر خاناتها: حدّث صف الشركة أيضًا لا المحلي وحده
+      const whCompanyCode = whCodeIn || shipment?.code || '';
+      if (whCompanyCode && body.shipmentStatusCode && !replayRegression) {
+        db.prepare(`UPDATE company_shipments SET status_code=?, status_name=?,
+          delivered_amount=CASE WHEN ?='DTR' THEN COALESCE(?, delivered_amount) ELSE delivered_amount END,
+          collected_amount=collected_amount,
+          delivered_or_returned_date=CASE WHEN ? IN ('DTR','RTRN')
+            THEN COALESCE(delivered_or_returned_date, ?) ELSE delivered_or_returned_date END,
+          updated_at=? WHERE code=?`)
+          .run(body.shipmentStatusCode, SHIPMENT_STATUS_AR[body.shipmentStatusCode] || body.shipmentStatusCode,
+            body.shipmentStatusCode, body.deliveredAmount ?? null,
+            body.shipmentStatusCode, nowIso(), nowIso(), whCompanyCode);
       }
       // ملاحظة رجل التوصيل عند قرار الحالة (ومنها الرجوع النهائي) وسبب
       // الإلغاء يصلان في webhook فقط: يُحفظان كما هما دون اختراع سبب.
@@ -3350,7 +3457,7 @@ const server = createServer(async (req, res) => {
         }
       }
       if (whCode && body.notes) {
-        const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.id WHERE s.code=? OR o.id=?').get(whCode,Number(String(body.refNumber||'').replace(/^ORD-/,''))||-1);
+        const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.id WHERE s.code=? OR o.id=?').get(whCode,Number(/^ORD-([1-9]\d*)$/.exec(String(body.refNumber||''))?.[1] || 0)||-1);
         if(notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder}).created){
           notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${whCode}: ${String(body.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${whCode}`,roles:['admin','confirmation']});
           if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
@@ -3364,6 +3471,7 @@ const server = createServer(async (req, res) => {
           roles: ['admin', 'confirmation', 'shipping'],
         });
       }
+      invalidateBootstrapCache();
       return sendJson(res, 200, { ok: true });
     }
 
@@ -3536,17 +3644,21 @@ const server = createServer(async (req, res) => {
       try {
         const info = await tursoDownloadGeneration(gen, tmpPath);
         previewDb = new DatabaseSync(tmpPath, { readOnly: true });
-        const backupOrders = previewDb.prepare('SELECT id, status FROM orders').all();
-        const currentOrders = db.prepare('SELECT id, status FROM orders').all();
-        const currentById = new Map(currentOrders.map((o) => [o.id, o.status]));
+        const backupOrders = previewDb.prepare('SELECT id, status, dedupe_key, phone, product FROM orders').all();
+        const currentOrders = db.prepare('SELECT id, status, dedupe_key, phone, product FROM orders').all();
+        const currentById = new Map(currentOrders.map((o) => [o.id, o]));
         const backupById = new Map(backupOrders.map((o) => [o.id, o.status]));
-        const statusDiff = backupOrders.filter((o) => currentById.has(o.id) && currentById.get(o.id) !== o.status);
+        // الهوية id + dedupe_key + هاتف + منتج: id وحده لا يكفي إن أعيد استعماله
+        const sameIdentity = (a, b) => a && b && a.dedupe_key === b.dedupe_key
+          && a.phone === b.phone && a.product === b.product;
+        const statusDiff = backupOrders.filter((o) => sameIdentity(currentById.get(o.id), o)
+          && currentById.get(o.id).status !== o.status);
         const comparison = {
           backupOrders: backupOrders.length, currentOrders: currentOrders.length,
           statusDiffCount: statusDiff.length,
           onlyInBackup: backupOrders.filter((o) => !currentById.has(o.id)).length,
           onlyInCurrent: currentOrders.filter((o) => !backupById.has(o.id)).length,
-          statusDiffSample: statusDiff.slice(0, 20).map((o) => ({ id: o.id, current: currentById.get(o.id), backup: o.status })),
+          statusDiffSample: statusDiff.slice(0, 20).map((o) => ({ id: o.id, current: currentById.get(o.id)?.status, backup: o.status })),
         };
         if (path.endsWith('/preview')) {
           return sendJson(res, 200, { ok: true, generation: info, comparison });
@@ -3556,17 +3668,44 @@ const server = createServer(async (req, res) => {
         const preRestore = await tursoSnapshotNow(db, DB_PATH, 'pre-restore');
         if (!preRestore.ok) return fail(res, 502, 'تعذرت لقطة الحالة الحالية قبل الاسترجاع، لم يُغيَّر شيء');
         if (mode === 'statuses') {
-          const update = db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?');
+          let restored = 0; const skippedShipped = [];
           db.exec('BEGIN');
           try {
-            for (const o of statusDiff) update.run(o.status, nowIso(), o.id);
+            for (const o of statusDiff) {
+              const current = db.prepare('SELECT * FROM orders WHERE id=?').get(o.id);
+              if (!current) continue;
+              let target = o.status;
+              if (target === UPLOADED_STATUS && !orderCarrierShipment(o.id)) target = 'مؤكدة';
+              if (orderCarrierShipment(o.id) && target !== UPLOADED_STATUS) {
+                skippedShipped.push(o.id); continue;
+              }
+              if (current.status === target) continue;
+              const at = nowIso();
+              db.prepare(`UPDATE orders SET status=?,
+                confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
+                confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
+                cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
+                hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+                updated_at=? WHERE id=?`)
+                .run(target,
+                  isConfirmedStatus(target) && !isConfirmedStatus(current.status) ? 1 : 0, at,
+                  !isConfirmedStatus(target) && isConfirmedStatus(current.status) ? 1 : 0,
+                  !isConfirmedStatus(target) && isConfirmedStatus(current.status) ? 1 : 0,
+                  isCancelledStatus(target) ? 1 : 0, at,
+                  (!isCancelledStatus(target) && isCancelledStatus(current.status)) ? 1 : 0,
+                  at, o.id);
+              addEvent(db, o.id, { type: 'status', from: current.status || '', to: target,
+                source: 'restore', actor: user, note: `استرجاع حالات من جيل ${gen}` });
+              restored++;
+            }
             db.exec('COMMIT');
           } catch (e) { db.exec('ROLLBACK'); throw e; }
+          logAudit(user, 'استرجاع حالات طلبيات', 'backup', gen, `${restored} حالة، تخطي مرفوعة ${skippedShipped.length}`);
           const after = db.prepare('SELECT id, status FROM orders').all();
           const afterById = new Map(after.map((o) => [o.id, o.status]));
           const remainingDiff = backupOrders.filter((o) => afterById.has(o.id) && afterById.get(o.id) !== o.status).length;
-          return sendJson(res, 200, { ok: true, mode, restoredStatuses: statusDiff.length,
-            remainingDiff, preRestoreGen: preRestore.gen, generation: info, comparison });
+          return sendJson(res, 200, { ok: true, mode, restoredStatuses: restored,
+            skippedShipped, remainingDiff, preRestoreGen: preRestore.gen, generation: info, comparison });
         }
         // استبدال كامل: إصدار النسخة المسترجعة يُرفع فوق الحالي حتى لا
         // تعيدها نسخة خادم أخرى، ثم تُنسخ كجيل جديد يراه الجميع.
@@ -4017,23 +4156,42 @@ const server = createServer(async (req, res) => {
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
       if (body.orderIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
       let ids = [...new Set(body.orderIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
-      if (isConfirmation(user)) ids = ids.filter((id) => { const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o && orderBelongsToWorker(o,user.id); });
-      if (typeof body.status !== 'string' || !body.status || !PRE_SHIPMENT_STATUSES.includes(body.status)) {
-        return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
+      if (isConfirmation(user)) ids = ids.filter((id) => { const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o && orderWritableByWorker(o,user.id); });
+      const rawStatus = typeof body.status === 'string' ? body.status.trim() : null;
+      const status = rawStatus === 'بدون حالة' ? '' : rawStatus;
+      if (status === null || (status !== '' && !PRE_SHIPMENT_STATUSES.includes(status))) {
+        return fail(res, 400, status === UPLOADED_STATUS
+          ? '«مرفوعة لشركة التوصيل» لا تُعيَّن يدويًا — ارفع الطلبية فعليًا بزر الرفع'
+          : 'حالة ما قبل شحن غير معروفة');
       }
-      const status = body.status;
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
-      const upd = db.prepare('UPDATE orders SET status=?, confirmed_at=CASE WHEN ? AND confirmed_at IS NULL THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?');
-      let count = 0; const skipped = [];
+      let count = 0; const skipped = []; const changed = [];
       db.exec('BEGIN');
       try { for (const id of ids) {
-        const before = db.prepare('SELECT status FROM orders WHERE id=?').get(id);
-        if (!before || before.status === status) { skipped.push(id); continue; }
-        const at = nowIso(); upd.run(status, isConfirmedStatus(status) && status !== 'مرفوعة لشركة التوصيل' ? 1 : 0, at, at, id); count++; markWorked(db,id,user,status); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
+        const before = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        // ذات شحنة فعلية مجمّدة عند مرفوعة: لا خروج جماعي منها
+        if (!before || before.status === status || orderCarrierShipment(id)) { skipped.push(id); continue; }
+        const at = nowIso();
+        const confirmTransition = isConfirmedStatus(status) && !isConfirmedStatus(before.status);
+        const leavingConfirm = !isConfirmedStatus(status) && isConfirmedStatus(before.status);
+        db.prepare(`UPDATE orders SET status=?,
+          confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
+          confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
+          cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
+          hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+          updated_at=? WHERE id=?`)
+          .run(status, confirmTransition ? 1 : 0, at, leavingConfirm ? 1 : 0,
+            leavingConfirm ? 1 : 0, isCancelledStatus(status) ? 1 : 0, at,
+            (!isCancelledStatus(status) && isCancelledStatus(before.status)) ? 1 : 0, at, id);
+        count++; changed.push({ ...before, status });
+        markWorked(db,id,user,status,confirmTransition);
+        scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
         addEvent(db, id, { type: 'status', from: before.status || '', to: status, source: 'bulk', actor: user });
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
-      logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status} (${count})`);
+      logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
+      // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
+      pushOrdersToSheet(changed);
       return sendJson(res, 200, { ok: true, count, skipped });
     }
     if (path === '/api/orders/bulk-hide' && req.method === 'POST') {
@@ -4088,7 +4246,7 @@ const server = createServer(async (req, res) => {
       // ولا الاتصالات ولا الأسعار ولا الكمية. التأكيد والمدير كما كانا،
       // والمشاهد لا يعدّل شيئًا.
       if (!can(user, 'confirm')) return fail(res, 403, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
-      if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
+      if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
       if (isConfirmation(user) && ['price', 'delevery', 'total'].some((f) => body[f] !== undefined)) {
         return fail(res, 403, 'تعديل السعر أو الشحن أو الإجمالي للمدير فقط');
       }
@@ -4097,11 +4255,19 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, `حقل ${field} يجب أن يكون نصًا`);
         }
       }
-      const status = body.status !== undefined ? String(body.status ?? '').trim() : order.status;
+      const rawStatus = body.status !== undefined ? String(body.status ?? '').trim() : order.status;
+      const status = rawStatus === 'بدون حالة' ? '' : rawStatus;
       if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
-      if (body.status !== undefined && status !== order.status
-        && ![...PRE_SHIPMENT_STATUSES, 'بدون حالة'].includes(status)) {
-        return fail(res, 400, 'حالة طلب غير معروفة');
+      if (body.status !== undefined && status !== order.status) {
+        if (status === UPLOADED_STATUS) {
+          return fail(res, 400, '«مرفوعة لشركة التوصيل» لا تُعيَّن يدويًا — ارفع الطلبية فعليًا بزر الرفع');
+        }
+        if (status !== '' && !PRE_SHIPMENT_STATUSES.includes(status)) {
+          return fail(res, 400, 'حالة طلب غير معروفة');
+        }
+        if (orderCarrierShipment(order.id)) {
+          return fail(res, 409, 'هذه الطلبية مرفوعة فعليًا لشركة التوصيل — حالتها لا تتغير يدويًا');
+        }
       }
       const calls = body.calls !== undefined ? String(body.calls ?? '').slice(0, 100) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes ?? '').slice(0, 500) : order.notes;
@@ -4109,8 +4275,8 @@ const server = createServer(async (req, res) => {
       const moneyOk = (v) => typeof v !== 'boolean' && Number.isFinite(Number(v))
         && Number(v) >= 0 && Number(v) <= 100000000;
       if (body.quantity !== undefined && (typeof body.quantity === 'boolean'
-        || !Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1 || Number(body.quantity) > 100000)) {
-        return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
+        || !Number.isInteger(Number(body.quantity)) || Number(body.quantity) < 1 || Number(body.quantity) > 100000)) {
+        return fail(res, 400, 'الكمية يجب أن تكون عددًا صحيحًا 1 على الأقل');
       }
       if (body.total !== undefined && !moneyOk(body.total)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
       if (body.price !== undefined && body.price !== null && !moneyOk(body.price)) return fail(res, 400, 'سعر المنتج يجب أن يكون رقمًا غير سالب');
@@ -4121,7 +4287,7 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, `معرف ${field} غير صالح`);
         }
       }
-      const quantity = body.quantity !== undefined ? Math.max(1, Math.round(Number(body.quantity))) : order.quantity;
+      const quantity = body.quantity !== undefined ? Number(body.quantity) : order.quantity;
       const variant = body.variant !== undefined ? String(body.variant ?? '').slice(0, 500) : (order.variant || '');
       const price = body.price !== undefined ? (body.price === null ? null : Math.max(0, Number(body.price))) : (order.price ?? null);
       const delevery = body.delevery !== undefined ? (body.delevery === null ? null : Math.max(0, Number(body.delevery))) : (order.delevery ?? null);
@@ -4134,9 +4300,23 @@ const server = createServer(async (req, res) => {
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
       const patchAt = nowIso();
       const confirmTransition = status !== order.status && isConfirmedStatus(status)
-        && status !== 'مرفوعة لشركة التوصيل';
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, confirmed_at=CASE WHEN ? AND confirmed_at IS NULL THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?')
-        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, confirmTransition ? 1 : 0, patchAt, patchAt, order.id);
+        && !isConfirmedStatus(order.status);
+      const leavingConfirm = status !== order.status && !isConfirmedStatus(status)
+        && isConfirmedStatus(order.status);
+      db.exec('BEGIN');
+      try {
+      db.prepare(`UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?,
+        confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
+        confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
+        cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
+        hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+        updated_at=? WHERE id=?`)
+        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId,
+          confirmTransition ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
+          isCancelledStatus(status) && status !== order.status ? 1 : 0, patchAt,
+          !isCancelledStatus(status) ? 1 : 0,
+          (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
+          patchAt, order.id);
       if (price !== (order.price ?? null) || delevery !== (order.delevery ?? null) || total !== order.total) {
         const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;
         addEvent(db, order.id, { type: 'price', from: money(order.price, order.delevery, order.total),
@@ -4156,20 +4336,12 @@ const server = createServer(async (req, res) => {
       if (orderNotes !== (order.order_notes || '')) addEvent(db, order.id, { type: 'order_notes', from: order.order_notes || '', to: orderNotes, source: 'manual', actor: user });
       if (status !== order.status) logAudit(user, 'تغيير حالة', 'order', order.id, `${order.status || 'بدون حالة'} ← ${status || 'بدون حالة'}`);
       if (calls !== order.calls) logAudit(user, 'محاولات اتصال', 'order', order.id, `${order.calls || '—'} ← ${calls || '—'}`);
-      markWorked(db, order.id, user, status); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status); runCrmAutomations(true);
+      markWorked(db, order.id, user, status, confirmTransition); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status);
+      db.exec('COMMIT');
+      } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      runCrmAutomations(true);
       refreshPhoneProfiles(db);
-      let sheetWarning = '';
-      let cfg = null;
-      try { cfg = sheetConfig(); } catch (e) { sheetWarning = e.message; }
-      if (cfg) {
-      if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {
-        // الكتابة في الشيت في الخلفية: لا تُبطئ رد الحفظ في قاعدة البيانات
-        const push = (cfg.appsScriptUrl || cfg.appsScriptPushUrl)
-          ? pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes })
-          : writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
-        push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
-      }
-      }
+      const sheetWarning = pushOrdersToSheet([{ ...order, status, calls, notes }]);
       return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)], user)[0], sheetWarning });
     }
 
@@ -4400,7 +4572,7 @@ const server = createServer(async (req, res) => {
           const own = visibleOrders(user); const ownIds = new Set(own.map((o)=>o.id));
           const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
           const comp = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
-          const refId = Number(String(comp?.ref_number || '').replace(/^ORD-/, ''));
+          const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(comp?.ref_number || ''))?.[1] || 0);
           if (!ownIds.has(linked?.order_id) && !ownIds.has(refId)) return fail(res, 403, 'هذه الشحنة ليست من عملك');
         }
         const detail = await client.shipmentFullDetail(code);
@@ -4465,7 +4637,7 @@ const server = createServer(async (req, res) => {
       if (shipMatch && req.method === 'POST') {
         const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(shipMatch[1]));
         if (!order) return fail(res, 404, 'الطلب غير موجود');
-        if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
+        if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
         const shipment = await shipOrder(order, body, user);
         markWorked(db, order.id, user, 'مؤكدة'); refreshPhoneProfiles(db);
         logAudit(user, 'رفع لشركة التوصيل', 'order', order.id, `كود الشحنة ${shipment.code || ''}`);
@@ -4482,7 +4654,7 @@ const server = createServer(async (req, res) => {
           const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
           try {
             if (!order) throw new Error('الطلب غير موجود');
-            if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) throw new Error('هذه الطلبية ليست من عملك');
+            if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) throw new Error('هذه الطلبية ليست من عملك');
             const shipment = await shipOrder(order, body, user);
             markWorked(db, order.id, user, 'مؤكدة');
             results.push({ orderId: id, ok: true, code: shipment.code });
