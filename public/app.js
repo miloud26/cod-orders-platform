@@ -4898,7 +4898,7 @@ async function renderMembers() {
       <div class="row-actions member-actions">
         ${u.role === 'confirmation' ? `<button type="button" class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>
         <button type="button" class="btn outline worker-reset" data-id="${u.id}" data-name="${esc(personDisplayName(u))}">إعادة تعيين الحساب</button>` : ''}
-        ${isSelf ? '<span class="chip grey" title="تعطيل أو حذف نفسك ممنوع">تعطيل/حذف نفسك ممنوع</span>' : `<button type="button" class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}" data-role="${u.role}" data-name="${esc(personDisplayName(u))}">${u.role === 'confirmation' ? (u.active ? 'تعطيل العامل' : 'تفعيل العامل') : (u.active ? 'إيقاف' : 'تفعيل')}</button>`}
+        ${isSelf ? '<span class="chip grey self-lock-pill" title="تعطيل أو حذف نفسك ممنوع">تعطيل/حذف نفسك ممنوع</span>' : `<button type="button" class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}" data-role="${u.role}" data-name="${esc(personDisplayName(u))}">${u.role === 'confirmation' ? (u.active ? 'تعطيل العامل' : 'تفعيل العامل') : (u.active ? 'إيقاف' : 'تفعيل')}</button>`}
         <button type="button" class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
         ${isSelf ? '' : `<button type="button" class="btn danger del-user" data-id="${u.id}">حذف</button>`}
       </div>
