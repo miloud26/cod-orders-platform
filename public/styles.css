@@ -30,6 +30,26 @@ label input,label select,label textarea{margin-top:5px;font-weight:400}
 .auth-card{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);padding:32px;width:min(400px,100%)}
 .auth-logo{width:52px;height:52px;border-radius:14px;background:var(--red);color:#fff;font-weight:800;display:grid;place-items:center;margin-bottom:14px}
 .auth-card h1{font-size:22px;margin-bottom:4px}.auth-card p{margin:0 0 18px}
+.auth-shell{width:min(680px,100%);text-align:center}
+.auth-shell .auth-logo-img{margin-inline:auto}
+.auth-shell h1{font-size:26px;margin:14px 0 4px}
+.auth-shell>p{margin:0 0 22px}
+.auth-roles{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:18px}
+.auth-role-card{display:flex;flex-direction:column;align-items:center;gap:8px;padding:30px 22px 26px;background:var(--card);border:2px solid var(--border);border-radius:18px;box-shadow:var(--shadow);cursor:pointer;color:var(--body);font:inherit;text-align:center;transition:border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+.auth-role-card:hover{transform:translateY(-3px);border-color:#F5B08C;box-shadow:0 18px 40px rgba(16,36,62,.14)}
+.auth-role-card:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
+.auth-role-card.selected{border-color:#D9480F;background:linear-gradient(180deg,#FFF4EC,var(--card) 65%);box-shadow:0 18px 42px rgba(217,72,15,.18)}
+.auth-role-ic{width:62px;height:62px;display:grid;place-items:center;border-radius:50%;background:#FDECE4;color:#C2410C}
+.auth-role-card.selected .auth-role-ic{background:linear-gradient(145deg,#FF6A1F,#E84402);color:#fff;box-shadow:0 12px 26px rgba(240,78,2,.35)}
+.auth-role-ic svg{width:30px;height:30px}
+.auth-role-card b{font-size:19px;color:var(--ink,#10243E)}
+.auth-role-card>span:last-child{color:var(--muted,#5B6B7F);font-size:13.5px;font-weight:600;line-height:1.7}
+.auth-shell .auth-card{width:min(440px,100%);margin-inline:auto;text-align:start;animation:authFormIn .22s ease}
+@keyframes authFormIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+body.dark .auth-role-card.selected{background:linear-gradient(180deg,rgba(240,78,2,.16),var(--card) 65%)}
+body.dark .auth-role-card b{color:#E3F2FF}
+@media(max-width:560px){.auth-roles{grid-template-columns:1fr}.auth-role-card{padding:22px 18px}}
+@media(prefers-reduced-motion:reduce){.auth-role-card{transition:none}.auth-role-card:hover{transform:none}.auth-shell .auth-card{animation:none}}
 /* layout */
 #app{display:flex;min-height:100vh}
 #sidebar{width:248px;background:var(--sidebar);color:#fff;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;flex-shrink:0;transition:width .2s;z-index:40}

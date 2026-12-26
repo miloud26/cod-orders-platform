@@ -1002,13 +1002,40 @@ async function init() {
     await loadApp();
   }
 }
+function selectAuthRole(role, focusForm = true) {
+  state.authRole = role === 'owner' ? 'owner' : 'worker';
+  try { localStorage.authRoleChoice = state.authRole; } catch { /* اختيار العرض فقط */ }
+  document.querySelectorAll('[data-auth-role]').forEach((card) => {
+    const selected = card.dataset.authRole === state.authRole;
+    card.classList.toggle('selected', selected);
+    card.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+  $('#auth-form').hidden = false;
+  $('#auth-subtitle').textContent = state.authRole === 'owner'
+    ? 'الدخول كصاحب بزنس — أدخل معلومات حسابك'
+    : 'الدخول كعامل — أدخل معلومات حسابك';
+  if (focusForm) $('#auth-username').focus({ preventScroll: true });
+}
+document.querySelectorAll('[data-auth-role]').forEach((card) => {
+  card.addEventListener('click', () => selectAuthRole(card.dataset.authRole));
+});
 function showAuth() {
   hideBoot();
   $('#auth').hidden = false; $('#app').hidden = true;
   $('#auth-title').textContent = state.setupRequired ? 'إعداد أول مدير' : 'تسجيل الدخول';
-  $('#auth-subtitle').textContent = state.setupRequired
-    ? 'لا يوجد مستخدمون بعد. أنشئ حساب المدير الأول للمنصة.'
-    : 'لوحة تحكم طلبات الدفع عند الاستلام';
+  $('#auth-roles').hidden = !!state.setupRequired;
+  if (state.setupRequired) {
+    $('#auth-subtitle').textContent = 'لا يوجد مستخدمون بعد. أنشئ حساب المدير الأول للمنصة.';
+    $('#auth-form').hidden = false;
+  } else {
+    let savedRole = '';
+    try { savedRole = localStorage.authRoleChoice || ''; } catch { /* بلا اختيار محفوظ */ }
+    if (savedRole === 'worker' || savedRole === 'owner') selectAuthRole(savedRole, false);
+    else {
+      $('#auth-subtitle').textContent = 'اختر نوع الدخول للمتابعة';
+      $('#auth-form').hidden = true;
+    }
+  }
   $('#auth-submit').textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
   const fullNameLabel = $('#auth-full-name-label');
   if (fullNameLabel) fullNameLabel.hidden = !state.setupRequired;

@@ -37,10 +37,10 @@
     var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=266" as="script">
-<link rel="preload" href="/styles.css?v=103" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/app.js?v=267" as="script">
+<link rel="preload" href="/styles.css?v=104" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=103"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
+<noscript><link rel="stylesheet" href="/styles.css?v=104"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -94,16 +94,30 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 }catch(e){}})();
 </script>
 <div id="auth" class="auth-wrap" hidden>
-  <form id="auth-form" class="auth-card">
+  <div class="auth-shell">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
     <h1 id="auth-title">تسجيل الدخول</h1>
-    <p id="auth-subtitle" class="muted">لوحة تحكم طلبات الدفع عند الاستلام</p>
-    <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" name="full-name" autocomplete="name" maxlength="80"></label>
-    <label>اسم المستخدم للدخول<input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-    <label>كلمة المرور<input id="auth-password" name="password" type="password" autocomplete="current-password" required></label>
-    <p id="auth-error" class="error" role="alert" hidden></p>
-    <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
-  </form>
+    <p id="auth-subtitle" class="muted">اختر نوع الدخول للمتابعة</p>
+    <div class="auth-roles" id="auth-roles" role="group" aria-label="نوع الدخول">
+      <button type="button" class="auth-role-card" data-auth-role="worker" aria-pressed="false">
+        <span class="auth-role-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        <b>الدخول كعامل</b>
+        <span>طلبياتك المسندة إليك، التأكيد والتتبع</span>
+      </button>
+      <button type="button" class="auth-role-card" data-auth-role="owner" aria-pressed="false">
+        <span class="auth-role-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
+        <b>الدخول كصاحب بزنس</b>
+        <span>لوحة البزنس كاملة: الطلبيات والحسابات والإدارة</span>
+      </button>
+    </div>
+    <form id="auth-form" class="auth-card" hidden>
+      <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" name="full-name" autocomplete="name" maxlength="80"></label>
+      <label>اسم المستخدم للدخول<input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label>كلمة المرور<input id="auth-password" name="password" type="password" autocomplete="current-password" required></label>
+      <p id="auth-error" class="error" role="alert" hidden></p>
+      <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
+    </form>
+  </div>
 </div>
 
 <div id="app" hidden>
@@ -132,6 +146,6 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
-<script defer src="/app.js?v=266"></script>
+<script defer src="/app.js?v=267"></script>
 </body>
 </html>
