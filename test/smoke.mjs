@@ -2838,7 +2838,7 @@ try {
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
     appJs.includes("const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settings']")
       && appJs.includes("label: 'الطلبات والتتبع'")
-      && appJs.includes("label: 'أرباحك'") && appJs.includes("label: 'حسابي'")
+      && appJs.includes("label: 'أرباحي'") && appJs.includes("label: 'حسابي'")
       && appJs.includes("document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation())")
       && appJs.includes("const canUploadOrders = () => ['admin', 'confirmation']")
       && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
@@ -3029,7 +3029,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=244') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=245') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3373,7 +3373,7 @@ try {
   const distACookie = (await call('/api/login', { method: 'POST', body: { username: 'distA', password: 'distA-pass-1' } })).cookie;
   const earnSalary = (await call('/api/workers/me/earnings', { cookie: distACookie })).data.earnings;
   const earnOtherForbidden = await call(`/api/workers/${wIds.distD}/earnings`, { cookie: distACookie });
-  check('أرباحك: عمولة مستلمة ومؤكدة وراتب، والعامل لا يرى أرباح غيره',
+  check('أرباحي: عمولة مستلمة ومؤكدة وراتب، والعامل لا يرى أرباح غيره',
     earnDeliveredOk && earnConfirmedOk && earnSalary.due === 1500 && earnOtherForbidden.status === 403,
     JSON.stringify({ earn, salary: earnSalary.due }));
   // إعادة تعيين حساب العامل: خط بداية جديد دون حذف طلبية أو عملية أو مفاهمة
@@ -3483,6 +3483,38 @@ try {
         && company.filter((x) => x.status_code === 'DTR').every((x) => x.attributed_worker_id === wid)
         && company.find((x) => x.code === 'C4D-4').attributed_worker_id === null,
       JSON.stringify({ missing, first, earn: earn.stats, due: earn.due, rows, company }));
+    d.close(); }
+  // كل المسلمة إلى ADM-001: تُغيَّر من CONF-004 إليه بلا تغيير حالة أو مال
+  { const { openDb } = await import('../src/db.js');
+    const { attributeAllDeliveredToAdm001, workerEarnings } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'adm001-delivered.db'));
+    const missing = attributeAllDeliveredToAdm001(d);
+    const now = new Date().toISOString();
+    const adm = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code) VALUES('miloud','ميلود','x','admin',1,?,'ADM-001')").run(now).lastInsertRowid);
+    const conf = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('conf4x','عامل أربعة','x','confirmation',1,?,'CONF-004','CONF-004')").run(now).lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,day,created_at,updated_at,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const o1 = Number(insO.run('a1-1','منتج','زبون','0911',110,'مرفوعة لشركة التوصيل','2026-12-20',now,now,conf,conf,conf,'conf-004-delivered-20261226').lastInsertRowid);
+    const o2 = Number(insO.run('a1-2','منتج','زبون','0912',220,'مؤكدة','2026-12-20',now,now,conf,conf,conf,'').lastInsertRowid);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(o1,'A1-1','DTR','تم التسليم',now,now);
+    try { d.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch {}
+    d.prepare("INSERT INTO company_shipments(code,ref_number,status_code,status_name,delivered_or_returned_date,company_created_at,updated_at,total_amount,attributed_worker_id) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run('A1-9','','DTR','تم التسليم','2026-12-21',now,now,440,conf);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',5,'LYD',?)").run(adm, now);
+    const first = attributeAllDeliveredToAdm001(d);
+    const earn = workerEarnings(d, adm);
+    const rows = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source FROM orders ORDER BY id').all();
+    const company = d.prepare('SELECT attributed_worker_id,total_amount FROM company_shipments').all();
+    const second = attributeAllDeliveredToAdm001(d);
+    check('كل المسلمة مسنودة إلى ADM-001 ويُغيَّر معرف العامل فيها إليه بلا تغيير حالة أو مال',
+      missing.found === false && first.deliveredOrders === 1 && first.totalDelivered === 2
+        && rows[0].assigned_to_id === adm && rows[0].worked_by_id === adm && rows[0].confirmed_by_id === adm
+        && rows[0].assignment_source === 'adm-001-delivered-20261226'
+        && rows[0].status === 'مرفوعة لشركة التوصيل' && rows[0].total === 110
+        && rows[1].assigned_to_id === conf && rows[1].total === 220
+        && company.every((x) => x.attributed_worker_id === adm && x.total_amount === 440)
+        && earn.stats.delivered === 2 && earn.due === 10
+        && second.changedOrders === 0 && second.changedCompanyShipments === 0,
+      JSON.stringify({ missing, first, second, rows, company, earn: earn.stats, due: earn.due }));
     d.close(); }
   // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
   { const { openDb } = await import('../src/db.js');
@@ -3681,10 +3713,10 @@ try {
       && Array.isArray(perfEvents.data.companyHistory)
       && Array.isArray(perfEvents.data.payoutShipments)
       && perfPhone?.status === 200 && !!perfPhone.data.profile);
-  check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحك',
+  check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحي',
     appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-sel')
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
-      && appJsFinal.includes("label: 'أرباحك'") && appJsFinal.includes('renderEarnings')
+      && appJsFinal.includes("label: 'أرباحي'") && appJsFinal.includes('renderEarnings') && !appJsFinal.includes('أرباح المستلمة:') && !appJsFinal.includes('المستحق المعروض كبيرًا') && !appJsFinal.includes('أرباحك')
       && droviaStylesCss.includes('.nav-dropdown { margin: 0; }') && droviaStylesCss.includes('.nav-dropdown summary { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; color:#E5E7EB; padding:10px 12px;') && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
 
   // حزمة CRM: حالات حرفية، إعادة اتصال، ثقة، بحث، تدقيق، أتمتة، فروقات

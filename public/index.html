@@ -25,7 +25,7 @@
   var parts=location.pathname.replace(/^\//,'').split('/');
   var routes=['overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
   var view=parts[0]==='product'&&parts[1]?'product':routes.indexOf(parts[0])>=0?parts[0]:'overview';
-  var titles={overview:'نظرة عامة',orders:'الطلبيات',search:'البحث',earnings:'أرباحك',product:decodeURIComponent(parts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',settings:'الإعدادات'};
+  var titles={overview:'نظرة عامة',orders:'الطلبيات',search:'البحث',earnings:'أرباحي',product:decodeURIComponent(parts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',settings:'الإعدادات'};
   document.documentElement.dataset.route=view;
   document.documentElement.dataset.routeTitle=titles[view]||'KORVEX';
   document.title=(titles[view]||'KORVEX')+' — لوحة تحكم البزنس';
@@ -37,7 +37,7 @@
     var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=244" as="script">
+<link rel="preload" href="/app.js?v=245" as="script">
 <link rel="preload" href="/styles.css?v=92" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/styles.css?v=92"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
@@ -132,6 +132,6 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
-<script defer src="/app.js?v=244"></script>
+<script defer src="/app.js?v=245"></script>
 </body>
 </html>

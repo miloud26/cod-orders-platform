@@ -882,8 +882,8 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
 // «الطلبيات» من أول لحظة، لا نظرة عامة ولا عدّادات محذوفة.
 let bootstrapDataReady = false;
 function pageHeading() {
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'الطلبات والتتبع' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: isAdmin() ? 'الإعدادات' : 'حسابي', search: 'البحث' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: isAdmin() ? 'Settings' : 'My account', search: 'Search' };
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحي', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'الطلبات والتتبع' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: isAdmin() ? 'الإعدادات' : 'حسابي', search: 'البحث' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'My earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: isAdmin() ? 'Settings' : 'My account', search: 'Search' };
   const en = state.adminLang === 'en';
   const adminHome = isAdmin() && state.view === 'overview';
   return {
@@ -1389,11 +1389,11 @@ function renderNav() {
   let html = '';
   if (isConfirmation()) {
     // الجانب لعامل التأكيد حرفيًا: الطلبيات، البحث، الطلبات والتتبع،
-    // أرباحك، حسابي — أي شيء آخر لا يراه.
+    // أرباحي، حسابي — أي شيء آخر لا يراه.
     html += navItem({ view: 'orders', icon: 'orders', label: 'الطلبيات', count: state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
     html += navItem({ view: 'shipments', icon: 'shipments', label: 'الطلبات والتتبع', count: state.shipments.length });
-    html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحك' });
+    html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحي' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'حسابي' });
   } else if (isAdmin()) {
     html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
@@ -1411,6 +1411,7 @@ function renderNav() {
     html += navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
+    html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحي' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
     html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
@@ -2907,7 +2908,7 @@ async function renderTeam() {
 
 
 async function renderEarnings() {
-  crmLoading('أرباحك', '#earn-apply');
+  crmLoading('أرباحي', '#earn-apply');
   const from = state.earnFrom || '', to = state.earnTo || '';
   let e;
   try { e = (await api(`/api/workers/me/earnings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).earnings; }
@@ -2915,7 +2916,7 @@ async function renderEarnings() {
   if (state.view !== 'earnings') return;
   const c = e.compensation, st = e.stats;
   $('#content').innerHTML = `<div class="dorvilo-page">
-    <div class="card dorvilo-work-filters"><h3>أرباحك · ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h3>
+    <div class="card dorvilo-work-filters"><h3>أرباحي · ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h3>
       <div class="dorvilo-work-filter-grid">
         <label>من تاريخ<input type="date" id="earn-from" name="earn-from" value="${esc(from)}"></label>
         <label>إلى تاريخ<input type="date" id="earn-to" name="earn-to" value="${esc(to)}"></label>
@@ -2923,7 +2924,7 @@ async function renderEarnings() {
       </div></div>
     <div class="card" style="text-align:center;padding:28px">
       ${e.resetAt ? `<div class="muted">حسابك من جديد منذ ${esc(String(e.resetAt).replace('T', ' ').slice(0, 16))}</div>` : ''}
-      <div class="muted">${c.type === 'salary' ? 'راتبك الشهري' : 'أرباحك المستحقة في الفترة'}</div>
+      <div class="muted">${c.type === 'salary' ? 'راتبك الشهري' : 'أرباحي المستحقة في الفترة'}</div>
       <div style="font-size:42px;font-weight:900;color:#D9480F">${c.type === 'commission' && !c.amount ? '—' : fmt(e.due) + ' ' + esc(c.currency)}</div>
       <div class="muted">${c.type === 'salary' ? 'مفاهمتك راتب شهري ثابت'
         : c.amount ? `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}` : `مبلغ العمولة غير مضبوط بعد من المدير · المحسوبة ${e.basisCount}`}</div>
@@ -2936,8 +2937,6 @@ async function renderEarnings() {
       <div class="work-counter"><b>${st.confirmationRate === null ? '—' : st.confirmationRate + '%'}</b><span>نسبة تأكيدك</span></div>
       <div class="work-counter"><b>${st.deliveryRate === null ? '—' : st.deliveryRate + '%'}</b><span>نسبة توصيلك</span></div>
     </div>
-    ${c.type === 'commission' ? `<div class="card"><p>أرباح المستلمة: <b>${fmt(e.deliveredEarnings)} ${esc(c.currency)}</b> · أرباح المؤكدة: <b>${fmt(e.confirmedEarnings)} ${esc(c.currency)}</b></p>
-      <p class="muted">المستحق المعروض كبيرًا حسب قاعدة مفاهمتك فقط (${c.basis === 'confirmed' ? 'المؤكدة' : 'المستلمة'})، ولا يُحسب عمل غيرك لك.</p></div>` : ''}
   </div>`;
   $('#earn-apply').addEventListener('click', (e) => {
     e.currentTarget.disabled = true; e.currentTarget.textContent = 'جارٍ التحميل…';
@@ -3601,7 +3600,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
       const src = { 'round-robin': 'توزيع دوري', product: 'منتج مخصص', manual: 'يدوي',
         'redistributed-round-robin': 'إعادة قسمة دورية بعد تعطيل عامل',
         'redistributed-product': 'إعادة قسمة لعامل المنتج بعد تعطيل عامل',
-        'conf-004-attribution': 'نسبة CONF-004' }[o.assignment_source] || o.assignment_source || '';
+        'conf-004-attribution': 'نسبة CONF-004', 'conf-004-delivered-20261226': 'كل المسلمة باسم CONF-004', 'adm-001-delivered-20261226': 'كل المسلمة باسم ADM-001' }[o.assignment_source] || o.assignment_source || '';
       return item('العامل المسندة إليه', w
         ? `${personDisplayName(w)} (${personCode(w)})${w.active ? '' : ' · معطّل'}${src ? ' · ' + src : ''}${o.assigned_at ? ' · ' + fmtDate(o.assigned_at) : ''}`
         : 'غير مسندة — لا عامل تأكيد نشط');

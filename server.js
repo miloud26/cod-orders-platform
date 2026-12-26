@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004 } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004, attributeAllDeliveredToAdm001 } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
@@ -386,6 +386,9 @@ attributeReceivedOrdersToConf004(db);
 // طلب ميلود 2026-12-26: كل المسلمة كليًا باسم CONF-004 حتى تظهر في أرباحه،
 // مرة واحدة، دون تغيير حالات أو أموال.
 attributeAllDeliveredToConf004(db);
+// طلب ميلود 2026-12-26 لاحقًا: كل المسلمة مسنودة إليه ADM-001 ويُغيَّر
+// معرف العامل فيها إلى ADM-001، دون تغيير حالات أو أموال.
+attributeAllDeliveredToAdm001(db);
 // الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
 autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
@@ -3703,7 +3706,7 @@ const server = createServer(async (req, res) => {
     };
     if (path === '/api/workers/me/earnings' && req.method === 'GET') {
       if (!need('read')) return;
-      if (!isConfirmation(user)) return fail(res, 403, 'أرباحك لعامل التأكيد');
+      if (!isConfirmation(user) && user.role !== 'admin') return fail(res, 403, 'أرباحي لعامل التأكيد والمدير');
       const rangeError = earningsRangeError();
       if (rangeError) return fail(res, 400, rangeError);
       return sendJson(res, 200, { earnings: workerEarnings(db, user.id,
