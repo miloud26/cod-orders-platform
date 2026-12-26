@@ -4531,7 +4531,6 @@ function openPayoutModal(defaultPeriod = 'all', suggestedAmount = null) {
 // بوب اب تفاصيل السحب: كل شيء مخزن في قاعدة البيانات يظهر هنا فقط —
 // مبلغ السحب وتاريخه ومصدره، والطرود المسلّمة والمرتجعة بمستحق كل طرد.
 let payoutMonthFilter = 'all';
-let financeDiscLimit = 25; // فروقات المالية: صفحات بعرض المزيد، لا 357 بطاقة دفعة واحدة
 const payoutShipmentKind = (x) => (x.status_code === 'DTR' ? 'delivered'
   : PAYOUT_RETURNED_CODES.includes(x.status_code) ? 'returned' : 'other');
 function payoutDetailsHtml(detailsList) {
@@ -4770,22 +4769,7 @@ function renderPayouts() {
       <button type="button" class="btn primary dorvilo-payout-details" data-id="${x.id}">تفاصيل</button>
     </div>`;
   };
-  const disc = admin ? (state.financeDiscrepancies || []) : [];
-  const discShown = disc.slice(0, financeDiscLimit);
-  const discStatusAr = (code) => ({ DTR: 'مسلّمة', RTS: 'مرتجعة في الطريق', OTR: 'مرتجعة في الطريق', RCV: 'مرتجعة دخلت المخزن', RTRN: 'مرتجعة دخلت المخزن', RJCT: 'مرفوضة' }[code]
-    || TOWARD_CUSTOMER_SHIP_STATUSES.find(([c]) => c === code)?.[1] || code || '—');
-  const discMoney = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : fmt(v));
-  const discHtml = disc.length ? `<div class="card"><h3>فروقات المال والرسوم <span class="count">(${discShown.length} من أصل ${disc.length})</span></h3>
-    ${discShown.map((x) => `<div class="order-card"><b>${esc(x.type)} · <span dir="ltr">${esc(x.code)}</span></b>${x.refNumber ? ` <span class="chip" dir="ltr">${esc(x.refNumber)}</span>` : ''} <span class="chip grey">${esc(discStatusAr(x.status))}</span>
-      <div>${esc(x.details)}</div>
-      <div class="cell-sub">متوقع ${discMoney(x.expected)} · فعلي ${discMoney(x.actual)} · فرق ${discMoney(x.difference)}</div></div>`).join('')}
-    ${disc.length > discShown.length ? `<div class="dorvilo-more"><span>المعروض ${discShown.length} من ${disc.length} فرقًا</span>
-      <button type="button" class="btn outline" id="finance-disc-more">عرض المزيد (${Math.min(25, disc.length - discShown.length)})</button>
-      <button type="button" class="btn outline" id="finance-disc-all">عرض الكل (${disc.length})</button></div>`
-    : disc.length > 25 ? `<div class="dorvilo-more"><span>المعروض الكل (${disc.length})</span>
-      <button type="button" class="btn outline" id="finance-disc-less">طيّ إلى أول 25</button></div>` : ''}
-    </div>` : '';
-  $('#content').innerHTML = `${discHtml}<div class="card table-card payout-page${admin ? ' dorvilo-page dorvilo-payouts' : ''}">
+  $('#content').innerHTML = `<div class="card table-card payout-page${admin ? ' dorvilo-page dorvilo-payouts' : ''}">
     <div class="toolbar payout-toolbar">
       <h3>${admin ? 'المدفوعات' : '🏧 تواريخ السحب'} <span class="count">(${visible.length})</span></h3>
       <div class="spacer"></div>
@@ -4807,9 +4791,6 @@ function renderPayouts() {
     </div>`
     : `<div class="empty"><div class="big">🏧</div><b>${list.length ? 'لا سحبات في هذا الشهر' : 'لا سحبات مسجّلة بعد'}</b></div>`}
     </div>`;
-  $('#finance-disc-more')?.addEventListener('click', () => { financeDiscLimit += 25; preserveUi(renderPayouts); });
-  $('#finance-disc-all')?.addEventListener('click', () => { financeDiscLimit = disc.length; preserveUi(renderPayouts); });
-  $('#finance-disc-less')?.addEventListener('click', () => { financeDiscLimit = 25; preserveUi(renderPayouts); });
   $('#payout-month')?.addEventListener('change', (e) => { payoutMonthFilter = e.target.value; preserveUi(renderPayouts); });
   $('#payout-add-page')?.addEventListener('click', () => openPayoutModal(state.period));
   document.querySelectorAll('.payout-date-btn').forEach((el) => el.addEventListener('click', () => {
