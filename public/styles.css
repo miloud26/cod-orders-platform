@@ -1931,3 +1931,41 @@ body.dark .best-products-empty b{color:#F4F7FA}
   .dorvilo-logo-topbar{width:min(104px,36vw)}
   th,td{padding:7px 5px;font-size:12px}
 }
+
+
+/* طبقة تحسين الواجهة: هرمية هادئة، مقياس مسافات، أرقام جدولية،
+   تركيز مرئي وحركة محترمة — بمبادئ refactoring-ui وdashboard-design
+   وweb-design-guidelines، دون تغيير بنية أو بيانات */
+:root{--space-1:4px;--space-2:8px;--space-3:16px;--space-4:24px;--space-5:32px;
+  --text-xs:12px;--text-sm:13px;--text-base:14px;--text-lg:16px;--text-xl:20px;
+  --leading-tight:1.25;--leading-body:1.6}
+body{line-height:var(--leading-body);text-rendering:optimizeLegibility;
+  -webkit-font-smoothing:antialiased}
+h1,h2,h3{text-wrap:balance;line-height:var(--leading-tight)}
+p,li,.cell-sub,.kpi-label{text-wrap:pretty}
+.kpi-num,.fee-box .v,.donut-center,td,th,.nav-count,.status-pill .n,
+.dorvilo-payout-amount b{font-variant-numeric:tabular-nums}
+th{font-size:var(--text-xs);letter-spacing:.01em}
+label{font-size:var(--text-sm);color:var(--muted);font-weight:600}
+.card h3{font-size:var(--text-lg);margin-bottom:var(--space-3)}
+.grid{gap:var(--space-3)}
+.grid.kpi{align-items:stretch}
+.grid.kpi>*{height:100%}
+.progress{height:3px}
+::selection{background:rgba(217,72,15,.18)}
+button,a,input,select,textarea,[tabindex]{-webkit-tap-highlight-color:transparent}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid #D9480F;outline-offset:2px}
+input:focus,select:focus,textarea:focus{border-color:#D9480F;
+  box-shadow:0 0 0 3px rgba(217,72,15,.14);outline:none}
+.btn,.icon-btn,.nav-item,.status-pill,.ship-status-chip{
+  transition:background-color .15s ease,border-color .15s ease,
+    color .15s ease,transform .1s ease}
+.btn:active,.icon-btn:active{transform:translateY(1px)}
+.empty b{display:block;color:var(--ink);font-size:var(--text-lg);margin-bottom:var(--space-1)}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;
+    animation-iteration-count:1!important;transition-duration:.01ms!important;
+    scroll-behavior:auto!important}
+}
