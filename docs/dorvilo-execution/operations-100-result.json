@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-26T09:23:45.619Z",
-  "durationMs": 114019,
+  "generatedAt": "2026-12-26T09:51:54.119Z",
+  "durationMs": 88660,
   "metrics": {
     "accountsCreated": 100,
     "logins": 100,
@@ -20,29 +20,29 @@
   "concurrency": {
     "5": {
       "ok": 5,
-      "ms": 182
+      "ms": 134
     },
     "10": {
       "ok": 10,
-      "ms": 283
+      "ms": 332
     },
     "25": {
       "ok": 25,
-      "ms": 808
+      "ms": 790
     },
     "50": {
       "ok": 50,
-      "ms": 1543
+      "ms": 1524
     },
     "100": {
       "ok": 100,
-      "ms": 3045
+      "ms": 3167
     }
   },
   "latencyMs": {
-    "p50": 419,
-    "p95": 1915,
-    "p99": 2931,
+    "p50": 284,
+    "p95": 1711,
+    "p99": 2800,
     "requests": 1465
   },
   "companies": [
@@ -684,5 +684,5 @@
   ],
   "failures": [],
   "failureCount": 0,
-  "tmpDb": "/tmp/korvex-ops100-Zmk1Os"
+  "tmpDb": "/tmp/korvex-ops100-f6Rx16"
 }

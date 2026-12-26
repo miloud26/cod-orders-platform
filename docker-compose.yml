@@ -5,8 +5,16 @@ services:
       - "3000:3000"
     environment:
       # ضع سرًا طويلًا عشوائيًا هنا أو في ملف .env بجانب هذا الملف
-      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+      APP_SECRET: ${APP_SECRET:?Set a long random APP_SECRET in .env}
     volumes:
       # قاعدة البيانات تبقى هنا حتى بعد إعادة بناء الحاوية
       - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     restart: unless-stopped

@@ -2,10 +2,10 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, statSync } from 'node:fs';
 import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
-import { ROLES, can, hashPassword, verifyPassword, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
+import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
@@ -18,6 +18,7 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
+import { safeTrackingUrl, readLimitedJson, isAllowedPushEndpoint, assertSafeOutboundUrl } from './src/url-safety.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // تحميل .env بسيط دون تبعيات
@@ -212,28 +213,68 @@ function workspaceIdForOwner(username) {
   // مساحة المنصة الأصلية قد يكون سجلها قديمًا فارغًا؛ صاحبها أول مدير.
   return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
 }
-function sendStatusPage(res, status, title, message) {
+const ADMIN_VIEWS = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions'];
+const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings'];
+const SHARED_VIEWS = ['orders','search','shipments','settings'];
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function sendStatusPage(res, status, title, message, links = null) {
+  const safeLinks = Array.isArray(links) && links.length ? links : [
+    { href: '/login', label: 'تسجيل الدخول' },
+    { href: '/', label: 'الصفحة الرئيسية', secondary: true },
+  ];
+  const linksHtml = safeLinks.map((link) => {
+    const href = /^\/[A-Za-z0-9/_-]*$/.test(String(link.href || '')) ? link.href : '/';
+    return `<a${link.secondary ? ' class="secondary"' : ''} href="${escapeHtml(href)}">${escapeHtml(link.label)}</a>`;
+  }).join('');
   const body = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<title>${title} — KORVEX</title><style>`
+    + `<title>${escapeHtml(title)} — KORVEX</title><style>`
     + `body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#F3F5F7;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;text-align:center}`
     + `main{width:min(520px,100%);background:#fff;border:1px solid #E2E8F0;border-radius:18px;padding:36px 28px;box-shadow:0 24px 56px rgba(16,36,62,.13)}`
     + `h1{margin:0 0 12px;font-size:30px}p{margin:0 0 24px;color:#5B6B7F;font-weight:650;line-height:1.8}`
     + `a{display:inline-block;margin:4px;padding:11px 22px;border-radius:9px;background:#F04E02;color:#fff;text-decoration:none;font-weight:900}`
     + `a.secondary{background:#fff;color:#10243E;border:1.5px solid #D7DEE5}</style></head><body><main>`
-    + `<h1>${title}</h1><p>${message}</p><a href="/login">تسجيل الدخول</a>`
-    + `<a class="secondary" href="/">الصفحة الرئيسية</a></main></body></html>`;
+    + `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${linksHtml}</main></body></html>`;
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   return res.end(body);
 }
-function tenantPageAccess(req, username) {
+function sendRedirect(res, location) {
+  const safe = /^\/[A-Za-z0-9/_-]*$/.test(String(location || '')) ? location : '/login';
+  res.writeHead(302, { Location: safe, 'Cache-Control': 'no-store' });
+  return res.end();
+}
+function viewAllowedForRole(role, view) {
+  if (view === 'login') return true;
+  if (role === 'admin') return SHARED_VIEWS.includes(view) || ADMIN_VIEWS.includes(view);
+  if (role === 'confirmation') return CONFIRMATION_VIEWS.includes(view);
+  return false;
+}
+function safeHomeForUser(user) {
+  const prefix = personalPathForWorkspace(Number(user?.workspaceId) || 1);
+  return `${prefix}/${user?.role === 'confirmation' ? 'orders' : 'overview'}`;
+}
+function routeAccess(req, view, workspaceId = null) {
+  const sessionUser = sessionUserFromRequest(mainDb, req);
+  if (view === 'login') return { status: 200, user: sessionUser };
+  if (!sessionUser) return { status: 302, location: '/login' };
+  if (workspaceId && Number(sessionUser.workspaceId || 1) !== Number(workspaceId)) {
+    return { status: 403, user: sessionUser, title: 'هذا الرابط لبزنس آخر',
+      message: 'أنت مسجل الدخول في بزنس آخر، لذلك لم نفتح لوحتك من هذا الرابط. ادخل من رابطك الشخصي الصحيح.',
+      links: [{ href: safeHomeForUser(sessionUser), label: 'الرجوع إلى لوحتي' }, { href: '/', label: 'الصفحة الرئيسية', secondary: true }] };
+  }
+  if (!viewAllowedForRole(sessionUser.role, view)) {
+    return { status: 403, user: sessionUser, title: 'ليس لديك حق الوصول إلى هذه الصفحة',
+      message: 'هذا الرابط مخصص لدور آخر، ولم تُعرض أي بيانات منه. ارجع إلى صفحتك الآمنة.',
+      links: [{ href: safeHomeForUser(sessionUser), label: 'الرجوع إلى صفحتي' }, { href: '/', label: 'الصفحة الرئيسية', secondary: true }] };
+  }
+  return { status: 200, user: sessionUser };
+}
+function tenantPageAccess(req, username, view = 'overview') {
   const workspaceId = workspaceIdForOwner(username);
   if (!workspaceId) return { status: 404, title: 'الرابط غير موجود', message: 'هذا الرابط المخصص غير موجود. تأكد من اسم المستخدم أو ادخل من رابطك الشخصي الصحيح.' };
-  const sessionUser = sessionUserFromRequest(mainDb, req);
-  if (sessionUser && Number(sessionUser.workspaceId || 1) !== workspaceId) {
-    return { status: 403, title: 'هذا الرابط لبزنس آخر', message: 'أنت مسجل الدخول في بزنس آخر، لذلك لم نفتح لوحتك من هذا الرابط. ادخل من رابطك الشخصي الصحيح.' };
-  }
-  return { status: 200, workspaceId };
+  return { ...routeAccess(req, view, workspaceId), workspaceId };
 }
 function personalUrlForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
@@ -301,12 +342,42 @@ async function backupDb() {
 }
 // قفل داخل العملية: لا تتداخل طلبات/مزامنة قنوات أثناء فحص الإصدار أو
 // الاستعادة أو النسخ، فلا يُستخدم مقبض قاعدة أُغلق واستُبدل ملفه.
-let dbLock = Promise.resolve();
-function acquireDbLock() {
-  let release;
-  const wait = dbLock;
-  dbLock = new Promise((resolveLock) => { release = resolveLock; });
-  return wait.then(() => release);
+let dbLockHeld = false;
+const dbLockQueue = [];
+function acquireDbLock(timeoutMs = 30000) {
+  return new Promise((resolveLock, rejectLock) => {
+    if (dbLockQueue.length >= 250) {
+      rejectLock(Object.assign(new Error('الخادم مشغول الآن، حاول مجددًا بعد لحظات'), { status: 503 }));
+      return;
+    }
+    const waiter = { resolveLock, rejectLock, timer: null, settled: false };
+    waiter.timer = setTimeout(() => {
+      if (waiter.settled) return;
+      waiter.settled = true;
+      const idx = dbLockQueue.indexOf(waiter);
+      if (idx >= 0) dbLockQueue.splice(idx, 1);
+      rejectLock(Object.assign(new Error('الخادم مشغول الآن، حاول مجددًا بعد لحظات'), { status: 503 }));
+    }, timeoutMs);
+    waiter.timer.unref?.();
+    dbLockQueue.push(waiter);
+    pumpDbLock();
+  });
+}
+function pumpDbLock() {
+  if (dbLockHeld) return;
+  const waiter = dbLockQueue.shift();
+  if (!waiter) return;
+  if (waiter.settled) { pumpDbLock(); return; }
+  waiter.settled = true;
+  clearTimeout(waiter.timer);
+  dbLockHeld = true;
+  let released = false;
+  waiter.resolveLock(() => {
+    if (released) return;
+    released = true;
+    dbLockHeld = false;
+    pumpDbLock();
+  });
 }
 // عند الإقلاع: إن كانت نسخة Turso أحدث من المحلية (حتى لو فيها مستخدمون)
 // تُستعاد الأحدث؛ المحلية الأحدث إصدارًا تبقى وتُنسخ عند أول تعديل.
@@ -560,14 +631,23 @@ if (!getSetting(db, FORCE_REFRESH_ALL_KEY)) {
 if (IS_VERCEL) console.warn('تنبيه Vercel: قاعدة البيانات في /tmp مؤقتة وغير دائمة؛ اضبط APP_SECRET في متغيرات البيئة');
 
 // سر التشفير: من env أو ملف محلي داخل مجلد البيانات (مستبعد من Git)
-let APP_SECRET = process.env.APP_SECRET || '';
+let APP_SECRET = String(process.env.APP_SECRET || '').trim();
+const WEAK_APP_SECRETS = new Set([
+  'change-me', 'changeme', 'secret', 'password', 'korvex-secret',
+  'replace-with-a-long-random-secret', 'ضع_هنا_سرًا_عشوائيًا_طويلًا_32_حرفًا_على_الأقل',
+]);
 if (!APP_SECRET) {
   const secretFile = join(DATA_DIR, '.app-secret');
   if (existsSync(secretFile)) APP_SECRET = readFileSync(secretFile, 'utf8').trim();
-  else { APP_SECRET = randomBytes(32).toString('hex'); writeFileSync(secretFile, APP_SECRET, { mode: 0o600 }); }
-  console.warn('تنبيه: لم يُضبط APP_SECRET، تم توليد سر محلي في مجلد البيانات');
+  if (!APP_SECRET) {
+    APP_SECRET = randomBytes(32).toString('hex');
+    writeFileSync(secretFile, APP_SECRET, { mode: 0o600 });
+    console.warn('تنبيه: لم يُضبط APP_SECRET، تم توليد سر محلي في مجلد البيانات');
+  }
 }
-
+if (APP_SECRET.length < 32 || WEAK_APP_SECRETS.has(APP_SECRET.toLowerCase())) {
+  throw new Error('APP_SECRET يجب أن يكون سرًا عشوائيًا من 32 حرفًا على الأقل؛ لن يبدأ الخادم بسر ضعيف أو placeholder');
+}
 // إعدادات افتراضية من env عند أول تشغيل
 for (const [key, env] of [['spreadsheetId', 'SPREADSHEET_ID'], ['sheetName', 'SHEET_NAME'],
   ['serviceAccountPath', 'GOOGLE_SERVICE_ACCOUNT_PATH'], ['accuratessEndpoint', 'ACCURATESS_ENDPOINT'],
@@ -614,20 +694,15 @@ if (totalChanges(db) !== bootChanges) {
   await backupDb();
 }
 
-// شركة التوصيل مدمجة في الكود: الرابط واسم المستخدم افتراضيان،
-// وكلمة المرور من متغير بيئة الخادم ACCURATESS_PASSWORD فقط (لا تُكتب في الكود العام).
-const LEGACY_INTEGRATION_DEFAULTS_ENABLED = IS_VERCEL || process.env.ALLOW_LEGACY_INTEGRATION_DEFAULTS === '1';
-const ACCURATESS_DEFAULT_USERNAME = LEGACY_INTEGRATION_DEFAULTS_ENABLED ? '0930502850' : '';
+// لا روابط قدرية ولا أسماء حسابات مدمجة في الكود: التكاملات من
+// الإعدادات المشفرة أو متغيرات البيئة فقط، والغياب يفشل مغلقًا.
 function deliveryClient() {
   return new Accuratess({
     endpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
-    username: getSetting(db, 'accuratessUsername') || (activeWorkspaceId > 1 ? '' : process.env.ACCURATESS_USERNAME || ACCURATESS_DEFAULT_USERNAME),
+    username: getSetting(db, 'accuratessUsername') || (activeWorkspaceId > 1 ? '' : process.env.ACCURATESS_USERNAME || ''),
     password: decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc')),
   });
 }
-// روابط Apps Script الافتراضية: جلب البيانات GET ودفعها POST (يمكن تجاوزها من الإعدادات/البيئة)
-const APPS_SCRIPT_FETCH_URL = 'https://script.google.com/macros/s/AKfycbw_zYzV3oAYOnCGf3dzkpqjG65fQdjREPFerr2gzCYlqu12IcQptP_vSVYMv39GACDv5A/exec';
-const APPS_SCRIPT_PUSH_URL = 'https://script.google.com/macros/s/AKfycbxsOMuP8E35jl3UyRn9Hk6h-mR9-oOe4PXwz7ALb4b1E_Ym-ZKGJvwKrszW5me2q5tFwQ/exec';
 function vapidKeys() {
   let publicKey = getSetting(db, 'vapidPublicKey');
   let privateJwk = decryptSecret(APP_SECRET, getSetting(db, 'vapidPrivateKeyEnc'));
@@ -688,9 +763,9 @@ function sheetConfig() {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     sa: activeWorkspaceId > 1 ? null : loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
-    appsScriptUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc')) || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_URL || (LEGACY_INTEGRATION_DEFAULTS_ENABLED ? APPS_SCRIPT_FETCH_URL : '')),
+    appsScriptUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc')) || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_URL || ''),
     appsScriptToken: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc')) || getSetting(db, 'appsScriptToken') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_TOKEN || ''),
-    appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_PUSH_URL || (LEGACY_INTEGRATION_DEFAULTS_ENABLED ? APPS_SCRIPT_PUSH_URL : '')),
+    appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_PUSH_URL || ''),
   };
 }
 function publicSettings() {
@@ -704,12 +779,12 @@ function publicSettings() {
   const appAccounts = metaApps.filter((a) => a.active).flatMap((a) => a.adAccounts);
   return {
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
-    appsScriptConfigured: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId === 1 && (process.env.APPS_SCRIPT_URL || LEGACY_INTEGRATION_DEFAULTS_ENABLED))),
-    appsScriptTokenSet: !!getSetting(db, 'appsScriptToken'),
-    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!((LEGACY_INTEGRATION_DEFAULTS_ENABLED ? APPS_SCRIPT_FETCH_URL : '') || getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
+    appsScriptConfigured: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
+    appsScriptTokenSet: !!(getSetting(db, 'appsScriptTokenEnc') || getSetting(db, 'appsScriptToken') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_TOKEN)),
+    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
-    deliveryConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')) : !!((getSetting(db, 'accuratessUsername') || ACCURATESS_DEFAULT_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
+    deliveryConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')) : !!((getSetting(db, 'accuratessUsername') || process.env.ACCURATESS_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
     productWeights, studies,
     // الحسابات القديمة في الإعدادات + حسابات تطبيقات Meta Ads، بلا تكرار
@@ -852,19 +927,91 @@ const validDateOnly = (v) => {
   const d = new Date(`${v}T00:00:00Z`);
   return !isNaN(d) && d.toISOString().slice(0, 10) === v;
 };
-function readBody(req) {
+const trustProxyHeaders = () => IS_VERCEL || process.env.TRUST_PROXY === '1';
+function clientIp(req) {
+  // أول قيمة XFF يكتبها العميل نفسه فيمكن تدويرها لتجاوز حدود المعدل؛
+  // ترويسة المنصة أولًا، وإلا آخر قيمة أضافها أقرب وسيط موثوق.
+  let forwarded = '';
+  if (trustProxyHeaders()) {
+    forwarded = String(req.headers['x-vercel-forwarded-for'] || '').split(',')[0].trim()
+      || String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).pop() || '';
+  }
+  return (forwarded || req.socket?.remoteAddress || 'unknown').slice(0, 128);
+}
+function requestHost(req) {
+  return String((trustProxyHeaders() ? req.headers['x-forwarded-host'] : '') || req.headers.host || '')
+    .split(',')[0].trim().toLowerCase();
+}
+const rateBuckets = new Map();
+function rateRetryAfter(key, limit, windowMs) {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) return 0;
+  return bucket.count >= limit ? Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) : 0;
+}
+function recordRate(key, windowMs) {
+  const now = Date.now();
+  if (rateBuckets.size > 10000) {
+    for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
+    while (rateBuckets.size > 10000) rateBuckets.delete(rateBuckets.keys().next().value);
+  }
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+  else bucket.count++;
+}
+function enforceRate(res, key, limit, windowMs, message = 'طلبات كثيرة، انتظر قليلًا ثم حاول مجددًا') {
+  const retry = rateRetryAfter(key, limit, windowMs);
+  if (!retry) return true;
+  res.setHeader('Retry-After', String(retry));
+  fail(res, 429, message);
+  return false;
+}
+function validateMutationRequest(req, res, path) {
+  if (!['POST','PUT','PATCH','DELETE'].includes(req.method)) return true;
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite === 'cross-site') { fail(res, 403, 'طلب مرفوض: مصدر غير مطابق'); return false; }
+  const origin = String(req.headers.origin || '');
+  if (origin) {
+    let originHost = '';
+    try { originHost = new URL(origin).host.toLowerCase(); } catch { originHost = 'invalid'; }
+    if (!originHost || originHost !== requestHost(req)) {
+      fail(res, 403, 'طلب مرفوض: مصدر غير مطابق'); return false;
+    }
+  } else if (req.headers.referer && fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    fail(res, 403, 'طلب مرفوض: مصدر غير مطابق'); return false;
+  }
+  if (path !== '/api/webhooks/accuratess') {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const hasBody = Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding'];
+    if ((hasBody || ['POST','PUT','PATCH'].includes(req.method)) && contentType !== 'application/json') {
+      fail(res, 415, 'نوع محتوى الطلب يجب أن يكون application/json'); return false;
+    }
+  }
+  return true;
+}
+function bodyLimitFor(path) {
+  if (['/api/login','/api/signup','/api/setup','/api/logout'].includes(path)) return 32 * 1024;
+  if (path === '/api/webhooks/accuratess') return 128 * 1024;
+  if (path === '/api/import/csv') return 10 * 1024 * 1024;
+  if (path === '/api/account') return 1024 * 1024;
+  if (path.startsWith('/api/orders/bulk') || path === '/api/orders/ship-bulk') return 2 * 1024 * 1024;
+  return 5 * 1024 * 1024;
+}
+function readBody(req, maxBytes = 5 * 1024 * 1024) {
   return new Promise((resolveBody, reject) => {
     const chunks = []; let bytes = 0; let settled = false;
-    const timer = setTimeout(() => { req.destroy(); failBody(408, 'انتهت مهلة إرسال جسم الطلب'); }, 30000);
-    timer.unref?.();
+    const declared = Number(req.headers['content-length'] || 0);
     const failBody = (status, message) => {
       if (settled) return; settled = true; clearTimeout(timer);
       const err = new Error(message); err.status = status; reject(err);
     };
+    const timer = setTimeout(() => { req.destroy(); failBody(408, 'انتهت مهلة إرسال جسم الطلب'); }, 15000);
+    timer.unref?.();
+    if (declared > maxBytes) { req.pause(); failBody(413, 'الطلب كبير جدًا'); return; }
     req.on('data', (c) => {
       if (settled) return;
       bytes += c.length;
-      if (bytes > 10 * 1024 * 1024) { req.pause(); failBody(413, 'الطلب كبير جدًا'); return; }
+      if (bytes > maxBytes) { req.pause(); failBody(413, 'الطلب كبير جدًا'); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -899,7 +1046,7 @@ function sessionUserFromRequest(database, req) {
   return null;
 }
 function setSessionCookie(req, res, token, expires) {
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  const secure = IS_VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
   const domain = WILDCARD_DOMAIN_ACTIVE ? `; Domain=.${PUBLIC_BASE_DOMAIN}` : '';
   res.setHeader('Set-Cookie', `session=${encodeURIComponent(token)}; HttpOnly; Path=/${domain}; SameSite=Lax; Expires=${new Date(expires).toUTCString()}${secure}`);
 }
@@ -924,21 +1071,22 @@ const publicAccount = (row) => row ? {
 const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
 // سياسة كلمة مرور قوية للإنشاء والتغيير فقط؛ الحسابات الحالية لا تُقفل،
 // ومن لا تستوفي كلمته السياسة عند دخوله يُطلب منه تغييرها بنفسه.
-const COMMON_PASSWORDS = new Set(['password','password1','12345678','123456789','1234567890','qwerty123','admin123','letmein123','1111111111','0000000000']);
+const COMMON_PASSWORDS = new Set(['password','password1','password123','12345678','123456789','1234567890','qwerty123','admin123','letmein123','1111111111','0000000000','123456789a','abcd123456','iloveyou1','football1','sunshine1','princess1','welcome123','login12345','passw0rd1']);
 function passwordPolicyError(password, username = '') {
-  const pw = String(password || '');
+  if (typeof password !== 'string') return 'كلمة المرور يجب أن تكون نصًا';
+  const pw = password;
   if (pw.length < 10) return 'كلمة المرور 10 أحرف على الأقل';
   if (pw.length > 256) return 'كلمة المرور 256 حرفًا كحد أقصى';
   if (!/[A-Za-z\u0600-\u06FF]/.test(pw) || !/\d/.test(pw)) return 'كلمة المرور تحتاج حرفًا ورقمًا على الأقل';
-  if (username && pw.toLowerCase() === String(username).trim().toLowerCase()) return 'كلمة المرور لا تكون اسم المستخدم نفسه';
-  if (COMMON_PASSWORDS.has(pw.toLowerCase())) return 'كلمة المرور شائعة جدًا، اختر غيرها';
+  const lowerPw = pw.toLowerCase(); const lowerUser = String(username || '').trim().toLowerCase();
+  if (lowerUser && (lowerPw === lowerUser
+    || (lowerPw.startsWith(lowerUser) && /^[0-9_.-]*$/.test(lowerPw.slice(lowerUser.length)))))
+    return 'كلمة المرور لا تكون اسم المستخدم أو اسم المستخدم مع أرقام';
+  if (COMMON_PASSWORDS.has(lowerPw) || lowerPw.includes('password') || lowerPw.includes('qwerty')
+    || /(.)\1{7,}/.test(lowerPw)) return 'كلمة المرور شائعة جدًا، اختر غيرها';
   return '';
 }
-const loginAttemptKey = (req, username) => {
-  const trustProxy = IS_VERCEL || process.env.TRUST_PROXY === '1';
-  const ip = String((trustProxy ? req.headers['x-forwarded-for'] : '') || req.socket?.remoteAddress || '').split(',')[0].trim();
-  return `${String(username || '').trim().toLowerCase()}|${ip}`;
-};
+const loginAttemptKey = (req, username) => `${String(username || '').trim().toLowerCase()}|${clientIp(req)}`;
 const DUMMY_PASSWORD_HASH = hashPassword('dummy-password-for-timing-2026');
 // صورة شخصية مضغوطة في المتصفح (256px) وتُحفظ data URI في القاعدة:
 // تحقق خادمي من النوع والحجم وبصمة الملف، فلا يُحفظ أي محتوى آخر.
@@ -962,8 +1110,8 @@ const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) re
   const ids = new Set(orders.map((o) => o.id)); return (rows || []).filter((x) => ids.has(x.order_id)); };
 const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConfirmation(user)) return rows;
   const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
-  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code) || Number(x.attributed_worker_id) === Number(user.id)); };
-const attachPhoneProfiles = (orders) => { const profiles = refreshPhoneProfiles(db);
+  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code)); };
+const attachPhoneProfiles = (orders, user = null) => { const profiles = refreshPhoneProfiles(db, { workerId: isConfirmation(user) ? user.id : null });
   // bootstrap يحمل ملخص الشارة فقط؛ تاريخ الهاتف الكامل يُجلب عند الضغط،
   // فلا يتكرر تاريخ كل هاتف داخل كل طلبية عند كل تحميل.
   return orders.map((o) => {
@@ -1139,7 +1287,7 @@ async function shipOrder(order, params, actor) {
     // يكون السعر داخل shipmentProducts، وفي الرجوع يكون price في الأعلى.
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
-    senderAddress: '.', senderMobile: ACCURATESS_DEFAULT_USERNAME,
+    senderAddress: '.', senderMobile: getSetting(db, 'accuratessUsername') || (activeWorkspaceId === 1 ? process.env.ACCURATESS_USERNAME || '' : ''),
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     size: { length: 30, width: 20, height: 10 },
@@ -1185,7 +1333,7 @@ async function shipOrder(order, params, actor) {
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
     Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
     created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
-    created?.trackingUrl || '', resolvedVariant?.variant?.sku || '',
+    safeTrackingUrl(created?.trackingUrl), resolvedVariant?.variant?.sku || '',
     resolvedVariant?.product?.sheet_name || order.product || '', JSON.stringify(created || {}), nowIso(), nowIso());
   if (created?.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
     price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
@@ -1195,7 +1343,7 @@ async function shipOrder(order, params, actor) {
       sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
-      created?.trackingUrl || '', nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
+      safeTrackingUrl(created?.trackingUrl), nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
       shipmentDescription, resolvedVariant?.variant?.sku || '',
       resolvedVariant?.product?.sheet_name || order.product || '',
       JSON.stringify(created || {}), nowIso());
@@ -1233,7 +1381,7 @@ function updateShipmentStatus(shipment, { statusCode, statusName, deliveredAmoun
     delivered_amount=COALESCE(?, delivered_amount), collected_amount=COALESCE(?, collected_amount),
     paid_to_customer=?, tracking_url=COALESCE(NULLIF(?, ''), tracking_url), updated_at=? WHERE id=?`)
     .run(statusCode, name, deliveredAmount ?? null, collectedAmount ?? null,
-      paidToCustomer ? 1 : shipment.paid_to_customer, trackingUrl || '', nowIso(), shipment.id);
+      paidToCustomer ? 1 : shipment.paid_to_customer, safeTrackingUrl(trackingUrl), nowIso(), shipment.id);
   if (shipment.status_code !== statusCode) {
     addEvent(db, shipment.order_id, {
       type: 'delivery_status', from: shipment.status_name || shipment.status_code,
@@ -1645,7 +1793,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           changed++;
           db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name, price, total_amount, delivery_fees, delivered_amount, collected_amount, collected, paid_to_customer, delivered_or_returned_date, tracking_url, company_created_at, recipient_name, recipient_mobile, recipient_address, recipient_zone, recipient_subzone, service_name, customer_due, pending_collection_amount, return_fees, all_due_fees, collected_fees, attempts, description, sku, sheet_product_name, company_notes, amount, extra_weight_fees, collection_fees, returning_due_fees, returned_value, post_fees, tax, delivery_commission, price_type_code, company_updated_at, delivery_date, raw_json, updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=excluded.ref_number, status_code=excluded.status_code, status_name=excluded.status_name, price=COALESCE(excluded.price, company_shipments.price), total_amount=COALESCE(excluded.total_amount, company_shipments.total_amount), delivery_fees=COALESCE(excluded.delivery_fees, company_shipments.delivery_fees), delivered_amount=COALESCE(excluded.delivered_amount, company_shipments.delivered_amount), collected_amount=COALESCE(excluded.collected_amount, company_shipments.collected_amount), collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=excluded.delivered_or_returned_date, tracking_url=excluded.tracking_url, company_created_at=excluded.company_created_at, recipient_name=excluded.recipient_name, recipient_mobile=excluded.recipient_mobile, recipient_address=excluded.recipient_address, recipient_zone=excluded.recipient_zone, recipient_subzone=excluded.recipient_subzone, service_name=excluded.service_name, customer_due=COALESCE(excluded.customer_due, company_shipments.customer_due), pending_collection_amount=COALESCE(excluded.pending_collection_amount, company_shipments.pending_collection_amount), return_fees=COALESCE(excluded.return_fees, company_shipments.return_fees), all_due_fees=COALESCE(excluded.all_due_fees, company_shipments.all_due_fees), collected_fees=COALESCE(excluded.collected_fees, company_shipments.collected_fees), attempts=excluded.attempts, description=excluded.description, amount=COALESCE(excluded.amount, company_shipments.amount), extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees), collection_fees=COALESCE(excluded.collection_fees, company_shipments.collection_fees), returning_due_fees=COALESCE(excluded.returning_due_fees, company_shipments.returning_due_fees), returned_value=COALESCE(excluded.returned_value, company_shipments.returned_value), post_fees=COALESCE(excluded.post_fees, company_shipments.post_fees), tax=COALESCE(excluded.tax, company_shipments.tax), delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission), price_type_code=CASE WHEN excluded.price_type_code <> '' THEN excluded.price_type_code ELSE company_shipments.price_type_code END, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, company_updated_at=COALESCE(excluded.company_updated_at, company_shipments.company_updated_at), delivery_date=COALESCE(excluded.delivery_date, company_shipments.delivery_date), sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, r.trackingUrl || '', r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', r.notes || '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
+            .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, safeTrackingUrl(r.trackingUrl), r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', r.notes || '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
         }
         if (r.notes && r.notes !== existingCompany?.company_notes) {
           const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments sh ON sh.order_id=o.id WHERE sh.code=? OR o.id=?').get(r.code,Number(String(r.refNumber||'').replace(/^ORD-/,''))||-1);
@@ -1714,7 +1862,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             delivered_amount, collected_amount, paid_to_customer, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, r.code, r.refNumber, r.status?.code || '',
             r.status?.name || '', r.deliveredAmount ?? null, r.collectedAmount ?? null,
-            r.paidToCustomer ? 1 : 0, r.trackingUrl || '', linked.sku || '',
+            r.paidToCustomer ? 1 : 0, safeTrackingUrl(r.trackingUrl), linked.sku || '',
             linked.sheet_product_name || '', rawJson, nowIso(), nowIso());
           imported++;
         } else {
@@ -1903,7 +2051,7 @@ function saveCompanyShipmentFullDetail(code, detail) {
     detail.status?.name || '', detail.status?.name || '',
     detail.collected ? 1 : 0, detail.paidToCustomer ? 1 : 0,
     detail.deliveredOrReturnedDate || null, detail.deliveryDate || null,
-    detail.trackingUrl || '', detail.trackingUrl || '',
+    safeTrackingUrl(detail.trackingUrl), safeTrackingUrl(detail.trackingUrl),
     detail.createdAt || null, detail.updatedAt || null,
     detail.recipientName || '', detail.recipientName || '',
     detail.recipientMobile || detail.recipientPhone || '', detail.recipientMobile || detail.recipientPhone || '',
@@ -2059,8 +2207,9 @@ async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 
 // الجلب على بقاء نسخة Vercel حيّة؛ الجلب الفعلي مرة كل 5 دقائق فقط.
 // كل جلب يفحص إصدار Turso أولًا ويُنسخ إن تغيّر شيء، كسحب القنوات تمامًا.
 async function runAutomaticCompanySync() {
-  const release = await acquireDbLock();
+  let release = null;
   try {
+    release = await acquireDbLock();
     // غير مستحق: لا رحلة Turso ولا مسك للقفل بلا عمل (كل دقيقة سابقًا)
     activateMainDb();
     if (!companySyncDue()) return;
@@ -2072,7 +2221,7 @@ async function runAutomaticCompanySync() {
       await backupDb();
     }
   } catch (e) { console.warn('تعذر الجلب التلقائي لشحنات شركة التوصيل:', e.message); }
-  finally { release(); }
+  finally { release?.(); }
 }
 setTimeout(() => { void runAutomaticCompanySync(); }, 45000).unref?.();
 setInterval(() => { void runAutomaticCompanySync(); }, 60 * 1000).unref?.();
@@ -2148,8 +2297,9 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false } = {}) {
 // يفحص إصدار Turso أولًا، ويُرفع dbVersion ويُنسخ إن تغيّر شيء، فلا تختفي
 // القنوات أو الطلبات المسحوبة بكتابة نسخة قديمة فوقها.
 async function runAutomaticChannelSync() {
-  const release = await acquireDbLock();
+  let release = null;
   try {
+    release = await acquireDbLock();
     activateMainDb();
     const dueBefore = Date.now() - 150 * 1000;
     if (!allChannels().some((c) => c.active && (!c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore))) return;
@@ -2161,7 +2311,7 @@ async function runAutomaticChannelSync() {
       await backupDb();
     }
   } catch (e) { console.warn('تعذر السحب التلقائي لقنوات البيع:', e.message); }
-  finally { release(); }
+  finally { release?.(); }
 }
 setTimeout(() => { void runAutomaticChannelSync(); }, 30000).unref?.();
 setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
@@ -2170,8 +2320,9 @@ setInterval(() => { void runAutomaticChannelSync(); }, 3 * 60 * 1000).unref?.();
 // 15 دقيقة (وعند الإقلاع وفي bootstrap) حتى لا تنتظر فتح الواجهة،
 // ويُنسخ إن تغيّر شيء كسحب القنوات تمامًا.
 async function runAutoHideCancelled() {
-  const release = await acquireDbLock();
+  let release = null;
   try {
+    release = await acquireDbLock();
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
     autoHideCancelledOrders(db);
@@ -2180,7 +2331,7 @@ async function runAutoHideCancelled() {
       await backupDb();
     }
   } catch (e) { console.warn('تعذر الإخفاء التلقائي للملغاة:', e.message); }
-  finally { release(); }
+  finally { release?.(); }
 }
 setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
 
@@ -2188,8 +2339,9 @@ setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
 // تحديثها. على Vercel يعمل ما دامت نسخة الخادم حية؛ وكل تشغيل يفحص
 // Turso أولًا ويُنسخ إن أنشأ تنبيهًا/مهمة/إعادة توزيع، كالمزامنات.
 async function runAutomaticCrmAutomations() {
-  const release = await acquireDbLock();
+  let release = null;
   try {
+    release = await acquireDbLock();
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
     runCrmAutomations();
@@ -2198,7 +2350,7 @@ async function runAutomaticCrmAutomations() {
       await backupDb();
     }
   } catch (e) { console.warn('تعذرت أتمتة CRM التلقائية:', e.message); }
-  finally { release(); }
+  finally { release?.(); }
 }
 setTimeout(() => { void runAutomaticCrmAutomations(); }, 60000).unref?.();
 setInterval(() => { void runAutomaticCrmAutomations(); }, 60 * 1000).unref?.();
@@ -2340,7 +2492,19 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       errors: ['Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات'] };
   }
   const accounts = sources.allAccounts || metaSourceAccounts(sources);
-  const graphBase = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
+  const graphBaseRaw = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
+  let graphBase = '';
+  try {
+    const graphUrl = new URL(graphBaseRaw);
+    const localTest = process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+      && ['localhost','127.0.0.1','::1'].includes(graphUrl.hostname.toLowerCase());
+    if ((graphUrl.protocol !== 'https:' && !(localTest && graphUrl.protocol === 'http:'))
+      || graphUrl.username || graphUrl.password) throw new Error('bad graph base');
+    graphBase = graphUrl.toString().replace(/\/$/, '');
+  } catch {
+    return { configured: true, success: false, snapshot: previous,
+      errors: ['رابط Meta Graph في إعدادات الخادم غير آمن أو غير صالح'] };
+  }
   const attempted = new Set();
   const successful = new Set();
   const failedOrSkipped = new Set();
@@ -2381,13 +2545,13 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
         let r;
         try {
           r = await fetch(nextUrl, { headers: { Authorization: `Bearer ${source.token}` },
-            signal: AbortSignal.timeout(20000) });
+            signal: AbortSignal.timeout(20000), redirect: 'error' });
         } catch {
           accountError = { cooldownMs: 0,
             text: `الحساب ${id}: تعذر الاتصال بميتا أو انتهت المهلة، حاول مجددًا` };
           break;
         }
-        const j = await r.json().catch(() => ({}));
+        const j = await readLimitedJson(r, 10 * 1024 * 1024, 'Meta Ads');
         if (j.error) { accountError = metaErrorInfo(id, j.error); break; }
         for (const row of j.data || []) accountCampaigns.push({ accountId: id, campaignId: row.campaign_id,
           connectionId: source.connectionId,
@@ -2516,8 +2680,12 @@ const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-  if (process.env.VERCEL || req.headers['x-forwarded-proto'] === 'https') {
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (process.env.VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https')) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   let url;
@@ -2550,13 +2718,25 @@ const server = createServer(async (req, res) => {
           || (decodedSegs.length === 2 && SPA_ROUTES.includes(decodedSegs[1]))
           || (decodedSegs.length === 3 && decodedSegs[1] === 'product' && !!decodedSegs[2]));
       if (tenantRoute) {
-        const access = tenantPageAccess(req, seg);
-        if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message);
+        const view = decodedSegs.length === 1 ? 'overview'
+          : decodedSegs[1] === 'product' ? 'product' : decodedSegs[1];
+        const access = tenantPageAccess(req, seg, view);
+        if (access.status === 302) return sendRedirect(res, access.location);
+        if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
+      } else if ((decodedSegs.length === 1 && SPA_ROUTES.includes(seg) && seg !== 'login')
+        || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1])) {
+        const view = seg === 'product' ? 'product' : seg;
+        const access = routeAccess(req, view);
+        if (access.status === 302) return sendRedirect(res, access.location);
+        if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
       }
       const isSpa = (decodedSegs.length === 1 && SPA_ROUTES.includes(seg))
         || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1])
         || tenantRoute;
-      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : staticFile;
+      if (['index.html','landing.html','pricing.html','signup.html'].includes(staticFile)) {
+        return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+      }
+      const file = path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile;
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
@@ -2582,23 +2762,45 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 285 });
+      return sendJson(res, 200, { ok: true, version: 286 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
     }
+    if (path === '/api/app-page') {
+      const view = String(url.searchParams.get('view') || 'overview');
+      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login'].includes(view)) {
+        return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+      }
+      let access = routeAccess(req, view);
+      if (access.status !== 200 && tursoConfigured()) {
+        const releasePageLock = await acquireDbLock();
+        try { await syncDbFromTurso(10000); activateMainDb(); access = routeAccess(req, view); }
+        finally { releasePageLock(); }
+      }
+      if (access.status === 302) return sendRedirect(res, access.location);
+      if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
+      const indexHtml = readFileSync(join(ROOT, 'public', 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(indexHtml);
+    }
     if (path === '/api/tenant-page') {
       const tenant = String(url.searchParams.get('tenant') || '').trim();
-      let access = tenantPageAccess(req, tenant);
-      if (access.status === 404 && tursoConfigured()) {
+      const view = String(url.searchParams.get('view') || 'overview');
+      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login'].includes(view)) {
+        return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+      }
+      let access = tenantPageAccess(req, tenant, view);
+      if (access.status !== 200 && tursoConfigured()) {
         const releaseTenantLock = await acquireDbLock();
         try {
-          await syncDbFromTurso();
+          await syncDbFromTurso(access.status === 404 ? 0 : 10000);
           activateMainDb();
-          access = tenantPageAccess(req, tenant);
+          access = tenantPageAccess(req, tenant, view);
         } finally { releaseTenantLock(); }
       }
-      if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message);
+      if (access.status === 302) return sendRedirect(res, access.location);
+      if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
       const indexHtml = readFileSync(join(ROOT, 'public', 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(indexHtml);
@@ -2611,6 +2813,8 @@ const server = createServer(async (req, res) => {
     // الفحص: نسخة خادم أخرى قد سجلت الاسم للتو، والقراءة المحلية
     // وحدها كانت تقول «متاح» لاسم مسجل فعلًا (test2026).
     if (path === '/api/signup/username-check' && req.method === 'GET') {
+      if (!enforceRate(res, `username-check:${clientIp(req)}`, 300, 60 * 1000)) return;
+      recordRate(`username-check:${clientIp(req)}`, 60 * 1000);
       const startedAt = performance.now();
       const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
       ensureWorkspaceRegistry();
@@ -2631,7 +2835,7 @@ const server = createServer(async (req, res) => {
           finally { releaseCheckLock(); }
         } else {
           checkUnknown = true;
-          void lockPromise.then((releaseLate) => releaseLate());
+          void lockPromise.then((releaseLate) => releaseLate()).catch(() => {});
         }
       }
       let payload;
@@ -2650,6 +2854,19 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, payload);
     }
 
+    if (!validateMutationRequest(req, res, path)) return;
+    if (path === '/api/signup' && req.method === 'POST') {
+      if (!enforceRate(res, `signup:${clientIp(req)}`, 20, 60 * 60 * 1000)) return;
+      recordRate(`signup:${clientIp(req)}`, 60 * 60 * 1000);
+    }
+    if (path === '/api/setup' && req.method === 'POST') {
+      if (!enforceRate(res, `setup:${clientIp(req)}`, 10, 60 * 60 * 1000)) return;
+      recordRate(`setup:${clientIp(req)}`, 60 * 60 * 1000);
+    }
+    // جسم الطلب يُقرأ قبل قفل القاعدة: عميل بطيء/خبيث لا يحجز المنصة
+    // كلها أثناء إرسال جسمه، والحد يختلف حسب حساسية المسار.
+    const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+      ? await readBody(req, bodyLimitFor(path)) : {};
     // طلبات API متسلسلة داخل العملية، وقبل كل طلب نفحص إصدار Turso: إن
     // سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا فلا نعرض/نبني على قديم.
     let releaseDbLock = await acquireDbLock();
@@ -2678,15 +2895,7 @@ const server = createServer(async (req, res) => {
     else if (req.method === 'GET') await syncDbFromTurso(10000);
     else await syncDbFromTurso();
     activateMainDb(); ensureWorkspaceRegistry();
-    const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
     const registryUser = sessionUserFromRequest(mainDb, req);
-    if (registryUser && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
-      && /(?:^|;\s*)session=/.test(String(req.headers.cookie || '')) && req.headers.origin) {
-      let originHost = '';
-      try { originHost = new URL(String(req.headers.origin)).host.toLowerCase(); } catch { originHost = 'invalid'; }
-      const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
-      if (!originHost || originHost !== requestHost) return fail(res, 403, 'طلب مرفوض: مصدر غير مطابق');
-    }
     requestWorkspaceId = Number(registryUser?.workspaceId) || 1;
     const subdomain = hostSubdomain(req);
     if (subdomain && registryUser && workspaceOwnerUsername(requestWorkspaceId) !== subdomain) {
@@ -2750,7 +2959,7 @@ const server = createServer(async (req, res) => {
       ensurePersonCodes(db);
       const s = createSession(db, { id: Number(info.lastInsertRowid), username: String(username).trim(), role: 'admin' }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }), sessionToken: s.token });
+      return sendJson(res, 201, { user: ownAccount({ id: Number(info.lastInsertRowid) }) });
     }
     if (path === '/api/signup' && req.method === 'POST') {
       // تسجيل مباشر بأمر ميلود: بلا تحقق هاتف/بريد وبلا موافقة،
@@ -2759,7 +2968,8 @@ const server = createServer(async (req, res) => {
       const fullName = cleanFullName(body.fullName);
       const phone = String(body.phone || '').trim();
       const username = String(body.username || '').trim().toLowerCase();
-      const password = String(body.password || '');
+      if (typeof body.password !== 'string' || typeof body.username !== 'string' || typeof body.phone !== 'string') return fail(res, 400, 'املأ الاسم الكامل ورقم الهاتف واسم المستخدم وكلمة المرور');
+      const password = body.password;
       if (!fullName || !phone || !username || !password) return fail(res, 400, 'املأ الاسم الكامل ورقم الهاتف واسم المستخدم وكلمة المرور');
       const signupNameError = fullNameError(fullName, true);
       if (signupNameError) return fail(res, 400, signupNameError);
@@ -2793,19 +3003,24 @@ const server = createServer(async (req, res) => {
         activateWorkspace(created.workspaceId);
       }
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: WILDCARD_DOMAIN_ACTIVE }, sessionToken: s.token });
+      return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: WILDCARD_DOMAIN_ACTIVE } });
     }
     if (path === '/api/login' && req.method === 'POST') {
+      if (!enforceRate(res, `login-fail:${clientIp(req)}`, 30, 15 * 60 * 1000,
+        'محاولات دخول كثيرة، انتظر 15 دقيقة ثم حاول مجددًا')) return;
       const attemptKey = loginAttemptKey(req, body.username);
       const attempt = db.prepare('SELECT * FROM login_attempts WHERE attempt_key = ?').get(attemptKey);
       if (attempt?.locked_until && attempt.locked_until > nowIso()) {
         return fail(res, 429, 'محاولات دخول كثيرة، انتظر 15 دقيقة ثم حاول مجددًا');
       }
       const row = db.prepare('SELECT * FROM users WHERE lower(username) = lower(?)').get(String(body.username || '').trim());
-      const passwordOk = verifyPassword(body.password || '', row?.password_hash || DUMMY_PASSWORD_HASH);
+      const passwordOk = typeof body.password === 'string' && await verifyPasswordAsync(body.password, row?.password_hash || DUMMY_PASSWORD_HASH);
       if (!row || !row.active || !passwordOk) {
+        recordRate(`login-fail:${clientIp(req)}`, 15 * 60 * 1000);
         const windowFresh = attempt && Date.parse(attempt.window_started_at) > Date.now() - 15 * 60 * 1000;
         const failures = windowFresh ? Number(attempt.failures || 0) + 1 : 1;
+        try { db.prepare('DELETE FROM login_attempts WHERE window_started_at < ?')
+          .run(new Date(Date.now() - 864e5).toISOString()); } catch { /* تنظيف فقط */ }
         db.prepare(`INSERT INTO login_attempts(attempt_key, failures, window_started_at, locked_until)
           VALUES(?,?,?,?) ON CONFLICT(attempt_key) DO UPDATE SET failures=excluded.failures,
           window_started_at=excluded.window_started_at, locked_until=excluded.locked_until`)
@@ -2845,18 +3060,20 @@ const server = createServer(async (req, res) => {
         const s = createSession(mainDb, { id: row.id, username: row.username, role: row.role }, APP_SECRET);
         setSessionCookie(req, res, s.token, s.expires);
         tenantRow.workspace_id = workspaceId;
-        return sendJson(res, 200, { user: { ...publicAccount(tenantRow), workspaceId }, sessionToken: s.token });
+        return sendJson(res, 200, { user: { ...publicAccount(tenantRow), workspaceId } });
       }
       const s = createSession(db, { id: row.id, username: row.username, role: row.role }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 200, { user: publicAccount(row), sessionToken: s.token });
+      return sendJson(res, 200, { user: publicAccount(row) });
     }
     if (path === '/api/logout' && req.method === 'POST') {
       for (const token of sessionTokens(req)) {
         destroySession(db, token);
         if (activeWorkspaceId > 1) destroySession(mainDb, token);
       }
-      res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0');
+      const secure = IS_VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
+      const domain = WILDCARD_DOMAIN_ACTIVE ? `; Domain=.${PUBLIC_BASE_DOMAIN}` : '';
+      res.setHeader('Set-Cookie', `session=; HttpOnly; Path=/${domain}; SameSite=Lax; Max-Age=0${secure}`);
       return sendJson(res, 200, { ok: true });
     }
 
@@ -2917,7 +3134,7 @@ const server = createServer(async (req, res) => {
         return fail(res, 403, 'اسم المستخدم هو رابطك الشخصي ولا يتغير');
       }
       const identityChanged = username !== row.username || email !== (row.email || '');
-      if (identityChanged && !verifyPassword(body.currentPassword || '', row.password_hash)) {
+      if (identityChanged && !(await verifyPasswordAsync(body.currentPassword || '', row.password_hash))) {
         return fail(res, 403, 'أدخل كلمة المرور الحالية الصحيحة لتغيير اسم المستخدم أو البريد');
       }
       if (db.prepare('SELECT id FROM users WHERE id <> ? AND lower(username) = lower(?)').get(user.id, username)
@@ -2934,7 +3151,6 @@ const server = createServer(async (req, res) => {
         mainDb.prepare('UPDATE workspaces SET owner_username=?, updated_at=? WHERE id=?').run(username, nowIso(), activeWorkspaceId);
       // اسم المستخدم داخل التوكن الموقّع: تغييره يبطل الجلسات القديمة
       // كلها ويصدر جلسة جديدة لهذا الجهاز وحده حتى لا يُقفل عليه.
-      let sessionToken;
       if (username !== row.username) {
         revokeUserSessions(db, user.id);
         if (activeWorkspaceId > 1) {
@@ -2946,9 +3162,8 @@ const server = createServer(async (req, res) => {
           ? createRegistrySession(username, row.role)
           : createSession(db, { id: user.id, username, role: row.role }, APP_SECRET);
         setSessionCookie(req, res, s.token, s.expires);
-        sessionToken = s.token;
       }
-      return sendJson(res, 200, { user: ownAccount(user), ...(sessionToken ? { sessionToken } : {}) });
+      return sendJson(res, 200, { user: ownAccount(user) });
     }
     if (path === '/api/account/password' && req.method === 'POST') {
       if (!need('read')) return;
@@ -2959,9 +3174,11 @@ const server = createServer(async (req, res) => {
         return fail(res, 400, 'نطاق كلمة المرور غير معروف');
       }
       if (body.scope === 'super' && user.role !== 'admin') return fail(res, 403, 'كلمة مرور المدير للمدير فقط');
+      if (!enforceRate(res, `password-change:${user.id}:${clientIp(req)}`, 10, 15 * 60 * 1000)) return;
       const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
       if (!row) return fail(res, 404, 'الحساب غير موجود');
-      if (!verifyPassword(body.currentPassword || '', row.password_hash)) {
+      if (!(await verifyPasswordAsync(body.currentPassword || '', row.password_hash))) {
+        recordRate(`password-change:${user.id}:${clientIp(req)}`, 15 * 60 * 1000);
         return fail(res, 403, 'كلمة المرور الحالية غير صحيحة');
       }
       const next = String(body.newPassword || '');
@@ -2970,7 +3187,7 @@ const server = createServer(async (req, res) => {
       if (next !== String(body.confirmPassword || '')) {
         return fail(res, 400, 'تأكيد كلمة المرور لا يطابق كلمة المرور الجديدة');
       }
-      if (verifyPassword(next, row.password_hash)) {
+      if (await verifyPasswordAsync(next, row.password_hash)) {
         return fail(res, 400, 'كلمة المرور الجديدة هي الحالية نفسها');
       }
       try { db.prepare('UPDATE users SET password_hash=?, password_must_change=0, password_prompt_seen=1 WHERE id=?').run(hashPassword(next), user.id); }
@@ -2989,7 +3206,7 @@ const server = createServer(async (req, res) => {
         ? createRegistrySession(row.username, row.role)
         : createSession(db, { id: user.id, username: row.username, role: row.role }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
-      return sendJson(res, 200, { ok: true, user: ownAccount(user), sessionToken: s.token,
+      return sendJson(res, 200, { ok: true, user: ownAccount(user),
         message: 'تغيّرت كلمة المرور وأُبطلت كل الجلسات القديمة' });
     }
 
@@ -3006,17 +3223,27 @@ const server = createServer(async (req, res) => {
     // بلا سر مضبوط لا يُقبل أي webhook: وإلا استطاع أي شخص تزوير حالة
     // شحنة ومبلغها وملاحظة ساعيها بتخمين كود التتبع.
     if (path === '/api/webhooks/accuratess' && req.method === 'POST') {
+      if (!enforceRate(res, `webhook-fail:${clientIp(req)}`, 30, 15 * 60 * 1000)) return;
       const whOwner = hostSubdomain(req) || String(req.headers['x-workspace-username'] || body.workspaceUsername || '').trim().toLowerCase();
       if (whOwner) {
         ensureWorkspaceRegistry();
         const whWs = mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username)=lower(?)').get(whOwner);
-        if (!whWs) return fail(res, 404, 'مساحة العمل في webhook غير موجودة');
+        if (!whWs) {
+          recordRate(`webhook-fail:${clientIp(req)}`, 15 * 60 * 1000);
+          return fail(res, 401, 'سر webhook غير صحيح');
+        }
         requestWorkspaceId = Number(whWs.id);
         activateWorkspace(requestWorkspaceId);
       }
       const secret = decryptSecret(APP_SECRET, getSetting(db, 'webhookSecretEnc')) || getSetting(db, 'webhookSecret');
-      if (!secret) return fail(res, 503, 'webhook شركة التوصيل غير مفعّل: اضبط سر webhook في الإعدادات أولًا');
-      if (req.headers['x-webhook-secret'] !== secret) return fail(res, 401, 'سر webhook غير صحيح');
+      const givenSecret = String(req.headers['x-webhook-secret'] || '');
+      const secretOk = !!secret && timingSafeEqual(
+        createHash('sha256').update(givenSecret).digest(),
+        createHash('sha256').update(String(secret)).digest());
+      if (!secretOk) {
+        recordRate(`webhook-fail:${clientIp(req)}`, 15 * 60 * 1000);
+        return fail(res, 401, 'سر webhook غير صحيح');
+      }
       if (body.shipmentCode !== undefined && (typeof body.shipmentCode !== 'string' || body.shipmentCode.length > 64)) {
         return fail(res, 400, 'كود الشحنة في webhook غير صالح');
       }
@@ -3046,7 +3273,10 @@ const server = createServer(async (req, res) => {
       }
       const shipment = db.prepare('SELECT * FROM shipments WHERE code = ? OR id = ?')
         .get(String(body.shipmentCode || ''), Number(body.shipmentId) || -1);
-      if (shipment && body.shipmentStatusCode) {
+      const terminalStatuses = ['DTR', 'RTRN', 'RJCT'];
+      const replayRegression = shipment && terminalStatuses.includes(shipment.status_code)
+        && body.shipmentStatusCode && !terminalStatuses.includes(body.shipmentStatusCode);
+      if (shipment && body.shipmentStatusCode && !replayRegression) {
         updateShipmentStatus(shipment, {
           statusCode: body.shipmentStatusCode,
           deliveredAmount: body.deliveredAmount ?? null, collectedAmount: body.deliveredAmount ?? null,
@@ -3103,14 +3333,19 @@ const server = createServer(async (req, res) => {
       const endpoint = String(body.endpoint || '');
       const p256dh = String(body.keys?.p256dh || '');
       const auth = String(body.keys?.auth || '');
-      if (!/^https:\/\//.test(endpoint) || endpoint.length > 2000
+      if (!isAllowedPushEndpoint(endpoint) || endpoint.length > 2000
         || !/^[A-Za-z0-9_-]+$/.test(p256dh) || p256dh.length > 200
         || !/^[A-Za-z0-9_-]+$/.test(auth) || auth.length > 200) {
         return fail(res, 400, 'اشتراك إشعارات غير صالح');
       }
+      const existingPush = db.prepare('SELECT user_id FROM push_subscriptions WHERE endpoint=?').get(endpoint);
+      if (existingPush && Number(existingPush.user_id) !== Number(user.id)) {
+        return fail(res, 409, 'اشتراك الإشعارات هذا مرتبط بحساب آخر');
+      }
       db.prepare(`INSERT INTO push_subscriptions(endpoint, user_id, p256dh, auth, user_agent, created_at, updated_at)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,
-        p256dh=excluded.p256dh, auth=excluded.auth, user_agent=excluded.user_agent, updated_at=excluded.updated_at`)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
+        p256dh=excluded.p256dh, auth=excluded.auth, user_agent=excluded.user_agent, updated_at=excluded.updated_at
+        WHERE push_subscriptions.user_id=excluded.user_id`)
         .run(endpoint, user.id, p256dh, auth, String(req.headers['user-agent'] || '').slice(0, 300), nowIso(), nowIso());
       return sendJson(res, 201, { ok: true });
     }
@@ -3140,11 +3375,7 @@ const server = createServer(async (req, res) => {
       const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(phoneProfileMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
       if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
-      let profile = refreshPhoneProfiles(db).get(normalizePhone(order.phone)) || null;
-      if (profile && isConfirmation(user)) {
-        const ownIds = new Set(visibleOrders(user).map((o) => o.id));
-        profile = { ...profile, orders: (profile.orders || []).filter((o) => ownIds.has(o.id)) };
-      }
+      const profile = refreshPhoneProfiles(db, { workerId: isConfirmation(user) ? user.id : null }).get(normalizePhone(order.phone)) || null;
       return sendJson(res, 200, { profile });
     }
     if (path === '/api/crm/customers' && req.method === 'GET') {
@@ -3365,7 +3596,7 @@ const server = createServer(async (req, res) => {
       const q=(url.searchParams.get('q')||'').slice(0,200);
       const scope=isConfirmation(user)?new Set(visibleOrders(user).map(o=>o.id)):null;
       const found=searchCrm(db,q,{orderIds:scope});
-      const searchOrders = attachOrderRisk(db,attachPhoneProfiles(found.orders)).map((o) => {
+      const searchOrders = attachOrderRisk(db,attachPhoneProfiles(found.orders, user), user).map((o) => {
         if (!isConfirmation(user)) return o;
         const { assigned_to_id, assigned_at, assignment_source, worked_by_id, worked_at, confirmed_by_id, confirmed_at, sheet_data, dedupe_key, ...own } = o;
         return own;
@@ -3448,7 +3679,7 @@ const server = createServer(async (req, res) => {
       detectStoredCompanyPayoutOnce();
       runCrmAutomations();
       const ordersRaw = visibleOrders(user);
-      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map((row) => {
+      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw, user), user).map((row) => {
         const { sheet_data, dedupe_key, ...o } = row;
         if (isConfirmation(user)) for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at']) delete o[f];
         return stripNulls(o);
@@ -3719,7 +3950,7 @@ const server = createServer(async (req, res) => {
         events = events.filter((e) => e.type !== 'price' && e.type !== 'assignment');
         audit = audit.filter((a) => !/سعر|مبلغ|سحب|مستحق|محص/.test(`${a.action} ${a.details}`));
         tasks = tasks.map((t) => pickFields(t, ['id','title','type','status','due_at','note','created_at','updated_at','done_at']));
-        for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at']) delete orderOut[f];
+        for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at','sheet_data','dedupe_key']) delete orderOut[f];
       }
       const companyOut = companyRow ? { ...companyRow } : null;
       if (companyOut) {
@@ -3792,15 +4023,16 @@ const server = createServer(async (req, res) => {
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       // حذف نهائي من قاعدة البيانات مع شاهد يمنع عودتها عند سحب قنوات البيع
       const count = deleteOrders(db, ids, user);
-      logAudit(user, 'حذف نهائي جماعي', 'orders', ids.join(','), `حُذفت ${count}`);
+      if (count) logAudit(user, 'حذف نهائي جماعي', 'orders', ids.join(','), `حُذفت ${count}`);
       return sendJson(res, 200, { ok: true, count });
     }
     const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
     if (orderMatch && req.method === 'DELETE') {
       if (!need('admin')) return;
       const id = Number(orderMatch[1]);
+      if (!db.prepare('SELECT id FROM orders WHERE id=?').get(id)) return fail(res, 404, 'الطلب غير موجود');
       const count = deleteOrders(db, [id], user);
-      logAudit(user, 'حذف نهائي', 'order', id, `حُذفت ${count}`);
+      if (count) logAudit(user, 'حذف نهائي', 'order', id, `حُذفت ${count}`);
       return sendJson(res, 200, { ok: true, count });
     }
     if (orderMatch && req.method === 'PATCH') {
@@ -3891,7 +4123,7 @@ const server = createServer(async (req, res) => {
         push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
       }
       }
-      return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)])[0], sheetWarning });
+      return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)], user)[0], sheetWarning });
     }
 
     // --- قنوات البيع ---
@@ -3910,7 +4142,8 @@ const server = createServer(async (req, res) => {
         return fail(res, 400, 'صف بداية السحب يجب أن يكون 2 على الأقل');
       }
       const startRow = Math.max(2, Number(body.startRow) || 2);
-      if (!/^https:\/\//.test(fetchUrl)) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
+      try { await assertSafeOutboundUrl(fetchUrl, { label: 'رابط سحب الداتا' }); }
+      catch (e) { return fail(res, e.status || 400, e.message); }
       const info = db.prepare(`INSERT INTO sales_channels(name, fetch_url, fetch_url_enc, start_row, active, created_at, updated_at)
         VALUES(?,?,?,?,?,?,?)`).run(name, '', encryptSecret(APP_SECRET, fetchUrl), startRow, 1, nowIso(), nowIso());
       const channel = channelRow(db.prepare('SELECT * FROM sales_channels WHERE id=?').get(Number(info.lastInsertRowid)));
@@ -3921,8 +4154,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
       if (!need('read')) return;
       if (isConfirmation(user) && !body.dueOnly) return fail(res, 403, 'مزامنة قنوات البيع يدويًا للمدير فقط');
-      return sendJson(res, 200, { results: await syncAllChannels(user, { dueOnly: !!body.dueOnly }),
-        channels: isConfirmation(user) ? [] : publicChannels() });
+      const channelResults = await syncAllChannels(user, { dueOnly: !!body.dueOnly });
+      if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true });
+      return sendJson(res, 200, { results: channelResults, channels: publicChannels() });
     }
     const channelMatch = path.match(/^\/api\/channels\/(\d+)(\/sync)?$/);
     if (channelMatch) {
@@ -3955,7 +4189,10 @@ const server = createServer(async (req, res) => {
         if (body.active !== undefined && typeof body.active !== 'boolean') {
           return fail(res, 400, 'active يجب أن تكون true أو false');
         }
-        if (body.fetchUrl !== undefined && !/^https:\/\//.test(String(body.fetchUrl).trim())) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
+        if (body.fetchUrl !== undefined && String(body.fetchUrl).trim()) {
+          try { await assertSafeOutboundUrl(String(body.fetchUrl).trim(), { label: 'رابط سحب الداتا' }); }
+          catch (e) { return fail(res, e.status || 400, e.message); }
+        }
         db.prepare('UPDATE sales_channels SET name=?, fetch_url=?, fetch_url_enc=?, start_row=?, active=?, updated_at=? WHERE id=?')
           .run(String(body.name ?? channel.name).trim() || channel.name, '',
             encryptSecret(APP_SECRET, String(body.fetchUrl ?? channel.fetch_url).trim() || channel.fetch_url),
@@ -3979,6 +4216,7 @@ const server = createServer(async (req, res) => {
       const activeChannels = allChannels().filter((c) => c.active);
       if (activeChannels.length) {
         const results = await syncAllChannels(user, { dueOnly: !!body.dueOnly });
+        if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'channels' });
         if (!results.length) {
           return sendJson(res, 200, { path: 'channels', inserted: 0, updated: 0, statusChanged: 0,
             message: 'جارٍ سحب الشيت الآن، حدّث بعد لحظات' });
@@ -4013,6 +4251,7 @@ const server = createServer(async (req, res) => {
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
       setSetting(db, 'directSheetLastSyncAt', nowIso());
+      if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
       return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد فقط، وقاعدة البيانات كما هي` });
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
@@ -4228,9 +4467,11 @@ const server = createServer(async (req, res) => {
         refreshPhoneProfiles(db);
         // السحب المكتشف أثناء التحديث مالٌ: يخرج للمدير وحده، لا لعامل التأكيد
         const { detectedPayout, ...safeResult } = result;
+        const ownShipments = shipmentsForUser(user, visibleShipments(user, allShipments(), visibleOrders(user)));
+        if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly, skipped: !!result.skipped, shipments: ownShipments });
         return sendJson(res, 200, { ...safeResult,
           ...(user.role === 'admin' ? { detectedPayout } : {}),
-          shipments: shipmentsForUser(user, visibleShipments(user, allShipments(), visibleOrders(user))) });
+          shipments: ownShipments });
       }
     }
 
@@ -4592,6 +4833,27 @@ const server = createServer(async (req, res) => {
       if (activeWorkspaceId > 1 && body.serviceAccountPath !== undefined) {
         return fail(res, 403, 'حساب خدمة Google للمنصة الرئيسية فقط، استعمل Apps Script الخاص بك');
       }
+      if (body.webhookSecret && String(body.webhookSecret).length < 32) {
+        return fail(res, 400, 'سر webhook يجب أن يكون 32 حرفًا على الأقل');
+      }
+      for (const key of ['appsScriptUrl', 'appsScriptPushUrl']) {
+        if (!body[key]?.trim()) continue;
+        try {
+          const u = new URL(body[key].trim());
+          const localTest = process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+            && ['localhost','127.0.0.1','::1'].includes(u.hostname.toLowerCase());
+          if ((u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'script.google.com')
+            && !(localTest && u.protocol === 'http:')) throw new Error('bad apps script host');
+          if (u.username || u.password) throw new Error('credentials in url');
+        } catch { return fail(res, 400, 'رابط Apps Script يجب أن يكون رابط نشر Google الرسمي https://script.google.com/.../exec'); }
+      }
+      if (body.accuratessEndpoint?.trim()) {
+        try { await assertSafeOutboundUrl(body.accuratessEndpoint.trim(), { label: 'رابط شركة التوصيل' }); }
+        catch (e) { return fail(res, e.status || 400, e.message); }
+      }
+      if (body.spreadsheetId && !/^[A-Za-z0-9_-]{10,200}$/.test(String(body.spreadsheetId).trim())) {
+        return fail(res, 400, 'معرف Google Sheet غير صالح');
+      }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
         if (body[key] !== undefined) { setSetting(db, key + 'Enc', encryptSecret(APP_SECRET, body[key])); setSetting(db, key, ''); }
@@ -4605,6 +4867,13 @@ const server = createServer(async (req, res) => {
       }
       if (cleanAdAccounts) {
         setSetting(db, 'adAccounts', JSON.stringify(cleanAdAccounts));
+      }
+      const changedSettingKeys = Object.keys(body).filter((k) => [
+        ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
+        'accuratessPassword', 'productWeights', 'studies', 'adAccounts',
+      ].includes(k));
+      if (changedSettingKeys.length) {
+        logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));
       }
       return sendJson(res, 200, { settings: publicSettings() });
     }
@@ -4629,5 +4898,10 @@ const server = createServer(async (req, res) => {
 });
 
 // على Vercel تُصدَّر الدالة ولا نستمع لمنفذ؛ محليًا وعلى السيرفرات نستمع كالمعتاد
+server.headersTimeout = 15000;
+server.requestTimeout = 180000;
+server.keepAliveTimeout = 5000;
+server.maxHeadersCount = 100;
+server.maxRequestsPerSocket = 1000;
 if (!IS_VERCEL) server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));
 export default server;

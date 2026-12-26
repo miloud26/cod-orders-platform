@@ -89,6 +89,43 @@
           "value": "no-cache"
         }
       ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000; includeSubDomains"
+        }
+      ]
     }
   ],
   "regions": [
@@ -117,267 +154,267 @@
     },
     {
       "source": "/login",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=login"
     },
     {
       "source": "/login/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=login"
     },
     {
       "source": "/overview",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=overview"
     },
     {
       "source": "/overview/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=overview"
     },
     {
       "source": "/orders",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=orders"
     },
     {
       "source": "/orders/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=orders"
     },
     {
       "source": "/search",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=search"
     },
     {
       "source": "/search/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=search"
     },
     {
       "source": "/earnings",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=earnings"
     },
     {
       "source": "/earnings/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=earnings"
     },
     {
       "source": "/products",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=products"
     },
     {
       "source": "/products/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=products"
     },
     {
       "source": "/shipments",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=shipments"
     },
     {
       "source": "/shipments/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=shipments"
     },
     {
       "source": "/fees",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=fees"
     },
     {
       "source": "/fees/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=fees"
     },
     {
       "source": "/inventory",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=inventory"
     },
     {
       "source": "/inventory/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=inventory"
     },
     {
       "source": "/payouts",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=payouts"
     },
     {
       "source": "/payouts/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=payouts"
     },
     {
       "source": "/channels",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=channels"
     },
     {
       "source": "/channels/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=channels"
     },
     {
       "source": "/apps",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=apps"
     },
     {
       "source": "/apps/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=apps"
     },
     {
       "source": "/members",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=members"
     },
     {
       "source": "/members/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=members"
     },
     {
       "source": "/subscriptions",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=subscriptions"
     },
     {
       "source": "/subscriptions/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=subscriptions"
     },
     {
       "source": "/settings",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=settings"
     },
     {
       "source": "/settings/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=settings"
     },
     {
       "source": "/product/:product",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=product"
     },
     {
       "source": "/product/:product/",
-      "destination": "/index.html"
+      "destination": "/api/app-page?view=product"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=login"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=login"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/overview",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/overview/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/orders",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=orders"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/orders/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=orders"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/search",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=search"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/search/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=search"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/earnings",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=earnings"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/earnings/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=earnings"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/products",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=products"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/products/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=products"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/shipments",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=shipments"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/shipments/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=shipments"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/fees",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=fees"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/fees/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=fees"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/inventory",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=inventory"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/inventory/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=inventory"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/payouts",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=payouts"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/payouts/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=payouts"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/channels",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=channels"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/channels/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=channels"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/apps",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=apps"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/apps/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=apps"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/members",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=members"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/members/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=members"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/subscriptions",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=subscriptions"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/subscriptions/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=subscriptions"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/settings",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=settings"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/settings/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=settings"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/product/:product",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=product"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/product/:product/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=product"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/",
-      "destination": "/api/tenant-page?tenant=:tenant"
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
     {
       "source": "/:path((?!api/).*)",

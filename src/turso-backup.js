@@ -25,8 +25,19 @@ import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from 
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { getDbVersion } from './db.js';
+import { readLimitedJson } from './url-safety.js';
 
-const URL_ = () => (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
+const URL_ = () => {
+  const raw = (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    const localTest = process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+      && ['localhost', '127.0.0.1', '::1'].includes(u.hostname.toLowerCase());
+    if ((u.protocol !== 'https:' && !(localTest && u.protocol === 'http:')) || u.username || u.password) return '';
+    return u.toString().replace(/\/$/, '');
+  } catch { return ''; }
+};
 const TOKEN = () => process.env.TURSO_AUTH_TOKEN || '';
 export const tursoConfigured = () => !!(URL_() && TOKEN());
 export const BACKUP_GENERATIONS_KEPT = 30;
@@ -59,7 +70,7 @@ async function pipeline(requests, timeoutMs = SMALL_WRITE_TIMEOUT_MS, { allowErr
     }
     throw tursoError(`تعذر الاتصال بـTurso: ${e?.message || e}`, 'TURSO_NETWORK', true);
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await readLimitedJson(res, 64 * 1024 * 1024, 'Turso');
   if (!res.ok) {
     throw tursoError(`Turso HTTP ${res.status}`, 'TURSO_HTTP', res.status === 429 || res.status >= 500);
   }

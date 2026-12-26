@@ -105,9 +105,10 @@ export async function sendTelegramNotification(text,env=process.env){
   const token=env.TELEGRAM_BOT_TOKEN||'', chatId=env.TELEGRAM_CHAT_ID||'';
   if(!token||!chatId)return {configured:false,sent:false,reason:'TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID غير مضبوطين في بيئة الخادم'};
   try{
-    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,text:String(text).slice(0,3900)})});
+    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,text:String(text).slice(0,3900)}),signal:AbortSignal.timeout(10000),redirect:'error'});
+    try { await r.body?.cancel(); } catch { /* لا نحتاج جسم الرد */ }
     return {configured:true,sent:r.ok,status:r.status};
-  }catch(e){return {configured:true,sent:false,reason:e.message};}
+  }catch(e){return {configured:true,sent:false,reason:String(e.message||e).split(token).join('[redacted]').slice(0,300)};}
 }
 
 export function scheduleCallback(db,order,status,now=new Date()){

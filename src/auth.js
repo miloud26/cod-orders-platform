@@ -1,4 +1,4 @@
-import { scryptSync, randomBytes, timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv } from 'node:crypto';
+import { scryptSync, scrypt, randomBytes, timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv, hkdfSync } from 'node:crypto';
 import { nowIso } from './db.js';
 
 export const ROLES = ['admin', 'confirmation'];
@@ -24,6 +24,7 @@ export function hashPassword(password) {
   return `scrypt:${SCRYPT_N}:${salt}:${hash}`;
 }
 export function verifyPassword(password, stored) {
+  if (typeof password !== 'string') return false;
   try {
     const parts = String(stored).split(':');
     const [n, salt, hash] = parts.length === 4 ? [Number(parts[1]), parts[2], parts[3]] : [16384, parts[1], parts[2]];
@@ -35,6 +36,24 @@ export function verifyPassword(password, stored) {
   } catch { return false; }
 }
 
+// تحقق غير متزامن لمسار الدخول: scryptSync كان يحجز event loop كله
+// أثناء فيضان login فتتأخر حتى /api/health ثوانيَ. نفس المعلمات والحدود.
+export function verifyPasswordAsync(password, stored) {
+  if (typeof password !== 'string') return Promise.resolve(false);
+  try {
+    const parts = String(stored).split(':');
+    const [n, salt, hash] = parts.length === 4 ? [Number(parts[1]), parts[2], parts[3]] : [16384, parts[1], parts[2]];
+    if (!Number.isInteger(n) || n < 1024 || n > 131072 || (n & (n - 1)) !== 0
+      || !/^[0-9a-f]{16,128}$/i.test(String(salt)) || !/^[0-9a-f]{128}$/i.test(String(hash))
+      || password.length > 256) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      scrypt(password, salt, 64, { N: n, maxmem: scryptMaxmem(n) }, (err, candidate) => {
+        resolve(!err && timingSafeEqual(candidate, Buffer.from(hash, 'hex')));
+      });
+    });
+  } catch { return Promise.resolve(false); }
+}
+
 const SESSION_DAYS = 14;
 // جلسة موقّعة بـ APP_SECRET: تبقى صالحة حتى لو صُفّرت قاعدة البيانات المؤقتة
 // (Vercel /tmp) عند إعادة النشر، فلا يُطلب تسجيل الدخول من جديد بعد كل تحديث.
@@ -42,7 +61,13 @@ const SESSION_DAYS = 14;
 // التوكن وصف الجلسة مربوطان بهوية الحساب بعينه (id + username +
 // created_at + workspace + session_epoch): حذف حساب وإعادة إنشائه بنفس
 // اسم المستخدم (ولو بنفس id) لا يورّثه جلسات/توكنات سلفه أبدًا.
+function derivedKey(secret, info) {
+  return Buffer.from(hkdfSync('sha256', String(secret), 'korvex-v286', info, 32));
+}
 function signPayload(secret, payloadB64) {
+  return createHmac('sha256', derivedKey(secret, 'korvex-session-signing-v1')).update(payloadB64).digest('base64url');
+}
+function legacySignPayload(secret, payloadB64) {
   return createHmac('sha256', String(secret)).update(payloadB64).digest('base64url');
 }
 function identityRow(db, userId, username) {
@@ -70,12 +95,14 @@ export function createSession(db, user, secret = '') {
     const payload = Buffer.from(JSON.stringify({
       u: row.username, r: row.role, e: Number(row.session_epoch) || 0,
       uid: row.id, w: Number(row.workspace_id) || 1, c: row.created_at || '', exp: expires,
+      j: randomBytes(16).toString('hex'),
     })).toString('base64url');
     token = `v2.${payload}.${signPayload(secret, payload)}`;
   } else {
     token = randomBytes(32).toString('base64url');
   }
   const tokenHash = createHash('sha256').update(token).digest('hex');
+  try { db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso()); } catch { /* تنظيف فقط */ }
   try {
     db.prepare(`INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at, user_identity, session_epoch)
       VALUES(?,?,?,?,?,?)`).run(tokenHash, userId, expires, nowIso(),
@@ -91,7 +118,10 @@ function userFromSignedToken(db, token, secret) {
   const [, payload, sig] = String(token).split('.');
   if (!payload || !sig) return null;
   const expected = signPayload(secret, payload);
-  if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const legacyExpected = legacySignPayload(secret, payload);
+  const sigOk = (sig.length === expected.length && timingSafeEqual(Buffer.from(sig), Buffer.from(expected)))
+    || (sig.length === legacyExpected.length && timingSafeEqual(Buffer.from(sig), Buffer.from(legacyExpected)));
+  if (!sigOk) return null;
   let data;
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
   // توكن قديم بلا ربط هوية (uid/created_at) لا يُقبل: لا يمكن تمييزه
@@ -138,6 +168,13 @@ export function userFromSession(db, token, secret = '') {
     }
     return { id: row.id, username: row.username, role: row.role, active: !!row.active, workspaceId: Number(row.workspace_id) || 1 };
   }
+  // توكنات v286 تحمل jti عشوائيًا وتشترط صف جلسة حيًا: حذف الصف أو
+  // استعادة قاعدة أقدم لا يُحييها. التوكنات القديمة بلا jti تبقى على
+  // مسار التوقيع حتى انتهائها (14 يومًا كحد أقصى) فلا يُقفل أحد فجأة.
+  try {
+    const data = JSON.parse(Buffer.from(String(token).split('.')[1] || '', 'base64url').toString('utf8'));
+    if (data.j) return null;
+  } catch { /* توكن غير موقّع الصيغة */ }
   return userFromSignedToken(db, token, secret);
 }
 export function destroySession(db, token) {
@@ -160,27 +197,30 @@ export function revokeUserSessions(db, userId) {
   } catch { /* قاعدة قديمة بلا عمود الجيل */ }
 }
 
-// تشفير كلمة مرور شركة التوصيل قبل حفظها في قاعدة البيانات (AES-256-GCM)
-function keyFromSecret(secret) { return createHash('sha256').update(String(secret)).digest(); }
+// تشفير أسرار التكاملات قبل حفظها في قاعدة البيانات (AES-256-GCM).
+// enc2: مفتاح HKDF منفصل السياق عن توقيع الجلسات. enc: صيغة قديمة
+// تُقرأ للتوافق فقط، والنص الصريح لا يُقبل أبدًا من حقل مشفر.
+function legacyKeyFromSecret(secret) { return createHash('sha256').update(String(secret)).digest(); }
 export function encryptSecret(secret, plain) {
   if (!plain) return '';
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', keyFromSecret(secret), iv);
+  const cipher = createCipheriv('aes-256-gcm', derivedKey(secret, 'korvex-secret-encryption-v1'), iv);
   const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
-  return `enc:${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${enc.toString('base64')}`;
+  return `enc2:${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${enc.toString('base64')}`;
 }
 export function decryptSecret(secret, stored) {
   if (!stored) return '';
-  if (!String(stored).startsWith('enc:')) return stored;
+  const value = String(stored);
+  const isV2 = value.startsWith('enc2:');
+  if (!isV2 && !value.startsWith('enc:')) return '';
   try {
-    const [, iv, tag, data] = stored.split(':');
-    const decipher = createDecipheriv('aes-256-gcm', keyFromSecret(secret), Buffer.from(iv, 'base64'));
+    const [, iv, tag, data] = value.split(':');
+    const key = isV2 ? derivedKey(secret, 'korvex-secret-encryption-v1') : legacyKeyFromSecret(secret);
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
     decipher.setAuthTag(Buffer.from(tag, 'base64'));
     return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
   } catch { return ''; }
 }
-
 export function decryptSecretStrict(secret, stored) {
-  if (!stored || !String(stored).startsWith('enc:')) return '';
   return decryptSecret(secret, stored);
 }

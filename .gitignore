@@ -11,3 +11,15 @@ google-credentials*.json
 /app.db
 /app.db-*
 /.app-secret
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.pem
+*.key
+/:memory:
+/memory:
+data/
+!data/.gitkeep

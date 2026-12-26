@@ -11,7 +11,15 @@ function json_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 function checkToken_(token) {
-  return SECRET_TOKEN !== 'CHANGE_ME' && !!SECRET_TOKEN && token === SECRET_TOKEN;
+  if (!SECRET_TOKEN || SECRET_TOKEN === 'CHANGE_ME' || String(SECRET_TOKEN).length < 24) return false;
+  var given = String(token || '');
+  var diff = given.length ^ String(SECRET_TOKEN).length;
+  var len = Math.max(given.length, String(SECRET_TOKEN).length);
+  for (var i = 0; i < len; i++) {
+    diff |= (given.charCodeAt(i % Math.max(1, given.length)) || 0)
+      ^ (String(SECRET_TOKEN).charCodeAt(i % String(SECRET_TOKEN).length) || 0);
+  }
+  return diff === 0;
 }
 function getSheet_(name) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();

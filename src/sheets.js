@@ -1,5 +1,6 @@
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { readLimitedJson } from './url-safety.js';
 
 // قراءة/كتابة Google Sheet عبر Service Account (JWT OAuth بمكتبات Node المدمجة فقط)
 // شارك الشيت مع بريد حساب الخدمة (client_email) بصلاحية محرر للكتابة الراجعة.
@@ -42,7 +43,7 @@ async function accessToken(sa) {
   }); } catch (e) {
     throw Object.assign(new Error('تعذر الاتصال بـ Google للمصادقة: ' + e.message), { status: 502 });
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await readLimitedJson(res, 1024 * 1024, 'Google OAuth');
   if (!res.ok || !data.access_token) {
     throw Object.assign(new Error(`فشل مصادقة Google: ${data.error_description || data.error || res.status}`), { status: 502 });
   }
@@ -62,21 +63,39 @@ async function sheetsFetch(sa, url, options = {}) {
   } catch (e) {
     throw Object.assign(new Error('تعذر الاتصال بـ Google Sheets: ' + e.message), { status: 502 });
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await readLimitedJson(res, 20 * 1024 * 1024, 'Google Sheets');
   if (!res.ok) throw Object.assign(new Error(`Google Sheets: ${data.error?.message || res.status}`), { status: 502 });
   return data;
 }
 
+function cleanSpreadsheetId(spreadsheetId) {
+  const id = String(spreadsheetId || '').trim();
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(id)) {
+    throw Object.assign(new Error('معرف Google Sheet غير صالح'), { status: 400 });
+  }
+  return id;
+}
+function cleanSheetName(sheetName) {
+  const name = String(sheetName || 'Sheet1').trim();
+  if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
+    throw Object.assign(new Error('اسم ورقة Google Sheet غير صالح'), { status: 400 });
+  }
+  return name;
+}
 export async function readSheetRows(sa, spreadsheetId, sheetName = 'Sheet1') {
-  const range = encodeURIComponent(`${sheetName}!A1:P2000`);
-  const data = await sheetsFetch(sa, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`);
+  const range = encodeURIComponent(`${cleanSheetName(sheetName)}!A1:P2000`);
+  const data = await sheetsFetch(sa, `https://sheets.googleapis.com/v4/spreadsheets/${cleanSpreadsheetId(spreadsheetId)}/values/${range}`);
   return data.values || [];
 }
 
 // كتابة راجعة: L حالة الطلب، M عدد الاتصالات، N ملاحظات؛ K مجموع لا يُمس
 export async function writeOrderBack(sa, spreadsheetId, sheetName, sheetRow, { status, calls, notes }) {
-  const range = encodeURIComponent(`${sheetName}!L${sheetRow}:N${sheetRow}`);
+  const row = Number(sheetRow);
+  if (!Number.isInteger(row) || row < 2 || row > 1000000) {
+    throw Object.assign(new Error('رقم صف Google Sheet غير صالح'), { status: 400 });
+  }
+  const range = encodeURIComponent(`${cleanSheetName(sheetName)}!L${row}:N${row}`);
   await sheetsFetch(sa,
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueInputOption=RAW`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${cleanSpreadsheetId(spreadsheetId)}/values/${range}?valueInputOption=RAW`,
     { method: 'PUT', body: JSON.stringify({ values: [[status ?? '', calls ?? '', notes ?? '']] }) });
 }

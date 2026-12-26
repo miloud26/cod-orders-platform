@@ -37,7 +37,7 @@ async function pool(items, size, fn) {
   })); return out;
 }
 const server = spawn('node',['server.js'],{cwd:ROOT,env:{...process.env,PORT:String(PORT),DB_PATH:join(tmp,'main.db'),
-  APP_SECRET:'ops100-isolated-secret',ACCURATESS_PASSWORD:'',ACCURATESS_USERNAME:'',MetaToken:'',META_ACCESS_TOKEN:'',
+  APP_SECRET:'ops100-isolated-secret-0123456789abcdef',ACCURATESS_PASSWORD:'',ACCURATESS_USERNAME:'',MetaToken:'',META_ACCESS_TOKEN:'',
   APPS_SCRIPT_URL:'',APPS_SCRIPT_PUSH_URL:'',APPS_SCRIPT_TOKEN:'',TURSO_DATABASE_URL:'',TURSO_AUTH_TOKEN:'',
   TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:'',GOOGLE_SERVICE_ACCOUNT_JSON:'',GOOGLE_SERVICE_ACCOUNT_PATH:'',
   META_ADS_AUTO_SYNC_INTERVAL_MS:'86400000'},stdio:['ignore','pipe','pipe']});

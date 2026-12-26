@@ -114,10 +114,10 @@ try {
   const spaRoutes = ['login', 'overview', 'orders', 'search', 'earnings', 'products',
     'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members',
     'subscriptions', 'settings'];
-  const spaResults = await Promise.all(spaRoutes.map((r) => timed('/' + r)));
-  check('كل مسارات SPA تخدم هيكل المنصة نفسه',
-    spaResults.every((r) => r.res.status === 200 && r.text.includes('id="auth-form"')
-      && r.text.includes('id="content"')),
+  const spaResults = await Promise.all(spaRoutes.map((r) => timed('/' + r, { redirect: 'manual' })));
+  check('مسارات SPA المحمية بلا جلسة تحوّل للدخول و/login وحده يخدم الهيكل',
+    spaResults[0].res.status === 200 && spaResults[0].text.includes('id="auth-form"')
+      && spaResults.slice(1).every((r) => r.res.status === 302 && r.res.headers.get('location') === '/login'),
     `${spaRoutes.length} routes, max ${Math.max(...spaResults.map((r) => r.ms))}ms`);
   const loginPage = spaResults[0];
   check('هيكل الدخول: بطاقتان + نموذج + هيكل تحميل، وكاش no-cache',

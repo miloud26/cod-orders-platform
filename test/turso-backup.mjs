@@ -61,7 +61,7 @@ globalThis.fetch = async (url, opts) => {
     }
     throw new Error(`unexpected SQL: ${sql}`);
   });
-  return { ok: true, status: 200, json: async () => ({ results }) };
+  return new Response(JSON.stringify({ results }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 
 const { tursoBackupNow, tursoRestore, localDbHasData, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } = await import('../src/turso-backup.js');

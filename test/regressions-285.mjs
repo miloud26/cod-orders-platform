@@ -14,8 +14,8 @@ async function call(path,{method='GET',body,cookie,headers={}}={}){
 const decimal=rowToOrder(['26/12','منتج','زبون','0910000001','طرابلس','طرابلس','1','','299,50','30,25','329,75','لم يتم الرد'],2);
 check('فاصلة عشرية لا تضخم السعر',decimal.price===299.5&&decimal.delevery===30.25&&decimal.total===329.75,JSON.stringify(decimal));
 const gs=readFileSync(join(ROOT,'google-apps-script/Code.gs'),'utf8');
-check('Code.gs يكتب L/M/N ويتحقق من الهوية وidempotency',gs.includes('getRange(row, 12)')&&gs.includes('phoneKey_')&&gs.includes('append:')&&gs.includes("SECRET_TOKEN !== 'CHANGE_ME'"));
-const server=spawn('node',['server.js'],{cwd:ROOT,env:{PATH:process.env.PATH,HOME:process.env.HOME,PORT:String(PORT),DB_PATH:join(tmp,'main.db'),APP_SECRET:'reg285-secret',
+check('Code.gs يكتب L/M/N ويتحقق من الهوية وidempotency',gs.includes('getRange(row, 12)')&&gs.includes('phoneKey_')&&gs.includes('append:')&&gs.includes("SECRET_TOKEN === 'CHANGE_ME'")&&gs.includes('length < 24'));
+const server=spawn('node',['server.js'],{cwd:ROOT,env:{PATH:process.env.PATH,HOME:process.env.HOME,PORT:String(PORT),DB_PATH:join(tmp,'main.db'),APP_SECRET:'reg285-secret-0123456789abcdef0123456789',
  ACCURATESS_PASSWORD:'',MetaToken:'',META_ACCESS_TOKEN:'',APPS_SCRIPT_URL:'',APPS_SCRIPT_PUSH_URL:'',TURSO_DATABASE_URL:'',TURSO_AUTH_TOKEN:''},stdio:['ignore','pipe','pipe']});
 try{
  for(let i=0;i<80;i++){try{const r=await fetch(BASE+'/api/me');if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,200));}
@@ -54,7 +54,7 @@ try{
  r=await call('/api/users',{method:'POST',cookie:mainAdmin,body:{fullName:'سرقة اسم',username:'reg-owner-285',password:'Steal-pass-285',role:'admin'}});
  check('مساحة 1 لا تنشئ اسمًا تملكه شركة',r.status===409,`status=${r.status}`);
  r=await fetch(BASE+'/api/health'); const health=await r.json();
- check('health endpoint',r.status===200&&health.ok===true&&health.version===285,JSON.stringify(health));
+ check('health endpoint',r.status===200&&health.ok===true&&health.version===286,JSON.stringify(health));
  check('ترويسات أمان',r.headers.get('x-content-type-options')==='nosniff'&&r.headers.get('x-frame-options')==='DENY');
  r=await call('/api/import/csv',{method:'POST',cookie:owner,body:{csv:'x'.repeat(11*1024*1024)}});
  check('جسم زائد 413 بلا تعليق القفل',r.status===413,`status=${r.status}`);

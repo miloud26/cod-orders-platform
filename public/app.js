@@ -1,6 +1,12 @@
 'use strict';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeTrackingHref = (value) => {
+  try {
+    const url = new URL(String(value || '').trim());
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : '';
+  } catch { return ''; }
+};
 const fmt = (n) => Number(n || 0).toLocaleString('ar-LY-u-nu-latn');
 // عملة مبالغ ليبيا في اللوحة صراحة، فلا يظهر الربح رقمًا بلا عملة.
 const fmtLyd = (n, en = false) => `${fmt(n)} ${en ? 'LYD' : 'د.ل'}`;
@@ -738,11 +744,15 @@ const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settin
 function applyRoute() {
   const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
-  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'orders'; state.product = null; }
-  else if (((r.view === 'members' || r.view === 'channels' || r.view === 'apps' || r.view === 'subscriptions') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
-  else if (r.view === 'earnings' && !isConfirmation()) { state.view = 'overview'; state.product = null; }
-  else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
-  else { state.view = r.view; state.product = r.product; }
+  const adminViews = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions'];
+  const denied = !!state.user && (
+    (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view))
+    || (adminViews.includes(r.view) && !isAdmin())
+    || (r.view === 'earnings' && !isConfirmation())
+    || r.view === 'fees'
+    || !['admin','confirmation'].includes(state.user?.role));
+  if (denied) { state.view = 'access-denied'; state.deniedView = r.view; state.product = null; }
+  else { state.view = r.view; state.deniedView = ''; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
     state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
     // صفحة جديدة لا ترث تحديدًا أو فلترة من صفحة سابقة فتظهر فارغة
@@ -823,7 +833,7 @@ function renderUserBox() {
 }
 
 async function api(path, options = {}) {
-  const token = localStorage.sessionToken || '';
+  try { delete localStorage.sessionToken; } catch { /* جلسة كوكي فقط */ }
   const method = String(options.method || 'GET').toUpperCase();
   // مهلة أطول للعمليات الثقيلة (رفع/مزامنة/جلب شركة) حتى لا تنقطع وهي تعمل
   const timeoutMs = options.timeoutMs || (method === 'GET' ? 25000 : 90000);
@@ -833,7 +843,7 @@ async function api(path, options = {}) {
   try {
     res = await fetch(path, {
       credentials: 'include', signal: ctrl.signal, method,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch (e) {
@@ -1218,7 +1228,6 @@ $('#auth-form').addEventListener('submit', async (e) => {
     const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password,
       ...(state.setupRequired ? { fullName: $('#auth-full-name').value.trim() }
         : { roleIntent: state.authRole === 'owner' ? 'owner' : 'worker' }) } });
-    if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user;
     btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
     if (location.pathname === '/login') history.replaceState({}, '', routeFor(state.user?.role === 'confirmation' ? 'orders' : 'overview'));
@@ -1610,7 +1619,6 @@ function maybeForcePasswordChange() {
         newPassword: $('#force-new').value,
         confirmPassword: $('#force-confirm').value,
       } });
-      if (r.sessionToken) localStorage.setItem('sessionToken', r.sessionToken);
       state.user = r.user || { ...state.user, passwordMustChange: false };
       closeModal(); toast('تغيّرت كلمة المرور وأُبطلت الجلسات القديمة'); renderUserBox();
     } catch (err) { toast(err.message, true); if (btn.isConnected) { btn.disabled = false; btn.textContent = 'تغيير كلمة المرور'; } }
@@ -2095,8 +2103,19 @@ function render(opts = {}) {
   if (!samePage || opts.preserve === false) return renderNow();
   return preserveUi(() => renderNow(), opts);
 }
+function renderAccessDenied() {
+  const safeView = isConfirmation() ? 'orders' : 'overview';
+  $('#content').innerHTML = `<section class="card" role="alert" style="max-width:560px;margin:48px auto;text-align:center;padding:36px 28px">
+    <h2>ليس لديك حق الوصول إلى هذه الصفحة</h2>
+    <p class="muted" style="line-height:1.9">هذا الرابط مخصص لدور آخر، ولم تُعرض أي بيانات منه. ارجع إلى صفحتك الآمنة.</p>
+    <p><a class="btn primary" href="${routeFor(safeView)}">الرجوع إلى صفحتي</a></p>
+  </section>`;
+}
 function renderNow() {
-  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'orders'; state.product = null; }
+  if (state.view === 'access-denied') {
+    document.body.classList.toggle('worker-view', isConfirmation());
+    renderTopbar(); setPageHeading(); renderAccessDenied(); return;
+  }
   const dorviloAdminHome = isAdmin() && state.view === 'overview';
   document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
   // قالب KORVEX لبقية واجهات المدير وحده؛ الشريط الجديد وحده لكل
@@ -3733,10 +3752,9 @@ function bindTable() {
     if (!ids.length || btn.disabled) return;
     btn.disabled = true; btn.setAttribute('aria-busy', 'true');
     try {
-      const token = localStorage.sessionToken || '';
       const res = await fetch('/api/export/csv', {
         method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids }),
       });
       if (!res.ok) {
@@ -3951,8 +3969,8 @@ async function openOrderDetail(id, opener = document.activeElement) {
       isAdmin() ? item('رسوم التوصيل', company?.delivery_fees ?? shipment?.shipping_fee) : '',
       isAdmin() ? item('رسوم الإرجاع', company?.return_fees) : '',
       isAdmin() ? item('مدفوعة للعميل', company?.paid_to_customer === undefined ? '' : (company.paid_to_customer ? 'نعم' : 'لا')) : '',
-    ]) + ((shipment?.tracking_url || company?.tracking_url || detail.trackingUrl)
-      ? `<p style="margin:10px 0 0"><a href="${esc(shipment?.tracking_url || company?.tracking_url || detail.trackingUrl)}" target="_blank" rel="noopener">فتح رابط التتبع عند شركة التوصيل</a></p>` : '')
+    ]) + (safeTrackingHref(shipment?.tracking_url || company?.tracking_url || detail.trackingUrl)
+      ? `<p style="margin:10px 0 0"><a href="${esc(safeTrackingHref(shipment?.tracking_url || company?.tracking_url || detail.trackingUrl))}" target="_blank" rel="noopener">فتح رابط التتبع عند شركة التوصيل</a></p>` : '')
       : '<div class="history-empty">لم تُرفع هذه الطلبية لشركة التوصيل بعد، فلا شحنة ولا هيستوري شركة لها حتى الآن.</div>';
 
     const historyHasBranch = companyHistory.some((h) => textOf(h.raw?.branch) || textOf(h.raw?.originBranch));
@@ -4571,7 +4589,7 @@ function renderShipments() {
       ${confirmationView ? '' : `<td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
-      <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
+      <td>${safeTrackingHref(x.tracking_url) ? `<a class="track-btn" href="${esc(safeTrackingHref(x.tracking_url))}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
   // الطلبات والتتبع: قيد التوصيل نحو الزبون حصرًا في الفقاعات
   // والجدول؛ المسلمة والمرتجعة والمرفوضة وكل ما ليس نحو الزبون
@@ -4602,7 +4620,7 @@ function renderShipments() {
       <td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div></td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع</span>'}</td>
-      <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
+      <td>${safeTrackingHref(x.tracking_url) ? `<a class="track-btn" href="${esc(safeTrackingHref(x.tracking_url))}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
   const shipCard = (x, adminCard) => `<article class="order-card ship-card">
       <div class="ship-card-head">${trackingCopyHtml(x.code, 'ship-card-code')}
@@ -4613,7 +4631,7 @@ function renderShipments() {
       ${x.attempts != null ? `<div class="cell-sub">محاولات: ${esc(x.attempts)}</div>` : ''}${companyNoteHtml(x)}
       ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${priceOrDash(x.price)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
       <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
-      <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>${x.tracking_url ? `<a class="track-btn ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</div>
+      <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>${safeTrackingHref(x.tracking_url) ? `<a class="track-btn ship-card-track" href="${esc(safeTrackingHref(x.tracking_url))}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</div>
     </article>`;
   $('#content').innerHTML = `${admin || confirmationView ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
@@ -5780,7 +5798,6 @@ function renderAccountSettings() {
     </div>
   </div>`;
   const applyUser = (r) => {
-    if (r.sessionToken) localStorage.sessionToken = r.sessionToken;
     if (r.user) state.user = r.user;
     pendingAvatar = undefined; pendingProfileDraft = null;
     renderUserBox(); preserveUi(renderAccountSettings);

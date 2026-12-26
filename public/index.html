@@ -18,31 +18,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<script>
-/* المسار والعنوان قبل أول رسم: /orders طلبيات فورًا، لا نظرة عامة. */
-(function(){try{
-  if(/^#\//.test(location.hash))history.replaceState({},'',location.hash.slice(1));
-  var parts=location.pathname.replace(/^\//,'').split('/');
-  var routes=['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','settings'];
-  var tenantPrefix=parts[0]&&routes.indexOf(parts[0])<0&&parts[0]!=='product'&&(routes.indexOf(parts[1])>=0||parts[1]==='product')?1:0;
-  var routeParts=parts.slice(tenantPrefix);
-  var view=routeParts[0]==='product'&&routeParts[1]?'product':routes.indexOf(routeParts[0])>=0?routeParts[0]:'overview';
-  var titles={login:'تسجيل الدخول',overview:'نظرة عامة',orders:'الطلبيات',search:'البحث',earnings:'أرباحي',product:decodeURIComponent(routeParts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',subscriptions:'الاشتراكات',settings:'الإعدادات'};
-  document.documentElement.dataset.route=view;
-  document.documentElement.dataset.routeTitle=titles[view]||'KORVEX';
-  document.title=(titles[view]||'KORVEX')+' — لوحة تحكم البزنس';
-  var bootDark=localStorage.theme==='dark';
-  if(!bootDark){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf('adminTheme:')===0&&localStorage.getItem(k)==='dark'){bootDark=true;break}}}
-  if(bootDark){document.documentElement.classList.add('boot-dark');
-    /* الشعار الليلي الجديد وحده لثيم dark، يُطلب قبل أول رسم؛
-       النهاري القديم في brand.css يبقى لثيم النهار حرفيًا. */
-    var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
-}catch(e){document.documentElement.dataset.route='overview';}})();
-</script>
-<link rel="preload" href="/app.js?v=285" as="script">
-<link rel="preload" href="/styles.css?v=106" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=106"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
+<script src="/boot-route.js?v=286"></script>
+<link rel="preload" href="/app.js?v=286" as="script">
+<link rel="stylesheet" href="/styles.css?v=106">
+<link rel="stylesheet" href="/brand.css?v=3">
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -109,27 +88,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   <div class="boot-head"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-title" id="boot-title"></div><div class="boot-spin" aria-hidden="true"></div></div>
   <div class="boot-skeleton" id="boot-skeleton"></div>
 </div></div>
-<script>
-/* يملأ هيكل المسار أثناء تحليل الصفحة، قبل أول رسم وقبل app.js. */
-(function(){try{
-  var view=document.documentElement.dataset.route||'overview';
-  var title=document.documentElement.dataset.routeTitle||'KORVEX';
-  document.getElementById('boot-title').textContent=title;
-  document.getElementById('boot').setAttribute('aria-label','جارٍ تحميل '+title);
-  var skeleton=document.getElementById('boot-skeleton');
-  if(view==='login'){
-    /* لا هيكل ولا رسومات قبل تحميل login؛ تظهر صفحتها المستقلة وحدها */
-    document.getElementById('boot').remove();
-  }else if(view==='orders'){
-    skeleton.className='boot-skeleton orders-skeleton';
-    skeleton.innerHTML='<div class="boot-block boot-filters"></div><div class="boot-block boot-status"></div><div class="boot-block boot-table"></div>';
-  }else{
-    skeleton.innerHTML='<div class="boot-cards"><div class="boot-block boot-card"></div><div class="boot-block boot-card"></div><div class="boot-block boot-card"></div></div><div class="boot-block boot-wide"></div><div class="boot-block boot-table"></div>';
-  }
-  var pageTitle=document.getElementById('page-title');
-  if(pageTitle)pageTitle.textContent=title;
-}catch(e){}})();
-</script>
+<script src="/boot-skeleton.js?v=286"></script>
 <div id="auth" class="auth-wrap" hidden>
   <div class="auth-shell">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
@@ -158,83 +117,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </div>
 </div>
 
-<script>
-/* دخول فوري قبل app.js: بطاقتا login ظاهرتان وقابلتان للضغط والإرسال
-   مع أول رسم. إن وصل app.js أولًا تولّى هو الإرسال كما كان حرفيًا. */
-(function(){try{
-  if(location.pathname!=='/login')return;
-  var auth=document.getElementById('auth'),form=document.getElementById('auth-form');
-  if(!auth||!form)return;
-  auth.hidden=false;
-  function clearAuthError(){
-    var err=document.getElementById('auth-error');
-    err.textContent='';err.hidden=true;
-    ['auth-full-name','auth-username','auth-password'].forEach(function(id){
-      document.getElementById(id).removeAttribute('aria-invalid');
-    });
-  }
-  ['auth-full-name','auth-username','auth-password'].forEach(function(id){
-    document.getElementById(id).addEventListener('input',clearAuthError);
-  });
-  function pick(role){
-    var changed=window.__korvexAuthRole&&window.__korvexAuthRole!==role;
-    window.__korvexAuthRole=role;
-    try{localStorage.authRoleChoice=role}catch(e){}
-    document.querySelectorAll('[data-auth-role]').forEach(function(c){
-      var on=c.dataset.authRole===role;
-      c.classList.toggle('selected',on);c.setAttribute('aria-pressed',on?'true':'false');
-    });
-    if(changed){
-      document.getElementById('auth-username').value='';
-      document.getElementById('auth-password').value='';
-      clearAuthError();
-    }
-    document.getElementById('auth-subtitle').textContent=role==='owner'
-      ?'الدخول كصاحب بزنس — أدخل معلومات حسابك':'الدخول كعامل — أدخل معلومات حسابك';
-    document.title=(role==='owner'?'الدخول كصاحب بزنس':'الدخول كعامل')+' — KORVEX';
-    form.hidden=false;
-    document.getElementById('auth-username').focus({preventScroll:true});
-  }
-  document.querySelectorAll('[data-auth-role]').forEach(function(c){
-    c.addEventListener('click',function(){pick(c.dataset.authRole)});
-  });
-  form.addEventListener('submit',function(e){
-    if(window.__korvexAppReady)return; /* app.js جاهز: معالجه وحده */
-    e.preventDefault();e.stopImmediatePropagation();
-    var btn=document.getElementById('auth-submit'),err=document.getElementById('auth-error');
-    if(btn.disabled)return;
-    clearAuthError();
-    var usernameInput=document.getElementById('auth-username');
-    var passwordInput=document.getElementById('auth-password');
-    var invalid=!usernameInput.value.trim()?[usernameInput,'أدخل اسم المستخدم']
-      :!passwordInput.value?[passwordInput,'أدخل كلمة المرور']:null;
-    if(invalid){
-      err.textContent=invalid[1];err.hidden=false;
-      invalid[0].setAttribute('aria-invalid','true');
-      invalid[0].focus({preventScroll:true});
-      return;
-    }
-    btn.disabled=true;btn.textContent='جارٍ تسجيل الدخول…';err.hidden=true;
-    fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({username:document.getElementById('auth-username').value.trim(),
-        password:document.getElementById('auth-password').value,
-        roleIntent:window.__korvexAuthRole==='owner'?'owner':'worker'})})
-      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'تعذر تسجيل الدخول');return d})})
-      .then(function(d){
-        if(d.sessionToken)try{localStorage.sessionToken=d.sessionToken}catch(e){}
-        btn.textContent='تم الدخول، جارٍ تحميل اللوحة…';
-        var personalPath=d.user&&typeof d.user.personalPath==='string'?d.user.personalPath.replace(/\/+$/,''):'';
-        location.replace(personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview'));
-      })
-      .catch(function(ex){
-        err.textContent=ex.message;err.hidden=false;
-        document.getElementById('auth-password').value='';
-        document.getElementById('auth-password').focus({preventScroll:true});
-        btn.disabled=false;btn.textContent='دخول';
-      });
-  });
-}catch(e){}})();
-</script>
+<script src="/login-early.js?v=286"></script>
 <div id="app" hidden>
   <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
   <aside id="sidebar" aria-label="الجانب">
@@ -257,10 +140,9 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </main>
 </div>
 
-<script>try{document.getElementById('page-title').textContent=document.documentElement.dataset.routeTitle||''}catch(e){}</script>
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script>try{if(location.pathname!=='/login'){var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}}catch(e){}</script>
-<script defer src="/app.js?v=285"></script>
+<script src="/bootstrap-early.js?v=286"></script>
+<script defer src="/app.js?v=286"></script>
 </body>
 </html>

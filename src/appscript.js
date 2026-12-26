@@ -1,4 +1,5 @@
 import { safeFetch } from './url-safety.js';
+import { createHash } from 'node:crypto';
 
 // جلب/دفع بيانات الشيت عبر Google Apps Script Web App (بديل Service Account)
 // الكود الذي يُلصق في الشيت موجود في google-apps-script/Code.gs
@@ -90,7 +91,7 @@ export async function sendOrderToSheet(url, token, sheetName, order, zones = [])
   form.set('action', 'appendOrder');
   form.set('token', token || '');
   form.set('sheet', sheetName || 'Sheet1');
-  form.set('idempotencyKey', `order-${order.id || ''}-${data.phone}-${data.product}`);
+  form.set('idempotencyKey', 'order-' + createHash('sha256').update(`${order.id || ''}|${data.phone}|${data.product}`).digest('hex'));
   return callAppsScript(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

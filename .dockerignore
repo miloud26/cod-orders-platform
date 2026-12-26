@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+.app-secret
+data
+*.db
+*.db-*
+*.sqlite*
+:memory:
+*service-account*.json
+google-credentials*.json
+docs
+test
+node_modules
+*.log
