@@ -4900,7 +4900,8 @@ async function renderMembers() {
         <label class="member-field comp-basis-field" ${salaryMode ? 'hidden' : ''}><span>على</span><select class="comp-basis" data-id="${u.id}">
           <option value="delivered" ${u.earnings?.compensation.basis === 'delivered' ? 'selected' : ''}>على المستلمة</option>
           <option value="confirmed" ${u.earnings?.compensation.basis === 'confirmed' ? 'selected' : ''}>على المؤكدة</option></select></label>
-        <label class="member-field comp-amount-field"><span class="comp-amount-label">${salaryMode ? 'الراتب الشهري' : 'المبلغ'}</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
+        <label class="member-field comp-amount-field" ${salaryMode ? 'hidden' : ''}><span>المبلغ</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
+        <label class="member-field comp-salary-amount-field" ${salaryMode ? '' : 'hidden'}><span>مبلغ الراتب</span><input class="comp-salary-amount" data-id="${u.id}" type="number" min="0" step="0.01" placeholder="أدخل مبلغ الراتب" value="${u.earnings?.compensation.amount ?? 0}"></label>
         <label class="member-field comp-currency-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
         <button type="button" class="btn small primary comp-save" data-id="${u.id}">حفظ</button>
       </div>` : ''}
@@ -5028,15 +5029,27 @@ async function renderMembers() {
     grid?.classList.toggle('salary-mode', salary);
     const basis = grid?.querySelector('.comp-basis-field');
     if (basis) basis.hidden = salary;
-    const amountLabel = grid?.querySelector('.comp-amount-label');
-    if (amountLabel) amountLabel.textContent = salary ? 'الراتب الشهري' : 'المبلغ';
+    // عند اختيار راتب تظهر خانة «مبلغ الراتب» مباشرة مكان مبلغ
+    // العمولة، وتختفي «على المستلمة/المؤكدة»؛ والقيمة تنتقل بين
+    // الخانتين حتى لا يضيع ما كُتب عند التبديل.
+    const amountField = grid?.querySelector('.comp-amount-field');
+    const salaryField = grid?.querySelector('.comp-salary-amount-field');
+    const amountInput = grid?.querySelector('.comp-amount');
+    const salaryInput = grid?.querySelector('.comp-salary-amount');
+    if (salary && amountInput && salaryInput) salaryInput.value = amountInput.value;
+    if (!salary && amountInput && salaryInput) amountInput.value = salaryInput.value;
+    if (amountField) amountField.hidden = salary;
+    if (salaryField) salaryField.hidden = !salary;
+    if (salary) salaryInput?.focus();
   }));
   document.querySelectorAll('.comp-save').forEach((el) => el.addEventListener('click', () => {
     const id = el.dataset.id;
+    const compType = document.querySelector(`.comp-type[data-id="${id}"]`).value;
     patchUser(id, { compensation: {
-      type: document.querySelector(`.comp-type[data-id="${id}"]`).value,
+      type: compType,
       basis: document.querySelector(`.comp-basis[data-id="${id}"]`).value,
-      amount: Number(document.querySelector(`.comp-amount[data-id="${id}"]`).value),
+      amount: Number(document.querySelector(compType === 'salary'
+        ? `.comp-salary-amount[data-id="${id}"]` : `.comp-amount[data-id="${id}"]`).value),
       currency: document.querySelector(`.comp-currency[data-id="${id}"]`).value,
     } }, '', el);
   }));

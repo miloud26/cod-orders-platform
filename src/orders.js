@@ -813,6 +813,19 @@ export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', targe
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
+// طلبات التجربة باسم الزبون «test» بأمر ميلود (2026-12-26): لا تمر
+// للنظام نهائيًا، تُتجاهل عند السحب/الاستيراد فقط فلا تدخل قاعدة
+// البيانات ولا أي إحصائية. «test» كلمة مستقلة في الاسم بأي حالة
+// أحرف أو مسافات/ترقيم حولها (test / TEST / Ahmed test / test1)،
+// واسم حقيقي يحويها داخل كلمة أخرى (Testa) لا يُمسّ. الموجود أصلًا
+// في قاعدة البيانات لا يُحذف بهذه القاعدة؛ التجاهل عند الدخول فقط.
+export function isTestCustomerName(name) {
+  const tokens = String(name ?? '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return tokens.some((t) => /^test\d*$/.test(t));
+}
+
 // إدخال الطلبات من الشيت/قنوات البيع وCSV دون تكرار، مع أحداث دورة حياة.
 // قاعدة ميلود حرفيًا: مصدر بيانات الطلبات هو قاعدة البيانات فقط. الشيت
 // يُستعمل أول مرة فقط لإدخال الطلبات غير المكررة وتنتهي مهمته: عند أي
@@ -826,7 +839,7 @@ export function fixTodayDuplicateCounts(db, actor = 'system-today-counts', targe
 export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
   ensureDeletedOrdersTable(db);
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
-  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0;
+  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0, testSkipped = 0;
   const insertedIds = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
@@ -880,6 +893,9 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   db.exec('BEGIN');
   try {
     for (const o of orders) {
+      // اسم الزبون «test»: تُتجاهل فورًا قبل أي فحص، فلا تدخل قاعدة
+      // البيانات ولا الإحصائيات ولا تُحدّث موجودة أبدًا.
+      if (isTestCustomerName(o.customer_name)) { testSkipped++; skipped++; continue; }
       if (!o.date_raw && !o.phone && !o.product) continue;
       const key = dedupeKey(o);
       const fp = orderFingerprint(o);
@@ -946,7 +962,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     if (insertedIds.length) refreshPhoneProfiles(db);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, statusChanged, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, statusChanged, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

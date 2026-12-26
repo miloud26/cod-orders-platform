@@ -1867,9 +1867,10 @@ async function syncChannel(channel, actor = 'auto') {
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
   // الشيت إدخال أول مرة فقط: لا تحديث ولا تغيير حالة للموجود أبدًا،
   // ونفس الهاتف والمنتج مكرر لا يمر.
-  const msg = `${result.inserted} جديد، ${result.skipped} موجود مسبقًا`
+  const msg = `${result.inserted} جديد، ${result.skipped - (result.testSkipped || 0)} موجود مسبقًا`
     + (result.duplicateSkipped ? ` (منها ${result.duplicateSkipped} نفس الهاتف والمنتج)` : '')
-    + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '');
+    + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '')
+    + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
   if (result.inserted > 0) notifyPushLater({ title: 'طلبات جديدة', body: `دخلت ${result.inserted} طلبية جديدة من ${channel.name}`, url: '/orders', tag: 'new-orders', roles: ['admin', 'confirmation'] });
@@ -3457,7 +3458,7 @@ const server = createServer(async (req, res) => {
         const failed = results.filter((x) => !x.ok).length;
         return sendJson(res, 200, { path: 'channels', results,
           inserted: sum('inserted'), updated: 0, statusChanged: 0,
-          duplicateSkipped: sum('duplicateSkipped'), deletedSkipped: sum('deletedSkipped'),
+          duplicateSkipped: sum('duplicateSkipped'), deletedSkipped: sum('deletedSkipped'), testSkipped: sum('testSkipped'),
           message: `مزامنة الشيت: ${sum('inserted')} جديد فقط، وقاعدة البيانات كما هي`
             + (failed ? `، تعذّر سحب ${failed} قناة` : '') });
       }

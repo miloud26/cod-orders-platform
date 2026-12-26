@@ -2253,6 +2253,8 @@ body.dark .prod-dropdown.is-disabled .prod-dropdown-btn{background:#10243E}
 .member-work-grid .comp-basis-field[hidden]{display:none}
 .member-work-grid .comp-save{grid-column:1/-1}
 .member-work-grid.salary-mode .comp-currency-field{grid-column:1/-1}
+.member-work-grid .comp-salary-amount-field input{border-color:#F0B79E;background:#FFF8F4;font-weight:800}
+body.dark .member-work-grid .comp-salary-amount-field input{background:rgba(217,72,15,.12);border-color:#7A3A22}
 .commission-earnings-card{text-align:center;padding:24px}
 .commission-earnings-amount{font-size:42px;font-weight:900;color:#D9480F;line-height:1.2}
 .salary-earnings-page{display:grid;gap:10px}

@@ -848,6 +848,36 @@ try {
       && dupOtherProduct.inserted === 1 && dupFinalCount === 2,
     `repeat=${dupRepeat.inserted} again=${dupRepeatAgain.inserted} other=${dupOtherProduct.inserted} total=${dupFinalCount}`);
   dupDb.close();
+  // اسم الزبون «test» لا يمر للنظام نهائيًا: يُتجاهل عند سحب القناة
+  // والشيت المباشر وCSV، فلا يدخل قاعدة البيانات ولا الإحصائيات،
+  // واسم حقيقي يحويها داخل كلمة (Testa) يدخل عاديًا.
+  const testDb = openDb(join(tmp, 'test-name.db'));
+  const testRows = [
+    ['26/12 - 09H: 00M', 'منتج تجربة', 'test', '0910101010', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'مؤكدة'],
+    ['26/12 - 09H: 05M', 'منتج تجربة', 'TEST', '0910101011', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'مؤكدة'],
+    ['26/12 - 09H: 10M', 'منتج تجربة', 'Ahmed test', '0910101012', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'مؤكدة'],
+    ['26/12 - 09H: 15M', 'منتج تجربة', 'Testa Ahmed', '0910101013', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'مؤكدة'],
+  ];
+  const testChannel = upsertOrders(testDb, channelRowsToOrders([header, ...testRows],
+    { id: 11, name: 'قناة test', start_row: 2 }), { source: 'channel', insertOnly: true });
+  const testSheet = upsertOrders(testDb, [rowToOrder(
+    ['26/12 - 09H: 20M', 'منتج تجربة', ' test ', '0910101014', 'طرابلس', 'طرابلس', 1, '', 100, 15, 115, 'مؤكدة'], 6)],
+    { source: 'sheet', insertOnly: true });
+  const testCsv = upsertOrders(testDb, csvToOrders(
+    'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n'
+    + '26/12 - 09H: 25M,منتج تجربة,test1,0910101015,طرابلس,طرابلس,1,,100,15,115,مؤكدة'),
+    { source: 'csv', insertOnly: true });
+  const { computeStats: computeStatsTestName } = await import('../src/orders.js');
+  const testDbOrders = testDb.prepare('SELECT customer_name FROM orders').all();
+  const testStats = computeStatsTestName(testDb.prepare('SELECT * FROM orders').all(), []);
+  check('اسم الزبون test يُتجاهل عند السحب والاستيراد ولا يدخل قاعدة البيانات ولا الإحصائيات',
+    testChannel.inserted === 1 && testChannel.testSkipped === 3
+      && testSheet.inserted === 0 && testSheet.testSkipped === 1
+      && testCsv.inserted === 0 && testCsv.testSkipped === 1
+      && testDbOrders.length === 1 && testDbOrders[0].customer_name === 'Testa Ahmed'
+      && testStats.total === 1 && testStats.confirmed === 1,
+    `ch=${testChannel.inserted}/${testChannel.testSkipped} sheet=${testSheet.inserted}/${testSheet.testSkipped} csv=${testCsv.inserted}/${testCsv.testSkipped} db=${JSON.stringify(testDbOrders)} stats=${testStats.total}/${testStats.confirmed}`);
+  testDb.close();
   // تنظيف المكررات الموجودة: إبقاء صاحبة الاختيار/الملاحظات ودمج
   // الناقص، المرفوعة لا تُمسّ، المتعارضة البيانات تبقى، والمتماثلة في
   // صف مختلف لا تُمسّ، وبلا شواهد حذف.
@@ -3031,7 +3061,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=96') && indexHtml.includes('/app.js?v=253') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=97') && indexHtml.includes('/app.js?v=254') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3896,7 +3926,7 @@ try {
       && Array.isArray(perfEvents.data.payoutShipments)
       && perfPhone?.status === 200 && !!perfPhone.data.profile);
   check('واجهة العمال: منتج مخصص ومفاهمة وتفاصيل وأرباحي',
-    appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-dropdown') && appJsFinal.includes('prod-check') && appJsFinal.includes('salary-mode') && appJsFinal.includes('salary-earnings-card') && !appJsFinal.includes('worker-reset') && droviaStylesCss.includes('.member-work-grid.salary-mode .comp-currency-field{grid-column:1/-1}')
+    appJsFinal.includes('prod-toggle') && appJsFinal.includes('prod-dropdown') && appJsFinal.includes('prod-check') && appJsFinal.includes('salary-mode') && appJsFinal.includes('comp-salary-amount-field') && appJsFinal.includes('مبلغ الراتب') && appJsFinal.includes('salary-earnings-card') && !appJsFinal.includes('worker-reset') && droviaStylesCss.includes('.member-work-grid.salary-mode .comp-currency-field{grid-column:1/-1}')
       && appJsFinal.includes('comp-save') && appJsFinal.includes('worker-details')
       && appJsFinal.includes("label: 'أرباحي'") && appJsFinal.includes('renderEarnings') && !appJsFinal.includes('أرباح المستلمة:') && !appJsFinal.includes('المستحق المعروض كبيرًا') && !appJsFinal.includes('أرباحك') && !appJsFinal.includes('اكتب اسم المنتج كما هو في الشيت') && appJsFinal.includes('page-title-icon') && droviaStylesCss.includes('.drovia-current-page h1{font-size:26px') && droviaStylesCss.includes('.member-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')
       && droviaStylesCss.includes('.nav-dropdown { margin: 0; }') && droviaStylesCss.includes('.nav-dropdown summary { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; color:#E5E7EB; padding:10px 12px;') && !appJsFinal.includes('<option value="shipping">') && !appJsFinal.includes('<option value="viewer">'));
