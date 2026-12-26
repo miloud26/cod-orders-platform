@@ -630,7 +630,7 @@ try {
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes("orders:'الطلبيات'")
       && indexHtmlBoot.includes('orders-skeleton') && indexHtmlBoot.includes('boot-filters') && !indexHtmlBoot.includes('boot-counter')
       && !indexHtmlBoot.includes('<b id="page-title">نظرة عامة</b>')
-      && indexHtmlBoot.includes('class="boot-logo dorvilo-logo-img"') && indexHtmlBoot.includes('/brand.css?v=1') && !indexHtmlBoot.includes('dorvilo-logo.png')
+      && indexHtmlBoot.includes('class="boot-logo dorvilo-logo-img"') && indexHtmlBoot.includes('/brand.css?v=2') && indexHtmlBoot.includes('<title>KORVEX — لوحة تحكم البزنس</title>') && !indexHtmlBoot.includes('DORVILO') && !indexHtmlBoot.includes('dorvilo-logo.png')
       && appJsHide.includes('function hideBoot()') && appJsHide.includes('function routeSkeletonHtml')
       && appJsHide.includes('renderRouteSkeleton();')
       && appJsHide.indexOf('renderRouteSkeleton();', appJsHide.indexOf('async function loadApp'))
@@ -2940,7 +2940,7 @@ try {
   check('الخروج وتغيير كلمة المرور يبطلان التوكن المحفوظ والدخول الجديد يعمل',
     viewerAfterLogout.status === 401 && shipperAfterReset.status === 401 && r.status === 200,
     `logout=${viewerAfterLogout.status} reset=${shipperAfterReset.status} relogin=${r.status}`);
-  // تصحيح DORVILO للمدير فقط: الواجهة الجديدة مشروطة adminHome،
+  // تصحيح KORVEX للمدير فقط: الواجهة الجديدة مشروطة adminHome،
   // والفترة المخصصة مرفوضة خادميًا لعامل التأكيد والشحن والمشاهد.
   const customPath = '/api/meta/spend?preset=custom&from=2026-12-01&to=2026-12-24';
   const customNonAdmin = [];
@@ -2952,9 +2952,9 @@ try {
   const customAdminImpossible = await call('/api/meta/spend?preset=custom&from=2026-02-31&to=2026-03-01',
     { cookie: admin });
   const droviaStylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
-  check('DORVILO للمدير فقط: شعار ثابت وبلا بحث علوي ولا جدول ولا تواصل، وغير المدير كما كان',
+  check('KORVEX للمدير فقط: شعار ثابت وبلا بحث علوي ولا جدول ولا تواصل، وغير المدير كما كان',
     appJs.includes("const adminHome = isAdmin() && state.view === 'overview'")
-      && appJs.includes('const dorviloMark =') && appJs.includes('dorvilo-logo-img') && appJs.includes('dorvilo-mark-img') && appJs.includes('DORVILO_FAVICON') && appJs.includes('data:image/png;base64,') && !appJs.includes('dorvilo-logo.png') && !appJs.includes('dorvilo-mark.png') && !appJs.includes('dorvilo-favicon.ico') && appJs.includes('dorvilo-logo-topbar') && appJs.includes('dorvilo-logo-footer') && !appJs.includes('DROVIA') && !appJs.includes('drovia-orbit')
+      && appJs.includes('const dorviloMark =') && appJs.includes('dorvilo-logo-img') && appJs.includes('dorvilo-mark-img') && appJs.includes('KORVEX_FAVICON') && !appJs.includes('DORVILO') && appJs.includes('data:image/png;base64,') && !appJs.includes('dorvilo-logo.png') && !appJs.includes('dorvilo-mark.png') && !appJs.includes('dorvilo-favicon.ico') && appJs.includes('dorvilo-logo-topbar') && appJs.includes('dorvilo-logo-footer') && !appJs.includes('DROVIA') && !appJs.includes('drovia-orbit')
       && appJs.includes('data-admin-lang="ar"') && appJs.includes('data-admin-lang="en"')
       && appJs.includes('id="admin-theme-btn"')
       && appJs.includes('data-admin-panel="youtube"')
@@ -2973,7 +2973,7 @@ try {
       && appJs.includes('adminSimple: true')
       && appJs.includes("label: 'الطلبات والتتبع'") && appJs.includes("label: 'الشحنات والتتبع'")
       && appJs.includes('data-best-product=')
-      && appJs.includes('MILOUD 26 44') && appJs.includes('© 2022 - 2026') && !appJs.includes('DORVILO ©') && appJs.includes('دروس قصيرة لإدارة مشاريع التجارة الإلكترونية، من استيراد الطلبات وتأكيدها إلى تنظيم عمليات التوصيل ومتابعة الحالات والمدفوعات وتحليل الأداء.') && appJs.includes('Short lessons for managing e-commerce projects') && droviaStylesCss.includes('.drovia-tutorials{display:flex;align-items:center;gap:16px;margin:6px 8px 2px;padding:20px 22px') && droviaStylesCss.includes('box-shadow:0 18px 38px') && appJs.includes("sidebarBrandText.textContent = ''") && !appJs.includes('data-admin-social')
+      && appJs.includes('MILOUD 26 44') && appJs.includes('© 2022 - 2026') && !appJs.includes('KORVEX ©') && appJs.includes('دروس قصيرة لإدارة مشاريع التجارة الإلكترونية، من استيراد الطلبات وتأكيدها إلى تنظيم عمليات التوصيل ومتابعة الحالات والمدفوعات وتحليل الأداء.') && appJs.includes('Short lessons for managing e-commerce projects') && droviaStylesCss.includes('.drovia-tutorials{display:flex;align-items:center;gap:16px;margin:6px 8px 2px;padding:20px 22px') && droviaStylesCss.includes('box-shadow:0 18px 38px') && appJs.includes("sidebarBrandText.textContent = ''") && !appJs.includes('data-admin-social')
       && appJs.includes('+213 770 31 26 56')
       && appJs.includes('confirmationKpis')
       && droviaStylesCss.includes('@media(prefers-reduced-motion:reduce)')
@@ -2986,7 +2986,7 @@ try {
     `customNonAdmin=${customNonAdmin.join(',')} customAdminInvalid=${customAdminInvalid.status} customAdminImpossible=${customAdminImpossible.status}`);
   const customAdminFuture = await call('/api/meta/spend?preset=custom&from=2999-01-01&to=2999-01-02',
     { cookie: admin });
-  check('DORVILO جولة ثانية: نسبة توصيل مسلمة÷مرفوعة ووصولية وترتيب بطاقات، للمدير فقط',
+  check('KORVEX جولة ثانية: نسبة توصيل مسلمة÷مرفوعة ووصولية وترتيب بطاقات، للمدير فقط',
     appJs.includes('Math.round(cDelivered.length / adminUploadedCount * 1000) / 10')
       && !appJs.includes('cohortDelivered')
       && appJs.includes('const bestShipmentName = (x) =>')
@@ -3010,7 +3010,7 @@ try {
       && customAdminFuture.status === 400,
     `customAdminFuture=${customAdminFuture.status}`);
   const indexHtml = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
-  check('DORVILO نقد ثانٍ: الشعار نفسه زر الجانب ولوحة ألوان حرفية وبطاقات متوازنة، للمدير فقط',
+  check('KORVEX نقد ثانٍ: الشعار نفسه زر الجانب ولوحة ألوان حرفية وبطاقات متوازنة، للمدير فقط',
     appJs.includes('data-dorvilo-sidebar-toggle') && appJs.includes("aria-expanded=\"${sidebarExpanded()}\"")
       && appJs.includes('syncAdminSidebarToggle') && !appJs.includes('drovia-menu-btn')
       && droviaStylesCss.includes('grid-template-columns:repeat(6,minmax(0,1fr))')
@@ -3024,8 +3024,8 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=84') && indexHtml.includes('/app.js?v=229') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
-  // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
+      && indexHtml.includes('/brand.css?v=2') && indexHtml.includes('/styles.css?v=86') && indexHtml.includes('/app.js?v=232') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+  // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
   const extHeader = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب,عدد الاتصالات,ملاحظات';
@@ -3095,7 +3095,7 @@ try {
       && !appJs.includes('✏') && appJs.includes('>تعديل</button>')
       && appJs.includes('NAV_ICON_PATHS') && appJs.includes('navIcon(icon)')
       && droviaStylesCss.includes('.nav-item .ic svg'));
-  check('شريط DORVILO لكل الأدوار وبلا بحث علوي، ومربع تحديد صغير برمز بلا تاريخ وتحديد الكل',
+  check('شريط KORVEX لكل الأدوار وبلا بحث علوي، ومربع تحديد صغير برمز بلا تاريخ وتحديد الكل',
     appJs.includes('function renderTopbar') && !appJs.includes('global-search')
       && appJs.includes('dorvilo-sel-box') && appJs.includes('dorvilo-sel-code')
       && !appJs.includes('dorvilo-sel-date') && !droviaStylesCss.includes('dorvilo-sel-date')
@@ -3120,7 +3120,7 @@ try {
       && shipSeg.includes('id="company-filter"') && shipSeg.includes('id="company-search"')
       && shipSeg.includes('id="refresh-company"')
       && shipSeg.indexOf('dorvilo-ship-card') < shipSeg.indexOf('id="company-filter"'));
-  check('مخزون المدير بقالب DORVILO بلا سعر شراء في عرضه والكميات والمتغيرات باقية',
+  check('مخزون المدير بقالب KORVEX بلا سعر شراء في عرضه والكميات والمتغيرات باقية',
     invSeg.includes('dorvilo-inventory') && invSeg.includes('admin || v.effective_purchase_price')
       && invSeg.includes('variant-stock-inp') && invSeg.includes('stock-inp'));
   check('قنوات المدير الاسم فقط في البطاقة بلا رابط أو معلومات شيت والأزرار باقية',
@@ -3149,7 +3149,7 @@ try {
       && appsSeg.indexOf('إدخال جديد') < appsSeg.indexOf('dorvilo-app-card')
       && appsSeg.includes('id="meta-app-token"') && appsSeg.includes('data-edit-meta-app')
       && appsSeg.includes('data-del-meta-app'));
-  check('الأعضاء والعمال للمدير بنفس ستايل DORVILO وبنفس المعلومات',
+  check('الأعضاء والعمال للمدير بنفس ستايل KORVEX وبنفس المعلومات',
     membersSeg.includes('dorvilo-members') && membersSeg.includes('presenceCell(u)')
       && membersSeg.includes('role-sel') && membersSeg.includes('toggle-user')
       && membersSeg.includes('pass-user') && membersSeg.includes('del-user')
@@ -3157,7 +3157,7 @@ try {
   const settingsSeg = appJs.slice(appJs.indexOf('function renderAccountSettings()'),
     appJs.indexOf('function renderSettings()'));
   const bootSettings = await call('/api/bootstrap', { cookie: admin });
-  check('حسابي للمدير بgrid DORVILO والبيانات والتابات باقية في الخلفية',
+  check('حسابي للمدير بgrid KORVEX والبيانات والتابات باقية في الخلفية',
     settingsSeg.includes('dorvilo-account') && settingsSeg.includes('account-super-form')
       && settingsSeg.includes('compressAvatar') && settingsSeg.includes('لا يوجد سوبر أدمن منفصل')
       && !appJs.includes('dorvilo-settings-empty') && !droviaStylesCss.includes('dorvilo-settings-empty')

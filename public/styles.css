@@ -558,7 +558,7 @@ button.loading::after{content:' ⏳';animation:pulse 1s infinite}
 .orders-scroll td select,.orders-scroll td input[type=text]{max-width:100%;min-width:0}
 @media(max-width:820px){.orders-scroll{display:none}.orders-table-card{margin-inline:0}}
 
-/* DORVILO — صفحة استقبال المدير فقط.
+/* KORVEX — صفحة استقبال المدير فقط.
    مبادئ موظفة: رموز تصميم محلية صغيرة (Open Props)، أيقونات outline
    موحدة currentColor (Lucide)، درجات لون دلالية هادئة (Radix Colors)،
    بلا مكتبة runtime تثقل منصة بلا اعتماديات. */
@@ -566,7 +566,7 @@ body.drovia-admin-home{background:#F3F5F7}
 body.dark.drovia-admin-home{background:#0E1B2C}
 body.drovia-admin-home #topbar{display:none}
 body.drovia-admin-home #content{padding-top:14px}
-/* جانب الاستقبال كحلي داكن، وشعار DORVILO كحلي على بلاطة بيضاء بلمسة
+/* جانب الاستقبال كحلي داكن، وشعار KORVEX كحلي على بلاطة بيضاء بلمسة
    برتقالية محمرة واحدة في طرف المسار. باقي الصفحات والأدوار كما كانت. */
 body.drovia-admin-home #sidebar{background:#10243E}
 body.drovia-admin-home .nav-item{color:#D7E2EF}
@@ -720,7 +720,7 @@ body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rg
 .drovia-footer-bottom{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:12px;padding:12px 2px 2px;border-top:1px solid var(--dorvilo-border);color:var(--dorvilo-muted);font-size:12px;font-weight:650}
 .drovia-footer-bottom span:nth-child(2){color:var(--dorvilo-ink);font-weight:850;letter-spacing:1px}
 
-/* مواضع حرفية في اللغتين: DORVILO يمينًا واللغة/الوضع يسارًا */
+/* مواضع حرفية في اللغتين: KORVEX يمينًا واللغة/الوضع يسارًا */
 .drovia-home[dir="ltr"] .drovia-topbar{direction:rtl}
 .drovia-home[dir="ltr"] .drovia-topbar>*{direction:ltr}
 .drovia-home[dir="ltr"] .dashboard-top{direction:rtl}
@@ -819,7 +819,7 @@ body.dark .dorvilo-admin-modal .drovia-simple-table thead th:first-child,body.da
   body.drovia-admin-home #sidebar{transition:none}
 }
 
-/* ===== DORVILO عام: الشريط لكل الأدوار، وبقية القالب للمدير فقط ===== */
+/* ===== KORVEX عام: الشريط لكل الأدوار، وبقية القالب للمدير فقط ===== */
 #dorvilo-bar,#current-page{
   --dorvilo-primary:#D9480F;--dorvilo-primary-dark:#C2410C;--dorvilo-primary-hover:#9A3412;--dorvilo-primary-soft:#FDECE4;
   --dorvilo-navy:#10243E;--dorvilo-ink:#10243E;--dorvilo-muted:#5B6B7F;--dorvilo-border:#E2E8F0;
@@ -882,7 +882,7 @@ body.dorvilo-admin .chip.red{color:#C92A2A;background:#FDECEC}
 .dorvilo-strip-head h3{margin:0;font-size:14.5px}
 .drovia-product .orders-table-card{margin-top:12px}
 .drovia-product .grid.two{margin-bottom:12px}
-/* مربع تحديد صغير بشكل DORVILO: حجم وموضع ثابتان، التحديد يغيّر
+/* مربع تحديد صغير بشكل KORVEX: حجم وموضع ثابتان، التحديد يغيّر
    اللون وعلامة الصح فقط فلا يتحرك المربع ولا ما حوله أبدًا */
 .dorvilo-sel{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;cursor:pointer;min-width:64px;box-sizing:border-box;line-height:1}
 .dorvilo-sel-box{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-width:18px;min-height:18px;flex:none;box-sizing:border-box;margin:0;padding:0;border:1.5px solid #B9C6D6;border-radius:5px;background:#fff;cursor:pointer;display:grid;place-items:center;transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
@@ -1017,7 +1017,7 @@ body.dark .member-work-grid{border-color:#2A3D57}
   .member-actions .btn{flex:1 1 120px}
 }
 
-/* ===== نقد DORVILO: داكن المدير بألوانه حرفيًا لا رمادي قديم ===== */
+/* ===== نقد KORVEX: داكن المدير بألوانه حرفيًا لا رمادي قديم ===== */
 body.dorvilo-admin input,body.dorvilo-admin select,body.dorvilo-admin textarea{background:#fff;border-color:#E2E8F0;color:#10243E;border-radius:10px}
 body.dark.dorvilo-admin input,body.dark.dorvilo-admin select,body.dark.dorvilo-admin textarea{background:#10243E;border-color:#2A3D57;color:#F4F7FA}
 body.dorvilo-admin label{color:#10243E}
@@ -1047,7 +1047,7 @@ body.dark .dorvilo-more{color:#B8C4D4}
 .user-box-row{display:flex;align-items:center;gap:9px}
 .user-avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;flex:none;border:2px solid rgba(255,138,92,.65)}
 .user-avatar-letter{display:grid;place-items:center;background:#D9480F;color:#fff;font-weight:850;font-size:16px}
-/* ===== حسابي: grid قوي بستايل DORVILO ===== */
+/* ===== حسابي: grid قوي بستايل KORVEX ===== */
 .dorvilo-account{display:grid;gap:14px}
 .account-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px}
 .account-head-text{flex:1;min-width:180px}
@@ -1089,7 +1089,7 @@ body.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C2410C;c
 body.dark.dorvilo-admin .period-pill{background:#10243E;color:#B8C4D4;border-color:#2A3D57}
 body.dark.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C2410C;color:#fff}
 
-/* ===== تاب الطلبيات: طابور عمل التأكيد بتصميم DORVILO ===== */
+/* ===== تاب الطلبيات: طابور عمل التأكيد بتصميم KORVEX ===== */
 .dorvilo-work-orders{display:grid;gap:12px}
 .dorvilo-work-filters{padding:14px 16px;display:grid;gap:12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
 .dorvilo-work-filter-grid{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:10px}
@@ -1671,7 +1671,7 @@ body.dark .dorvilo-work-filter-grid label{color:#F4F7FA}
 }
 
 /* ===== إصلاح فحص حي بصري (محلي): فيض جداول، سايد بار منتجات،
-   منتجات/مالية ضيقة، أعضاء غير مصطفة، شعار ليلي، أزرار DORVILO،
+   منتجات/مالية ضيقة، أعضاء غير مصطفة، شعار ليلي، أزرار KORVEX،
    أفضل منتجات فارغ. قسم أخير يغلب المتفرق، بلا تغيير بنية. ===== */
 
 /* احتواء عام: لا عنصر يدفع الصفحة أفقيًا مهما طال محتواه */
@@ -1714,7 +1714,7 @@ html[dir="ltr"] .drovia-simple-table th:first-child,
 html[dir="ltr"] .drovia-simple-table td:first-child{box-shadow:6px 0 8px -6px rgba(16,36,62,.25)}
 .dorvilo-work-table td select{text-overflow:ellipsis}
 
-/* أزرار حفظ/تحديث وكل primary: برتقالي DORVILO لا أحمر، لكل الأدوار
+/* أزرار حفظ/تحديث وكل primary: برتقالي KORVEX لا أحمر، لكل الأدوار
    والنوافذ، مع بقاء الخطر دلاليًا وحده بلون أهدأ */
 .btn.primary{background:#C2410C;border-color:#C2410C;color:#fff;
   box-shadow:0 1px 2px rgba(154,52,18,.22)}
@@ -1969,3 +1969,137 @@ input:focus,select:focus,textarea:focus{border-color:#D9480F;
     animation-iteration-count:1!important;transition-duration:.01ms!important;
     scroll-behavior:auto!important}
 }
+
+/* إعادة تحقق التصميم بالمهارات الأربع: لمس، حالات، نص طويل، مناطق آمنة */
+html{color-scheme:light}
+html[data-theme="dark"]{color-scheme:dark}
+button,a,input,select,textarea,label{touch-action:manipulation}
+.modal,.drawer,.sheet{overscroll-behavior:contain}
+#content{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.flex>* ,.row>*{min-width:0}
+td,.card,.kpi-label,.cell-sub{overflow-wrap:anywhere}
+.btn:disabled,button:disabled{opacity:.55;cursor:not-allowed}
+@media(hover:hover){
+  .btn:hover,.icon-btn:hover{filter:brightness(.98)}
+  .nav-item:hover{color:var(--ink)}
+}
+img{max-width:100%;height:auto}
+
+/* الظلال ونصف القطر: مقياس واحد داخل KORVEX — حبوب كاملة،
+   تحكم وأسطح داخلية 10، بطاقات 14، نوافذ 18، وظلال ناعمة
+   بدرجات xs/sm/md/lg بلون كحلي المنصة لا أسود ثقيل ولا ألوان
+   متفرقة. طبقة أخيرة تغلب القيم المتفرقة، بلا تغيير بنية. */
+:root{
+  --radius-xs:5px;--radius-sm:10px;--radius:14px;--radius-lg:18px;
+  --radius-pill:999px;
+  --shadow-xs:0 1px 2px rgba(16,36,62,.05);
+  --shadow-sm:0 1px 3px rgba(16,36,62,.06),0 1px 2px rgba(16,36,62,.04);
+  --shadow-md:0 8px 24px rgba(16,36,62,.10),0 2px 6px rgba(16,36,62,.06);
+  --shadow-lg:0 16px 40px rgba(16,36,62,.14),0 4px 12px rgba(16,36,62,.08);
+  --shadow-accent:0 4px 12px rgba(194,65,12,.18);
+  --shadow-focus:0 0 0 3px rgba(217,72,15,.15);
+  --shadow:var(--shadow-sm);
+}
+body.dark{
+  --shadow-xs:0 1px 2px rgba(0,0,0,.24);
+  --shadow-sm:0 1px 3px rgba(0,0,0,.28),0 1px 2px rgba(0,0,0,.2);
+  --shadow-md:0 8px 24px rgba(0,0,0,.34),0 2px 6px rgba(0,0,0,.24);
+  --shadow-lg:0 16px 40px rgba(0,0,0,.42),0 4px 12px rgba(0,0,0,.3);
+  --shadow:var(--shadow-sm);
+}
+
+/* حبوب وشارات وأشرطة: استدارة كاملة دائمًا */
+.pill,.chip,.status-pill,.status-pill .n,.ship-status-chip,.nav-count,
+.settings-nav .n,.best-flag,.payout-today-badge,.payout-group-count,
+.drovia-lang,.drovia-lang button,.drovia-custom-range,.drovia-date-apply,
+.order-status-chip,.work-current-status,.work-action-chip,.chip-select button,
+.orders-toolbar-actions,.orders-tool,.orders-selected-chip,.history-source,
+.work-ship-status,.ship-card-track,.phone-profile-btn,.account-avatar-hint,
+.progress,.progress i,.best-bar,.best-bar i,.dorvilo-ratio-bar,
+.dorvilo-ratio-bar span,.period-bar button,
+.table-scroll:not(.orders-scroll)::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb,
+.nav-dropdown-inner::-webkit-scrollbar-thumb{border-radius:var(--radius-pill)}
+
+/* دوائر حقيقية تبقى دوائر: صور ونقاط ومؤشرات */
+.user-avatar,.account-avatar,.account-avatar-btn,.presence-dot,
+.timeline-item::before,.history-event::before,.best-rank,
+.drovia-theme-btn,.initial-loading-spin{border-radius:50%}
+
+/* تحكم وبلاطات أيقونات وأسطح داخلية: 10 */
+input,select,textarea,.btn,.icon-btn,.nav-item,.nav-dropdown summary,
+.settings-nav button,.drovia-icon-btn,.work-icon-btn,
+.work-row-actions .icon-btn,.work-zone-btn,.dorvilo-payout-details,
+.skip-link,.brand-mark,.auth-logo,.kpi-chip,.dashboard-top .kpi-chip,
+.dashboard-top .kpi-cost-card .kpi-chip,.dashboard-top .kpi-profit .kpi-chip,
+.drovia-home .dashboard-top .kpi-chip,.dorvilo-shipments .kpi-chip,
+.drovia-brand,.drovia-tutorials-icon,.drovia-tutorials-btn,
+.payout-date-icon,.kpi-inset,.fee-box,.info-banner,.warn-banner,
+.best-product-row,.drovia-best-row,.payout-detail-summary>div,
+.history-item,.history-note,.history-empty,.history-event,
+.history-skeleton .skl,.work-card-phone,.ship-card-money,.toast,
+body.dark .dorvilo-logo-img,html.boot-dark .dorvilo-logo-img{
+  border-radius:var(--radius-sm)}
+
+/* بطاقات وأسطح خارجية: 14 */
+.card,.drovia-home .card,body.dorvilo-admin .card,.kpi-card,
+.dashboard-top .kpi-card,.order-card,.work-counter,.toolbar,
+.drovia-topbar,.drovia-home .payout-banner,.dorvilo-channel-card,
+.dorvilo-app-card,.dorvilo-payout-row,.order-status-bar,
+.dorvilo-work-filters,.settings-nav,.empty,.best-products,
+.best-products-empty,.payout-group,.payout-kind-summary>div,
+.payout-date-btn,.followup-item,.skl,.account-card,.catalog-card,
+.member-card,.period-card,.drovia-period-card,.study-card,
+.dorvilo-strip-card,.work-order-card,.ship-card,.skl-card,.table-card,
+.orders-table-card,.dorvilo-work-table-card,.payout-banner,
+body.dark .auth-logo-img,body.dark .dorvilo-logo-footer,
+body.dark .dorvilo-logo-loading{border-radius:var(--radius)}
+
+/* نوافذ وبطاقة الدخول والبانر المعلّق: 18، والدرج ملتصق بالحافة */
+.modal,.auth-card,.drovia-tutorials{border-radius:var(--radius-lg)}
+.drawer{border-radius:0}
+@media(max-width:820px){
+  .modal{border-radius:var(--radius-lg) var(--radius-lg) 0 0}
+  .auth-card{border-radius:var(--radius-lg)}
+}
+
+/* عناصر صغيرة جدًا: 5 */
+.dot,.dorvilo-sel-box,.dorvilo-work-table-card .dorvilo-sel-box{
+  border-radius:var(--radius-xs)}
+.bar{border-radius:var(--radius-xs) var(--radius-xs) 0 0}
+
+/* ظلال راحة البطاقات: خفيفة موحدة، والحدّ يحمل الفصل */
+.card,.drovia-home .card,body.dorvilo-admin .card,.kpi-card,
+.order-card,.dorvilo-payout-row,.order-status-bar,.drovia-topbar,
+.settings-nav,.drovia-period-card,.drovia-home .dashboard-top .kpi-profit,
+.dashboard-top .kpi-profit,.best-product-row.is-best,
+.drovia-home .best-product-row.is-best{box-shadow:var(--shadow-sm)}
+#topbar,.payout-date-btn,.drovia-tutorials-icon{box-shadow:var(--shadow-xs)}
+.auth-card,.drovia-tutorials,.toast{box-shadow:var(--shadow-md)}
+.modal,.drawer,#sidebar.open{box-shadow:var(--shadow-lg)}
+.drovia-tutorials-btn,.btn.primary{box-shadow:var(--shadow-accent)}
+.btn.primary.bulk-ship-btn{box-shadow:none}
+.dorvilo-sel-box:checked{box-shadow:0 1px 2px rgba(194,65,12,.25)}
+
+/* حالات نشطة ومرور: رفع ناعم واحد لا ظلال ملونة ثقيلة */
+.period-pill.active,.order-status-chip.active,.work-ship-status,
+.drovia-lang button.active{box-shadow:var(--shadow-xs)}
+.order-status-bar.is-active{box-shadow:var(--shadow-md)}
+.kpi-clickable,.payout-date-btn,.orders-tool{
+  transition:box-shadow .15s ease,background-color .15s ease,
+    border-color .15s ease}
+@media(hover:hover){
+  .kpi-clickable:hover,.payout-date-btn:hover{box-shadow:var(--shadow-md)}
+  .orders-tool:hover{box-shadow:var(--shadow-sm)}
+}
+body.dark .drovia-tutorials,body.dark .order-status-bar,
+body.dark .order-status-bar.is-active{box-shadow:var(--shadow-md)}
+body.dark .orders-tool:hover{box-shadow:none}
+
+/* تركيز واحد وعمود ثابت أخف */
+input:focus,select:focus,textarea:focus{box-shadow:var(--shadow-focus)}
+.drovia-simple-table th:first-child,.drovia-simple-table td:first-child{
+  box-shadow:-6px 0 8px -6px rgba(16,36,62,.14)}
+html[dir="ltr"] .drovia-simple-table th:first-child,
+html[dir="ltr"] .drovia-simple-table td:first-child{
+  box-shadow:6px 0 8px -6px rgba(16,36,62,.14)}

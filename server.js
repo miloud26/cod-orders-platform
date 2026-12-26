@@ -2584,7 +2584,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/push/test' && req.method === 'POST') {
       if (!need('read')) return;
-      const r = await notifyPush({ title: 'DORVILO', body: 'إشعارات المنصة تعمل على هذا الجهاز', url: '/overview', tag: 'dorvilo-test', userIds: [user.id] });
+      const r = await notifyPush({ title: 'KORVEX', body: 'إشعارات المنصة تعمل على هذا الجهاز', url: '/overview', tag: 'dorvilo-test', userIds: [user.id] });
       return sendJson(res, 200, { ok: true, sent: r.sent });
     }
 
@@ -2870,7 +2870,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/crm/telegram/test' && req.method === 'POST') {
       if (!need('admin')) return;
-      const result=await sendTelegramNotification('DORVILO: تنبيهات تلغرام تعمل');
+      const result=await sendTelegramNotification('KORVEX: تنبيهات تلغرام تعمل');
       logAudit(user,'اختبار تنبيه تلغرام','telegram','',result.sent?'أُرسل':(result.reason||'لم يُرسل'));
       return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام')});
     }
