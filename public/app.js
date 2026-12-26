@@ -986,6 +986,13 @@ function renderRouteSkeleton() {
 function hideBoot() { const b = $('#boot'); if (b) b.remove(); }
 async function init() {
   if (localStorage.theme === 'dark') document.body.classList.add('dark');
+  // صفحة /login حقيقية: زر الدخول في الهبوط يفتحها دائمًا ببطاقتي
+  // العامل وصاحب البزنس، حتى لو توجد جلسة مسجلة، فلا يدخل مباشرة
+  // للوحة ويختفي الدخول. اختيار البطاقة ثم المعلومات يدخل للوحة.
+  if (location.pathname === '/login') {
+    try { const me = await apiRetry('/api/me'); state.setupRequired = me.setupRequired; } catch { /* الدخول يظهر على أي حال */ }
+    return showAuth();
+  }
   applyRoute(); setPageHeading();
   // bootstrap وحده أولًا: يحمل المستخدم والبيانات معًا، فلا رحلة /api/me
   // متسلسلة قبلها. عند 401 فقط نتحقق من الإعداد الأول/الدخول.
@@ -1030,7 +1037,7 @@ function showAuth() {
   } else {
     let savedRole = '';
     try { savedRole = localStorage.authRoleChoice || ''; } catch { /* بلا اختيار محفوظ */ }
-    if (savedRole === 'worker' || savedRole === 'owner') selectAuthRole(savedRole, false);
+    if (location.pathname !== '/login' && (savedRole === 'worker' || savedRole === 'owner')) selectAuthRole(savedRole, false);
     else {
       $('#auth-subtitle').textContent = 'اختر نوع الدخول للمتابعة';
       $('#auth-form').hidden = true;
@@ -1055,6 +1062,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user;
     btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
+    if (location.pathname === '/login') history.replaceState({}, '', state.user?.role === 'confirmation' ? '/orders' : '/overview');
     await loadApp();
   } catch (err) {
     showAuth();

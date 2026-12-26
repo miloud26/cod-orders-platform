@@ -2250,7 +2250,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
+      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = SPA_ROUTES.includes(seg) || seg === 'product';
       const file = path === '/' ? 'landing.html' : isSpa ? 'index.html' : path.slice(1);
