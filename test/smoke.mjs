@@ -4169,6 +4169,7 @@ try {
       && tenantApiUnknown.status === 404 && apiNotFoundPage.status === 404
       && vercelConfig.includes('/api/tenant-page?tenant=:tenant')
       && vercelConfig.includes('/api/not-found')
+      && !vercelConfig.includes('(?!') && !vercelConfig.includes('/?') && !vercelConfig.includes('|')
       && appJsPersonal.includes('هذا الرابط لبزنس آخر')
       && appJsPersonal.includes('if (!syncPersonalUrl()) return;'),
     `unknown=${unknownTenantPage.status} single=${unknownSinglePage.status} wrong=${wrongTenantPage.status} worker=${tenantWorkerPage.status}`);
