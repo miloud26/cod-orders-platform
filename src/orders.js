@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nowIso, addEvent, actorSnapshot, getSetting } from './db.js';
-import { assignOrder, refreshPhoneProfiles } from './workers.js';
+import { assignOrder, refreshPhoneProfiles, normalizePhone } from './workers.js';
 
 export const PRE_SHIPMENT_STATUSES = ['مؤكدة', 'خارج التغطية', 'مؤجلة', 'مرفوعة لشركة التوصيل', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
@@ -129,6 +129,14 @@ const num = (v) => { const n = parseFloat(clean(v).replace(/[^\d.\-]/g, '')); re
 const qtyNum = (v) => { const m = clean(v).match(/\d+(?:\.\d+)?/);
   return m ? Math.max(1, Math.round(parseFloat(m[0])) || 1) : 1; };
 
+// هاتف ليبي بصيغة واحدة 09xxxxxxxx مهما كُتب (+218/00218/9 أرقام/
+// أرقام عربية/913260203.0)؛ غير الليبي يبقى كما كُتب بعد تحويل أرقامه.
+const canonicalPhone = (v) => {
+  const cleaned = clean(v);
+  const normalized = normalizePhone(cleaned);
+  return /^09\d{8}$/.test(normalized) ? normalized : cleaned;
+};
+
 // صف الشيت بالترتيب الحالي: A Date, B Product, C full name, D Phone, E Wilaya,
 // F Commune, G Quantity, H Variant, I price, J delevery, K total
 // (L حالة الطلب، M عدد الاتصالات، N ملاحظات إن وُجدت بعدها)
@@ -141,7 +149,7 @@ export function rowToOrder(row, sheetRow) {
   return {
     sheet_row: sheetRow,
     date_raw: clean(row[0]), day, hour,
-    product: clean(row[1]), customer_name: clean(row[2]), phone: clean(row[3]),
+    product: clean(row[1]), customer_name: clean(row[2]), phone: canonicalPhone(row[3]),
     wilaya: clean(row[4]), commune: clean(row[5]),
     quantity: qtyNum(row[6]),
     variant: clean(row[7]), offer: '',
@@ -244,7 +252,7 @@ export function channelRowsToOrders(rows, channel) {
       const callsRaw = map.calls !== undefined ? row[map.calls] : row[12];
       o = { sheet_row: r + 1, date_raw: clean(get('date_raw','')), day, hour,
         product: clean(get('product','')), customer_name: clean(get('customer_name','')),
-        phone: clean(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
+        phone: canonicalPhone(get('phone','')), wilaya: clean(get('wilaya','')), commune: clean(get('commune','')),
         quantity: qtyNum(get('quantity',1)),
         variant, offer: clean(get('offer','')), price, delevery, total,
         status: clean(statusRaw), sheet_status: clean(statusRaw),
@@ -296,10 +304,8 @@ export function ensureDeletedOrdersTable(db) {
 // بصمة ثانوية بلا قناة ولا رقم صف: تمنع عودة المحذوفة حتى لو تغيّر موضع صفها
 // في الشيت أو حُذفت القناة وأُعيد ربطها بمعرّف جديد (حينها يتغيّر مفتاح dedupe).
 export function orderFingerprint(o) {
-  let phone = String(o.phone || '').replace(/[^\d]/g, '');
-  if (phone.startsWith('00218')) phone = phone.slice(5);
-  else if (phone.startsWith('218')) phone = phone.slice(3);
-  phone = phone.replace(/^0+/, '').slice(-9);
+  // نفس تطبيع phoneMatchKey: أرقام عربية و00218/+218 لا تصنع بصمة ثانية
+  const phone = phoneMatchKey(o.phone);
   if (!phone || !o.product || !o.date_raw) return '';
   return 'fp:' + createHash('sha256')
     .update(`${phone}|${String(o.product).trim()}|${String(o.date_raw).trim()}`).digest('hex');
@@ -514,7 +520,7 @@ function phoneMatchKey(phone) {
     .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
     .replace(/\.0+$/, '').replace(/[^\d]/g, '');
   if (digits.startsWith('00218')) digits = digits.slice(5);
-  else if (digits.startsWith('218')) digits = digits.slice(3);
+  else if (digits.startsWith('218') && digits.length > 10) digits = digits.slice(3);
   return digits.replace(/^0+/, '').slice(-9);
 }
 function uploadedOrderIds(db) {
@@ -897,6 +903,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // البيانات ولا الإحصائيات ولا تُحدّث موجودة أبدًا.
       if (isTestCustomerName(o.customer_name)) { testSkipped++; skipped++; continue; }
       if (!o.date_raw && !o.phone && !o.product) continue;
+      o.phone = canonicalPhone(o.phone);
       const key = dedupeKey(o);
       const fp = orderFingerprint(o);
       const pp = phoneProductKey(o);

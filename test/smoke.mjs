@@ -482,6 +482,7 @@ try {
   // المرفوعة المعروضة = المؤكدة في الفترة − طلبيتا كرسي الصلاة
   // المؤكدتان فقط، حساب عرض بلا حذف ولا مساس بشحنات الشركة الفعلية.
   const uploadedDisplayFn = new Function(`
+    ${appJs.slice(appJs.indexOf('const normDigits'), appJs.indexOf('const highlightHtml'))}
     ${appJs.slice(appJs.indexOf('const normStatus'), appJs.indexOf('const isNoAnswerStatus'))}
     ${appJs.slice(appJs.indexOf('const isPrayerChairProduct'), appJs.indexOf('// أسماء المنتجات في نظام شركة التوصيل'))}
     return uploadedDisplay;`)();
@@ -4037,7 +4038,7 @@ try {
       && String(landingRoot.data).includes('من دخول الطلب التسليم الكامل، كورفاكس يجمع التأكيد والتوصيل والحسابات في مكان واحد.')
       && !String(landingRoot.data).includes('<b>معاملات مالية</b><p>كل سحب بطروده المسلمة والمرتجعة وتفاصيله كاملة.</p>')
       && String(landingRoot.data).includes('أدر مشروعك من دخول الطلب<br>إلى <span class="accent">تسليمه للزبون</span>')
-      && String(landingRoot.data).includes('للتوصال عبر الواتساب فقط عبر الرقم <bdi dir="ltr">+213777651022</bdi> المقر الجزائر')
+      && String(landingRoot.data).includes('للتواصل عبر الواتساب فقط عبر الرقم <bdi dir="ltr">+213777651022</bdi> المقر الجزائر')
       && String(landingRoot.data).includes('href="https://wa.me/213777651022"')
       && String(landingRoot.data).includes('class="contact-ic"') && String(landingRoot.data).includes('.contact-card{position:relative;overflow:hidden')
       && !String(landingRoot.data).includes('MILOUD 26 44 · AÏN DEFLA — KHEMIS MILIANA')
@@ -4057,7 +4058,7 @@ try {
   const usernameCheckFree = await call('/api/signup/username-check?username=signup-owner-1');
   const usernameCheckReserved = await call('/api/signup/username-check?username=admin');
   const usernameCheckInvalid = await call('/api/signup/username-check?username=' + encodeURIComponent('AB!'));
-  const signupRes = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب بزنس جديد', phone: '+213700000001', username: 'signup-owner-1', password: 'x1' } });
+  const signupRes = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب بزنس جديد', phone: '+213700000001', username: 'signup-owner-1', password: 'owner-pass-1' } });
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
@@ -4070,8 +4071,8 @@ try {
       && usernameCheckInvalid.data.status === 'invalid' && usernameCheckInvalid.data.available === false
       && usernameCheckTaken.status === 200 && usernameCheckTaken.data.status === 'taken' && usernameCheckTaken.data.available === false,
     `free=${usernameCheckFree.data.status} reserved=${usernameCheckReserved.data.status} invalid=${usernameCheckInvalid.data.status} taken=${usernameCheckTaken.data.status}`);
-  const signupDup = await call('/api/signup', { method: 'POST', body: { fullName: 'آخر', phone: '0700000002', username: 'signup-owner-1', password: 'y2' } });
-  const signupLogin = await call('/api/login', { method: 'POST', body: { username: 'signup-owner-1', password: 'x1' } });
+  const signupDup = await call('/api/signup', { method: 'POST', body: { fullName: 'آخر', phone: '0700000002', username: 'signup-owner-1', password: 'other-pass-2' } });
+  const signupLogin = await call('/api/login', { method: 'POST', body: { username: 'signup-owner-1', password: 'owner-pass-1' } });
   check('صفحة signup بفورم KORVEX وتسجيل مباشر في قاعدة البيانات بلا تحقق ثم دخول فوري',
     signupPage.status === 200 && String(signupPage.data).includes('الاسم الكامل') && String(signupPage.data).includes('رقم الهاتف')
       && String(signupPage.data).includes('اسم المستخدم') && String(signupPage.data).includes('كلمة المرور')
@@ -4094,15 +4095,15 @@ try {
   const tenantCsv = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n2026-12-26,منتج مستخدم جديد,زبون جديد,0912345678,طرابلس,طرابلس,1,,100,10,110,';
   const tenantImport = await call('/api/import/csv', { method: 'POST', cookie: signupRes.cookie, body: { csv: tenantCsv } });
   const tenantBoot1 = await call('/api/bootstrap', { cookie: signupRes.cookie });
-  const signup2 = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب ثان', phone: '0700000003', username: 'kara21', password: 'z3' } });
+  const signup2 = await call('/api/signup', { method: 'POST', body: { fullName: 'صاحب ثان', phone: '0700000003', username: 'kara21', password: 'kara-pass-3' } });
   const tenant2Boot = await call('/api/bootstrap', { cookie: signup2.cookie });
-  const mainBootAfterTenants = await call('/api/bootstrap', { cookie: admin });
+  const mainBootAfterTenants = await call('/api/bootstrap', { cookie: adminW });
   const tenantWorkerCreate = await call('/api/users', { method: 'POST', cookie: signupRes.cookie, body: { fullName: 'عامل صاحب جديد', username: 'tenant-worker1', password: 'worker-pass-9', role: 'confirmation' } });
   const tenantWorkerLogin = await call('/api/login', { method: 'POST', body: { username: 'tenant-worker1', password: 'worker-pass-9' } });
   const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=278')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=279')).text();
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
       && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
@@ -4114,7 +4115,7 @@ try {
       && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
       && signupRes.data.user.personalPath === '' && signupRes.data.user.personalUrlActive === false
       && tenantWorkerLogin.data.user.personalPath === ''
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=278')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=279')
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);

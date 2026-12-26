@@ -1,10 +1,26 @@
-// نسخ احتياطي دائم لقاعدة SQLite في Turso (libSQL) عبر HTTP، مع حماية من
-// كتابة نسخة خادم قديمة فوق بيانات أحدث: لكل قاعدة dbVersion في settings
-// يُزاد عند كل تعديل ويُحفظ مع ميتا Turso. إن كانت نسخة Turso أحدث — أو
-// تغيّر جيلها منذ آخر نسخة عرفتها هذه العملية — يُرفض النسخ وتُستعاد الأحدث.
-// تُحفظ القاعدة مقسمة تحت "جيل" جديد، ولا يتحرك مؤشر الميتا إلا بشرط أن
-// يكون الجيل القديم هو نفسه الذي قُرئ قبل الكتابة (مقارنة وتبديل ذريان)،
-// فلا يفوز آخر كاتب في سباق بين نسخ Vercel المتعددة.
+// نسخ احتياطي دائم لقاعدة SQLite في Turso (libSQL) عبر HTTP.
+//
+// عقد النتائج (tursoBackupNow / tursoSyncIfNewer):
+//   status='success'  : النسخ/الفحص نجح، أو لا تغيير، أو المحلي متقدم
+//                       وينتظر النسخ (needsBackup). ok=true.
+//   status='restored' : استُعيدت نسخة Turso فوق محلي قديم نظيف بلا
+//                       تعديلات محلية غير منسوخة. ok=true، dbClosed=true
+//                       وعلى المستدعي إعادة فتح القاعدة.
+//   status='conflict' : تقدّم Turso وتفرّع المحلي معًا، أو خسرنا سباق
+//                       CAS. التعديل المحلي محفوظ كجيل في history
+//                       (conflict.preservedGen) ثم استُعيد الأحدث، أو
+//                       تعذّر الحفظ فلم يُستبدل المحلي أصلًا.
+//                       ok=false دائمًا: لا يجوز للخادم ادعاء أن تعديل
+//                       الطلب حُفظ؛ عليه الرد 409/إعادة المحاولة بعد
+//                       إعادة الفتح. dbReady=true إن أُعيد فتح الأحدث.
+//   status='error'    : فشل Turso/الشبكة/الاستعادة. ok=false،
+//                       safeToProceed=false (fail-closed)، والمحلي
+//                       سليم ما لم يُذكر localIntact=false.
+//
+// الأصل (base): آخر جيل Turso نعرف أن المحلي مشتق منه، يُحفظ في
+// settings المحلية فيبقى بعد إعادة إقلاع العملية. به نميّز المحلي
+// القديم النظيف (يُستعاد فوقه بهدوء) من المتفرّع بتعديلات غير منسوخة
+// (تعارض يُحفظ ولا يُكتب فوق الأحدث ولا يُفقد).
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,357 +29,1171 @@ import { getDbVersion } from './db.js';
 const URL_ = () => (process.env.TURSO_DATABASE_URL || '').replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
 const TOKEN = () => process.env.TURSO_AUTH_TOKEN || '';
 export const tursoConfigured = () => !!(URL_() && TOKEN());
+export const BACKUP_GENERATIONS_KEPT = 30;
 
-async function pipeline(requests, timeoutMs = 10000) {
-  const res = await fetch(`${URL_()}/v2/pipeline`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${TOKEN()}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requests: [...requests, { type: 'close' }] }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+// مهلات قصيرة للمسار الساخن (login/bootstrap/username-check): فحص
+// الميتا SELECT واحد، فلا معنى لانتظار 3-10 ثوانٍ خلف قفل كتابة.
+// نقل الأجزاء وحده تتناسب مهلته مع الحجم وبسقف.
+const META_TIMEOUT_MS = 1500;
+const USERNAME_TIMEOUT_MS = 1200;
+const SMALL_WRITE_TIMEOUT_MS = 2500;
+const transferTimeoutMs = (bytes) => Math.min(15000,
+  Math.max(4000, 2500 + Math.ceil(Math.max(0, Number(bytes) || 0) / 262144) * 750));
+
+function tursoError(message, code, retryable = false) {
+  return Object.assign(new Error(message), { code, retryable });
+}
+async function pipeline(requests, timeoutMs = SMALL_WRITE_TIMEOUT_MS, { allowErrors = false } = {}) {
+  let res;
+  try {
+    res = await fetch(`${URL_()}/v2/pipeline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests: [...requests, { type: 'close' }] }),
+      signal: AbortSignal.timeout(timeoutMs),
+      keepalive: true,
+    });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw tursoError(`انتهت مهلة Turso (${timeoutMs}ms)`, 'TURSO_TIMEOUT', true);
+    }
+    throw tursoError(`تعذر الاتصال بـTurso: ${e?.message || e}`, 'TURSO_NETWORK', true);
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Turso HTTP ${res.status}`);
-  const err = (data.results || []).find((r) => r.type === 'error');
-  if (err) throw new Error(err.error?.message || 'Turso error');
-  return data.results || [];
+  if (!res.ok) {
+    throw tursoError(`Turso HTTP ${res.status}`, 'TURSO_HTTP', res.status === 429 || res.status >= 500);
+  }
+  const results = data.results || [];
+  if (!allowErrors) {
+    const err = results.find((r) => r.type === 'error');
+    if (err) {
+      const message = err.error?.message || 'Turso error';
+      throw tursoError(message, 'TURSO_SQL', /locked|busy|timeout/i.test(message));
+    }
+  }
+  return results;
 }
 const exec = (sql, args = []) => ({
   type: 'execute',
-  stmt: { sql, args: args.map((v) => typeof v === 'number' ? { type: 'integer', value: String(v) } : { type: 'text', value: String(v) }) },
+  stmt: {
+    sql,
+    args: args.map((v) => v === null || v === undefined ? { type: 'null' }
+      : typeof v === 'number' ? (Number.isInteger(v)
+        ? { type: 'integer', value: String(v) } : { type: 'float', value: v })
+        : typeof v === 'boolean' ? { type: 'integer', value: v ? '1' : '0' }
+          : { type: 'text', value: String(v) }),
+  },
 });
 const CREATE = [
   exec('CREATE TABLE IF NOT EXISTS __db_backup_v2 (gen TEXT NOT NULL, id INTEGER NOT NULL, chunk TEXT NOT NULL, PRIMARY KEY (gen, id))'),
   exec('CREATE TABLE IF NOT EXISTS __db_backup_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gen TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, db_version INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)'),
-  // أجيال محفوظة للاسترجاع: قبل هذا الجدول كان الجيل السابق يُحذف فور
-  // تحرك المؤشر، فلا توجد نسخة قبل آخر تعديل. الآن نحتفظ بآخر 30 جيلًا.
+  // أجيال محفوظة للاسترجاع: نحتفظ بآخر 30 جيلًا، ومنها أجيال التعارض
+  // (تعديلات محلية خسرت سباقًا) فلا تضيع بصمت.
   exec('CREATE TABLE IF NOT EXISTS __db_backup_history (gen TEXT PRIMARY KEY, sha256 TEXT NOT NULL, size INTEGER NOT NULL, db_version INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, label TEXT NOT NULL DEFAULT \'\')'),
 ];
-export const BACKUP_GENERATIONS_KEPT = 30;
+const CREATE_CLAIMS = exec(
+  'CREATE TABLE IF NOT EXISTS __username_claims (username TEXT PRIMARY KEY, claim_id TEXT NOT NULL, created_at TEXT NOT NULL)');
 const cell = (row, i) => row?.[i]?.value;
+const rowsOf = (result) => result?.response?.result?.rows || [];
 const affected = (result) => Number(result?.response?.result?.affected_row_count || 0);
-
-// آخر جيل/بصمة عرفتهما هذه العملية: بهما نعرف إن غيّرت نسخة خادم أخرى
-// قاعدة Turso منذ آخر مزامنة لنا، حتى لو تساوى رقم الإصدار أو تقدّم محليًا
-// بتعديلات فرعية لم تُنسخ بعد.
-let lastBackedUpHash = null;
-let lastKnownGen = null;
-let lastKnownVersion = 0;
+const cloneMeta = (meta) => (meta ? { ...meta } : null);
+const safeVersion = (db) => { try { return getDbVersion(db); } catch { return 0; } };
 
 let tablesEnsured = false;
-async function ensureTables() {
-  if (tablesEnsured) return;
-  await pipeline(CREATE);
-  await pipeline([exec('ALTER TABLE __db_backup_meta ADD COLUMN db_version INTEGER NOT NULL DEFAULT 0')]).catch(() => { /* موجود */ });
-  tablesEnsured = true;
-}
-// قراءة الميتا هي فحص كل طلب/إقلاع: SELECT واحد بمهلة قصيرة، بلا DDL
-// (CREATE/ALTER) في المسار الساخن — الـDDL عند كل إقلاع بارد كان ينتظر
-// قفل كتابة Turso أثناء نسخ تعديل آخر حتى مهلة 10 ثوانٍ كاملة، فيتجمّد
-// login وbootstrap خلفه. الجداول موجودة منذ زمن؛ لا تُنشأ إلا إن غابت فعلًا.
-async function readMeta() {
-  const select = () => pipeline(
-    [exec('SELECT gen, sha256, size, db_version, updated_at FROM __db_backup_meta WHERE id = 1')], 3000);
-  let metaRes;
-  try { metaRes = await select(); }
-  catch (e) {
-    if (!/no such (table|column)/i.test(e.message || '')) throw e;
-    tablesEnsured = false;
-    await ensureTables();
-    metaRes = await select();
+let claimsEnsured = false;
+// رحلة واحدة: CREATEs + ALTER القديم + جدول الحجوزات عند الحاجة.
+// خطأ «العمود موجود» وحده يُتجاهل؛ أي خطأ آخر يفشل بصوت عالٍ.
+async function ensureTables({ claims = false } = {}) {
+  if (tablesEnsured && (!claims || claimsEnsured)) return;
+  const requests = [...CREATE,
+    exec('ALTER TABLE __db_backup_meta ADD COLUMN db_version INTEGER NOT NULL DEFAULT 0')];
+  if (claims) requests.push(CREATE_CLAIMS);
+  const results = await pipeline(requests, SMALL_WRITE_TIMEOUT_MS, { allowErrors: true });
+  for (const r of results) {
+    if (r.type !== 'error') continue;
+    if (/duplicate column|already exists/i.test(r.error?.message || '')) continue;
+    throw tursoError(r.error?.message || 'Turso error', 'TURSO_SQL', false);
   }
   tablesEnsured = true;
-  const meta = metaRes[0]?.response?.result?.rows?.[0];
-  if (!meta) return null;
-  return { gen: cell(meta, 0), sha256: cell(meta, 1), size: Number(cell(meta, 2)), version: Number(cell(meta, 3) || 0), updatedAt: cell(meta, 4) || '' };
+  if (claims) claimsEnsured = true;
+}
+
+// كاش ميتا قصير + دمج الطلبات المتزامنة: فحص sync ثم backupDb في
+// الطلب نفسه كانا رحلتين؛ الآن backup يعيد استعمال ميتا عمرها أقل
+// من ثانية، وحماية CAS تمنع الكتابة فوق ما تغيّر في الأثناء.
+let metaCache = { known: false, meta: null, at: 0 };
+let metaInFlight = null;
+function setMetaCache(meta) { metaCache = { known: true, meta: cloneMeta(meta), at: Date.now() }; }
+const META_SELECT = 'SELECT gen, sha256, size, db_version, updated_at FROM __db_backup_meta WHERE id = 1';
+function metaFromResult(result) {
+  const row = rowsOf(result)[0];
+  if (!row) return null;
+  return {
+    gen: cell(row, 0), sha256: cell(row, 1), size: Number(cell(row, 2)),
+    version: Number(cell(row, 3) || 0), updatedAt: cell(row, 4) || '',
+  };
+}
+async function readMeta({ timeoutMs = META_TIMEOUT_MS, maxAgeMs = 0, force = false } = {}) {
+  if (!force && metaCache.known && maxAgeMs > 0 && Date.now() - metaCache.at <= maxAgeMs) {
+    return cloneMeta(metaCache.meta);
+  }
+  if (metaInFlight) return cloneMeta(await metaInFlight);
+  metaInFlight = (async () => {
+    let results;
+    try {
+      results = await pipeline([exec(META_SELECT)], timeoutMs);
+    } catch (e) {
+      if (!/no such (table|column)/i.test(e.message || '')) throw e;
+      tablesEnsured = false;
+      await ensureTables();
+      results = await pipeline([exec(META_SELECT)], timeoutMs);
+    }
+    tablesEnsured = true;
+    const meta = metaFromResult(results[0]);
+    setMetaCache(meta);
+    return meta;
+  })();
+  try { return cloneMeta(await metaInFlight); }
+  finally { metaInFlight = null; }
+}
+
+// ---------- الأصل المحلي (base) ----------
+const BASE_KEYS = ['__tursoBaseGen', '__tursoBaseVersion', '__tursoBaseHash'];
+let baseState = { gen: null, version: 0, hash: null, dbPath: null };
+function setBase(base, dbPath) {
+  if (!base?.gen) return;
+  baseState = {
+    gen: base.gen, version: Number(base.version || 0),
+    hash: base.sha256 || base.hash || null, dbPath: dbPath || baseState.dbPath,
+  };
+}
+function readMarker(db) {
+  try {
+    const rows = db.prepare('SELECT key, value FROM settings WHERE key IN (?,?,?)')
+      .all(...BASE_KEYS);
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    if (byKey.__tursoBaseGen) {
+      return {
+        gen: byKey.__tursoBaseGen,
+        version: Number(byKey.__tursoBaseVersion || 0),
+        hash: byKey.__tursoBaseHash || null,
+      };
+    }
+  } catch { /* لا settings بعد */ }
+  return null;
+}
+function readBase(db, dbPath) {
+  if (baseState.gen && (!dbPath || baseState.dbPath === dbPath)) return { ...baseState };
+  const marker = readMarker(db);
+  if (marker) setBase(marker, dbPath);
+  return marker;
+}
+function writeBase(db, base) {
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+    db.prepare(`INSERT INTO settings(key, value) VALUES(?,?),(?,?),(?,?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(BASE_KEYS[0], base.gen, BASE_KEYS[1], String(Number(base.version || 0)),
+        BASE_KEYS[2], base.sha256 || base.hash || '');
+    return true;
+  } catch { return false; }
+}
+function writeBaseToFile(path, base) {
+  let fileDb = null;
+  try {
+    fileDb = new DatabaseSync(path);
+    return writeBase(fileDb, base);
+  } catch { return false; }
+  finally {
+    try { fileDb?.close(); } catch { /* مغلقة */ }
+    for (const suffix of ['-wal', '-shm']) { try { unlinkSync(path + suffix); } catch { /* لا يوجد */ } }
+  }
+}
+
+// ---------- عقد النتائج ----------
+function makeResult({
+  status, action, version = 0, localVersion = null, remoteVersion = null,
+  dbClosed = false, restored = false, conflict = null, error = null,
+  errorCode = null, retryable = false, durable = false, dbReady = true,
+  localIntact = true, preservedGen = null, needsBackup = false,
+  needsSync = false, outcomeUnknown = false, dirtyDuringBackup = false,
+}) {
+  const ok = status === 'success' || status === 'restored';
+  return {
+    ok, status, action, version, localVersion, remoteVersion, dbClosed,
+    restored, conflict, error, errorCode, retryable, durable, dbReady,
+    localIntact, preservedGen, needsBackup, needsSync, outcomeUnknown,
+    dirtyDuringBackup,
+    // fail-closed صريح: الخادم لا يتابع كأن شيئًا لم يحدث عند
+    // conflict/error، حتى لو كانت القاعدة جاهزة بعد إعادة الفتح.
+    safeToProceed: ok,
+    failClosed: !ok,
+  };
+}
+const errorResult = (e, extra = {}) => makeResult({
+  status: 'error', action: 'error',
+  error: e?.message || String(e), errorCode: e?.code || 'TURSO_ERROR',
+  retryable: !!e?.retryable, ...extra,
+});
+
+// تصنيف المحلي مقابل ميتا Turso والأصل المعروف.
+function localHasUsers(db) {
+  try { return Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n) > 0; }
+  catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
+}
+function classify(meta, localVersion, base, db) {
+  if (!meta) return { kind: 'no-meta' };
+  if (base?.gen === meta.gen) {
+    if (localVersion === meta.version) return { kind: 'current' };
+    if (localVersion > meta.version) return { kind: 'local-ahead' };
+    return { kind: 'conflict', reason: 'local-version-regressed' };
+  }
+  if (base?.gen) {
+    // الأصل معروف وتحرّك Turso منذئذ: بلا تعديل محلي فوق الأصل
+    // فالمحلي قديم نظيف، وأي زيادة فوق الأصل تفرّع حقيقي.
+    return localVersion === base.version
+      ? { kind: 'clean-restore', reason: 'remote-advanced' }
+      : { kind: 'conflict', reason: 'remote-advanced-and-local-diverged' };
+  }
+  if (localVersion === 0 && db && !localHasUsers(db)) {
+    return { kind: 'clean-restore', reason: 'local-empty' };
+  }
+  if (localVersion === meta.version) return { kind: 'unknown-equal' };
+  // بلا أصل معروف لا نثبت النسب: الكتابة فوق Turso أو الاستعادة
+  // فوق المحلي كلاهما قد يفقد فرعًا، فهو تعارض يُحفظ أولًا.
+  return { kind: 'conflict', reason: 'unknown-ancestry' };
+}
+
+// ---------- لقطة/تنزيل/تركيب ----------
+function snapshot(db, dbPath) {
+  const tmp = `${dbPath}.backup-tmp-${randomBytes(4).toString('hex')}`;
+  try {
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const buf = readFileSync(tmp);
+    let version = safeVersion(db);
+    try {
+      const check = new DatabaseSync(tmp, { readOnly: true });
+      try {
+        const row = check.prepare("SELECT value FROM settings WHERE key = 'dbVersion'").get();
+        if (row) version = Number(row.value || 0);
+      } finally { check.close(); }
+    } catch { /* الإصدار من المقبض الحي */ }
+    return { buf, hash: createHash('sha256').update(buf).digest('hex'), version };
+  } finally { try { unlinkSync(tmp); } catch { /* لا يوجد */ } }
 }
 function verifyBackupBuffer(buf, meta) {
   if (buf.length !== meta.size || createHash('sha256').update(buf).digest('hex') !== meta.sha256) {
-    throw new Error('نسخة Turso الاحتياطية غير سليمة (الحجم/البصمة)');
+    throw tursoError('نسخة Turso الاحتياطية غير سليمة (الحجم/البصمة)', 'TURSO_CORRUPT', false);
   }
   if (buf.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') {
-    throw new Error('نسخة Turso الاحتياطية ليست قاعدة SQLite');
+    throw tursoError('نسخة Turso الاحتياطية ليست قاعدة SQLite', 'TURSO_CORRUPT', false);
   }
 }
-async function downloadGenerationBuffer(meta) {
-  const results = await pipeline([exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [meta.gen])]);
-  const rows = results[0]?.response?.result?.rows || [];
-  if (!rows.length) throw new Error('أجزاء نسخة Turso مفقودة');
+async function downloadGenerationBuffer(meta, preRequests = []) {
+  const results = await pipeline(
+    [...preRequests, exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [meta.gen])],
+    transferTimeoutMs(meta.size), { allowErrors: preRequests.length > 0 });
+  const chunkResult = results[preRequests.length]; // آخر نتيجة هي close
+  if (chunkResult?.type === 'error') {
+    throw tursoError(chunkResult.error?.message || 'Turso error', 'TURSO_SQL', false);
+  }
+  const rows = rowsOf(chunkResult);
+  if (!rows.length) throw tursoError('أجزاء نسخة Turso مفقودة', 'TURSO_CORRUPT', false);
   const buf = Buffer.from(rows.map((r) => cell(r, 0)).join(''), 'base64');
   verifyBackupBuffer(buf, meta);
   return buf;
 }
-async function downloadMeta(meta, dbPath) {
-  const buf = await downloadGenerationBuffer(meta);
-  const tmp = `${dbPath}.restore-tmp`;
+async function downloadToTmp(meta, dbPath, preRequests = []) {
+  const buf = await downloadGenerationBuffer(meta, preRequests);
+  const tmp = `${dbPath}.restore-tmp-${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, buf);
-  for (const suffix of ['-wal', '-shm']) { try { unlinkSync(dbPath + suffix); } catch { /* لا يوجد */ } }
-  renameSync(tmp, dbPath);
-  lastBackedUpHash = meta.sha256;
-  lastKnownGen = meta.gen;
-  lastKnownVersion = meta.version;
-  console.log(`تمت استعادة قاعدة البيانات من Turso (الإصدار ${meta.version})`);
-  return meta;
+  // الأصل يُختم داخل الملف المستعاد قبل التركيب، فالفحص التالي
+  // يعرف أنه مطابق لجيل Turso بلا VACUUM كامل للمقارنة.
+  const basePersisted = writeBaseToFile(tmp, meta);
+  return { tmp, basePersisted };
 }
-async function recordHistory(meta, label = '') {
-  return recordHistoryMany([{ meta, label }]);
-}
-// تسجيل الجيلين (السابق والجديد) في pipeline واحد بدل رحلتين متسلسلتين
-// أثناء انتظار رد التعديل (login مثلًا) لاكتمال النسخ.
-async function recordHistoryMany(entries) {
-  const rows = entries.filter((e) => e.meta?.gen);
-  if (!rows.length) return;
-  // الاحتفاظ مضمون لا أفضل جهد: فشل التسجيل يفشل النسخ ويُبلَّغ
-  // للمدير، ولا يُبتلع بصمت. إعادة محاولة قصيرة لأعطال عابرة.
-  let lastError;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      await pipeline(rows.map(({ meta, label = '' }) => exec(
-        'INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label) VALUES(?,?,?,?,?,?)',
-        [meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || new Date().toISOString(), label])));
-      return;
-    } catch (e) { lastError = e; }
+
+// تسجيل history محروس بعدّ أجزاء الجيل: لو فشل جزء واستمرت رحلة
+// pipeline لا يُسجَّل جيل ناقص كأنه قابل للاسترجاع.
+const historyRequest = (meta, label, guardGen, chunkCount) => exec(
+  `INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label)
+   SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen = ?) = ?`,
+  [meta.gen, meta.sha256, meta.size, meta.version,
+    meta.updatedAt || new Date().toISOString(), label, guardGen, chunkCount]);
+
+// أجزاء الجيل + تسجيله في history في رحلة واحدة. مؤشر CAS رحلة
+// منفصلة بعد نجاحها، فلا يتحرك أبدًا إلى نسخة لم تكتمل أجزاؤها.
+function generationRequests(gen, buf, historyEntries) {
+  const b64 = buf.toString('base64');
+  const requests = [];
+  let chunkCount = 0;
+  for (let i = 0; i < b64.length; i += 200000, chunkCount++) {
+    requests.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)',
+      [gen, chunkCount, b64.slice(i, i + 200000)]));
   }
-  throw new Error(`تعذر تسجيل جيل النسخة الاحتياطية ${rows[0].meta.gen} في الأجيال المحفوظة: ${lastError?.message || lastError}`);
+  for (const entry of historyEntries) {
+    if (entry?.meta?.gen) {
+      requests.push(historyRequest(entry.meta, entry.label || '', gen, chunkCount));
+    }
+  }
+  return { requests, chunkCount };
 }
-// تنظيف الأجيال الزائدة ليس في مسار رد المستخدم: مرة كل 10 دقائق كحد
-// أقصى لكل نسخة خادم (ويُؤجَّل بعد الإقلاع)، فلا SELECT+DELETEs مع كل
-// تعديل. تجاوز 30 جيلًا مؤقتًا لا يفقد بيانات، بل يحتفظ بأكثر فقط.
+async function preserveSnapshot(snap, label, remoteMeta = null) {
+  const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
+  const entry = {
+    gen, sha256: snap.hash, size: snap.buf.length, version: snap.version,
+    updatedAt: new Date().toISOString(), label,
+  };
+  const { requests } = generationRequests(gen, snap.buf, [
+    remoteMeta ? { meta: remoteMeta, label: '' } : null,
+    { meta: entry, label },
+  ]);
+  await pipeline(requests, transferTimeoutMs(snap.buf.length));
+  return entry;
+}
+
+// تنظيف الأجيال الزائدة خارج مسار الرد: رحلة DELETE واحدة، مرة كل
+// 10 دقائق، وفشله يُسجَّل فقط — الأجيال الزائدة محفوظة لا مفقودة،
+// ولا يحوّل نسخًا ناجحًا إلى «فاشل» في وجه المستخدم.
 let lastPruneAt = Date.now();
-async function pruneHistoryThrottled(currentGen) {
-  if (Date.now() - lastPruneAt < 10 * 60 * 1000) return;
+function schedulePrune(currentGen) {
+  if (Date.now() - lastPruneAt < 10 * 60 * 1000) return false;
   lastPruneAt = Date.now();
-  await pruneHistory(currentGen);
+  const keep = `SELECT gen FROM __db_backup_history
+    ORDER BY updated_at DESC, gen DESC LIMIT -1 OFFSET ${BACKUP_GENERATIONS_KEPT}`;
+  void pipeline([
+    exec(`DELETE FROM __db_backup_v2 WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
+    exec(`DELETE FROM __db_backup_history WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
+  ], 5000).catch((e) => console.warn('تعذر تنظيف أجيال Turso الزائدة:', e.message));
+  return true;
 }
-async function pruneHistory(currentGen) {
-  // فشل التنظيف يُبلَّغ أيضًا بدل ابتلاعه: الأجيال الزائدة تبقى
-  // محفوظة (لا فقدان)، لكن المدير يعلم أن الحد لم يُفرض.
-  const res = await pipeline([exec('SELECT gen FROM __db_backup_history ORDER BY updated_at DESC, gen DESC')]);
-  const gens = (res[0]?.response?.result?.rows || []).map((r) => cell(r, 0));
-  const keep = new Set(gens.slice(0, BACKUP_GENERATIONS_KEPT));
-  if (currentGen) keep.add(currentGen);
-  for (const gen of gens) {
-    if (keep.has(gen)) continue;
-    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen]),
-      exec('DELETE FROM __db_backup_history WHERE gen = ?', [gen])]);
+
+// استعادة الأحدث: التنزيل والتحقق والمقبض الحي مفتوح، ولا يُغلق
+// ويُستبدل الملف إلا بعد سلامة النسخة. إن تغيّر المحلي أثناء
+// التنزيل يُحفظ أحدثه كجيل تعارض قبل التركيب، فلا يضيع تعديل
+// وصل في المنتصف.
+async function restoreRemote({
+  db, dbPath, meta, base, localVersion, conflict = null, preRequests = [],
+}) {
+  let remote = meta;
+  let downloaded = null;
+  let lastError = null;
+  for (let attempt = 0; attempt < 2 && !downloaded; attempt++) {
+    try {
+      downloaded = await downloadToTmp(remote, dbPath, attempt === 0 ? preRequests : []);
+    } catch (e) {
+      lastError = e;
+      const fresh = await readMeta({ force: true }).catch(() => null);
+      if (!fresh || fresh.gen === remote.gen) break;
+      remote = fresh;
+      if (conflict) {
+        conflict = { ...conflict, remoteGen: fresh.gen, remoteVersion: fresh.version };
+      }
+    }
   }
+  if (!downloaded) {
+    return errorResult(lastError, {
+      version: remote.version, localVersion, remoteVersion: remote.version,
+      dbClosed: false, dbReady: true, localIntact: true,
+      conflict, preservedGen: conflict?.preservedGen || null,
+    });
+  }
+  let expectedLocalVersion = conflict?.preservedVersion ?? localVersion;
+  for (let guard = 0; guard < 3; guard++) {
+    const nowVersion = safeVersion(db);
+    if (nowVersion === expectedLocalVersion) break;
+    try {
+      const snap = snapshot(db, dbPath);
+      if (snap.hash !== remote.sha256) {
+        const preserved = await preserveSnapshot(snap, 'conflict:changed-during-restore', remote);
+        conflict = {
+          ...(conflict || {}),
+          reason: conflict?.reason || 'changed-during-restore',
+          baseGen: base?.gen || null, baseVersion: base?.version ?? null,
+          localVersion: snap.version, remoteGen: remote.gen,
+          remoteVersion: remote.version, preservedGen: preserved.gen,
+          preservedVersion: preserved.version,
+        };
+      }
+      expectedLocalVersion = snap.version;
+    } catch (e) {
+      try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+      return makeResult({
+        status: 'conflict', action: 'conflict', version: nowVersion,
+        localVersion: nowVersion, remoteVersion: remote.version,
+        dbClosed: false, restored: false, dbReady: true, localIntact: true,
+        conflict: {
+          ...(conflict || {}), reason: 'changed-during-restore',
+          remoteGen: remote.gen, remoteVersion: remote.version,
+          preservedGen: conflict?.preservedGen || null,
+          preserveError: e.message,
+        },
+        error: `تعذر حفظ التعديل المحلي قبل الاستعادة: ${e.message}`,
+        errorCode: e.code || 'PRESERVE_FAILED', retryable: !!e.retryable,
+        preservedGen: conflict?.preservedGen || null,
+      });
+    }
+    if (guard === 2 && safeVersion(db) !== expectedLocalVersion) {
+      try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+      return makeResult({
+        status: 'conflict', action: 'conflict', version: safeVersion(db),
+        localVersion: safeVersion(db), remoteVersion: remote.version,
+        dbClosed: false, restored: false, dbReady: true, localIntact: true,
+        conflict: {
+          ...(conflict || {}), reason: 'local-keeps-changing',
+          remoteGen: remote.gen, remoteVersion: remote.version,
+          preservedGen: conflict?.preservedGen || null,
+        },
+        error: 'المحلي يتغير أثناء الاستعادة؛ لم يُستبدل',
+        errorCode: 'LOCAL_CHANGING', retryable: true,
+        preservedGen: conflict?.preservedGen || null,
+      });
+    }
+  }
+  try { db.close(); } catch { /* مغلق */ }
+  try {
+    for (const suffix of ['-wal', '-shm']) {
+      try { unlinkSync(dbPath + suffix); } catch { /* لا يوجد */ }
+    }
+    renameSync(downloaded.tmp, dbPath);
+  } catch (e) {
+    return errorResult(e, {
+      version: remote.version, localVersion, remoteVersion: remote.version,
+      dbClosed: true, dbReady: existsSync(dbPath), localIntact: existsSync(dbPath),
+      conflict, preservedGen: conflict?.preservedGen || null,
+    });
+  }
+  setBase(remote, dbPath);
+  setMetaCache(remote);
+  console.log(`تمت استعادة قاعدة البيانات من Turso (الإصدار ${remote.version})`);
+  if (conflict) {
+    return makeResult({
+      status: 'conflict', action: 'restored', version: remote.version,
+      localVersion: conflict.localVersion ?? localVersion,
+      remoteVersion: remote.version, dbClosed: true, restored: true,
+      durable: true, dbReady: true, localIntact: false,
+      conflict, preservedGen: conflict.preservedGen || null,
+      error: 'تعارض نسخ: حُفظ التعديل المحلي كجيل محفوظ واستُعيد الأحدث؛ التعديل الأصلي ليس في القاعدة الحالية',
+      errorCode: 'TURSO_CONFLICT', retryable: true,
+    });
+  }
+  return makeResult({
+    status: 'restored', action: 'restored', version: remote.version,
+    localVersion, remoteVersion: remote.version, dbClosed: true,
+    restored: true, durable: true, dbReady: true, localIntact: false,
+  });
 }
-// قائمة الأجيال المتاحة للاسترجاع (الحالي + المحفوظة)، للمدير فقط في الخادم.
+
+// تعارض قبل أي كتابة: حفظ المحلي كجيل history أولًا؛ إن فشل الحفظ
+// لا استعادة ولا استبدال — المحلي يبقى كما هو والنتيجة conflict.
+async function conflictRestore({ db, dbPath, meta, base, localVersion, reason, snap = null }) {
+  const localSnap = snap || snapshot(db, dbPath);
+  if (localSnap.hash === meta.sha256) {
+    setBase(meta, dbPath);
+    writeBase(db, meta);
+    return makeResult({
+      status: 'success', action: 'unchanged', version: meta.version,
+      localVersion, remoteVersion: meta.version, durable: true,
+    });
+  }
+  let preserved;
+  try {
+    preserved = await preserveSnapshot(localSnap, `conflict:${reason}`, meta);
+  } catch (e) {
+    return makeResult({
+      status: 'conflict', action: 'conflict', version: localVersion,
+      localVersion, remoteVersion: meta.version, dbClosed: false,
+      restored: false, dbReady: true, localIntact: true,
+      conflict: {
+        reason, baseGen: base?.gen || null, baseVersion: base?.version ?? null,
+        localVersion: localSnap.version, remoteGen: meta.gen,
+        remoteVersion: meta.version, preservedGen: null,
+        preserveError: e.message,
+      },
+      error: `تعذر حفظ التعديل المحلي المتعارض؛ لم يُستبدل المحلي: ${e.message}`,
+      errorCode: e.code || 'PRESERVE_FAILED', retryable: !!e.retryable,
+    });
+  }
+  return restoreRemote({
+    db, dbPath, meta, base, localVersion,
+    conflict: {
+      reason, baseGen: base?.gen || null, baseVersion: base?.version ?? null,
+      localVersion: localSnap.version, remoteGen: meta.gen,
+      remoteVersion: meta.version, preservedGen: preserved.gen,
+      preservedVersion: preserved.version,
+    },
+  });
+}
+
+function adoptCurrent(db, dbPath, meta, localVersion) {
+  const marker = readMarker(db);
+  if (marker?.gen !== meta.gen || marker?.version !== meta.version) writeBase(db, meta);
+  setBase(meta, dbPath);
+  return makeResult({
+    status: 'success', action: 'unchanged', version: meta.version,
+    localVersion, remoteVersion: meta.version, durable: true,
+  });
+}
+
+// فحص خفيف بلا تنزيل: للخادم في bootstrap/login/username-check.
+// يخبر إن تحرّك Turso عن الأصل المحلي، دون لمس الملف إطلاقًا.
+export async function tursoMetaStatus(db, dbPath, opts = {}) {
+  if (!tursoConfigured()) {
+    return {
+      ok: true, status: 'disabled', configured: false, changed: false,
+      needsSync: false, needsBackup: false, safeToProceed: true,
+      durable: false, meta: null, base: null, localVersion: db ? safeVersion(db) : null,
+    };
+  }
+  const localVersion = db ? safeVersion(db) : null;
+  let meta;
+  try {
+    meta = await readMeta({
+      timeoutMs: opts.timeoutMs ?? META_TIMEOUT_MS,
+      maxAgeMs: opts.maxAgeMs ?? 0,
+    });
+  } catch (e) {
+    return {
+      ok: false, status: 'error', configured: true, changed: null,
+      needsSync: false, needsBackup: false, safeToProceed: false,
+      failClosed: true, durable: false, meta: null, base: null,
+      localVersion, error: e.message, errorCode: e.code || 'TURSO_ERROR',
+      retryable: !!e.retryable,
+    };
+  }
+  const base = db ? readBase(db, dbPath) : null;
+  const cls = db ? classify(meta, localVersion, base, db) : { kind: meta ? 'unknown' : 'no-meta' };
+  const status = {
+    current: 'current', 'local-ahead': 'local-ahead', 'no-meta': 'no-meta',
+    'clean-restore': 'changed', conflict: 'conflict-risk',
+    'unknown-equal': 'changed', unknown: 'unknown',
+  }[cls.kind] || 'unknown';
+  const changed = status === 'changed' || status === 'conflict-risk';
+  return {
+    ok: !changed, status, configured: true, changed,
+    needsSync: changed, needsBackup: cls.kind === 'local-ahead' || cls.kind === 'no-meta',
+    safeToProceed: !changed, failClosed: changed, durable: cls.kind === 'current',
+    meta, base, localVersion, reason: cls.reason || null,
+  };
+}
+
+// فحص قبل معالجة طلب: إن سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا
+// بدل عرض بيانات قديمة أو البناء عليها. عند dbClosed=true على
+// المستدعي إعادة فتح القاعدة قبل أي استخدام.
+export async function tursoSyncIfNewer(db, dbPath, opts = {}) {
+  const localVersion = safeVersion(db);
+  if (!tursoConfigured()) {
+    return makeResult({
+      status: 'success', action: 'disabled', version: localVersion,
+      localVersion, durable: false,
+    });
+  }
+  let meta;
+  try {
+    meta = await readMeta({
+      timeoutMs: opts.timeoutMs ?? META_TIMEOUT_MS,
+      maxAgeMs: opts.metaMaxAgeMs ?? 0,
+    });
+  } catch (e) {
+    console.warn('تعذر فحص إصدار Turso:', e.message);
+    return errorResult(e, {
+      version: localVersion, localVersion, dbClosed: false,
+      dbReady: true, localIntact: true, needsSync: true,
+    });
+  }
+  if (!meta) {
+    return makeResult({
+      status: 'success', action: 'no-meta', version: localVersion,
+      localVersion, durable: false, needsBackup: true,
+    });
+  }
+  const base = readBase(db, dbPath);
+  const cls = classify(meta, localVersion, base, db);
+  if (cls.kind === 'current') {
+    const result = adoptCurrent(db, dbPath, meta, localVersion);
+    return { ...result, action: 'current' };
+  }
+  if (cls.kind === 'local-ahead') {
+    return makeResult({
+      status: 'success', action: 'local-newer', version: localVersion,
+      localVersion, remoteVersion: meta.version, durable: false,
+      needsBackup: true,
+    });
+  }
+  if (cls.kind === 'clean-restore') {
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
+  }
+  if (cls.kind === 'unknown-equal') {
+    const snap = snapshot(db, dbPath);
+    if (snap.hash === meta.sha256) {
+      const result = adoptCurrent(db, dbPath, meta, localVersion);
+      return { ...result, action: 'current' };
+    }
+    return conflictRestore({
+      db, dbPath, meta, base, localVersion,
+      reason: 'same-version-divergent', snap,
+    });
+  }
+  return conflictRestore({
+    db, dbPath, meta, base, localVersion, reason: cls.reason,
+  });
+}
+
+async function backupOnce(db, dbPath, opts = {}) {
+  const localVersion = safeVersion(db);
+  let meta;
+  try {
+    // ميتا sync قبل لحظات تكفي: CAS يحرس المؤشر إن تحرّك Turso
+    // في الأثناء، فلا رحلة قراءة ثانية في كل تعديل.
+    meta = await readMeta({
+      timeoutMs: opts.timeoutMs ?? META_TIMEOUT_MS,
+      maxAgeMs: opts.metaMaxAgeMs ?? 750,
+    });
+  } catch (e) {
+    return errorResult(e, {
+      version: localVersion, localVersion, dbClosed: false,
+      dbReady: true, localIntact: true, needsBackup: true,
+    });
+  }
+  const base = readBase(db, dbPath);
+  const cls = classify(meta, localVersion, base, db);
+  if (cls.kind === 'current') return adoptCurrent(db, dbPath, meta, localVersion);
+  if (cls.kind === 'clean-restore') {
+    // المحلي قديم نظيف: لا تعديل محلي يضيع، والاستعادة نجاح صريح
+    // لا «نسخ ناجح» — action/status يميّزانه.
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
+  }
+  if (cls.kind === 'conflict' || cls.kind === 'unknown-equal') {
+    const snap = snapshot(db, dbPath);
+    if (snap.hash === meta.sha256) return adoptCurrent(db, dbPath, meta, localVersion);
+    return conflictRestore({
+      db, dbPath, meta, base, localVersion,
+      reason: cls.kind === 'unknown-equal' ? 'same-version-divergent' : cls.reason,
+      snap,
+    });
+  }
+  // local-ahead أو لا ميتا بعد: المحلي مشتق من الأصل الحالي،
+  // فالكتابة آمنة بشرط CAS على الجيل الذي قرأناه.
+  const snap = snapshot(db, dbPath);
+  if (meta && snap.hash === meta.sha256) {
+    return adoptCurrent(db, dbPath, meta, localVersion);
+  }
+  const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
+  const newEntry = {
+    gen, sha256: snap.hash, size: snap.buf.length, version: snap.version,
+    updatedAt: new Date().toISOString(),
+  };
+  const pointer = (g, chunkCount) => (meta
+    ? exec(`UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=?
+        WHERE id=1 AND gen=? AND db_version=?
+          AND (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen=?) = ?
+          AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
+    [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
+      meta.gen, meta.version, g, chunkCount, g])
+    : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
+        SELECT 1,?,?,?,?,?
+        WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)
+          AND (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen=?) = ?
+          AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
+    [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
+      g, chunkCount, g]));
+  const { requests, chunkCount } = generationRequests(gen, snap.buf, [
+    meta ? { meta, label: '' } : null,
+    { meta: newEntry, label: '' },
+  ]);
+  try {
+    await pipeline(requests, transferTimeoutMs(snap.buf.length));
+  } catch (e) {
+    // فشل رفع الأجزاء: المؤشر لم يُرسل أصلًا، فلا نجاح مُدّعى
+    // والمحلي سليم؛ الجيل الناقص غير مسجل في history (حارس العدّ).
+    return errorResult(e, {
+      version: snap.version, localVersion: snap.version,
+      remoteVersion: meta?.version ?? null, dbClosed: false,
+      dbReady: true, localIntact: true,
+    });
+  }
+  let results;
+  try {
+    results = await pipeline([pointer(gen, chunkCount)], SMALL_WRITE_TIMEOUT_MS);
+  } catch (e) {
+    // مهلة/شبكة أثناء CAS: النتيجة مجهولة (قد يكون المؤشر تحرّك)،
+    // فلا نجاح مُدّعى؛ الفحص التالي يطابق الجيل/البصمة ويتبنّاه.
+    metaCache.known = false;
+    return errorResult(e, {
+      version: snap.version, localVersion: snap.version,
+      remoteVersion: meta?.version ?? null, dbClosed: false,
+      dbReady: true, localIntact: true, preservedGen: gen,
+      outcomeUnknown: !!e.retryable,
+    });
+  }
+  if (affected(results[0])) {
+    setBase(newEntry, dbPath);
+    setMetaCache(newEntry);
+    writeBase(db, newEntry);
+    schedulePrune(gen);
+    console.log(`تم النسخ الاحتياطي إلى Turso (الإصدار ${snap.version})`);
+    return makeResult({
+      status: 'success', action: 'backed-up', version: snap.version,
+      localVersion: snap.version, remoteVersion: snap.version,
+      durable: true, preservedGen: gen,
+    });
+  }
+  // خسرنا CAS أو لم يتحرك المؤشر: جيلنا محفوظ في history أصلًا
+  // (لا يُحذف)، ونقرأ الميتا الطازجة للتمييز.
+  let fresh;
+  try { fresh = await readMeta({ force: true }); }
+  catch (e) {
+    return errorResult(e, {
+      version: snap.version, localVersion: snap.version,
+      remoteVersion: meta?.version ?? null, dbClosed: false,
+      dbReady: true, localIntact: true, preservedGen: gen,
+      outcomeUnknown: true,
+    });
+  }
+  if (fresh?.gen === gen) {
+    // كتابتنا وصلت فعلًا رغم رد CAS (سباق/إعادة): نجاح حقيقي.
+    setBase(newEntry, dbPath);
+    writeBase(db, newEntry);
+    schedulePrune(gen);
+    return makeResult({
+      status: 'success', action: 'backed-up', version: snap.version,
+      localVersion: snap.version, remoteVersion: snap.version,
+      durable: true, preservedGen: gen,
+    });
+  }
+  if (!fresh || (meta && fresh.gen === meta.gen && fresh.version === meta.version)) {
+    return makeResult({
+      status: 'error', action: 'error', version: snap.version,
+      localVersion: snap.version, remoteVersion: fresh?.version ?? null,
+      dbClosed: false, dbReady: true, localIntact: true,
+      preservedGen: gen, retryable: true,
+      error: 'لم يتحرك مؤشر Turso ولم يتقدم جيل آخر؛ المحلي سليم ولم يُنسخ',
+      errorCode: 'CAS_NOT_MOVED',
+    });
+  }
+  console.warn('رُفض النسخ إلى Turso: سبقتنا نسخة خادم أخرى — التعديل المحلي محفوظ كجيل وتُستعاد الأحدث');
+  return restoreRemote({
+    db, dbPath, meta: fresh, base, localVersion: snap.version,
+    conflict: {
+      reason: 'cas-lost', baseGen: base?.gen || meta?.gen || null,
+      baseVersion: base?.version ?? meta?.version ?? null,
+      localVersion: snap.version, remoteGen: fresh.gen,
+      remoteVersion: fresh.version, preservedGen: gen,
+      preservedVersion: snap.version,
+    },
+    preRequests: [exec(
+      'UPDATE __db_backup_history SET label = ? WHERE gen = ?',
+      ['conflict:cas-lost', gen])],
+  });
+}
+
+let backingState = null;
+// يعيد عقد النتائج أعلاه. عند dbClosed=true أُغلق مقبض db واستُبدل
+// الملف؛ على المستدعي إعادة فتح القاعدة قبل أي استخدام، وعند
+// status='conflict' لا يُحسب تعديل الطلب محفوظًا مهما كان dbReady.
+export function tursoBackupNow(db, dbPath, opts = {}) {
+  if (!tursoConfigured()) {
+    const localVersion = safeVersion(db);
+    return Promise.resolve(makeResult({
+      status: 'success', action: 'disabled', version: localVersion,
+      localVersion, durable: false,
+    }));
+  }
+  if (backingState) {
+    if (backingState.dbPath === dbPath) {
+      backingState.dirty = true;
+      return backingState.promise;
+    }
+    return backingState.promise.catch(() => {})
+      .then(() => tursoBackupNow(db, dbPath, opts));
+  }
+  const state = { dbPath, dirty: false, promise: null };
+  state.promise = (async () => {
+    try {
+      let result;
+      do {
+        state.dirty = false;
+        result = await backupOnce(db, dbPath, opts);
+      } while (state.dirty && !result.dbClosed
+        && result.status === 'success');
+      if (state.dirty) {
+        result = { ...result, dirtyDuringBackup: true };
+        if (result.status === 'restored') {
+          // تعديل وصل أثناء استعادة نظيفة قد لا يكون في الملف
+          // الحالي: لا نجاح مُدّعى له.
+          result = {
+            ...result, ok: false, status: 'conflict',
+            safeToProceed: false, failClosed: true,
+            conflict: {
+              reason: 'dirty-during-restore',
+              localVersion: result.localVersion,
+              remoteGen: null, remoteVersion: result.remoteVersion,
+              preservedGen: null,
+            },
+            error: 'وصل تعديل أثناء الاستعادة؛ لا يُحسب محفوظًا',
+            errorCode: 'TURSO_CONFLICT', retryable: true,
+          };
+        }
+      }
+      return result;
+    } catch (e) {
+      console.warn('تعذر النسخ إلى Turso:', e.message);
+      const localVersion = safeVersion(db);
+      return errorResult(e, {
+        version: localVersion, localVersion, dbClosed: false,
+        dbReady: true, localIntact: true,
+      });
+    } finally {
+      if (backingState === state) backingState = null;
+    }
+  })();
+  backingState = state;
+  return state.promise;
+}
+
+let backupSoonTimer = null;
+export function tursoBackupSoon(db, dbPath, onRestore) {
+  if (!tursoConfigured()) return;
+  clearTimeout(backupSoonTimer);
+  backupSoonTimer = setTimeout(() => {
+    void tursoBackupNow(db, dbPath).then((r) => {
+      if (onRestore && (r.dbClosed || r.status === 'conflict' || r.status === 'error')) {
+        onRestore(r);
+      }
+    });
+  }, 4000).unref?.();
+}
+
+// ---------- الأجيال والاسترجاع اليدوي ----------
+// قائمة الأجيال المتاحة للاسترجاع (الحالي + المحفوظة)، للمدير فقط.
+// رحلة واحدة: الميتا + history معًا، وDDL عند غياب الجداول فقط.
 export async function tursoListGenerations() {
   if (!tursoConfigured()) return { configured: false, generations: [] };
-  await ensureTables();
-  const meta = await readMeta();
-  const res = await pipeline([exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history ORDER BY updated_at DESC, gen DESC')]);
-  const byGen = new Map();
-  for (const r of res[0]?.response?.result?.rows || []) {
-    byGen.set(cell(r, 0), { gen: cell(r, 0), sha256: cell(r, 1), size: Number(cell(r, 2)),
-      version: Number(cell(r, 3) || 0), updatedAt: cell(r, 4) || '', label: cell(r, 5) || '', current: false });
+  const select = () => pipeline([
+    exec(META_SELECT),
+    exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history ORDER BY updated_at DESC, gen DESC'),
+  ], SMALL_WRITE_TIMEOUT_MS);
+  let results;
+  try { results = await select(); }
+  catch (e) {
+    if (!/no such (table|column)/i.test(e.message || '')) throw e;
+    tablesEnsured = false;
+    await ensureTables();
+    results = await select();
   }
-  if (meta) byGen.set(meta.gen, { ...meta, label: byGen.get(meta.gen)?.label || '', current: true });
-  return { configured: true, currentGen: meta?.gen || null,
-    generations: [...byGen.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) };
+  const meta = metaFromResult(results[0]);
+  setMetaCache(meta);
+  const byGen = new Map();
+  for (const r of rowsOf(results[1])) {
+    byGen.set(cell(r, 0), {
+      gen: cell(r, 0), sha256: cell(r, 1), size: Number(cell(r, 2)),
+      version: Number(cell(r, 3) || 0), updatedAt: cell(r, 4) || '',
+      label: cell(r, 5) || '', current: false,
+    });
+  }
+  if (meta) {
+    byGen.set(meta.gen, { ...meta, label: byGen.get(meta.gen)?.label || '', current: true });
+  }
+  return {
+    configured: true, currentGen: meta?.gen || null,
+    generations: [...byGen.values()]
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
+  };
 }
-// تنزيل جيل محدد إلى ملف مؤقت والتحقق منه كاملًا (بصمة/حجم/SQLite/
-// integrity_check/عدّادات) دون لمس القاعدة الحية إطلاقًا.
+// تنزيل جيل محدد إلى ملف والتحقق منه كاملًا دون لمس القاعدة الحية.
 export async function tursoDownloadGeneration(gen, destPath) {
   if (!tursoConfigured()) throw new Error('Turso غير مربوط في بيئة الخادم');
-  const { generations } = await tursoListGenerations();
-  const meta = generations.find((g) => g.gen === gen);
-  if (!meta) throw new Error('جيل النسخة الاحتياطية غير موجود');
-  const buf = await downloadGenerationBuffer(meta);
+  const results = await pipeline([
+    exec(META_SELECT),
+    exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history WHERE gen = ?', [gen]),
+  ], SMALL_WRITE_TIMEOUT_MS);
+  const meta = metaFromResult(results[0]);
+  setMetaCache(meta);
+  const row = rowsOf(results[1]).find((r) => cell(r, 0) === gen);
+  const entry = meta?.gen === gen ? { ...meta, label: row ? cell(row, 5) || '' : '', current: true }
+    : row ? {
+      gen: cell(row, 0), sha256: cell(row, 1), size: Number(cell(row, 2)),
+      version: Number(cell(row, 3) || 0), updatedAt: cell(row, 4) || '',
+      label: cell(row, 5) || '', current: false,
+    } : null;
+  if (!entry) throw new Error('جيل النسخة الاحتياطية غير موجود');
+  const buf = await downloadGenerationBuffer(entry);
   writeFileSync(destPath, buf);
   const check = new DatabaseSync(destPath, { readOnly: true });
   try {
     const integrity = check.prepare('PRAGMA integrity_check').get();
     const integrityValue = Object.values(integrity || {})[0];
     if (integrityValue !== 'ok') throw new Error(`فحص سلامة النسخة فشل: ${integrityValue}`);
-    const count = (table) => { try { return Number(check.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); } catch { return null; } };
-    return { ...meta, integrity: 'ok',
-      counts: { orders: count('orders'), users: count('users'), shipments: count('company_shipments'), payouts: count('payouts') } };
+    const count = (table) => {
+      try { return Number(check.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); }
+      catch { return null; }
+    };
+    return {
+      ...entry, integrity: 'ok',
+      counts: {
+        orders: count('orders'), users: count('users'),
+        shipments: count('company_shipments'), payouts: count('payouts'),
+      },
+    };
   } finally { check.close(); }
 }
-// لقطة قسرية للحالة الحالية كجيل محفوظ (قبل أي استرجاع) دون تحريك
-// مؤشر الميتا، حتى تبقى الحالة قبل الاسترجاع قابلة للرجوع إليها.
+// لقطة قسرية للحالة الحالية كجيل محفوظ دون تحريك مؤشر الميتا:
+// رحلة قراءة ميتا + رحلة كتابة واحدة (أجزاء + تسجيل الجيلين).
 export async function tursoSnapshotNow(db, dbPath, label = 'pre-restore') {
-  if (!tursoConfigured()) return { ok: false, action: 'disabled' };
-  await ensureTables();
-  const meta = await readMeta();
-  if (meta) await recordHistory(meta, 'current');
-  const { buf, hash } = snapshot(db, dbPath);
-  const version = getDbVersion(db);
-  const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
-  const b64 = buf.toString('base64');
-  const reqs = [...CREATE];
-  for (let i = 0; i < b64.length; i += 200000) {
-    reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i / 200000, b64.slice(i, i + 200000)]));
+  if (!tursoConfigured()) return { ok: false, status: 'disabled', action: 'disabled' };
+  const meta = await readMeta({ maxAgeMs: 750 });
+  const snap = snapshot(db, dbPath);
+  const entry = await preserveSnapshot(snap, label, meta);
+  schedulePrune(meta?.gen);
+  return {
+    ok: true, status: 'success', action: 'snapshot', ...entry,
+    remoteGen: meta?.gen || null, remoteVersion: meta?.version ?? null,
+  };
+}
+// استعادة مفصّلة بلا مقبض حي: لا استبدال فوق محلي متفرّع قبل حفظه،
+// ولا ابتلاع للخطأ — النتيجة بعقد status نفسه.
+export async function tursoRestoreDetailed(dbPath, opts = {}) {
+  if (!tursoConfigured()) {
+    return makeResult({
+      status: 'error', action: 'disabled', error: 'Turso غير مربوط',
+      errorCode: 'TURSO_DISABLED', dbReady: existsSync(dbPath),
+    });
   }
-  await pipeline(reqs);
-  const entry = { gen, sha256: hash, size: buf.length, version, updatedAt: new Date().toISOString(), label };
-  await recordHistory(entry, label);
-  await pruneHistoryThrottled(meta?.gen);
-  return { ok: true, action: 'snapshot', ...entry };
-}
-async function restoreMeta(meta, dbPath) {
-  try { return await downloadMeta(meta, dbPath); } catch (e) {
-    const fresh = await readMeta().catch(() => null);
-    if (fresh && fresh.gen !== meta.gen) return downloadMeta(fresh, dbPath);
-    throw e;
-  }
-}
-
-export async function tursoRestore(dbPath) {
-  if (!tursoConfigured()) return false;
-  try {
-    const meta = await readMeta();
-    if (!meta) return false;
-    await restoreMeta(meta, dbPath);
-    return true;
-  } catch (e) { console.warn('تعذرت الاستعادة من Turso:', e.message); return false; }
-}
-
-function snapshot(db, dbPath) {
-  const tmp = `${dbPath}.backup-tmp`;
-  try { unlinkSync(tmp); } catch { /* لا يوجد */ }
-  try {
-    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-    const buf = readFileSync(tmp);
-    return { buf, hash: createHash('sha256').update(buf).digest('hex') };
-  } finally { try { unlinkSync(tmp); } catch { /* */ } }
-}
-
-function tursoWins(meta, localVersion, localHash = null) {
-  if (!meta) return false;
-  if (meta.version > localVersion) return true;
-  if (lastKnownGen && meta.gen !== lastKnownGen) return true;
-  if (meta.version === localVersion && localHash && meta.sha256 !== localHash && lastKnownGen !== meta.gen) return true;
-  return false;
-}
-
-// فحص قبل معالجة طلب/مزامنة: إن سبقتنا نسخة خادم أخرى نستعيد الأحدث أولًا
-// بدل عرض بيانات قديمة أو البناء عليها. يغلق مقبض db قبل استبدال الملف؛
-// على المستدعي إعادة فتحه إن عاد dbClosed=true.
-export async function tursoSyncIfNewer(db, dbPath) {
-  if (!tursoConfigured()) return { ok: true, action: 'disabled', version: getDbVersion(db), dbClosed: false };
-  const localVersion = getDbVersion(db);
   let meta;
-  try { meta = await readMeta(); } catch (e) {
-    console.warn('تعذر فحص إصدار Turso:', e.message);
-    return { ok: false, action: 'error', version: localVersion, dbClosed: false, error: e.message };
+  try { meta = await readMeta({ force: true, timeoutMs: opts.timeoutMs ?? META_TIMEOUT_MS }); }
+  catch (e) { return errorResult(e, { dbReady: existsSync(dbPath), localIntact: true }); }
+  if (!meta) {
+    return makeResult({
+      status: 'success', action: 'no-meta', dbReady: existsSync(dbPath),
+      durable: false, needsBackup: true,
+    });
   }
-  if (!meta) return { ok: true, action: 'no-meta', version: localVersion, dbClosed: false };
-  if (lastKnownGen === meta.gen) {
-    return { ok: true, action: 'current', version: Math.max(localVersion, meta.version), dbClosed: false };
+  if (!existsSync(dbPath)) {
+    let downloaded;
+    try { downloaded = await downloadToTmp(meta, dbPath); }
+    catch (e) { return errorResult(e, { dbReady: false, localIntact: false }); }
+    renameSync(downloaded.tmp, dbPath);
+    setBase(meta, dbPath);
+    return makeResult({
+      status: 'restored', action: 'restored', version: meta.version,
+      remoteVersion: meta.version, dbClosed: true, restored: true,
+      durable: true, localIntact: false,
+    });
   }
-  let localHash = null;
-  if (meta.version === localVersion && !lastKnownGen) {
-    try { localHash = snapshot(db, dbPath).hash; } catch { /* */ }
-    if (localHash === meta.sha256) {
-      lastKnownGen = meta.gen; lastKnownVersion = meta.version; lastBackedUpHash = meta.sha256;
-      return { ok: true, action: 'current', version: localVersion, dbClosed: false };
-    }
+  let db;
+  try { db = new DatabaseSync(dbPath); }
+  catch (e) { return errorResult(e, { dbReady: false, localIntact: true }); }
+  const localVersion = safeVersion(db);
+  const base = readBase(db, dbPath);
+  const cls = classify(meta, localVersion, base, db);
+  if (cls.kind === 'current') {
+    const result = adoptCurrent(db, dbPath, meta, localVersion);
+    try { db.close(); } catch { /* مغلقة */ }
+    return { ...result, action: 'current', dbClosed: true };
   }
-  if (!tursoWins(meta, localVersion, localHash)) {
-    return { ok: true, action: 'local-newer', version: localVersion, dbClosed: false };
+  if (cls.kind === 'clean-restore') {
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
   }
-  try { db.close(); } catch { /* مغلق */ }
+  const snap = snapshot(db, dbPath);
+  if (snap.hash === meta.sha256) {
+    const result = adoptCurrent(db, dbPath, meta, localVersion);
+    try { db.close(); } catch { /* مغلقة */ }
+    return { ...result, action: 'current', dbClosed: true };
+  }
+  return conflictRestore({
+    db, dbPath, meta, base, localVersion,
+    reason: cls.kind === 'local-ahead' ? 'local-ahead-of-remote'
+      : cls.kind === 'unknown-equal' ? 'same-version-divergent' : cls.reason,
+    snap,
+  });
+}
+// توافق رجعي: true عند استعادة/مطابقة، false عند غياب نسخة،
+// وخطأ مرمي عند فشل/تعارض بدل false الصامتة (fail-open سابقًا).
+export async function tursoRestore(dbPath) {
+  const result = await tursoRestoreDetailed(dbPath);
+  if (result.status === 'restored' || result.action === 'current') return true;
+  if (result.action === 'no-meta' || result.errorCode === 'TURSO_DISABLED') return false;
+  throw Object.assign(new Error(result.error || 'تعذرت الاستعادة من Turso'), { result });
+}
+
+// ---------- حجز اسم المستخدم ذريًا ----------
+// التسجيل لا يحتاج مزامنة/نسخ القاعدة كاملة لضمان فرادة الاسم:
+// حجز صغير في Turso بمفتاح الاسم، مشروط بأن ميتا Turso ما زالت
+// عند الأصل الذي يعرفه هذا الخادم (وإلا فالمحلي قديم وقد يحمل
+// اسمًا مسجلًا قبل نظام الحجز، فيجب المزامنة ثم إعادة المحاولة).
+const SEED_MARKER = '__seed_complete__';
+const normalizeUsername = (username) => String(username || '').trim().toLowerCase();
+function usernameResult(status, username, extra = {}) {
+  const ok = status === 'available' || status === 'claimed' || status === 'released';
+  return {
+    ok, status, username, available: status === 'available' ? true
+      : status === 'taken' ? false : null,
+    safeToProceed: ok, failClosed: !ok, ...extra,
+  };
+}
+export async function tursoCheckUsername(db, dbPath, username, opts = {}) {
+  const name = normalizeUsername(username);
+  if (!name) return usernameResult('invalid', name);
+  if (!tursoConfigured()) return usernameResult('disabled', name, { configured: false });
+  const select = () => pipeline([
+    exec('SELECT claim_id, created_at FROM __username_claims WHERE username = ?', [name]),
+    exec(META_SELECT),
+    exec('SELECT claim_id FROM __username_claims WHERE username = ?', [SEED_MARKER]),
+  ], opts.timeoutMs ?? USERNAME_TIMEOUT_MS, { allowErrors: true });
+  let results;
   try {
-    const restored = await restoreMeta(meta, dbPath);
-    return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
+    results = await select();
+    if (results[0]?.type === 'error'
+      && /no such table/i.test(results[0].error?.message || '')) {
+      claimsEnsured = false;
+      await ensureTables({ claims: true });
+      results = await select();
+    }
   } catch (e) {
-    console.warn('تعذرت استعادة الأحدث من Turso:', e.message);
-    return { ok: false, action: 'error', version: localVersion, dbClosed: true, error: e.message };
+    return usernameResult('error', name, {
+      error: e.message, errorCode: e.code || 'TURSO_ERROR',
+      retryable: !!e.retryable,
+    });
+  }
+  if (results[0]?.type === 'error') {
+    return usernameResult('error', name, {
+      error: results[0].error?.message || 'Turso error',
+      errorCode: 'TURSO_SQL', retryable: false,
+    });
+  }
+  const meta = results[1]?.type === 'error' ? null : metaFromResult(results[1]);
+  if (results[1]?.type !== 'error') setMetaCache(meta);
+  const base = db ? readBase(db, dbPath) : null;
+  // بعد بذر كامل مرة واحدة يصير سجل الحجز مرجع الفرادة وحده:
+  // التسجيلات اللاحقة تحجز أسماءها ذريًا، فلا حاجة لمزامنة القاعدة
+  // كاملة لفحص اسم حتى لو قدمت النسخة المحلية.
+  const seeded = rowsOf(results[2]).length > 0;
+  const stale = !seeded && (meta ? base?.gen !== meta.gen : !!base?.gen);
+  if (rowsOf(results[0]).length) {
+    return usernameResult('taken', name, { stale, seeded, meta, base });
+  }
+  if (stale) {
+    // لا «متاح» من نسخة قديمة: الخادم يزامن أو يرد «جارٍ التحقق».
+    return usernameResult('stale', name, { meta, base, needsSync: true });
+  }
+  return usernameResult('available', name, { seeded, meta, base, claimRequired: true });
+}
+export async function tursoClaimUsername(db, dbPath, username, claimId, opts = {}) {
+  const name = normalizeUsername(username);
+  if (!name) return usernameResult('invalid', name);
+  if (!tursoConfigured()) return usernameResult('disabled', name, { configured: false });
+  const id = String(claimId || randomBytes(12).toString('hex'));
+  try {
+    await ensureTables({ claims: true });
+    const base = db ? readBase(db, dbPath) : null;
+    const results = await pipeline([exec(
+      `INSERT INTO __username_claims(username, claim_id, created_at)
+       SELECT ?, ?, ?
+       WHERE (? IS NULL AND NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id = 1))
+          OR EXISTS (SELECT 1 FROM __db_backup_meta WHERE id = 1 AND gen = ?)
+          OR EXISTS (SELECT 1 FROM __username_claims WHERE username = '__seed_complete__')
+       ON CONFLICT(username) DO NOTHING`,
+      [name, id, new Date().toISOString(), base?.gen || null, base?.gen || null],
+    )], opts.timeoutMs ?? USERNAME_TIMEOUT_MS);
+    if (affected(results[0])) {
+      return usernameResult('claimed', name, { claimId: id, base });
+    }
+    const check = await tursoCheckUsername(db, dbPath, name, opts);
+    if (check.status === 'taken') {
+      const owner = await pipeline([
+        exec('SELECT claim_id FROM __username_claims WHERE username = ?', [name]),
+      ], opts.timeoutMs ?? USERNAME_TIMEOUT_MS).catch(() => []);
+      if (cell(rowsOf(owner[0])[0], 0) === id) {
+        return usernameResult('claimed', name, { claimId: id, base, idempotent: true });
+      }
+      return usernameResult('taken', name, { claimId: id, base });
+    }
+    return usernameResult('stale', name, {
+      claimId: id, base, meta: check.meta || null, needsSync: true,
+    });
+  } catch (e) {
+    return usernameResult('error', name, {
+      claimId: id, error: e.message, errorCode: e.code || 'TURSO_ERROR',
+      retryable: !!e.retryable,
+    });
   }
 }
-
-let backing = null, dirty = false, timer = null;
-
-async function backupOnce(db, dbPath) {
-  const localVersion = getDbVersion(db);
-  const meta = await readMeta();
-  // كل تعديل يرفع dbVersion، فتساوي الإصدار مع آخر جيل معروف يعني لا تعديل
-  // منذ المزامنة — حتى لو اختلفت بصمة VACUUM بعد استعادة الملف.
-  if (meta && lastKnownGen === meta.gen && localVersion === meta.version && localVersion === lastKnownVersion) {
-    return { ok: true, action: 'unchanged', version: localVersion, dbClosed: false };
+// تحرير الحجز عند فشل التسجيل قبل قيام مساحة العمل فقط، وبنفس
+// claimId حصرًا. بعد نجاح إنشاء المساحة لا يُحرَّر حتى لو تعارض
+// النسخ: الاسم محفوظ في جيل التعارض والحجز يمنع تسجيله ثانية.
+export async function tursoReleaseUsernameClaim(username, claimId, opts = {}) {
+  const name = normalizeUsername(username);
+  if (!name || !claimId) return usernameResult('invalid', name);
+  if (!tursoConfigured()) return usernameResult('disabled', name, { configured: false });
+  try {
+    await ensureTables({ claims: true });
+    const results = await pipeline([
+      exec('DELETE FROM __username_claims WHERE username = ? AND claim_id = ?', [name, String(claimId)]),
+    ], opts.timeoutMs ?? USERNAME_TIMEOUT_MS);
+    return usernameResult(affected(results[0]) ? 'released' : 'not-owned', name,
+      { claimId: String(claimId) });
+  } catch (e) {
+    return usernameResult('error', name, {
+      claimId: String(claimId), error: e.message,
+      errorCode: e.code || 'TURSO_ERROR', retryable: !!e.retryable,
+    });
   }
-  const { buf, hash } = snapshot(db, dbPath);
-  if (meta && hash === meta.sha256) {
-    lastKnownGen = meta.gen; lastKnownVersion = meta.version; lastBackedUpHash = hash;
-    return { ok: true, action: 'unchanged', version: Math.max(localVersion, meta.version), dbClosed: false };
-  }
-  if (tursoWins(meta, localVersion, hash)) {
-    console.warn(`رُفض النسخ إلى Turso: نسخته أحدث (إصدار ${meta.version} مقابل المحلي ${localVersion}) — تُستعاد الأحدث`);
-    try { db.close(); } catch { /* مغلق */ }
-    try {
-      const restored = await restoreMeta(meta, dbPath);
-      return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
-    } catch (e) { return { ok: false, action: 'error', version: meta.version, dbClosed: true, error: e.message }; }
-  }
-  if (hash === lastBackedUpHash && (!meta || lastKnownGen === meta.gen)) {
-    return { ok: true, action: 'unchanged', version: localVersion, dbClosed: false };
-  }
-  const b64 = buf.toString('base64');
-  const chunks = [];
-  for (let i = 0; i < b64.length; i += 200000) chunks.push(b64.slice(i, i + 200000));
-  const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
-  const reqs = [];
-  chunks.forEach((c, i) => reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i, c])));
-  await pipeline(reqs);
-  // نسجل الجيل السابق والجديد في الأجيال المحفوظة قبل تحريك المؤشر:
-  // إن ماتت العملية في المنتصف يبقى الجيلان قابلين للاسترجاع،
-  // وفشل التسجيل يوقف النسخ قبل أن يضيع السابق.
-  const newEntry = { gen, sha256: hash, size: buf.length, version: localVersion, updatedAt: new Date().toISOString() };
-  await recordHistoryMany([{ meta }, { meta: newEntry }]);
-  const pointer = meta
-    ? exec('UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=? WHERE id=1 AND gen=? AND db_version=?',
-      [gen, hash, buf.length, localVersion, newEntry.updatedAt, meta.gen, meta.version])
-    : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
-        SELECT 1,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)`,
-      [gen, hash, buf.length, localVersion, newEntry.updatedAt]);
-  const pointerRes = await pipeline([pointer]);
-  if (!affected(pointerRes[0])) {
-    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen]),
-      exec('DELETE FROM __db_backup_history WHERE gen = ?', [gen])]).catch(() => { /* تنظيف فقط */ });
-    const fresh = await readMeta();
-    if (!fresh) throw new Error('اختفت ميتا Turso أثناء النسخ');
-    console.warn('رُفض النسخ إلى Turso: سبقتنا نسخة خادم أخرى — تُستعاد الأحدث');
-    try { db.close(); } catch { /* مغلق */ }
-    try {
-      const restored = await restoreMeta(fresh, dbPath);
-      return { ok: true, action: 'restored', version: restored.version, dbClosed: true };
-    } catch (e) { return { ok: false, action: 'error', version: fresh.version, dbClosed: true, error: e.message }; }
-  }
-  lastBackedUpHash = hash;
-  lastKnownGen = gen;
-  lastKnownVersion = localVersion;
-  // الجيلان سُجلا قبل تحريك المؤشر أعلاه؛ هنا يُنظَّف ما زاد عن الحد فقط.
-  await pruneHistoryThrottled(gen);
-  console.log(`تم النسخ الاحتياطي إلى Turso (الإصدار ${localVersion}، ${chunks.length} جزء)`);
-  return { ok: true, action: 'backed-up', version: localVersion, dbClosed: false };
 }
-
-// يعيد {ok, action, version, dbClosed}: عند action='restored' أُغلق مقبض db
-// واستُبدل الملف بالأحدث، وعلى المستدعي إعادة فتح القاعدة قبل أي استخدام.
-export function tursoBackupNow(db, dbPath) {
-  if (!tursoConfigured()) return Promise.resolve({ ok: true, action: 'disabled', version: getDbVersion(db), dbClosed: false });
-  if (backing) { dirty = true; return backing; }
-  backing = (async () => {
+// بذر حجوزات الأسماء الموجودة أصلًا (قبل نظام الحجز) من قاعدة
+// مطابقة لميتا Turso فقط: الشرط على جيل الأصل يمنع بذرًا من نسخة
+// قديمة يعيد اسمًا حُذف/تغيّر في الأحدث. رحلة واحدة لكل الدفعة.
+export async function tursoSeedUsernameClaims(db, dbPath, usernames, opts = {}) {
+  if (!tursoConfigured()) return { ok: false, status: 'disabled', seeded: 0, seededComplete: false };
+  const names = [...new Set((usernames || []).map(normalizeUsername)
+    .filter((n) => n && n !== SEED_MARKER))];
+  try {
+    await ensureTables({ claims: true });
+  } catch (e) {
+    return { ok: false, status: 'error', seeded: 0, seededComplete: false,
+      error: e.message, errorCode: e.code || 'TURSO_ERROR', retryable: !!e.retryable };
+  }
+  const base = db ? readBase(db, dbPath) : null;
+  const claimId = `seed:${base?.gen || 'local'}`;
+  const now = new Date().toISOString();
+  const currentBase = `(? IS NULL AND NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id = 1))
+          OR EXISTS (SELECT 1 FROM __db_backup_meta WHERE id = 1 AND gen = ?)`;
+  let seeded = 0;
+  for (let i = 0; i < names.length; i += 200) {
+    let results;
     try {
-      let result;
-      do { dirty = false; result = await backupOnce(db, dbPath); } while (dirty && !result.dbClosed);
-      return result;
+      results = await pipeline(names.slice(i, i + 200).map((name) => exec(
+        `INSERT INTO __username_claims(username, claim_id, created_at)
+         SELECT ?, ?, ? WHERE ${currentBase}
+         ON CONFLICT(username) DO NOTHING`,
+        [name, claimId, now, base?.gen || null, base?.gen || null],
+      )), SMALL_WRITE_TIMEOUT_MS);
     } catch (e) {
-      console.warn('تعذر النسخ إلى Turso:', e.message);
-      return { ok: false, action: 'error', version: getDbVersion(db), dbClosed: false, error: e.message };
-    } finally { backing = null; }
-  })();
-  return backing;
-}
-
-export function tursoBackupSoon(db, dbPath, onRestore) {
-  if (!tursoConfigured()) return;
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    void tursoBackupNow(db, dbPath).then((r) => { if (r.dbClosed && onRestore) onRestore(r); });
-  }, 4000);
+      return { ok: false, status: 'error', seeded, seededComplete: false,
+        error: e.message, errorCode: e.code || 'TURSO_ERROR', retryable: !!e.retryable };
+    }
+    seeded += results.reduce((sum, r) => sum + affected(r), 0);
+  }
+  // علامة الاكتمال بعد نجاح كل الدفعات فقط، وبشرط الأصل الحالي:
+  // بها يصير سجل الحجز مرجعًا بلا مزامنة قاعدة كاملة لاحقًا.
+  // على الخادم تمرير كل أسماء users ومالكي workspaces، وإلا فالعلامة كاذبة.
+  let marker;
+  try {
+    marker = await pipeline([exec(
+      `INSERT INTO __username_claims(username, claim_id, created_at)
+       SELECT ?, ?, ? WHERE ${currentBase}
+       ON CONFLICT(username) DO UPDATE SET claim_id = excluded.claim_id,
+         created_at = excluded.created_at`,
+      [SEED_MARKER, base?.gen || 'local', now, base?.gen || null, base?.gen || null],
+    )], SMALL_WRITE_TIMEOUT_MS);
+  } catch (e) {
+    return { ok: false, status: 'error', seeded, seededComplete: false,
+      error: e.message, errorCode: e.code || 'TURSO_ERROR', retryable: !!e.retryable };
+  }
+  const seededComplete = affected(marker[0]) > 0;
+  return {
+    ok: seededComplete, status: seededComplete ? 'success' : 'stale',
+    seeded, seededComplete, base,
+  };
 }
 
 export const localDbHasData = (dbPath) => {

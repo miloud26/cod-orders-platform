@@ -6,9 +6,14 @@ const fmt = (n) => Number(n || 0).toLocaleString('ar-LY-u-nu-latn');
 const fmtLyd = (n, en = false) => `${fmt(n)} ${en ? 'LYD' : 'د.ل'}`;
 // تمييز نص البحث داخل النتائج: النص يُهرَّب أولًا ثم تُعلَّم المطابقة
 // الحرفية فقط، فلا حقن HTML ولا تمييز مخترع لما لم يطابق.
+// الأرقام العربية (٠-٩) والفارسية (۰-۹) تُقرأ كأرقام لاتينية في كل
+// بحث وعرض هاتف، فلا يفشل البحث لمجرد لوحة مفاتيح عربية.
+const normDigits = (v) => String(v ?? '')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 const highlightHtml = (value, query) => {
   const text = esc(value ?? '');
-  const q = String(query || '').trim();
+  const q = normDigits(query || '').trim();
   if (!q) return text;
   const pattern = esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (!pattern) return text;
@@ -59,7 +64,7 @@ const CALLS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا ي
 // كل صيغ التأكيد من عمود L شيء واحد حرفيًا: «مؤكدة» و«طلب مؤكدة» و«تأكيدهما»
 // و«تم التأكيد» تُعرض وتُفلتر وتُحسب كلها «مؤكدة» واحدة، ونص الشيت الأصلي
 // يبقى مخزَّنًا كما هو. «غير مؤكدة» وبانتظار التأكيد والملغاة ليست مؤكدة.
-const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+const normStatus = (v) => normDigits(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
   .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
@@ -69,7 +74,7 @@ const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u03
 // عرض الهاتف الليبي محليًا دائمًا: 0912111054 لا +218912111054،
 // مهما كانت صيغته المخزنة (09 أو 9 أرقام أو +218 أو 00218).
 const displayPhone = (v) => {
-  let d = String(v ?? '').replace(/\D/g, '');
+  let d = normDigits(v).replace(/\D/g, '');
   if (d.startsWith('00218')) d = d.slice(5);
   else if (d.startsWith('218')) d = d.slice(3);
   if (d.startsWith('0')) d = d.slice(1);
@@ -88,11 +93,29 @@ const trackingCopyHtml = (value, cls = '', inner = null) => copyTextHtml(value, 
 const searchHit = (query, ...vals) => {
   const q = normStatus(query);
   if (!q) return true;
-  if (normStatus(vals.filter(Boolean).join(' ')).includes(q)) return true;
-  const core = String(query).replace(/\D/g, '').replace(/^218/, '').replace(/^0+/, '');
-  return core.length >= 3 && vals.some((v) => String(v ?? '').replace(/\D/g, '')
-    .replace(/^218/, '').replace(/^0+/, '').includes(core));
+  if (normStatus(vals.filter((v) => v !== null && v !== undefined && v !== '').join(' ')).includes(q)) return true;
+  // الهاتف بكل صيغه: 09… أو 9… أو +2189… أو 002189… أو بأرقام
+  // عربية، يقابل أي صيغة مخزنة. تُجرَّب كل الصيغ المجرّدة من
+  // البادئات الدولية والمحلية للطرفين، وكود التتبع الرقمي يبقى
+  // بصيغته الأصلية ضمنها فلا ينكسر بحثه.
+  const digitVariants = (v) => {
+    const d = normDigits(v).replace(/\D/g, '');
+    if (!d) return [];
+    return [...new Set([d, d.replace(/^00/, ''), d.replace(/^00218/, ''),
+      d.replace(/^218/, ''), d.replace(/^0+/, ''),
+      d.replace(/^00/, '').replace(/^218/, '').replace(/^0+/, '')])]
+      .filter((x) => x.length >= 3);
+  };
+  const qVariants = digitVariants(query);
+  return qVariants.length > 0 && vals.some((v) => {
+    const vVariants = digitVariants(v);
+    return qVariants.some((core) => vVariants.some((x) => x.includes(core)));
+  });
 };
+// كود تتبع الطلبية من شحنة الرفع أو شحنات الشركة بمرجع ORD، لبحث
+// الطلبيات به كما يبحث بالهاتف والاسم.
+const trackingCodeOfOrder = (o) => (state.shipments || []).find((x) => x.order_id === o.id)?.code
+  || (state.companyShipments || []).find((x) => x.ref_number === `ORD-${o.id}`)?.code || '';
 function isConfirmedStatus(status) {
   const st = normStatus(status);
   if (!st) return false;
@@ -611,8 +634,24 @@ function urlTenantPrefix() {
   if (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(first) || ROUTES.includes(first) || first === 'product' || first === 'login') return '';
   return (parts.length === 1 || ROUTES.includes(parts[1]) || parts[1] === 'product') ? `/${first}` : '';
 }
+// بادئة صاحب البزنس من personalPath إن أرسلها الخادم، وإلا من اسم
+// المستخدم داخل personalUrl الفرعي — الرابط الفرعي نفسه قد لا يعمل
+// (لا wildcard على vercel.app) فلا يُعرض كرابط، لكن اسم صاحبه منه
+// يبني مسارًا عاملًا /username/overview على النطاق الحالي.
+function ownPersonalPrefix() {
+  if (state.user?.personalPath) return state.user.personalPath;
+  try {
+    const host = new URL(state.user?.personalUrl || '').hostname;
+    if (host === location.hostname) return '';
+    const parts = host.split('.');
+    const isSubdomain = host.endsWith(`.${location.hostname}`) || parts.length >= 4;
+    if (isSubdomain && /^[a-z0-9][a-z0-9-]{2,29}$/.test(parts[0]) && parts[0] !== 'www')
+      return `/${parts[0]}`;
+  } catch { /* لا رابط شخصي من الخادم */ }
+  return '';
+}
 function personalPrefix() {
-  return state.user?.personalPath || urlTenantPrefix();
+  return ownPersonalPrefix() || urlTenantPrefix();
 }
 function routeFor(view, product) {
   const base = view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
@@ -622,7 +661,7 @@ function routeFor(view, product) {
 // /overview ينتقل لرابطه المخصص، ومن كتب بادئة غيره تُصحح لبادئته.
 function syncPersonalUrl() {
   if (!state.user || location.pathname === '/login') return;
-  const own = state.user.personalPath || '';
+  const own = ownPersonalPrefix();
   const current = urlTenantPrefix();
   if (own === current) return;
   const rest = current ? location.pathname.slice(current.length) : location.pathname;
@@ -1091,6 +1130,8 @@ function showAuth(preserveForm = false) {
     }
   }
   $('#auth-submit').textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
+  const signupRow = $('#auth-signup-row');
+  if (signupRow) signupRow.hidden = !!state.setupRequired;
   const fullNameLabel = $('#auth-full-name-label');
   if (fullNameLabel) fullNameLabel.hidden = !state.setupRequired;
   const fullNameInput = $('#auth-full-name');
@@ -1105,7 +1146,9 @@ $('#auth-form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = state.setupRequired ? 'جارٍ إنشاء المدير…' : 'جارٍ تسجيل الدخول…';
   try {
-    const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password, ...(state.setupRequired ? { fullName: $('#auth-full-name').value.trim() } : {}) } });
+    const data = await api(state.setupRequired ? '/api/setup' : '/api/login', { method: 'POST', body: { username, password,
+      ...(state.setupRequired ? { fullName: $('#auth-full-name').value.trim() }
+        : { roleIntent: state.authRole === 'owner' ? 'owner' : 'worker' }) } });
     if (data.sessionToken) localStorage.sessionToken = data.sessionToken;
     state.user = data.user;
     btn.textContent = 'تم الدخول، جارٍ تحميل اللوحة…';
@@ -1464,10 +1507,19 @@ async function refresh(silent = false, prefetchedBootstrap = null) {
 
 
 let passwordChangePromptedFor = null;
+// نافذة «غيّر كلمة المرور» أول مرة فقط من جهة الواجهة: تُعلَّم في
+// localStorage لكل مستخدم عند أول عرض، فلا تعود في كل دخول ولو بقي
+// حقل الخادم passwordMustChange (أو أي اسم لاحق له) مفعّلًا. تغييرها
+// فعليًا من «حسابي» يبقى متاحًا دائمًا.
 function maybeForcePasswordChange() {
-  if (!state.user?.passwordMustChange || passwordChangePromptedFor === state.user.id) return;
+  const mustChange = state.user?.passwordMustChange || state.user?.mustChangePassword
+    || state.user?.password_change_required;
+  if (!mustChange || passwordChangePromptedFor === state.user.id) return;
+  const seenKey = `pwChangePromptSeen:${state.user.id || state.user.username || ''}`;
+  try { if (localStorage.getItem(seenKey)) return; } catch { /* بلا تخزين: مرة الجلسة */ }
   if ($('#modal-root')?.children.length) return;
   passwordChangePromptedFor = state.user.id;
+  try { localStorage.setItem(seenKey, '1'); } catch { /* مرة الجلسة تكفي */ }
   openModal(`<h2>غيّر كلمة المرور</h2>
     <p class="muted" style="line-height:1.9">كلمة مرورك الحالية لا تستوفي سياسة الحماية أو عيّنها المدير لك. غيّرها بنفسك الآن: 10 أحرف على الأقل وفيها حرف ورقم. حسابك لا يُقفل.</p>
     <form id="force-password-form">
@@ -1636,7 +1688,7 @@ function isUploadedOrder(o) {
     || (state.companyShipments || []).some((x) => x.ref_number === `ORD-${o.id}`);
 }
 function filteredOrders() {
-  const f = state.filters, q = f.search.toLowerCase();
+  const f = state.filters;
   return scopedOrders().filter((o) => {
     if (isUploadedOrder(o)) return false;
     // جدول طلبات المدير يخضع لنفس الفيلتر الزمني كما هو (الفترة
@@ -1650,7 +1702,7 @@ function filteredOrders() {
     if (f.to && o.day > f.to) return false;
     if (f.hourFrom !== '' && (o.hour === null || o.hour < Number(f.hourFrom))) return false;
     if (f.hourTo !== '' && (o.hour === null || o.hour > Number(f.hourTo))) return false;
-    if (q && !`${o.customer_name} ${o.phone} ${o.commune} ${o.product} ${o.notes}`.toLowerCase().includes(q)) return false;
+    if (f.search && !searchHit(f.search, o.id, trackingCodeOfOrder(o), o.customer_name, o.phone, o.commune, o.wilaya, o.subzone_name, o.product, o.notes, o.status)) return false;
     return true;
   }).sort((a, b) => ((canonicalStatus(a.status) || 'بدون حالة') === 'بدون حالة' ? 0 : 1)
     - ((canonicalStatus(b.status) || 'بدون حالة') === 'بدون حالة' ? 0 : 1));
@@ -2072,7 +2124,12 @@ async function renderSearch(){
     searchTypingTimer=setTimeout(()=>$('#crm-search-form')?.requestSubmit(),350);
   });
   $('#crm-search-form').addEventListener('submit',async(e)=>{
-    e.preventDefault();state.searchQuery=$('#crm-search-q').value.trim();
+    e.preventDefault();
+    // أرقام عربية تُرسل لاتينية، والهاتف بصيغة 00218/+218 يُرسل
+    // محليًا 09… حتى يطابق المخزن عند الخادم كما يطابق هنا.
+    const rawQuery=normDigits($('#crm-search-q').value).trim();
+    state.searchQuery=/^\+?[\d\s-]+$/.test(rawQuery)&&rawQuery.replace(/\D/g,'').length>=9
+      ? displayPhone(rawQuery) : rawQuery;
     if(!state.searchQuery){state.searchResults=null;
       $('#crm-search-results').innerHTML='<div class="card empty">اكتب أي بيانات وابحث؛ النتيجة تعرض الطلبية وتاريخها كله مرحلة مرحلة.</div>';
       return;}
@@ -2097,9 +2154,11 @@ function searchResultsHtml(r){
     <div class="cell-sub" style="margin-bottom:10px">بحثت عن: <b>${esc(q)}</b> — المطابقة مميزة بالأصفر</div>
     ${orders.map(o=>`<div class="order-card"><b>#${hl(o.id)} · ${hl(o.customer_name||'—')}</b>
       <div>${hl(o.product||'')} · ${phoneCopyHtml(o.phone, '', hl(displayPhone(o.phone)))} · ${hl(o.wilaya||'')} / ${hl(o.commune||'')}</div>
+      ${(o.code||o.tracking_code||o.shipment_code)?`<div class="cell-sub">كود التتبع: ${trackingCopyHtml(o.code||o.tracking_code||o.shipment_code, '', hl(o.code||o.tracking_code||o.shipment_code))}</div>`:''}
       <div class="cell-sub">${esc(o.day||'')} · ${hl(canonicalStatus(o.status)||'بدون حالة')} · ${esc(o.crm_risk?`ثقة ${o.crm_risk.trustScore??'—'}% · استلام ${o.crm_risk.deliveryProbability??'—'}% · رجوع ${o.crm_risk.returnProbability??'—'}%`:'')}</div>
       <button type="button" class="btn small primary search-history-btn" data-id="${o.id}">تاريخ الطلب كله</button></div>`).join('')}
     ${ships.map(x=>`<div class="order-card"><b>${trackingCopyHtml(x.code, '', hl(x.code))}</b><div>${hl(x.recipient_name||'')} · ${hl(x.status_name||x.status_code||'')}</div>
+      ${x.recipient_mobile?`<div>${phoneCopyHtml(x.recipient_mobile, '', hl(displayPhone(x.recipient_mobile)))}</div>`:''}
       <div class="cell-sub">${hl(x.ref_number||'')} · ${hl(x.sheet_product_name||x.description||'')}</div></div>`).join('')}
   </div>`;
 }
@@ -2692,7 +2751,7 @@ function renderDashboard() {
       </table></div>`
       : d.rows.length ? `<div class="table-scroll kpi-detail-scroll" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table class="kpi-detail-table">
         <thead><tr><th scope="col">${t('الرقم', 'Number')}</th><th scope="col">${t('الزبون', 'Customer')}</th><th scope="col">${t('المنتج', 'Product')}</th>${d.showVariant ? `<th scope="col">${t('اسم المتغير', 'Variant')}</th>` : ''}<th scope="col">${t('المنطقة', 'Region')}</th><th scope="col">${t('الحالة', 'Status')}</th>${confirmationView ? '' : `<th scope="col">${t('القيمة', 'Value')}</th>`}</tr></thead>
-        <tbody>${d.rows.map((r) => `<tr><td><b>${r.tracking && r.tracking !== '—' ? trackingCopyHtml(r.num) : esc(r.num)}</b></td><td>${esc(r.customer)}</td>
+        <tbody>${d.rows.map((r) => `<tr><td><b>${r.tracking && r.tracking !== '—' ? trackingCopyHtml(r.tracking, '', esc(r.num)) : esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td>${d.showVariant ? `<td>${esc(r.variant || '—')}</td>` : ''}<td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">${t('المحاولات', 'Attempts')}: ${esc(r.attempts)}</div>` : ''}</td>
           ${confirmationView ? '' : `<td><b>${esc(r.value)}</b>${r.pieces != null ? `<div class="cell-sub">${t('القطع', 'Pieces')}: ${esc(r.pieces)}</div>` : ''}${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td>`}</tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="${(d.showVariant ? 6 : 5) - (confirmationView ? 1 : 0)}">${esc(d.totalLabel || t('الإجمالي', 'Total'))}</td><td>${esc(d.total)}</td></tr></tfoot>
@@ -2973,8 +3032,7 @@ async function renderCustomers() {
   try { customers = (await api('/api/crm/customers')).customers || []; }
   catch (e) { $('#content').innerHTML = `<div class="card"><p class="error">${esc(e.message)}</p></div>`; return; }
   if (state.view !== 'customers') return;
-  const q = (state.crmSearch || '').toLowerCase();
-  const shown = customers.filter((c) => !q || c.phone.includes(q) || c.name.toLowerCase().includes(q));
+  const shown = customers.filter((c) => searchHit(state.crmSearch, c.phone, c.name));
   const selected = customers.find((c) => c.phone === state.crmCustomer);
   $('#content').innerHTML = `<div class="dorvilo-page">
     <div class="work-counters">
@@ -2992,10 +3050,10 @@ async function renderCustomers() {
       <td>${c.flag ? `<span class="pill" style="background:${c.flag === 'وفي' ? '#1E7A46' : '#C92A2A'}">${c.flag}</span>` : ''}${c.duplicates.length ? ` <span class="chip">مكرر: ${c.duplicates.map((d) => esc(d.product) + ' ×' + d.n).join('، ')}</span>` : ''}</td>
       <td>${esc(String(c.lastAt || '').slice(0, 10))}</td>
       <td><button type="button" class="btn outline" data-customer="${esc(c.phone)}">الملف</button> <a class="btn outline" href="tel:${esc(c.phone)}">اتصال</a></td></tr>`).join('') || '<tr><td colspan="8">لا زبائن</td></tr>'}</tbody></table></div></div>
-    ${selected ? `<div class="card"><h3>ملف ${esc(selected.name || selected.phone)} <span dir="ltr">${esc(selected.phone)}</span></h3>
+    ${selected ? `<div class="card"><h3>ملف ${esc(selected.name || displayPhone(selected.phone))} ${phoneCopyHtml(selected.phone)}</h3>
       <p class="muted">طلبات ${selected.total} · مستلمة ${selected.delivered} · مرتجعة ${selected.returned} · ملغاة ${selected.cancelled} · نسبة الاستلام ${selected.rate === null ? '—' : selected.rate + '%'}${selected.flag ? ' · ' + selected.flag : ''}</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table><thead><tr><th scope="col">#</th><th scope="col">المنتج</th><th scope="col">الحالة</th><th scope="col">الشحنة</th><th scope="col">المنطقة</th><th scope="col">التاريخ</th></tr></thead>
-      <tbody>${selected.orders.map((o) => `<tr><td>${o.id}</td><td>${esc(o.product)}</td><td>${esc(o.status || '—')}</td><td>${esc(o.code || o.shipStatus || '—')}</td><td>${esc(o.wilaya)} ${esc(o.commune)}</td><td>${esc(String(o.day || '').slice(0, 10))}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      <tbody>${selected.orders.map((o) => `<tr><td>${o.id}</td><td>${esc(o.product)}</td><td>${esc(o.status || '—')}</td><td>${o.code ? trackingCopyHtml(o.code) : esc(o.shipStatus || '—')}</td><td>${esc(o.wilaya)} ${esc(o.commune)}</td><td>${esc(String(o.day || '').slice(0, 10))}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   </div>`;
   $('#crm-search').addEventListener('input', (e) => { state.crmSearch = e.target.value; const v = e.target.value; preserveUi(renderCustomers).then(() => { const el = $('#crm-search'); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length); } }); });
   document.querySelectorAll('[data-customer]').forEach((el) => el.addEventListener('click', () => { state.crmCustomer = el.dataset.customer; preserveUi(renderCustomers); }));
@@ -3159,7 +3217,7 @@ function buildWorkOrders(scopedProduct = '', en = false) {
   const queue = base.filter((o) => (scopedProduct || !state.workProduct || o.product === state.workProduct)
     && (!state.workRegion || (o.wilaya || o.commune) === state.workRegion)
     && (!state.workStatus || (canonicalStatus(o.status) || 'بدون حالة') === state.workStatus)
-    && searchHit(state.workSearch, o.id, o.customer_name, o.phone, o.product, o.commune, o.wilaya, o.subzone_name, o.status))
+    && searchHit(state.workSearch, o.id, trackingCodeOfOrder(o), o.customer_name, o.phone, o.product, o.commune, o.wilaya, o.subzone_name, o.status))
     .sort((a, b) => priority(a) - priority(b)
       || String(a.day || a.created_at || '').localeCompare(String(b.day || b.created_at || ''))
       || a.id - b.id);
@@ -3173,7 +3231,7 @@ function buildWorkOrders(scopedProduct = '', en = false) {
           ${products.map((x) => `<option value="${esc(x)}" ${(scopedProduct || state.workProduct)===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
         <label>${L('المنطقة', 'Region')}<select id="work-region"><option value="">${L('كل المناطق', 'All regions')}</option>
           ${regions.map((x) => `<option value="${esc(x)}" ${state.workRegion===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-        <label>${L('بحث هاتف/اسم', 'Search phone/name')}<input id="work-search" value="${esc(state.workSearch)}" placeholder="${L('ابحث برقم الهاتف أو اسم الزبون', 'Search by phone number or customer name')}"></label>
+        <label>${L('بحث هاتف/اسم/كود تتبع', 'Search phone/name/tracking code')}<input id="work-search" value="${esc(state.workSearch)}" placeholder="${L('ابحث برقم الهاتف أو اسم الزبون أو كود التتبع', 'Search by phone, customer name or tracking code')}"></label>
       </div>
       <div class="pill-strip dorvilo-work-bubbles">
         ${base.length ? bubble('', L('الكل', 'All'), base.length, '#10243E') : ''}
@@ -4431,8 +4489,8 @@ function renderShipments() {
   const cFilter = ['paid', 'unpaid'].includes(cFilterRaw) ? 'all' : cFilterRaw;
   const cSearch = (state.companySearch || '').trim();
   // الجدول قيد التوصيل نحو الزبون حرفيًا فقط: المرتجعة بأي صيغة
-  // والمسلّمة والمرفوضة خارجة، والفلتر فيه كل حالات API الممكنة
-  // في طريقها للزبون بعدّاد كل حالة، حتى الصفرية منها.
+  // والمسلّمة والمرفوضة خارجة، والفلتر فيه حالات API في طريقها
+  // للزبون بعدّاد كل حالة، والفقاعة الصفرية لا تُعرض أصلًا.
   const csCounts = new Map();
   for (const x of cs) csCounts.set(x.status_code, (csCounts.get(x.status_code) || 0) + 1);
   const allTowardStatuses = TOWARD_CUSTOMER_SHIP_STATUSES;
@@ -4458,9 +4516,9 @@ function renderShipments() {
   const aBubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-ship-bubble ${aFilter === value ? 'active' : 'dim'}"
     data-admin-ship-status="${esc(value)}" aria-pressed="${aFilter === value}"
     style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
-  const aBubbles = admin ? `<div class="pill-strip dorvilo-ship-bubbles">
+  const aBubbles = admin && cs.length ? `<div class="pill-strip dorvilo-ship-bubbles">
       ${aBubble('in-transit', 'قيد التوصيل', cs.length, '#10243E')}
-      ${allTowardStatuses.map(([c, n]) => aBubble(c, allCompany.find((x) => x.status_code === c)?.status_name || n, csCounts.get(c) || 0, shipColorAdmin(c))).join('')}
+      ${allTowardStatuses.filter(([c]) => (csCounts.get(c) || 0) > 0).map(([c, n]) => aBubble(c, allCompany.find((x) => x.status_code === c)?.status_name || n, csCounts.get(c), shipColorAdmin(c))).join('')}
     </div>` : '';
   const aRows = isPhoneViewport() ? '' : aShown.map((x) => `<tr>
       <td><div class="cell-main">${trackingCopyHtml(x.code)}</div><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>
@@ -4514,10 +4572,10 @@ function renderShipments() {
       <div class="spacer"></div>
       <input id="company-search" type="search" name="company-search" autocomplete="off" aria-label="بحث الشحنات: كود، اسم، هاتف، مدينة، منتج" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
       ${confirmationView ? '' : '<button type="button" class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>'}</div>
-      <div class="ship-status-chips">
+      ${cs.length ? `<div class="ship-status-chips">
         <button type="button" class="ship-status-chip ${cFilter === 'all' ? 'active' : ''}" data-ship-status="all" aria-pressed="${cFilter === 'all'}">كل قيد التوصيل <span class="n">${cs.length}</span></button>
-        ${allTowardStatuses.map(([c, n]) => `<button type="button" class="ship-status-chip ${cFilter === c ? 'active' : ''}" data-ship-status="${c}" aria-pressed="${cFilter === c}">${esc(n)} <span class="n">${csCounts.get(c) || 0}</span></button>`).join('')}
-      </div>
+        ${allTowardStatuses.filter(([c]) => (csCounts.get(c) || 0) > 0).map(([c, n]) => `<button type="button" class="ship-status-chip ${cFilter === c ? 'active' : ''}" data-ship-status="${c}" aria-pressed="${cFilter === c}">${esc(n)} <span class="n">${csCounts.get(c)}</span></button>`).join('')}
+      </div>` : ''}
       ${csShown.length ? `${isPhoneViewport() ? `<div class="mobile-cards ship-cards">${csShown.map((x) => shipCard(x, false)).join('')}</div>` : `<div class="table-scroll ship-table-scroll" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table><thead><tr><th scope="col">الكود</th><th scope="col">الزبون</th><th scope="col">الحالة</th>${confirmationView ? '' : '<th scope="col">السعر / الشحن</th><th scope="col">المحصّل / المستحق لك</th><th scope="col">الدفع لك</th>'}<th scope="col"><span class="sr-only">إجراءات</span></th></tr></thead><tbody>${cRows}</tbody></table></div>`}`
       : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
@@ -4823,7 +4881,7 @@ function bindPayoutDetailTools(detailsList) {
     const count = section.querySelector('.payout-visible-count');
     const noResults = section.querySelector('.payout-no-results');
     const apply = () => {
-      const q = (section.querySelector('.payout-detail-search')?.value || '').trim().toLowerCase();
+      const q = (section.querySelector('.payout-detail-search')?.value || '').trim();
       const sort = section.querySelector('.payout-detail-sort')?.value || 'default';
       // الفرز داخل كل قسم على حدة حتى تبقى المسلّمة والمرتجعة منفصلتين
       if (sort !== 'default') {
@@ -4835,7 +4893,7 @@ function bindPayoutDetailTools(detailsList) {
         }
       }
       let visible = 0;
-      for (const r of rows) { const show = !q || r.dataset.search.includes(q); r.hidden = !show; if (show) visible++; }
+      for (const r of rows) { const show = searchHit(q, r.dataset.search); r.hidden = !show; if (show) visible++; }
       if (count) count.textContent = rows.length ? `المعروض ${visible} من ${rows.length} طرد` : '';
       if (noResults) noResults.hidden = visible !== 0;
     };
@@ -5018,7 +5076,6 @@ async function renderSubscriptions() {
   <div class="subs-grid">
     ${(data.plans || []).map((plan) => `
     <article class="card subs-card ${cur.plan === plan.name ? 'is-current' : ''}">
-      ${plan.tag ? `<span class="chip amber subs-tag">${esc(plan.tag)}</span>` : ''}
       <h3>${esc(plan.name)}</h3>
       <p class="cell-sub">${esc(plan.tagline || '')}</p>
       <div class="subs-price"><b>—</b><span>DZD / شهر · السعر يُؤكد عبر الواتساب</span></div>
@@ -5522,8 +5579,8 @@ function renderApps() {
 // نفس حقول لقطة «حسابي» بستايل KORVEX وgrid أقوى، مضافًا إليها
 // الصورة الشخصية واسم المستخدم، وكلها مربوطة بقاعدة البيانات فعليًا:
 // البريد واسم المستخدم والصورة تُحفظ وتظهر، وكلمة المرور تُغيَّر
-// بتحقق الحالية والتأكيد مع إبطال الجلسات القديمة — نموذج كلمة
-// مرور واحد فقط، وبطاقة أتمتة بوصف عربي ومفاتيح صغيرة، وبلا بطاقة
+// بتحقق الحالية والتأكيد مع إبطال الجلسات القديمة، ونموذج كلمة
+// مرور السوبر أدمن للمدير فقط، وبطاقة أتمتة بوصف عربي ومفاتيح صغيرة، وبلا بطاقة
 // نسخ قاعدة بيانات في الواجهة. الصفحة ونقاطها
 // للمدير فقط ضمن قاعدة المدير فقط، وبقية إعدادات الخلفية (دراسات/
 // أوزان/قنوات/إعلانات/أعضاء) باقية كما هي في تاباتها وقاعدة البيانات.
@@ -5614,6 +5671,7 @@ function renderAccountSettings() {
         <h3>حسابي</h3>
         <p class="account-head-name">${esc(displayName)} <span class="chip">${esc(ROLE_AR[u.role] || u.role || '')}</span>${personCode(u) ? ` <span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</p>
         <p class="muted" dir="ltr" style="text-align:right">${esc(u.email || '—')}</p>
+        ${ownPersonalPrefix() ? `<p class="muted">رابطك الشخصي: <a href="${esc(ownPersonalPrefix())}/overview" dir="ltr">${esc(ownPersonalPrefix())}/overview</a></p>` : ''}
       </div>
       ${isAdmin() ? '<span class="chip grey">إعدادات المدير والأتمتة للمدير فقط</span>' : '<span class="chip grey">بيانات حسابك فقط</span>'}
     </section>
@@ -5642,6 +5700,12 @@ function renderAccountSettings() {
         <p class="muted">بعد الحفظ تُبطل كل الجلسات القديمة ويبقى هذا الجهاز وحده داخلًا.</p>
         <button class="btn primary full" type="submit">تغيير كلمة المرور</button>
       </form>
+      ${isAdmin() ? `<form class="card account-card" id="super-password-form">
+        <h3>كلمة مرور السوبر أدمن</h3>
+        ${pwFields('super-pw')}
+        <p class="muted">للمدير فقط. هي كلمة مرور حساب المدير نفسه، إذ لا دور أعلى منه في المنصة؛ بعد الحفظ تُبطل كل الجلسات القديمة ويبقى هذا الجهاز وحده داخلًا.</p>
+        <button class="btn primary full" type="submit">تغيير كلمة مرور السوبر أدمن</button>
+      </form>` : ''}
       ${isAdmin() ? `<div class="card account-card" id="admin-automation-card" style="grid-column:1/-1"><h3>قواعد الأتمتة بلا كود</h3>
         <div id="admin-automation-body"><p class="muted">جارٍ التحميل…</p></div></div>` : ''}
     </div>
@@ -5715,6 +5779,7 @@ function renderAccountSettings() {
     });
   };
   bindPasswordForm('#account-password-form', 'account-pw', 'account');
+  if (isAdmin()) bindPasswordForm('#super-password-form', 'super-pw', 'super');
   if (isAdmin()) loadAdminAutomation();
 }
 // ضغط الصورة الشخصية في المتصفح: قصّ مربع من الوسط وتصغير إلى

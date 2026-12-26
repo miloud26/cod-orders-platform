@@ -1,10 +1,17 @@
 import { nowIso, getSetting, setSetting, addEvent, actorSnapshot } from './db.js';
-import { normalizePhone, displayName, personCodeFor, redistributeWorkerOrders } from './workers.js';
+import { normalizePhone, arabicDigitsToWestern, displayName, personCodeFor, redistributeWorkerOrders, orderBelongsToWorker } from './workers.js';
 
 export const ORDER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
 export const CALLBACK_EXCLUDED = new Set(['مؤكدة','ملغاة','مؤجلة','مرفوعة لشركة التوصيل']);
 export const CALLBACK_DELAY_HOURS = {'لم يتم الرد':2,'مغلق':2,'خارج التغطية':4,'خارج الخدمة':24,'مزال يتشاور':24,'تحويل':4,'مكرر':24,'بدون حالة':2,'':2};
-const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون حالة'; if(x.includes('ملغ'))return 'ملغاة'; if(x==='مرفوعة لشركة التوصيل')return x; if(!x.includes('غير')&&(x.includes('مؤكد')||x.includes('تأكيد')))return 'مؤكدة'; return x;};
+const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون حالة';
+  const n=x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u064b-\u065f\u0670\u0640]/g,'')
+    .replace(/[إأآٱ]/g,'ا').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/ة/g,'ه').replace(/ى/g,'ي');
+  if(n.includes('ملغ')||n.includes('الغاء'))return 'ملغاة';
+  if(n==='مرفوعه لشركه التوصيل')return 'مرفوعة لشركة التوصيل';
+  // «لم يتم التأكيد/غير مؤكدة» ليست مؤكدة ولو احتوت كلمة التأكيد
+  if(/(^|\s)(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|قيد|يحتاج)(\s|$)/.test(n))return x;
+  if(n.includes('موكد')||n.includes('تاكيد')||n.includes('اكد'))return 'مؤكدة'; return x;};
 export { canonical as canonicalOrderStatus };
 
 export function ensureCrmTables(db){
@@ -15,6 +22,11 @@ export function ensureCrmTables(db){
     type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '/overview',
     entity TEXT NOT NULL DEFAULT '', entity_id TEXT NOT NULL DEFAULT '', dedupe_key TEXT NOT NULL DEFAULT '',
     read_at TEXT, created_at TEXT NOT NULL)`);
+  try{db.exec('ALTER TABLE notifications ADD COLUMN user_identity TEXT')}catch{}
+  // إشعارات قديمة بلا هوية تُربط بصاحبها الحالي مرة واحدة، فحذف حساب
+  // وإعادة إنشائه بنفس المعرف لا يورّثه إشعارات سلفه.
+  try{db.exec(`UPDATE notifications SET user_identity=(SELECT username||'|'||created_at FROM users WHERE users.id=notifications.user_id)
+    WHERE user_id IS NOT NULL AND (user_identity IS NULL OR user_identity='')`)}catch{}
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key) WHERE dedupe_key<>''`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at)`);
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
@@ -52,26 +64,42 @@ export function updateAutomationRule(db,key,{enabled,config}={}){
 }
 const ruleMap=(db)=>new Map(automationRules(db).map(r=>[r.key,r]));
 
+const userIdentityOf=(db,userId)=>{try{const r=db.prepare('SELECT username,created_at FROM users WHERE id=?').get(userId);
+  return r?`${r.username}|${r.created_at}`:null;}catch{return null;}};
+// نطاق رؤية الإشعار: صاحبه بهويته وحده؛ البث العام (role فارغ) ونداءات
+// الدور للمدير وحده، فعامل التأكيد لا يرى إشعارات غيره ولا بثًا يحمل
+// بيانات طلبيات ليست له، ولا يعلّمها مقروءة عن صاحبها.
+const notificationScope=(db,user)=>{
+  const identity=userIdentityOf(db,user.id);
+  // Sara CONF-004 لا ترى بيانات قبل 2026-12-26 حتى في إشعاراتها
+  let fromDay='';try{const r=db.prepare('SELECT person_code,worker_code FROM users WHERE id=?').get(user.id);
+    if(r?.person_code==='CONF-004'||r?.worker_code==='CONF-004')fromDay='2026-12-26';}catch{}
+  const daySql=fromDay?` AND created_at>=?`:'';
+  const dayArgs=fromDay?[fromDay]:[];
+  if(user.role==='admin')return{sql:`((user_id=? AND user_identity=?) OR (user_id IS NULL AND (role='' OR role='admin')))${daySql}`,args:[user.id,identity,...dayArgs]};
+  return{sql:`(user_id=? AND user_identity=?)${daySql}`,args:[user.id,identity,...dayArgs]};
+};
 export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}){
   ensureCrmTables(db);
-  const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(userId,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
+  const identity=userId?userIdentityOf(db,userId):null;
+  const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(userId,identity,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
   return {created:info.changes>0,id:info.changes?Number(info.lastInsertRowid):null};
 }
 export function listNotifications(db,user,limit=100){
-  ensureCrmTables(db);
-  return db.prepare(`SELECT * FROM notifications WHERE (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))
-    ORDER BY id DESC LIMIT ?`).all(user.id,user.role,Math.min(200,limit));
+  ensureCrmTables(db); const scope=notificationScope(db,user);
+  return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}
+    ORDER BY id DESC LIMIT ?`).all(...scope.args,Math.min(200,limit));
 }
 export function markNotificationsRead(db,user,ids=null){
-  ensureCrmTables(db);
+  ensureCrmTables(db); const scope=notificationScope(db,user);
   if(Array.isArray(ids)&&ids.length){
     const q=ids.map(()=>'?').join(',');
-    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))`)
-      .run(nowIso(),...ids.map(Number),user.id,user.role).changes;
+    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND ${scope.sql}`)
+      .run(nowIso(),...ids.map(Number),...scope.args).changes;
   }
-  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE (user_id=? OR (user_id IS NULL AND (role='' OR role=?)))`)
-    .run(nowIso(),user.id,user.role).changes;
+  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}`)
+    .run(nowIso(),...scope.args).changes;
 }
 export async function sendTelegramNotification(text,env=process.env){
   const token=env.TELEGRAM_BOT_TOKEN||'', chatId=env.TELEGRAM_CHAT_ID||'';
@@ -106,23 +134,36 @@ export function dueCallbacks(db,user=null,now=new Date()){
 }
 
 function outcomeStats(rows){let d=0,r=0;for(const x of rows){if(x.status_code==='DTR')d++;else if(['RTS','OTR','RCV','RTRN','RJCT'].includes(x.status_code))r++;}return{delivered:d,returned:r,decided:d+r,rate:d+r?d/(d+r):null};}
-export function attachOrderRisk(db,orders){
+export function attachOrderRisk(db,orders,user=null){
   if(!orders?.length)return orders;
   let profiles=new Map(); try{profiles=new Map(db.prepare('SELECT * FROM phone_profiles').all().map(p=>[p.phone,p]));}catch{}
   let company=[]; try{company=db.prepare(`SELECT status_code,recipient_mobile,recipient_zone,sheet_product_name,description FROM company_shipments`).all();}catch{}
   const byPhone=new Map(),byRegion=new Map(),byProduct=new Map();
   const push=(m,k,v)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
   for(const s of company){push(byPhone,normalizePhone(s.recipient_mobile),s);push(byRegion,s.recipient_zone,s);push(byProduct,s.sheet_product_name||s.description,s);}
+  // عامل التأكيد: مجاميع الهاتف من طلبياته وحده لا من كل طلبيات الرقم
+  // عند غيره. بلا user (مدير/داخلي) تبقى المجاميع العامة كما هي.
+  const ownPhoneStats=new Map();
+  if(user?.role==='confirmation'){
+    let own=[];try{own=db.prepare(`SELECT o.phone,s.status_code FROM orders o
+      LEFT JOIN shipments s ON s.order_id=o.id
+      WHERE o.assigned_to_id=? OR o.worked_by_id=? OR o.confirmed_by_id=?`).all(user.id,user.id,user.id);}catch{}
+    const grouped=new Map();
+    for(const r of own){const ph=normalizePhone(r.phone);if(!ph)continue;
+      if(!grouped.has(ph))grouped.set(ph,[]);grouped.get(ph).push(r);}
+    for(const [ph,rows] of grouped)ownPhoneStats.set(ph,outcomeStats(rows));
+  }
   return orders.map(o=>{
     const phone=normalizePhone(o.phone),profile=profiles.get(phone);
-    const phoneStats=profile?{delivered:profile.delivered||0,returned:profile.returned||0,decided:(profile.delivered||0)+(profile.returned||0),rate:profile.delivery_rate==null?null:profile.delivery_rate/100}:outcomeStats(byPhone.get(phone)||[]);
+    const phoneStats=user?.role==='confirmation'?(ownPhoneStats.get(phone)||outcomeStats([]))
+      :profile?{delivered:profile.delivered||0,returned:profile.returned||0,decided:(profile.delivered||0)+(profile.returned||0),rate:profile.delivery_rate==null?null:profile.delivery_rate/100}:outcomeStats(byPhone.get(phone)||[]);
     const regionStats=outcomeStats(byRegion.get(o.wilaya||o.commune)||[]);
     const productStats=outcomeStats(byProduct.get(o.product)||[]);
     const parts=[[phoneStats,.6],[regionStats,.2],[productStats,.2]].filter(([s])=>s.decided>=3&&s.rate!==null);
     const weight=parts.reduce((a,[,w])=>a+w,0);
     const delivery=weight?Math.round(parts.reduce((a,[s,w])=>a+s.rate*w,0)/weight*100):null;
     const trust=phoneStats.decided?Math.round(phoneStats.rate*100):null;
-    const label=profile?.flag||(trust===null?'لا هيستوري كافٍ':trust>=80?'موثوق':trust>=50?'متوسط':'خطر');
+    const label=(user?.role==='confirmation'?'':profile?.flag)||(trust===null?'لا هيستوري كافٍ':trust>=80?'موثوق':trust>=50?'متوسط':'خطر');
     const unclear=!['مؤكدة','ملغاة','مرفوعة لشركة التوصيل'].includes(canonical(o.status));
     return {...o,crm_risk:{trustScore:trust,trustLabel:label,delivered:phoneStats.delivered,returned:phoneStats.returned,
       sample:phoneStats.decided,deliveryProbability:unclear?delivery:null,returnProbability:unclear&&delivery!==null?100-delivery:null,
@@ -151,18 +192,22 @@ export function financeDiscrepancies(db){
   return out;
 }
 
-export function searchCrm(db,q,{orderIds=null}={}){
+export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
   const query=String(q||'').trim(); if(!query)return{orders:[],companyShipments:[]};
   // بحث واحد يطابق كما يكتب الإنسان: الهاتف بـ09 أو 9 أو +218،
   // والعربية بلا همزات/تاء مربوطة، وكود التتبع بأي حالة أحرف.
   // LIKE وحده كان يفشل في كل ذلك فبدا البحث لا يعمل.
-  const norm=(v)=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  const norm=(v)=>arabicDigitsToWestern(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
     .replace(/[\u064b-\u065f\u0670\u0640]/g,'')
     .replace(/[إأآٱ]/g,'ا').replace(/ؤ/g,'و').replace(/ئ/g,'ي')
     .replace(/ة/g,'ه').replace(/ى/g,'ي')
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');
-  const digitsOf=(v)=>String(v??'').replace(/\D/g,'');
-  const phoneCore=(v)=>digitsOf(v).replace(/^218/,'').replace(/^0+/,'');
+  const digitsOf=(v)=>arabicDigitsToWestern(v).replace(/\.0+$/,'').replace(/\D/g,'');
+  // 00218/+218/218/09/9 وأرقام عربية كلها قلب هاتف واحد بلا بادئة
+  const phoneCore=(v)=>{let d=digitsOf(v);
+    if(d.startsWith('00218'))d=d.slice(5);
+    else if(d.startsWith('218')&&d.length>10)d=d.slice(3);
+    return d.replace(/^0+/,'');};
   const nq=norm(query), dq=digitsOf(query), core=phoneCore(query);
   const hit=(...vals)=>{
     const text=norm(vals.filter(Boolean).join(' '));
@@ -171,20 +216,26 @@ export function searchCrm(db,q,{orderIds=null}={}){
     if(dq&&vals.some((v)=>digitsOf(v).includes(dq)))return true;
     return false;
   };
+  const idQuery=arabicDigitsToWestern(query).replace(/^#/,'');
   let orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all()
-    .filter((o)=>String(o.id)===query.replace(/^#/,'')
+    .filter((o)=>!orderIds||orderIds.has(o.id))
+    .filter((o)=>!fromDay||String(o.day||String(o.created_at||'').slice(0,10))>=fromDay)
+    .filter((o)=>String(o.id)===idQuery
       ||hit(o.customer_name,o.phone,o.product,o.status,o.wilaya,o.commune,o.subzone_name,o.notes,o.order_notes,o.variant))
     .slice(0,100);
+  let scopedCodes=null;
+  if(orderIds){scopedCodes=new Set();try{
+    for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
+      if(orderIds.has(r.order_id)&&r.code)scopedCodes.add(r.code);}catch{}}
   let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
     FROM company_shipments ORDER BY updated_at DESC`).all()
+    .filter((x)=>!orderIds||orderIds.has(Number(String(x.ref_number||'').replace(/^ORD-/,'')))||scopedCodes.has(x.code))
     .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
     .slice(0,100);}catch{}
   const byId=new Map(orders.map(o=>[o.id,o]));
-  for(const s of company){const id=Number(String(s.ref_number||'').replace(/^ORD-/,''));if(id&&!byId.has(id)){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
+  for(const s of company){const id=Number(String(s.ref_number||'').replace(/^ORD-/,''));if(id&&!byId.has(id)&&(!orderIds||orderIds.has(id))){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
   let result=[...byId.values()].slice(0,100);
-  if(orderIds)result=result.filter(o=>orderIds.has(o.id));
-  const allowedCodes=new Set(result.map(o=>`ORD-${o.id}`));
-  return {orders:result,companyShipments:orderIds?company.filter(s=>allowedCodes.has(s.ref_number)):company};
+  return {orders:result,companyShipments:company};
 }
 
 function automationLog(db,ruleKey,entity,entityId,action,details,dedupeKey){
@@ -198,7 +249,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
   if(enabled('callback_due')){
     for(const c of dueCallbacks(db,null,now)){
       const key=`callback:${c.id}:${c.due_at}`;
-      if(createNotification(db,{userId:c.assignee_id,role:c.assignee_id?'':'confirmation',type:'callback_due',title:'حان وقت إعادة الاتصال',
+      if(createNotification(db,{userId:c.assignee_id,role:c.assignee_id?'':'admin',type:'callback_due',title:'حان وقت إعادة الاتصال',
         body:`طلبية #${c.order_id} · ${c.customer_name||''} · ${c.phone||''} · ${c.status}`,url:'/orders',entity:'order',entityId:c.order_id,dedupeKey:key}).created){
         db.prepare('UPDATE callback_reminders SET notified_at=?,updated_at=? WHERE id=?').run(nowIso(),nowIso(),c.id);
         automationLog(db,'callback_due','order',c.order_id,'تنبيه إعادة اتصال',c.status,key);actions.push({rule:'callback_due',orderId:c.order_id});
@@ -215,7 +266,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
       const key=`no-answer:${o.id}:${o.calls}:${o.updated_at}`;
       if(automationLog(db,'no_answer_postpone','order',o.id,'تنبيه عدم رد بلا تغيير حالة',`${attempts} محاولات`,key)){
         createNotification(db,{userId:o.assigned_to_id||o.worked_by_id||null,
-          role:o.assigned_to_id||o.worked_by_id?'':'confirmation',type:'no_answer',
+          role:o.assigned_to_id||o.worked_by_id?'':'admin',type:'no_answer',
           title:'طلبية بلا رد تحتاج قرارك',body:`طلبية #${o.id} · ${o.customer_name||''} · ${o.phone||''} · ${o.calls||''} — حالتها كما هي (${o.status})`,
           url:'/orders',entity:'order',entityId:o.id,dedupeKey:key+':notify'});
         actions.push({rule:'no_answer_postpone',orderId:o.id});

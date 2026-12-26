@@ -52,6 +52,7 @@ function ensureWorkspaceRegistry() {
     db_blob BLOB, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
   try { mainDb.exec('ALTER TABLE users ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1'); } catch { /* موجود */ }
   try { mainDb.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+  try { mainDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
   mainDb.prepare("INSERT OR IGNORE INTO workspaces(id, owner_username, db_blob, created_at, updated_at) VALUES(1, '', NULL, ?, ?)")
     .run(nowIso(), nowIso());
   try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
@@ -63,18 +64,19 @@ function activateMainDb() {
 function syncRegistryUsersFromTenant() {
   if (activeWorkspaceId <= 1 || !tenantDb) return;
   ensureWorkspaceRegistry();
-  const rows = tenantDb.prepare('SELECT username, full_name, phone, password_hash, role, active, session_epoch, created_at FROM users ORDER BY id').all();
-  const names = new Set(rows.map((r) => r.username));
+  try { tenantDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+  const rows = tenantDb.prepare('SELECT username, full_name, phone, password_hash, role, active, session_epoch, password_must_change, password_prompt_seen, created_at FROM users ORDER BY id').all();
+  const names = new Set(rows.map((r) => String(r.username).toLowerCase()));
   for (const r of rows) {
-    const existing = mainDb.prepare('SELECT id, workspace_id FROM users WHERE username=?').get(r.username);
+    const existing = mainDb.prepare('SELECT id, workspace_id FROM users WHERE lower(username)=lower(?)').get(r.username);
     if (existing && Number(existing.workspace_id || 1) !== activeWorkspaceId) continue;
-    if (existing) mainDb.prepare('UPDATE users SET full_name=?, phone=?, password_hash=?, role=?, active=?, session_epoch=? WHERE id=?')
-      .run(r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, Number(r.session_epoch) || 0, existing.id);
-    else mainDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, active, created_at, workspace_id, session_epoch) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(r.username, r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, r.created_at || nowIso(), activeWorkspaceId, Number(r.session_epoch) || 0);
+    if (existing) mainDb.prepare('UPDATE users SET full_name=?, phone=?, password_hash=?, role=?, active=?, session_epoch=?, password_must_change=?, password_prompt_seen=? WHERE id=?')
+      .run(r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, Number(r.session_epoch) || 0, r.password_must_change?1:0, r.password_prompt_seen?1:0, existing.id);
+    else mainDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, active, created_at, workspace_id, session_epoch, password_must_change, password_prompt_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(r.username, r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, r.created_at || nowIso(), activeWorkspaceId, Number(r.session_epoch) || 0, r.password_must_change?1:0, r.password_prompt_seen?1:0);
   }
   for (const r of mainDb.prepare('SELECT id, username FROM users WHERE workspace_id=?').all(activeWorkspaceId)) {
-    if (!names.has(r.username)) mainDb.prepare('DELETE FROM users WHERE id=?').run(r.id);
+    if (!names.has(String(r.username).toLowerCase())) mainDb.prepare('DELETE FROM users WHERE id=?').run(r.id);
   }
 }
 function persistActiveWorkspace() {
@@ -104,6 +106,8 @@ function activateWorkspace(workspaceId) {
     tenantBlobHashes.set(id, hash);
   }
   tenantDb = openDb(tenantDbPath);
+  try { tenantDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+  try { tenantDb.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_lower_username_unique ON users(lower(username))'); } catch { /* تكرار قديم */ }
   ensureCrmTables(tenantDb); ensurePersonCodes(tenantDb);
   db = tenantDb; activeWorkspaceId = id;
   return db;
@@ -113,6 +117,18 @@ function createWorkspaceDatabase({ fullName, phone, username, password }) {
   const info = mainDb.prepare('INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at) VALUES(?, NULL, ?, ?)')
     .run(username, nowIso(), nowIso());
   const workspaceId = Number(info.lastInsertRowid);
+  try { return createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }); }
+  catch (e) {
+    try { if (tenantDb) tenantDb.close(); } catch { /* */ }
+    tenantDb = null; tenantDbPath = ''; activateMainDb();
+    try { mainDb.prepare('DELETE FROM users WHERE lower(username)=lower(?) AND workspace_id=?').run(username, workspaceId); } catch { /* */ }
+    try { mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
+    const dir = join(DATA_DIR, 'tenants');
+    for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(join(dir, `workspace-${workspaceId}.db${suffix}`)); } catch { /* */ } }
+    throw e;
+  }
+}
+function createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }) {
   const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
   tenantDbPath = join(dir, `workspace-${workspaceId}.db`);
   for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
@@ -593,14 +609,14 @@ function runCrmAutomations(force=false){
 async function notifyAllChannels(event){
   createNotification(db,{userId:event.userId||null,role:event.role||'',type:event.type||'info',title:event.title,body:event.body||'',url:event.url||'/overview',entity:event.entity||'',entityId:event.entityId||'',dedupeKey:event.dedupeKey||''});
   notifyPushLater({title:event.title,body:event.body||'',url:event.url||'/overview',tag:event.tag||event.type||'dorvilo',roles:event.roles||null,userIds:event.userId?[event.userId]:null});
-  if(event.telegram) await sendTelegramNotification(`${event.title}
+  if(event.telegram && activeWorkspaceId===1) await sendTelegramNotification(`${event.title}
 ${event.body||''}`);
 }
 function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
-    sa: loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
+    sa: activeWorkspaceId > 1 ? null : loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
     appsScriptUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc')) || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_URL || APPS_SCRIPT_FETCH_URL),
     appsScriptToken: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc')) || getSetting(db, 'appsScriptToken') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_TOKEN || ''),
     appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_PUSH_URL || APPS_SCRIPT_PUSH_URL),
@@ -619,7 +635,7 @@ function publicSettings() {
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
     appsScriptConfigured: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
     appsScriptTokenSet: !!getSetting(db, 'appsScriptToken'),
-    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && getSetting(db, 'serviceAccountPath'))) : !!(APPS_SCRIPT_FETCH_URL || getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
+    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(APPS_SCRIPT_FETCH_URL || getSetting(db, 'appsScriptUrl') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: getSetting(db, 'accuratessUsername'),
     deliveryConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'accuratessUsername') && getSetting(db, 'accuratessPasswordEnc')) : !!((getSetting(db, 'accuratessUsername') || ACCURATESS_DEFAULT_USERNAME) && (getSetting(db, 'accuratessPasswordEnc') || process.env.ACCURATESS_PASSWORD)),
@@ -806,11 +822,11 @@ function setSessionCookie(req, res, token, expires) {
 // البريد والصورة لا يرجعان إلا لصاحبهما (me/login/bootstrap/account)،
 // ولا يدخلان قائمة الأعضاء أبدًا، وكلمة المرور لا ترجع بأي صيغة.
 const accountRow = (id) => db.prepare(
-  'SELECT id, username, role, active, email, phone, full_name, person_code, worker_code, avatar_data, password_must_change, created_at FROM users WHERE id = ?').get(id);
+  'SELECT id, username, role, active, email, phone, full_name, person_code, worker_code, avatar_data, password_must_change, password_prompt_seen, created_at FROM users WHERE id = ?').get(id);
 const publicAccount = (row) => row ? {
   id: row.id, username: row.username, fullName: row.full_name || '', personCode: row.person_code || row.worker_code || '',
   displayName: displayName(row), role: row.role, active: !!row.active,
-  email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change,
+  email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change, passwordPromptSeen: !!row.password_prompt_seen,
   workspaceId: Number(row.workspace_id) || activeWorkspaceId,
   personalPath: personalPathForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
   personalUrl: personalUrlForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
@@ -1543,7 +1559,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments sh ON sh.order_id=o.id WHERE sh.code=? OR o.id=?').get(r.code,Number(String(r.refNumber||'').replace(/^ORD-/,''))||-1);
           if(notifyCourierNote(db,{code:r.code,note:r.notes,order:linkedOrder}).created){
             notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${r.code}: ${String(r.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${r.code}`,roles:['admin','confirmation']});
-            void sendTelegramNotification(`ملاحظة ساعي ${r.code}: ${String(r.notes).slice(0,300)}`);
+            if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${r.code}: ${String(r.notes).slice(0,300)}`);
           }
         }
         if (existingCompany && existingCompany.status_code !== r.status?.code
@@ -2205,7 +2221,7 @@ function metaErrorInfo(id, err) {
 // سحب فترة واحدة وحفظ لقطتها. لا يُستدعى إلا داخل طابور metaSyncQueue
 // (سحب واحد في المرة)، ولا يمسك قفل قاعدة البيانات أثناء طلبات Meta حتى
 // لا تتجمد الواجهة؛ القفل لقراءة المصادر/اللقطة قبلًا وللحفظ بعدًا فقط.
-async function performMetaSpendSync(preset, { force = false, automatic = false, from = '', to = '', connectionId = null, workspaceId = activeWorkspaceId } = {}) {
+async function performMetaSpendSync(preset, { force = false, automatic = false, from = '', to = '', connectionId = null, workspaceId = 1 } = {}) {
   let sources = [], previous = null, cooldowns = {};
   let release = await acquireDbLock();
   try {
@@ -2371,6 +2387,7 @@ async function runAutomaticMetaSync() {
     const release = await acquireDbLock();
     try {
       await syncDbFromTurso(30000);
+      activateMainDb();
       const sources = collectMetaSources();
       if (!sources.length) return;
       const accounts = metaSourceAccounts(sources);
@@ -2444,8 +2461,10 @@ const server = createServer(async (req, res) => {
     if (path === '/api/signup/username-check' && req.method === 'GET') {
       const startedAt = performance.now();
       const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      ensureWorkspaceRegistry();
       const usernameTaken = () => !!mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
         || !!mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username);
+      let checkUnknown = false;
       if (username && !signupUsernameError(username) && !usernameTaken() && tursoConfigured()) {
         const lockPromise = acquireDbLock();
         const releaseCheckLock = await Promise.race([
@@ -2453,9 +2472,13 @@ const server = createServer(async (req, res) => {
           new Promise((resolveRace) => setTimeout(() => resolveRace(null), 60)),
         ]);
         if (releaseCheckLock) {
-          try { await syncDbFromTurso(1000); } catch { /* الرد المحلي والتسجيل النهائي الحارس */ }
+          try {
+            const syncResult = await syncDbFromTurso(1000);
+            if (syncResult && syncResult.ok === false) checkUnknown = true;
+          } catch { checkUnknown = true; }
           finally { releaseCheckLock(); }
         } else {
+          checkUnknown = true;
           void lockPromise.then((releaseLate) => releaseLate());
         }
       }
@@ -2465,6 +2488,8 @@ const server = createServer(async (req, res) => {
         payload = { username, status: 'invalid', available: false, message: signupUsernameError(username) };
       } else if (usernameTaken()) {
         payload = { username, status: 'taken', available: false, message: 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر' };
+      } else if (checkUnknown) {
+        payload = { username, status: 'unknown', available: false, message: 'تعذر التحقق الآن، أعد المحاولة بعد لحظات' };
       } else {
         payload = { username, status: 'available', available: true, message: 'اسم المستخدم متاح',
           personalUrl: `https://${username}.${PUBLIC_BASE_DOMAIN}/overview` };
@@ -2511,8 +2536,8 @@ const server = createServer(async (req, res) => {
     let sessionUser = registryUser;
     if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
       activateWorkspace(requestWorkspaceId);
-      const tenantRow = db.prepare('SELECT id, username, role, active FROM users WHERE username=?').get(registryUser.username);
-      sessionUser = tenantRow ? { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role, active: !!tenantRow.active, workspaceId: requestWorkspaceId } : null;
+      const tenantRow = db.prepare('SELECT id, username, role, active FROM users WHERE lower(username)=lower(?)').get(registryUser.username);
+      sessionUser = tenantRow && tenantRow.active ? { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role, active: !!tenantRow.active, workspaceId: requestWorkspaceId } : null;
     }
     const changesAtStart = totalChanges(db);
     const mainChangesAtStart = totalChanges(mainDb);
@@ -2579,15 +2604,30 @@ const server = createServer(async (req, res) => {
       if (!fullName || !phone || !username || !password) return fail(res, 400, 'املأ الاسم الكامل ورقم الهاتف واسم المستخدم وكلمة المرور');
       const signupFormatError = signupUsernameError(username);
       if (signupFormatError) return fail(res, 400, signupFormatError);
+      const signupPwError = passwordPolicyError(password, username);
+      if (signupPwError) return fail(res, 400, signupPwError);
       activateMainDb(); ensureWorkspaceRegistry();
       if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
         || mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
       const created = createWorkspaceDatabase({ fullName, phone, username, password });
       requestWorkspaceId = created.workspaceId;
-      const s = createSession(db, { id: created.tenantUserId, username, role: 'admin' }, APP_SECRET);
-      const registry = mainDb.prepare('SELECT id FROM users WHERE username=?').get(username);
-      mainDb.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
-        .run(createHash('sha256').update(s.token).digest('hex'), registry.id, s.expires, nowIso());
+      const registry = mainDb.prepare('SELECT id, username, role FROM users WHERE lower(username)=lower(?)').get(username);
+      const s = createSession(mainDb, { id: registry.id, username: registry.username, role: registry.role }, APP_SECRET);
+      // لا 201 وهمي: الحجز يجب أن يصل Turso ويثبت بعد أي استعادة،
+      // وإلا أُلغيت الجلسة ورُد خطأ واضح بدل حساب يختفي واسم يتكرر.
+      if (tursoConfigured()) {
+        const backupResult = await backupDb();
+        activateMainDb(); ensureWorkspaceRegistry();
+        const stillThere = mainDb.prepare('SELECT id FROM workspaces WHERE id=? AND lower(owner_username)=lower(?)').get(created.workspaceId, username)
+          && mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(username, created.workspaceId);
+        if (!backupResult?.ok || backupResult.action === 'restored' || !stillThere) {
+          try { destroySession(mainDb, s.token); } catch { /* */ }
+          return fail(res, stillThere ? 503 : 409, stillThere
+            ? 'تعذر حفظ التسجيل الآن، أعد المحاولة بعد لحظات'
+            : 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
+        }
+        activateWorkspace(created.workspaceId);
+      }
       setSessionCookie(req, res, s.token, s.expires);
       return sendJson(res, 201, { user: { ...ownAccount({ id: created.tenantUserId }), workspaceId: created.workspaceId, personalPath: personalPathForWorkspace(created.workspaceId), personalUrl: personalUrlForWorkspace(created.workspaceId), personalUrlActive: WILDCARD_DOMAIN_ACTIVE }, sessionToken: s.token });
     }
@@ -2597,7 +2637,7 @@ const server = createServer(async (req, res) => {
       if (attempt?.locked_until && attempt.locked_until > nowIso()) {
         return fail(res, 429, 'محاولات دخول كثيرة، انتظر 15 دقيقة ثم حاول مجددًا');
       }
-      const row = db.prepare('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
+      const row = db.prepare('SELECT * FROM users WHERE lower(username) = lower(?)').get(String(body.username || '').trim());
       if (!row || !row.active || !verifyPassword(body.password || '', row.password_hash)) {
         const windowFresh = attempt && Date.parse(attempt.window_started_at) > Date.now() - 15 * 60 * 1000;
         const failures = windowFresh ? Number(attempt.failures || 0) + 1 : 1;
@@ -2608,23 +2648,38 @@ const server = createServer(async (req, res) => {
             failures >= 8 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null);
         return fail(res, 401, 'اسم المستخدم أو كلمة المرور غير صحيحة');
       }
+      const roleIntent = String(body.roleIntent || body.authRole || '');
+      if (roleIntent && !['admin', 'confirmation', 'owner', 'worker'].includes(roleIntent)) {
+        return fail(res, 400, 'نوع الدخول غير معروف');
+      }
+      const intentRole = roleIntent === 'owner' ? 'admin' : roleIntent === 'worker' ? 'confirmation' : roleIntent;
+      if (intentRole && intentRole !== row.role) {
+        return fail(res, 403, intentRole === 'admin'
+          ? 'هذا الحساب حساب عامل، ادخل من بطاقة الدخول كعامل'
+          : 'هذا الحساب حساب صاحب بزنس، ادخل من بطاقة الدخول كصاحب بزنس');
+      }
       db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(attemptKey);
       // لا قفل للحساب الحالي: إن لم تستوفِ كلمته السياسة يُطلب تغييرها
       // منه بنفسه في الواجهة، ويبقى دخوله وعمله قائمين.
       if (passwordPolicyError(body.password || '', row.username) && !row.password_must_change) {
-        db.prepare('UPDATE users SET password_must_change=1 WHERE id=?').run(row.id);
-        row.password_must_change = 1;
+        try { db.prepare('UPDATE users SET password_must_change=1, password_prompt_seen=0 WHERE id=?').run(row.id); }
+        catch { db.prepare('UPDATE users SET password_must_change=1 WHERE id=?').run(row.id); }
+        row.password_must_change = 1; row.password_prompt_seen = 0;
       }
       const workspaceId = Number(row.workspace_id) || 1;
       requestWorkspaceId = workspaceId;
       if (workspaceId > 1) {
         activateWorkspace(workspaceId);
-        const tenantRow = db.prepare('SELECT * FROM users WHERE username=?').get(row.username);
+        const tenantRow = db.prepare('SELECT * FROM users WHERE lower(username)=lower(?)').get(row.username);
         if (!tenantRow || !tenantRow.active) return fail(res, 401, 'اسم المستخدم أو كلمة المرور غير صحيحة');
-        const s = createSession(db, { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role }, APP_SECRET);
-        mainDb.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
-          .run(createHash('sha256').update(s.token).digest('hex'), row.id, s.expires, nowIso());
+        if (row.password_must_change && !tenantRow.password_must_change) {
+          try { db.prepare('UPDATE users SET password_must_change=1, password_prompt_seen=0 WHERE id=?').run(tenantRow.id); }
+          catch { db.prepare('UPDATE users SET password_must_change=1 WHERE id=?').run(tenantRow.id); }
+          tenantRow.password_must_change = 1; tenantRow.password_prompt_seen = 0;
+        }
+        const s = createSession(mainDb, { id: row.id, username: row.username, role: row.role }, APP_SECRET);
         setSessionCookie(req, res, s.token, s.expires);
+        tenantRow.workspace_id = workspaceId;
         return sendJson(res, 200, { user: { ...publicAccount(tenantRow), workspaceId }, sessionToken: s.token });
       }
       const s = createSession(db, { id: row.id, username: row.username, role: row.role }, APP_SECRET);
@@ -2645,8 +2700,8 @@ const server = createServer(async (req, res) => {
       const plans = [
         { name: 'الأساسية', tagline: 'لبداية منظمة بلا فوضى الشيتات', features: ['تأكيد الطلبيات وحالات المكالمات', 'قنوات البيع وسحب الطلبيات', 'بحث شامل وتاريخ كل طلبية', 'عامل تأكيد ولوحته الخاصة', 'تتبع الشحنات قيد التوصيل'] },
         { name: 'النمو', tagline: 'لفريق تأكيد يكبر وطلبيات أكثر', features: ['كل الأساسية', 'توزيع دوري على عمال التأكيد', 'تخصص العمال بمنتجات محددة', 'إعادة اتصال مجدولة وتنبيهات', 'ملف ثقة الزبون واحتمال الاستلام', 'إحصائيات كل منتج على حدة'] },
-        { name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', tag: 'الأكثر اختيارًا', features: ['كل النمو', 'مخزون لكل متغير وSKU', 'حسابات دقيقة وفايدة صافية', 'إنفاق Meta وكوست الإعلان والنهائي', 'ملاحظات المندوب وسبب الإرجاع', 'أتمتة وتنبيهات فورية بصوت رن'] },
-        { name: 'المؤسسات', tagline: 'لعمليات كبيرة وفرق متعددة', tag: 'أفضل قيمة', features: ['كل الاحترافية', 'سقف يومي لكل عامل تأكيد', 'أجور العمال: راتب أو عمولة', 'معاملات مالية بتفاصيل كل سحب', 'أولوية في الدعم عبر الواتساب'] },
+        { name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', features: ['كل النمو', 'مخزون لكل متغير وSKU', 'حسابات دقيقة وفايدة صافية', 'إنفاق Meta وكوست الإعلان والنهائي', 'ملاحظات المندوب وسبب الإرجاع', 'أتمتة وتنبيهات فورية بصوت رن'] },
+        { name: 'المؤسسات', tagline: 'لعمليات كبيرة وفرق متعددة', features: ['كل الاحترافية', 'سقف يومي لكل عامل تأكيد', 'أجور العمال: راتب أو عمولة', 'معاملات مالية بتفاصيل كل سحب', 'أولوية في الدعم عبر الواتساب'] },
       ];
       return sendJson(res, 200, {
         current: {
@@ -2689,6 +2744,10 @@ const server = createServer(async (req, res) => {
       if (body.avatar !== undefined) {
         avatar = validAvatarData(body.avatar);
         if (avatar === null) return fail(res, 400, 'الصورة غير صالحة: صورة JPEG أو PNG أو WebP مضغوطة فقط');
+      }
+      if (username !== row.username && activeWorkspaceId > 1
+        && workspaceOwnerUsername(activeWorkspaceId) === row.username) {
+        return fail(res, 403, 'اسم المستخدم هو رابطك الشخصي ولا يتغير');
       }
       const identityChanged = username !== row.username || email !== (row.email || '');
       if (identityChanged && !verifyPassword(body.currentPassword || '', row.password_hash)) {
@@ -2739,21 +2798,50 @@ const server = createServer(async (req, res) => {
       if (verifyPassword(next, row.password_hash)) {
         return fail(res, 400, 'كلمة المرور الجديدة هي الحالية نفسها');
       }
-      db.prepare('UPDATE users SET password_hash=?, password_must_change=0 WHERE id=?').run(hashPassword(next), user.id);
+      try { db.prepare('UPDATE users SET password_hash=?, password_must_change=0, password_prompt_seen=1 WHERE id=?').run(hashPassword(next), user.id); }
+      catch { db.prepare('UPDATE users SET password_hash=?, password_must_change=0 WHERE id=?').run(hashPassword(next), user.id); }
+      if (activeWorkspaceId > 1) {
+        try { mainDb.prepare('UPDATE users SET password_hash=?, password_must_change=0, password_prompt_seen=1 WHERE lower(username)=lower(?) AND workspace_id=?').run(hashPassword(next), row.username, activeWorkspaceId); } catch { /* المزامنة تنقلها */ }
+      }
       // إبطال كل الجلسات القديمة (صفوفًا وتوكنات موقّعة)، ثم جلسة
       // جديدة لهذا الجهاز وحده حتى يكمل المدير دون إعادة دخول.
       revokeUserSessions(db, user.id);
+      if (activeWorkspaceId > 1) {
+        const reg = mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(row.username, activeWorkspaceId);
+        if (reg) revokeUserSessions(mainDb, reg.id);
+      }
       const s = createSession(db, { id: user.id, username: row.username, role: row.role }, APP_SECRET);
+      if (activeWorkspaceId > 1) {
+        const reg2 = mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(row.username, activeWorkspaceId);
+        if (reg2) mainDb.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
+          .run(createHash('sha256').update(s.token).digest('hex'), reg2.id, s.expires, nowIso());
+      }
       setSessionCookie(req, res, s.token, s.expires);
       return sendJson(res, 200, { ok: true, user: ownAccount(user), sessionToken: s.token,
         message: 'تغيّرت كلمة المرور وأُبطلت كل الجلسات القديمة' });
     }
 
 
+    if (path === '/api/account/password-prompt/ack' && req.method === 'POST') {
+      if (!need('read')) return;
+      try { db.prepare('UPDATE users SET password_prompt_seen=1 WHERE id=?').run(user.id); } catch { /* عمود جديد */ }
+      if (activeWorkspaceId > 1) {
+        try { mainDb.prepare('UPDATE users SET password_prompt_seen=1 WHERE lower(username)=lower(?) AND workspace_id=?').run(user.username, activeWorkspaceId); } catch { /* */ }
+      }
+      return sendJson(res, 200, { ok: true });
+    }
     // --- Webhook شركة التوصيل (بدون جلسة، بسر إلزامي) ---
     // بلا سر مضبوط لا يُقبل أي webhook: وإلا استطاع أي شخص تزوير حالة
     // شحنة ومبلغها وملاحظة ساعيها بتخمين كود التتبع.
     if (path === '/api/webhooks/accuratess' && req.method === 'POST') {
+      const whOwner = hostSubdomain(req) || String(req.headers['x-workspace-username'] || body.workspaceUsername || '').trim().toLowerCase();
+      if (whOwner) {
+        ensureWorkspaceRegistry();
+        const whWs = mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username)=lower(?)').get(whOwner);
+        if (!whWs) return fail(res, 404, 'مساحة العمل في webhook غير موجودة');
+        requestWorkspaceId = Number(whWs.id);
+        activateWorkspace(requestWorkspaceId);
+      }
       const secret = decryptSecret(APP_SECRET, getSetting(db, 'webhookSecretEnc')) || getSetting(db, 'webhookSecret');
       if (!secret) return fail(res, 503, 'webhook شركة التوصيل غير مفعّل: اضبط سر webhook في الإعدادات أولًا');
       if (req.headers['x-webhook-secret'] !== secret) return fail(res, 401, 'سر webhook غير صحيح');
@@ -2819,7 +2907,7 @@ const server = createServer(async (req, res) => {
         const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.id WHERE s.code=? OR o.id=?').get(whCode,Number(String(body.refNumber||'').replace(/^ORD-/,''))||-1);
         if(notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder}).created){
           notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${whCode}: ${String(body.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${whCode}`,roles:['admin','confirmation']});
-          void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
+          if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
         }
       }
       if (whCode && ['DEX', 'RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode)) {
@@ -2976,6 +3064,7 @@ const server = createServer(async (req, res) => {
     // لاحق آخر، وfull يستبدل القاعدة كلها بعد إثبات النسخة.
     if (path === '/api/admin/db-backups' && req.method === 'GET') {
       if (!need('admin')) return;
+      if (activeWorkspaceId !== 1) return fail(res, 403, 'نسخ قاعدة المنصة لصاحب المنصة فقط');
       try {
         const listed = await tursoListGenerations();
         return sendJson(res, 200, { ...listed, currentVersion: getDbVersionSafe() });
@@ -2983,6 +3072,7 @@ const server = createServer(async (req, res) => {
     }
     if ((path === '/api/admin/db-backups/preview' || path === '/api/admin/db-backups/restore') && req.method === 'POST') {
       if (!need('admin')) return;
+      if (activeWorkspaceId !== 1) return fail(res, 403, 'نسخ قاعدة المنصة لصاحب المنصة فقط');
       if (typeof body.gen !== 'string' || !body.gen.trim() || body.gen.length > 200) {
         return fail(res, 400, 'اختر جيل النسخة الاحتياطية');
       }
@@ -3113,7 +3203,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/notifications' && req.method === 'GET') {
       if (!need('read')) return; runCrmAutomations();
       return sendJson(res,200,{notifications:listNotifications(db,user,100),callbacksDue:dueCallbacks(db,user),
-        telegramConfigured:user.role==='admin'&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
+        telegramConfigured:activeWorkspaceId===1&&user.role==='admin'&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
     }
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
@@ -3126,7 +3216,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/automation' && req.method === 'GET') {
       if (!need('admin')) return;
       return sendJson(res,200,{rules:automationRules(db),runs:db.prepare('SELECT * FROM automation_runs ORDER BY id DESC LIMIT 200').all(),
-        telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
+        telegramConfigured:activeWorkspaceId===1&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
     }
     const automationMatch=path.match(/^\/api\/crm\/automation\/([a-z_]+)$/);
     if (automationMatch && req.method === 'PATCH') {
@@ -3158,6 +3248,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/crm/telegram/test' && req.method === 'POST') {
       if (!need('admin')) return;
+      if (activeWorkspaceId !== 1) return fail(res, 403, 'تلغرام المنصة لصاحب المنصة فقط');
       const result=await sendTelegramNotification('KORVEX: تنبيهات تلغرام تعمل');
       logAudit(user,'اختبار تنبيه تلغرام','telegram','',result.sent?'أُرسل':(result.reason||'لم يُرسل'));
       return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام')});
@@ -3307,7 +3398,7 @@ const server = createServer(async (req, res) => {
       let result = null, syncError = null;
       releaseDbLockTemporarily();
       try {
-        result = await syncMetaSpendPreset(preset, { force: true, from, to,
+        result = await syncMetaSpendPreset(preset, { force: true, from, to, workspaceId: requestWorkspaceId,
           connectionId: Number(metaAppSyncMatch[1]) });
       } catch (e) { syncError = e; }
       await reacquireDbLock();
@@ -4060,7 +4151,7 @@ const server = createServer(async (req, res) => {
       const userPwError = passwordPolicyError(password, username);
       if (userPwError) return fail(res, 400, userPwError);
       if (!ROLES.includes(role)) return fail(res, 400, 'دور غير معروف');
-      if (activeWorkspaceId > 1 && mainDb.prepare('SELECT id FROM users WHERE username=?').get(String(username).trim()))
+      if (mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?)').get(String(username).trim()) && (activeWorkspaceId > 1 || db.prepare('SELECT id FROM users WHERE lower(username)=lower(?)').get(String(username).trim())))
         return fail(res, 409, 'اسم المستخدم موجود مسبقًا');
       try {
         const info = db.prepare('INSERT INTO users(username, full_name, password_hash, role, active, created_at, password_must_change) VALUES(?,?,?,?,?,?,1)')
@@ -4079,6 +4170,11 @@ const server = createServer(async (req, res) => {
       if (req.method === 'DELETE') {
         if (target.id === user.id) return fail(res, 400, 'لا يمكنك حذف نفسك');
         if (target.role === 'admin' && adminCount <= 1) return fail(res, 400, 'لا يمكن حذف آخر مدير');
+        revokeUserSessions(db, target.id);
+        if (activeWorkspaceId > 1) {
+          const reg = mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(target.username, activeWorkspaceId);
+          if (reg) { revokeUserSessions(mainDb, reg.id); mainDb.prepare('DELETE FROM users WHERE id=?').run(reg.id); }
+        }
         db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
         return sendJson(res, 200, { ok: true });
       }
@@ -4172,10 +4268,24 @@ const server = createServer(async (req, res) => {
           `${displayName(target)}: ${redistribution.reassigned} طلبية أُعيدت قسمتها، ${redistribution.unassigned} بلا إسناد لعدم وجود عامل نشط آخر`);
       }
       assignUnassignedOrders(db);
-      if (body.password) {
-        db.prepare('UPDATE users SET password_hash=?, password_must_change=1 WHERE id=?').run(hashPassword(body.password), target.id);
-        // حذف صفوف الجلسات وحده لا يبطل التوكن الموقّع المحفوظ عند العامل
+      if (!active || role !== target.role) {
         revokeUserSessions(db, target.id);
+        if (activeWorkspaceId > 1) {
+          const reg = mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(target.username, activeWorkspaceId);
+          if (reg) revokeUserSessions(mainDb, reg.id);
+        }
+      }
+      if (body.password) {
+        try { db.prepare('UPDATE users SET password_hash=?, password_must_change=1, password_prompt_seen=0 WHERE id=?').run(hashPassword(body.password), target.id); }
+        catch { db.prepare('UPDATE users SET password_hash=?, password_must_change=1 WHERE id=?').run(hashPassword(body.password), target.id); }
+        revokeUserSessions(db, target.id);
+        if (activeWorkspaceId > 1) {
+          const reg = mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?) AND workspace_id=?').get(target.username, activeWorkspaceId);
+          if (reg) {
+            try { mainDb.prepare('UPDATE users SET password_hash=?, password_must_change=1, password_prompt_seen=0 WHERE id=?').run(hashPassword(body.password), reg.id); } catch { /* */ }
+            revokeUserSessions(mainDb, reg.id);
+          }
+        }
       }
       return sendJson(res, 200, { user: publicPerson(db.prepare('SELECT id, username, full_name, person_code, role, active, created_at, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap FROM users WHERE id=?').get(target.id)), earnings: role==='confirmation' ? workerEarnings(db,target.id) : null, redistribution });
     }
@@ -4228,7 +4338,7 @@ const server = createServer(async (req, res) => {
       let result = null, syncError = null;
       releaseDbLockTemporarily();
       try {
-        result = await syncMetaSpendPreset(preset, { force, automatic: !force, from: customFrom, to: customTo });
+        result = await syncMetaSpendPreset(preset, { force, automatic: !force, from: customFrom, to: customTo, workspaceId: requestWorkspaceId });
       } catch (e) { syncError = e; }
       await reacquireDbLock();
       if (syncError) return fail(res, syncError.status || 502, syncError.message);
@@ -4295,6 +4405,9 @@ const server = createServer(async (req, res) => {
         if (cleanAdAccounts.some((a) => !/^\d+$/.test(a)) || cleanAdAccounts.length > 100) {
           return fail(res, 400, 'معرف حساب إعلاني غير صحيح في adAccounts');
         }
+      }
+      if (activeWorkspaceId > 1 && body.serviceAccountPath !== undefined) {
+        return fail(res, 403, 'حساب خدمة Google للمنصة الرئيسية فقط، استعمل Apps Script الخاص بك');
       }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {

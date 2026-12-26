@@ -72,9 +72,9 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   <h1>باقات مرنة على قدر <span class="accent">حجم مشروعك</span></h1>
   <p>اختر مدة الاشتراك والباقة المناسبة لعملك في التأكيد والتوصيل والحسابات. السعر النهائي يُؤكد معك عبر الواتساب حسب احتياج مشروعك.</p>
   <div class="duration" role="group" aria-label="مدة الاشتراك">
-    <button type="button" data-duration="شهر واحد">شهر واحد</button>
-    <button type="button" data-duration="6 أشهر">6 أشهر</button>
-    <button type="button" class="on" data-duration="12 شهرًا">12 شهرًا</button>
+    <button type="button" data-duration="شهر واحد" aria-pressed="false">شهر واحد</button>
+    <button type="button" data-duration="6 أشهر" aria-pressed="false">6 أشهر</button>
+    <button type="button" class="on" data-duration="12 شهرًا" aria-pressed="true">12 شهرًا</button>
   </div>
 </div></section>
 
@@ -92,14 +92,12 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
     <ul><li>كل الأساسية</li><li>توزيع دوري على عمال التأكيد</li><li>تخصص العمال بمنتجات محددة</li><li>إعادة اتصال مجدولة وتنبيهات</li><li>ملف ثقة الزبون واحتمال الاستلام</li><li>إحصائيات كل منتج على حدة</li></ul>
   </article>
   <article class="plan featured">
-    <span class="tag">الأكثر اختيارًا</span>
     <h2>الاحترافية</h2><p class="for">لإدارة كاملة بالأرقام من الطلب إلى المال</p>
     <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
     <a class="btn btn-primary plan-cta" data-plan="الاحترافية" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
     <ul><li>كل النمو</li><li>مخزون لكل متغير وSKU</li><li>حسابات دقيقة وفايدة صافية</li><li>إنفاق Meta وكوست الإعلان والنهائي</li><li>ملاحظات المندوب وسبب الإرجاع</li><li>أتمتة وتنبيهات فورية بصوت رن</li></ul>
   </article>
   <article class="plan">
-    <span class="tag">أفضل قيمة</span>
     <h2>المؤسسات</h2><p class="for">لعمليات كبيرة وفرق متعددة</p>
     <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
     <a class="btn btn-primary plan-cta" data-plan="المؤسسات" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
@@ -146,7 +144,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   <div class="faq-list">
     <details><summary>كيف أختار الباقة المناسبة؟</summary><p>حسب حجم طلبياتك وفريق التأكيد عندك. راسلنا عبر الواتساب وسنقترح عليك الباقة المناسبة بلا التزام.</p></details>
     <details><summary>هل يمكنني تبديل الباقة لاحقًا؟</summary><p>نعم، يمكنك طلب الترقية أو التخفيض عبر الواتساب، وتُضبط باقتك حسب احتياج مشروعك.</p></details>
-    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل مباشرة من صفحة التسجيل بلا أي تحقق، والدفع والباقة نتفق عليهما عبر الواتساب على الرقم <bdi dir="ltr">+213777651022</bdi>.</p></details>
+    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل من صفحة التسجيل، والدفع والباقة نتفق عليهما عبر الواتساب على الرقم <bdi dir="ltr">+213777651022</bdi>.</p></details>
     <details><summary>هل KORVEX متجر إلكتروني؟</summary><p>لا. KORVEX منصة CRM متخصصة في تسيير التأكيد والتوصيل والحسابات، من دخول الطلب إلى شحنه وتسليمه وتحصيل ماله.</p></details>
     <details><summary>هل يوجد دعم؟</summary><p>نعم، الدعم عبر الواتساب، وأولوية الدعم لباقة المؤسسات.</p></details>
   </div>
@@ -154,7 +152,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
 
 <section class="cta"><div class="wrap">
   <h2>جاهز تدير مشروعك بالأرقام؟</h2>
-  <p>سجّل مباشرة وادخل منصتك، أو ادخل بحسابك الحالي.</p>
+  <p>أنشئ حسابك وادخل منصتك، أو ادخل بحسابك الحالي.</p>
   <div class="row">
     <a class="btn btn-primary" href="/signup">التسجيل</a>
     <a class="btn btn-outline" href="/login">تسجيل الدخول</a>
@@ -167,14 +165,17 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   var duration='12 شهرًا';
   function refresh(){
     document.querySelectorAll('.plan-cta').forEach(function(a){
-      var text='السلام عليكم، أريد التسجيل في KORVEX — باقة '+a.dataset.plan+' لمدة '+duration;
-      a.href='/signup';
+      // الباقة والمدة لا تضيعان: تنتقلان لصفحة التسجيل وتظهران تحت
+      // كل باقة فور تبديل المدة.
+      a.href='/signup?plan='+encodeURIComponent(a.dataset.plan)+'&duration='+encodeURIComponent(duration);
+      var note=a.closest('.plan').querySelector('.price-note');
+      if(note) note.textContent='باقة '+a.dataset.plan+' لمدة '+duration+' — السعر يُؤكد عبر الواتساب';
     });
   }
   document.querySelectorAll('.duration button').forEach(function(btn){
     btn.addEventListener('click',function(){
-      document.querySelectorAll('.duration button').forEach(function(b){b.classList.remove('on')});
-      btn.classList.add('on'); duration=btn.dataset.duration; refresh();
+      document.querySelectorAll('.duration button').forEach(function(b){b.classList.remove('on');b.setAttribute('aria-pressed','false')});
+      btn.classList.add('on'); btn.setAttribute('aria-pressed','true'); duration=btn.dataset.duration; refresh();
     });
   });
   refresh();

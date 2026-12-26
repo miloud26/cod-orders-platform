@@ -33,28 +33,51 @@ const SESSION_DAYS = 14;
 // جلسة موقّعة بـ APP_SECRET: تبقى صالحة حتى لو صُفّرت قاعدة البيانات المؤقتة
 // (Vercel /tmp) عند إعادة النشر، فلا يُطلب تسجيل الدخول من جديد بعد كل تحديث.
 // التوقيع يمنع تزوير الهوية/الدور، والانتهاء بعد 14 يومًا كما قبل.
+// التوكن وصف الجلسة مربوطان بهوية الحساب بعينه (id + username +
+// created_at + workspace + session_epoch): حذف حساب وإعادة إنشائه بنفس
+// اسم المستخدم (ولو بنفس id) لا يورّثه جلسات/توكنات سلفه أبدًا.
 function signPayload(secret, payloadB64) {
   return createHmac('sha256', String(secret)).update(payloadB64).digest('base64url');
 }
+function identityRow(db, userId, username) {
+  try {
+    return db.prepare(`SELECT id, username, role, active, session_epoch, workspace_id, created_at
+      FROM users WHERE id = ? AND username = ?`).get(userId, username) || null;
+  } catch {
+    try {
+      return db.prepare(`SELECT id, username, role, active, session_epoch, created_at
+        FROM users WHERE id = ? AND username = ?`).get(userId, username) || null;
+    } catch { return null; }
+  }
+}
+const identityOf = (row) => row ? `${row.id}|${row.username}|${row.created_at || ''}|${Number(row.workspace_id) || 1}` : '';
 export function createSession(db, user, secret = '') {
   const userId = typeof user === 'object' ? user.id : user;
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  let row = typeof user === 'object' && user.username ? identityRow(db, userId, user.username) : null;
+  if (!row && userId) {
+    try { const byId = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
+      if (byId) row = identityRow(db, userId, byId.username); } catch { /* لا حساب */ }
+  }
   let token;
-  if (secret && typeof user === 'object' && user.username && ROLES.includes(user.role)) {
-    let epoch = Number(user.session_epoch) || 0;
-    try {
-      const row = db.prepare('SELECT session_epoch FROM users WHERE id = ? OR username = ?')
-        .get(userId || -1, user.username);
-      if (row) epoch = Number(row.session_epoch) || 0;
-    } catch { /* قاعدة قديمة بلا عمود الجيل */ }
-    const payload = Buffer.from(JSON.stringify({ u: user.username, r: user.role, e: epoch, exp: expires })).toString('base64url');
+  if (secret && row && ROLES.includes(row.role)) {
+    const payload = Buffer.from(JSON.stringify({
+      u: row.username, r: row.role, e: Number(row.session_epoch) || 0,
+      uid: row.id, w: Number(row.workspace_id) || 1, c: row.created_at || '', exp: expires,
+    })).toString('base64url');
     token = `v2.${payload}.${signPayload(secret, payload)}`;
   } else {
     token = randomBytes(32).toString('base64url');
   }
   const tokenHash = createHash('sha256').update(token).digest('hex');
-  db.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
-    .run(tokenHash, userId, expires, nowIso());
+  try {
+    db.prepare(`INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at, user_identity, session_epoch)
+      VALUES(?,?,?,?,?,?)`).run(tokenHash, userId, expires, nowIso(),
+      identityOf(row), row ? Number(row.session_epoch) || 0 : null);
+  } catch {
+    db.prepare('INSERT OR REPLACE INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)')
+      .run(tokenHash, userId, expires, nowIso());
+  }
   return { token, expires };
 }
 function userFromSignedToken(db, token, secret) {
@@ -65,21 +88,35 @@ function userFromSignedToken(db, token, secret) {
   if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   let data;
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
-  if (!data.u || ![...ROLES, ...LEGACY_ROLES].includes(data.r) || !data.exp || data.exp < nowIso()) return null;
-  const existing = db.prepare('SELECT id, username, role, active, session_epoch, workspace_id FROM users WHERE username = ?').get(data.u);
+  // توكن قديم بلا ربط هوية (uid/created_at) لا يُقبل: لا يمكن تمييزه
+  // عن توكن حساب محذوف أُعيد إنشاؤه بنفس الاسم، فيُطلب دخول جديد مرة.
+  if (!data.u || !data.uid || data.c === undefined
+    || ![...ROLES, ...LEGACY_ROLES].includes(data.r) || !data.exp || data.exp < nowIso()) return null;
+  const existing = identityRow(db, data.uid, data.u);
   if (existing) {
     // تغيير كلمة المرور يرفع جيل الجلسة فيبطل كل توكن موقّع سابق،
     // حتى لو بقي التوكن محفوظًا في متصفح العامل.
     if ((Number(data.e) || 0) !== (Number(existing.session_epoch) || 0)) return null;
+    if (String(data.c || '') !== String(existing.created_at || '')) return null;
+    if ((Number(data.w) || 1) !== (Number(existing.workspace_id) || 1)) return null;
     return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true, workspaceId: Number(existing.workspace_id) || 1 } : null;
   }
   // قاعدة مصفّرة تمامًا (لا مستخدمين): أعد إنشاء حساب صاحب الجلسة الموقّعة
-  // حتى تعمل المنصة دون إعداد أول مدير من جديد. كلمة المرور غير معروفة هنا،
-  // فيُعاد ضبطها من صفحة الأعضاء أو عبر ADMIN_USERNAME/ADMIN_PASSWORD.
+  // بهويته نفسها (id/created_at/epoch) حتى تعمل المنصة دون إعداد أول
+  // مدير من جديد. كلمة المرور غير معروفة هنا، فيُعاد ضبطها من صفحة
+  // الأعضاء أو عبر ADMIN_USERNAME/ADMIN_PASSWORD.
   if (db.prepare('SELECT id FROM users LIMIT 1').get()) return null;
-  const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at, session_epoch) VALUES(?,?,?,?,?,?)')
-    .run(data.u, 'session-restored', data.r, 1, nowIso(), Number(data.e) || 0);
-  return { id: Number(info.lastInsertRowid), username: data.u, role: data.r, active: true };
+  try {
+    db.prepare(`INSERT INTO users(id, username, password_hash, role, active, created_at, session_epoch, workspace_id)
+      VALUES(?,?,?,?,?,?,?,?)`)
+      .run(data.uid, data.u, 'session-restored', data.r, 1, data.c || nowIso(),
+        Number(data.e) || 0, Number(data.w) || 1);
+  } catch {
+    const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at, session_epoch) VALUES(?,?,?,?,?,?)')
+      .run(data.u, 'session-restored', data.r, 1, data.c || nowIso(), Number(data.e) || 0);
+    if (Number(info.lastInsertRowid) !== Number(data.uid)) return null;
+  }
+  return { id: Number(data.uid), username: data.u, role: data.r, active: true, workspaceId: Number(data.w) || 1 };
 }
 export function userFromSession(db, token, secret = '') {
   if (!token) return null;
@@ -89,10 +126,25 @@ export function userFromSession(db, token, secret = '') {
       .get(tokenHash, nowIso());
     if (revoked) return null;
   } catch { /* قاعدة قديمة بلا جدول الإلغاء */ }
-  const row = db.prepare(`SELECT u.id, u.username, u.role, u.active, u.workspace_id, s.expires_at
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
+  let row = null;
+  try {
+    row = db.prepare(`SELECT u.id, u.username, u.role, u.active, u.workspace_id, u.created_at,
+        u.session_epoch, s.expires_at, s.user_identity, s.session_epoch AS session_row_epoch
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
+  } catch {
+    row = db.prepare(`SELECT u.id, u.username, u.role, u.active, s.expires_at
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash);
+  }
   if (row) {
     if (!row.active || row.expires_at < nowIso()) return null;
+    // صف جلسة بلا هوية مربوطة أو بهوية حساب آخر (حُذف وأُعيد إنشاؤه)
+    // لا يفتح الحساب الجديد؛ التوكن الموقّع يُفحص بهويته هو أيضًا.
+    if (row.user_identity !== undefined
+      && row.user_identity !== identityOf(row)) return userFromSignedToken(db, token, secret);
+    if (row.session_row_epoch !== undefined && row.session_row_epoch !== null
+      && Number(row.session_row_epoch) !== (Number(row.session_epoch) || 0)) {
+      return userFromSignedToken(db, token, secret);
+    }
     return { id: row.id, username: row.username, role: row.role, active: !!row.active, workspaceId: Number(row.workspace_id) || 1 };
   }
   return userFromSignedToken(db, token, secret);

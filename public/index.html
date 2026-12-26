@@ -37,7 +37,7 @@
     var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=278" as="script">
+<link rel="preload" href="/app.js?v=279" as="script">
 <link rel="preload" href="/styles.css?v=105" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/styles.css?v=105"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
@@ -97,6 +97,7 @@ html.boot-dark .auth-card{background:#16283F;border-color:#2A3D57}
 html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E3F2FF}
 .auth-card .btn{width:100%;height:38px;border:1px solid #C2410C;border-radius:8px;background:#C2410C;color:#fff;cursor:pointer;font:inherit;font-weight:600}
 .auth-card .btn:disabled{opacity:.55;cursor:not-allowed}
+.auth-signup{margin:18px 0 0;color:#5B6B7F;font-weight:700}.auth-signup a{color:#C2410C;font-weight:950;text-decoration:none}.auth-signup a:hover{text-decoration:underline}
 @media(max-width:560px){.auth-roles{grid-template-columns:1fr}.auth-role-card{padding:22px 18px}.auth-wrap{padding:14px}.auth-card{padding:24px 20px}}
 @media(max-width:640px){.boot-cards{grid-template-columns:1fr}.boot-card{min-height:96px}#boot{padding:12px}.boot-head{gap:10px;padding:8px 10px}}
 </style>
@@ -151,6 +152,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
       <p id="auth-error" class="error" role="alert" hidden></p>
       <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
     </form>
+    <p class="auth-signup" id="auth-signup-row">ليس عندك حساب؟ <a href="/signup">التسجيل</a></p>
   </div>
 </div>
 
@@ -185,7 +187,8 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
     btn.disabled=true;btn.textContent='جارٍ تسجيل الدخول…';err.hidden=true;
     fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:document.getElementById('auth-username').value.trim(),
-        password:document.getElementById('auth-password').value})})
+        password:document.getElementById('auth-password').value,
+        roleIntent:window.__korvexAuthRole==='owner'?'owner':'worker'})})
       .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'تعذر تسجيل الدخول');return d})})
       .then(function(d){
         if(d.sessionToken)try{localStorage.sessionToken=d.sessionToken}catch(e){}
@@ -227,6 +230,6 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{if(location.pathname!=='/login'){var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}}catch(e){}</script>
-<script defer src="/app.js?v=278"></script>
+<script defer src="/app.js?v=279"></script>
 </body>
 </html>

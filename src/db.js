@@ -21,13 +21,20 @@ export function openDb(dbPath) {
       email TEXT NOT NULL DEFAULT '',
       full_name TEXT NOT NULL DEFAULT '',
       person_code TEXT NOT NULL DEFAULT '',
-      avatar_data TEXT NOT NULL DEFAULT ''
+      avatar_data TEXT NOT NULL DEFAULT '',
+      workspace_id INTEGER NOT NULL DEFAULT 1,
+      daily_cap INTEGER,
+      assigned_products TEXT NOT NULL DEFAULT '[]',
+      password_must_change INTEGER NOT NULL DEFAULT 0,
+      password_prompt_seen_at TEXT
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      user_identity TEXT,
+      session_epoch INTEGER
     );
     CREATE TABLE IF NOT EXISTS revoked_sessions (
       token_hash TEXT PRIMARY KEY,
@@ -380,6 +387,23 @@ try { db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''"); } 
 try { db.exec("ALTER TABLE users ADD COLUMN person_code TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+// تنبيه تغيير كلمة المرور يُعرض مرة: لحظة رؤيته تُحفظ على الحساب نفسه
+// فلا يعود عند كل دخول، ويُصفَّر عند فرض تغيير جديد (password_must_change=1).
+try { db.exec('ALTER TABLE users ADD COLUMN password_prompt_seen_at TEXT'); } catch { /* موجود */ }
+try { db.exec('ALTER TABLE users ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1'); } catch { /* موجود */ }
+// سقف يومي: NULL وحده بلا سقف و0 سقف فعلي صفر؛ تخصص منتجات من الكتالوج فقط
+try { db.exec('ALTER TABLE users ADD COLUMN daily_cap INTEGER'); } catch { /* موجود */ }
+try { db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'"); } catch { /* موجود */ }
+// ربط صف الجلسة بهوية الحساب بعينه + جيل جلسته: حذف حساب وإعادة إنشائه
+// بنفس الاسم/المعرف لا يورّثه جلسات سلفه. الجلسات الحالية تُربط مرة
+// واحدة بصاحبها الحالي عند الترحيل.
+try { db.exec('ALTER TABLE sessions ADD COLUMN user_identity TEXT'); } catch { /* موجود */ }
+try { db.exec('ALTER TABLE sessions ADD COLUMN session_epoch INTEGER'); } catch { /* موجود */ }
+try { db.exec(`UPDATE sessions SET
+    user_identity=(SELECT u.id||'|'||u.username||'|'||u.created_at||'|'||COALESCE(u.workspace_id,1)
+      FROM users u WHERE u.id=sessions.user_id),
+    session_epoch=(SELECT COALESCE(u.session_epoch,0) FROM users u WHERE u.id=sessions.user_id)
+  WHERE user_identity IS NULL OR user_identity=''`); } catch { /* قاعدة بلا أعمدة هوية بعد */ }
 try { db.exec("ALTER TABLE sales_channels ADD COLUMN fetch_url_enc TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
 db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -391,6 +415,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 )`);
+// حذف حساب يمسح جلساته واشتراكات إشعاراته فورًا ولو أُعيد إنشاء حساب
+// بنفس المعرف/الاسم، فلا ترث الهوية الجديدة دخول سلفها.
+try { db.exec(`CREATE TRIGGER IF NOT EXISTS trg_users_delete_sessions
+  AFTER DELETE ON users BEGIN
+    DELETE FROM sessions WHERE user_id = OLD.id;
+    DELETE FROM push_subscriptions WHERE user_id = OLD.id;
+  END`); } catch { /* جدول لاحق في قاعدة قديمة */ }
 db.exec(`CREATE TABLE IF NOT EXISTS login_attempts (
   attempt_key TEXT PRIMARY KEY,
   failures INTEGER NOT NULL DEFAULT 0,

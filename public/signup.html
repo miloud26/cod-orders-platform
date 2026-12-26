@@ -25,6 +25,7 @@ button{width:100%;min-height:50px;border:1.5px solid #FE5905;border-radius:10px;
 button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 16px 32px rgba(254,89,5,.34)}button:disabled{opacity:.65;cursor:wait}
 button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
 .error{margin:0 0 16px;padding:12px 14px;border:1px solid #F3B4B4;border-radius:10px;background:#FDECEC;color:#9B1C1C;font-weight:800}
+.plan-note{margin:0 0 16px;padding:10px 14px;border:1px solid #F3C6AC;border-radius:10px;background:#FFF4EC;color:#9A3412;font-weight:850}
 .login{margin:20px 0 0;color:#5B6B7F;font-weight:700}.login a{color:#C2410C;font-weight:950;text-decoration:none}.login a:hover{text-decoration:underline}
 @media(max-width:560px){body{padding:18px 14px}.card{padding:24px 20px}h1{font-size:26px}}
 @media(prefers-reduced-motion:reduce){button,input{transition:none}button:hover{transform:none}}
@@ -34,11 +35,12 @@ button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3p
 <main class="shell">
   <a href="/" aria-label="KORVEX — الصفحة الرئيسية"><span class="logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span></a>
   <h1>إنشاء حسابك</h1>
-  <form class="card" id="signup-form">
+  <form class="card" id="signup-form" novalidate>
+    <p class="plan-note" id="plan-note" hidden></p>
     <label>الاسم الكامل<input id="full-name" name="fullName" autocomplete="name" required></label>
     <label>رقم الهاتف<input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" required></label>
     <label>اسم المستخدم (سيكون رابطك الشخصي)<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-status" required><span class="username-status" id="username-status" aria-live="polite"></span></label>
-    <label>كلمة المرور<input id="password" name="password" type="password" autocomplete="new-password" required></label>
+    <label>كلمة المرور (10 أحرف على الأقل وفيها حرف ورقم)<input id="password" name="password" type="password" autocomplete="new-password" required></label>
     <p class="error" id="signup-error" role="alert" hidden></p>
     <button type="submit" id="signup-submit">التسجيل والدخول</button>
   </form>
@@ -82,7 +84,7 @@ function checkUsernameNow(){
     if(seq!==usernameSeq) return; // كتب بعدها: هذا الرد قديم
     if(!result.ok) throw new Error(result.data.error||'تعذر التحقق');
     if(result.data.status==='available'){
-      setUsernameStatus('available','✓ اسم المستخدم متاح'+(result.data.personalUrl?' — رابطك الشخصي: '+result.data.personalUrl:''));
+      setUsernameStatus('available','✓ اسم المستخدم متاح — رابطك الشخصي: /'+username+'/overview');
     }else if(result.data.status==='taken'){
       setUsernameStatus('taken','✕ '+(result.data.message||'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر'));
     }else{
@@ -97,27 +99,60 @@ function checkUsernameNow(){
 // بلا أي تأخير: الفحص ينطلق مع كل حرف فورًا، والطلب السابق يُلغى
 usernameInput.addEventListener('input',checkUsernameNow);
 if(usernameInput.value.trim()) checkUsernameNow();
+// الباقة والمدة القادمتان من صفحة الأسعار لا تضيعان: تظهران هنا
+// وتُرسلان مع التسجيل.
+var signupParams=new URLSearchParams(location.search);
+var chosenPlan=(signupParams.get('plan')||'').trim();
+var chosenDuration=(signupParams.get('duration')||'').trim();
+if(chosenPlan||chosenDuration){
+  var planNote=document.getElementById('plan-note');
+  planNote.textContent='اختيارك: '+(chosenPlan?'باقة '+chosenPlan:'')+(chosenPlan&&chosenDuration?' — ':'')+(chosenDuration?'لمدة '+chosenDuration:'');
+  planNote.hidden=false;
+}
+function showSignupError(message,fieldId){
+  // الخطأ يظهر بوضوح داخل النموذج نفسه ولا يُغلق ولا تضيع البيانات
+  var err=document.getElementById('signup-error');
+  err.textContent=message; err.hidden=false;
+  err.scrollIntoView({block:'nearest'});
+  ['full-name','phone','username','password'].forEach(function(id){
+    var el=document.getElementById(id);
+    if(id===fieldId){el.classList.add('is-invalid');el.setAttribute('aria-invalid','true');}
+    else{el.classList.remove('is-invalid');el.removeAttribute('aria-invalid');}
+  });
+  if(fieldId) document.getElementById(fieldId).focus({preventScroll:true});
+}
 document.getElementById('signup-form').addEventListener('submit', async function(e){
   e.preventDefault();
   var btn=signupBtn;
   var err=document.getElementById('signup-error');
   if(btn.disabled) return;
+  var fullName=document.getElementById('full-name').value.trim();
+  var phone=document.getElementById('phone').value.trim();
+  var username=document.getElementById('username').value.trim().toLowerCase();
+  var password=document.getElementById('password').value;
+  if(fullName.length<2) return showSignupError('أدخل الاسم الكامل','full-name');
+  if(phone.replace(/\D/g,'').length<8) return showSignupError('أدخل رقم هاتف صحيحًا','phone');
+  if(!username) return showSignupError('أدخل اسم المستخدم','username');
+  if(password.length<10||!/[A-Za-z\u0600-\u06FF]/.test(password)||!/\d/.test(password))
+    return showSignupError('كلمة المرور 10 أحرف على الأقل وفيها حرف ورقم','password');
   err.hidden=true; btn.disabled=true; btn.textContent='جارٍ إنشاء حسابك…';
   try{
     var res=await fetch('/api/signup',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      fullName:document.getElementById('full-name').value.trim(),
-      phone:document.getElementById('phone').value.trim(),
-      username:document.getElementById('username').value.trim(),
-      password:document.getElementById('password').value
+      fullName:fullName, phone:phone, username:username, password:password,
+      plan:chosenPlan||undefined, duration:chosenDuration||undefined
     })});
     var data=await res.json().catch(function(){return {}});
     if(!res.ok) throw new Error(data.error||'تعذر إنشاء الحساب');
     if(data.sessionToken) localStorage.sessionToken=data.sessionToken;
-    btn.textContent='تم التسجيل، جارٍ دخول المنصة…';
-    btn.textContent='تم التسجيل، رابطك الشخصي: '+(data.user&&data.user.personalUrl?data.user.personalUrl:'');
-    location.href=(data.user&&data.user.personalUrlActive&&data.user.personalUrl)?data.user.personalUrl:'/overview';
+    // الرابط الفرعي لا يُعرض كرابط عامل: المسار /username/overview
+    // هو العامل، والفرعي وحده إن فعّله الخادم صراحة.
+    var personalPath='/'+username+'/overview';
+    btn.textContent='تم التسجيل، رابطك الشخصي: '+personalPath;
+    location.href=(data.user&&data.user.personalUrlActive&&data.user.personalUrl)?data.user.personalUrl:personalPath;
   }catch(error){
-    err.textContent=error.message; err.hidden=false;
+    var msg=error.message||'تعذر إنشاء الحساب';
+    var field=/كلمة المرور/.test(msg)?'password':/اسم المستخدم/.test(msg)?'username':/الاسم/.test(msg)?'full-name':/الهاتف/.test(msg)?'phone':'';
+    showSignupError(msg,field);
     btn.textContent='التسجيل والدخول';
     btn.disabled=(usernameState==='checking'||usernameState==='taken'||usernameState==='invalid');
   }

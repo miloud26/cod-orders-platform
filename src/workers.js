@@ -1,11 +1,34 @@
 import { nowIso, getSetting, setSetting, addEvent } from './db.js';
-const isConfirmedStatus = (st) => { const x=String(st||''); return !x.includes('غير') && !x.includes('ملغ') && (x.includes('مؤكد')||x.includes('تأكيد')||x.includes('مرفوعة لشركة التوصيل')); };
+// «لم يتم التأكيد» و«غير مؤكدة» و«مؤكدة ثم ملغاة» ليست مؤكدة رغم
+// احتوائها كلمة التأكيد: النفي والإلغاء يسبقان أي عدّ مؤكدة/أرباح.
+const normStatusText = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
+  .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+const isConfirmedStatus = (st) => {
+  const x = normStatusText(st);
+  if (!x || x.includes('ملغ') || x.includes('الغاء')) return false;
+  if (x === 'مرفوعه لشركه التوصيل') return true;
+  if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(x)) return false;
+  return x.includes('موكد') || x.includes('تاكيد') || x.includes('اكد') || /(^| )confirm/.test(x);
+};
+export const isCancelledStatusText = (st) => {
+  const x = normStatusText(st);
+  return x.includes('ملغ') || x.includes('الغاء') || x === 'cancelled' || x === 'canceled';
+};
 
+// أرقام عربية مشرقية/مغربية (٠٩…/۰۹…) وبادئات ليبيا (+218/00218/218)
+// وصيغة الشيت العشرية (913260203.0) كلها رقم واحد بصيغة 09xxxxxxxx.
+export const arabicDigitsToWestern = (v) => String(v ?? '')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 export const normalizePhone = (v) => {
-  let d = String(v || '').replace(/\D/g, '');
+  let d = arabicDigitsToWestern(v).trim().replace(/\.0+$/, '').replace(/\D/g, '');
   if (d.startsWith('00218')) d = d.slice(5);
-  else if (d.startsWith('218')) d = d.slice(3);
-  if (d.length === 9 && d.startsWith('9')) d = '0' + d;
+  else if (d.startsWith('218') && d.length > 10) d = d.slice(3);
+  d = d.replace(/^0+/, '');
+  if (d.length === 9 && d.startsWith('9')) return '0' + d;
   return d;
 };
 // معرف خاص ثابت لكل مدير/عامل تأكيد يُحفظ في قاعدة البيانات ولا يتغير
@@ -38,6 +61,24 @@ export const activeWorkers = (db) => {
     FROM users WHERE role='confirmation' AND active=1 ORDER BY id`).all();
 };
 export const workerProducts=(w)=>{let list=[];try{list=JSON.parse(w.assigned_products||'[]')}catch{} if(!Array.isArray(list))list=[]; if(w.assigned_product&&!list.includes(w.assigned_product))list.push(w.assigned_product); return list.filter(Boolean);};
+// تخصص المنتجات لا يُقبل إلا من كتالوج المنتجات المسجلة (products.sheet_name)
+// حرفيًا بعد تطبيع المسافات/الهمزات: منتج مخترع أو محذوف من الكتالوج لا
+// يجعل العامل متخصصًا ولا يحرمه من الإسناد العام.
+const productKey = (v) => normStatusText(v);
+export function catalogProductNames(db) {
+  try { return db.prepare('SELECT sheet_name FROM products').all().map((r) => r.sheet_name).filter(Boolean); }
+  catch { return []; }
+}
+export function validateWorkerProducts(db, products) {
+  const catalog = new Map(catalogProductNames(db).map((name) => [productKey(name), name]));
+  const valid = [], invalid = [];
+  for (const p of [...new Set((products || []).map((x) => String(x || '').trim()).filter(Boolean))]) {
+    const hit = catalog.get(productKey(p));
+    if (hit) { if (!valid.includes(hit)) valid.push(hit); } else invalid.push(p);
+  }
+  return { valid, invalid };
+}
+export const validWorkerProducts = (db, w) => validateWorkerProducts(db, workerProducts(w)).valid;
 const algiersDayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'});
 export const algiersDay=(value=new Date())=>{const d=value instanceof Date?value:new Date(value);return Number.isNaN(d.getTime())?'':algiersDayFmt.format(d);};
 function assignedToday(db,workerId,now=new Date()){
@@ -52,8 +93,10 @@ function nextRoundRobin(db, key, workers) {
   let cursor = Number(getSetting(db, key) || 0);
   for(let i=0;i<workers.length;i++){
     const worker = workers[((cursor % workers.length) + workers.length) % workers.length]; cursor++;
-    const cap=Number(worker.daily_cap);
-    if(!Number.isFinite(cap)||cap<=0||assignedToday(db,worker.id)<cap){setSetting(db,key,String(cursor));return worker;}
+    // null/فارغ وحده بلا سقف؛ 0 الصريح سقف فعلي صفر: لا إسناد جديد اليوم.
+    const rawCap = worker.daily_cap;
+    const cap = rawCap === null || rawCap === undefined || rawCap === '' ? null : Number(rawCap);
+    if(cap===null||!Number.isFinite(cap)||assignedToday(db,worker.id)<Math.max(0,cap)){setSetting(db,key,String(cursor));return worker;}
   }
   setSetting(db,key,String(cursor)); return null;
 }
@@ -61,21 +104,23 @@ export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null } 
   if (!order || order.assigned_to_id) return order?.assigned_to_id || null;
   const workers = activeWorkers(db);
   if (!workers.length) return null;
-  const dedicated = workers.filter((w) => w.product_assignment_enabled && workerProducts(w).includes(order.product));
+  const validProductsOf = (w) => workerProducts(w).map((p) => productKey(p)).filter(Boolean);
+  const orderProduct = productKey(order.product);
+  const dedicated = orderProduct ? workers.filter((w) => w.product_assignment_enabled
+    && validProductsOf(w).includes(orderProduct)) : [];
+  const generalWorkers = () => workers.filter((w) => !(w.product_assignment_enabled && validProductsOf(w).length));
   let worker = null, source = '';
   if (dedicated.length) {
-    worker = nextRoundRobin(db, `assignCursorProduct:${order.product}`, dedicated);
+    worker = nextRoundRobin(db, `assignCursorProduct:${orderProduct}`, dedicated);
     source = 'product';
     if (!worker) {
-      // كل المتخصصين بلغوا سقفهم اليومي: تسقط الطلبية للعامين
-      // بالدوران بدل بقائها بلا إسناد.
-      const general = workers.filter((w) => !(w.product_assignment_enabled && workerProducts(w).length));
-      worker = nextRoundRobin(db, 'assignCursorGeneral', general);
+      // كل المتخصصين بلغوا سقفهم اليومي (ومنهم سقف 0): تسقط الطلبية
+      // للعامين بالدوران بدل بقائها بلا إسناد.
+      worker = nextRoundRobin(db, 'assignCursorGeneral', generalWorkers());
       source = 'product-fallback-general';
     }
   } else {
-    const general = workers.filter((w) => !(w.product_assignment_enabled && workerProducts(w).length));
-    worker = nextRoundRobin(db, 'assignCursorGeneral', general);
+    worker = nextRoundRobin(db, 'assignCursorGeneral', generalWorkers());
     source = 'round-robin';
   }
   if (!worker) return null;
@@ -151,7 +196,10 @@ export const orderBelongsToWorker = (o, userId) =>
 export function markWorked(db, orderId, user, status = '') {
   if (!user || user.role !== 'confirmation') return;
   if (isConfirmedStatus(status))
-    db.prepare('UPDATE orders SET worked_by_id=?, worked_at=?, confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?')
+    // أول مؤكِّد يبقى صاحب التأكيد/الأرباح: عامل آخر يلمس الطلبية
+    // لاحقًا لا يسرق confirmed_by ولا تُحسب المسلمة لعاملين.
+    db.prepare(`UPDATE orders SET worked_by_id=?, worked_at=?,
+      confirmed_by_id=COALESCE(confirmed_by_id,?), confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`)
       .run(user.id, nowIso(), user.id, nowIso(), orderId);
   else db.prepare('UPDATE orders SET worked_by_id=?, worked_at=? WHERE id=?').run(user.id, nowIso(), orderId);
 }
@@ -572,6 +620,11 @@ export function fixDeliveredAttribution85(db) {
 // تُعاد عند الإقلاع ومزامنة الشركة وwebhook وقبل حساب أرباحها، وبلا
 // كتابة إن لم يبقَ لها مسلمة سابقة.
 export const CONF004_ZERO_FROM_DAY = '2026-12-26';
+// حد عرض بيانات Sara: الخادم يفلتر طلبياتها/بحثها/إشعاراتها بهذا اليوم
+// فلا ترى أي بيانات قبل 2026-12-26 (الأرباح مفلترة هنا أصلًا).
+export const workerVisibleFromDay = (row) => (row?.person_code === 'CONF-004'
+  || row?.personCode === 'CONF-004' || row?.worker_code === 'CONF-004')
+  ? CONF004_ZERO_FROM_DAY : '';
 export const CONF004_ZERO_KEY = 'zeroConf004DeliveredFrom20261226';
 export const ADM001_PREVIOUS_DELIVERED_SOURCE = 'previous-delivered-adm-001-20261226';
 export function zeroConf004DeliveredBeforeToday(db) {
@@ -682,14 +735,19 @@ function phoneProfileSignature(db) {
     return [o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens].join('|');
   } catch { return ''; }
 }
-export function refreshPhoneProfiles(db) {
+export function refreshPhoneProfiles(db, { workerId = null } = {}) {
+  // workerId: مجاميع هاتف العامل من طلبياته وحده، بلا كتابة فوق ملف
+  // الهاتف العام وبلا تسريب مجاميع/تاريخ طلبيات غيره إليه.
+  const scoped = workerId !== null && workerId !== undefined && workerId !== '';
   // bootstrap قراءة متكررة: بلا تغير حقيقي لا إعادة حساب ولا كتابة،
   // فلا تُفعَّل نسخة Turso كاملة قبل كل رد تحميل.
-  const signature = phoneProfileSignature(db);
+  const signature = scoped ? '' : phoneProfileSignature(db);
   const cached = phoneProfileCache.get(db);
   if (signature && cached?.signature === signature) return cached.profiles;
-  const orders = db.prepare(`SELECT id, phone, customer_name, product, status, day, created_at, wilaya, commune
-    FROM orders ORDER BY id ASC`).all();
+  const orders = db.prepare(`SELECT id, phone, customer_name, product, status, day, created_at, wilaya, commune,
+      assigned_to_id, worked_by_id, confirmed_by_id
+    FROM orders ORDER BY id ASC`).all()
+    .filter((o) => !scoped || orderBelongsToWorker(o, workerId));
   const ships = db.prepare('SELECT order_id, status_code, code FROM shipments').all();
   const shipByOrder = new Map(ships.map((x) => [x.order_id, x]));
   const shipCodes = new Set(ships.map((x) => x.code).filter(Boolean));
@@ -718,8 +776,9 @@ export function refreshPhoneProfiles(db) {
   }
   // شحنات شركة بلا طلبية محلية مرتبطة: تُحسب لهاتفها مرة واحدة بالكود
   try {
-    for (const s of db.prepare('SELECT code, status_code, recipient_mobile, recipient_name, sheet_product_name, description, company_created_at FROM company_shipments').all()) {
+    for (const s of db.prepare('SELECT code, ref_number, attributed_worker_id, status_code, recipient_mobile, recipient_name, sheet_product_name, description, company_created_at FROM company_shipments').all()) {
       if (!s.code || shipCodes.has(s.code)) continue;
+      if (scoped && Number(s.attributed_worker_id) !== Number(workerId)) continue;
       const phone = normalizePhone(s.recipient_mobile); if (!phone) continue;
       const delivered = s.status_code === 'DTR';
       const returned = ['RTS','OTR','RCV','RTRN','RJCT'].includes(s.status_code || '');
@@ -752,23 +811,31 @@ export function refreshPhoneProfiles(db) {
       history: JSON.stringify(history), last_order_at: c.lastAt };
     const oldRow = existing.get(c.phone);
     const unchanged = oldRow && Object.keys(row).every((k) => String(oldRow[k] ?? '') === String(row[k] ?? ''));
-    if (!unchanged) up.run(row.phone, row.names, row.total_orders, row.delivered, row.returned,
+    if (!scoped && !unchanged) up.run(row.phone, row.names, row.total_orders, row.delivered, row.returned,
       row.cancelled, row.confirmed, row.delivery_rate, row.flag, row.duplicates, row.history,
       row.last_order_at, nowIso());
     out.set(c.phone, { phone: c.phone, name: [...c.names][0] || '', names: [...c.names], total: c.total,
       delivered: c.delivered, returned: c.returned, cancelled: c.cancelled, confirmed: c.confirmed,
       rate, flag, duplicates, lastAt: c.lastAt, orders: history });
   }
-  if (signature) phoneProfileCache.set(db, { signature, profiles: out });
+  if (!scoped && signature) phoneProfileCache.set(db, { signature, profiles: out });
   return out;
 }
 export function workerStats(db, workerId, from = '', to = '') {
-  // Sara CONF-004: طلبياتها وبياناتها تُعرض فقط من 2026-12-26،
-  // فلا تظهر لها أي بيانات سابقة في أرباحها مهما كان فلتر الفترة.
+  // Sara CONF-004: صفر قبل 2026-12-26 والعد من ذلك اليوم مهما كان
+  // فلتر الفترة. كل عدّاد بيوم حدثه هو لا بيوم الطلبية: المسلمة بيوم
+  // التسليم عند الشركة، والمؤكدة بيوم التأكيد، والمسندة بيوم الإسناد؛
+  // فطلبية قديمة سُلّمت من 2026-12-26 تُحسب، وطلبية جديدة لم تُسلّم بعد لا تُحسب مسلمة.
   const workerCode = db.prepare('SELECT person_code, worker_code FROM users WHERE id=?').get(workerId);
   const isConf004 = workerCode?.person_code === 'CONF-004' || workerCode?.worker_code === 'CONF-004';
   const effectiveFrom = isConf004 && (!from || from < CONF004_ZERO_FROM_DAY) ? CONF004_ZERO_FROM_DAY : from;
-  const inRange = (day) => (!effectiveFrom || String(day || '') >= effectiveFrom) && (!to || String(day || '') <= to);
+  const dayOf = (value, fallbackDay = '') => {
+    const raw = String(value || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) return algiersDay(raw);
+    return fallbackDay || '';
+  };
+  const inRange = (day) => !!day && (!effectiveFrom || day >= effectiveFrom) && (!to || day <= to);
   // خط بداية إعادة التعيين: كل عدّاد يُحسب من حدثه هو بعد لحظة التفعيل،
   // فطلبية أُكّدت قبلها وسُلّمت بعدها تُحسب مستلمة لا مؤكدة، والعكس.
   const baseline = latestWorkerReset(db, workerId)?.reset_at || '';
@@ -778,7 +845,7 @@ export function workerStats(db, workerId, from = '', to = '') {
     return !!t && t >= baseline;
   };
   const orders = db.prepare('SELECT * FROM orders WHERE assigned_to_id=? OR worked_by_id=? OR confirmed_by_id=?')
-    .all(workerId, workerId, workerId).filter((o) => inRange(o.day || String(o.created_at || '').slice(0, 10)));
+    .all(workerId, workerId, workerId);
   const localShips = db.prepare('SELECT order_id,status_code,code,created_at,updated_at FROM shipments').all();
   const shipByOrder = new Map(localShips.map((s) => [s.order_id, s]));
   const orderByCode = new Map(localShips.filter((s) => s.code).map((s) => [s.code, s.order_id]));
@@ -795,37 +862,61 @@ export function workerStats(db, workerId, from = '', to = '') {
     // المسلمة عند الشركة قد تكون DTR في company_shipments بينما صف
     // الشحنة المحلي أقدم؛ نأخذ DTR إن وجدت حتى لا تختفي من الأرباح.
     const ship = candidates.find((x) => x.status_code === 'DTR') || candidates[0] || null;
-    const shipAt = ship?.delivered_or_returned_date || ship?.delivery_date || ship?.updated_at || '';
-    const uploadAt = ship?.company_created_at || ship?.created_at || shipAt;
-    const workAt = [o.worked_at, o.confirmed_at, o.assigned_at, o.created_at].filter(Boolean).sort().at(-1) || '';
-    // المسلمة المنسوبة بأمر ميلود (CONF-004 ثم ADM-001) تُحسب كليًا ولو سبقت إعادة
-    // تعيين حسابه، فلا تختفي من أرباحه.
+    const companyShip = candidates.find((x) => x.delivered_or_returned_date || x.delivery_date) || ship;
+    const orderDay = /^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '').trim())
+      ? String(o.day).trim() : dayOf(o.created_at);
+    // تاريخ تسليم/رجوع الشركة وحده يوم التسليم؛ تحديث صف المزامنة ليس
+    // تسليمًا، وعند غيابه يبقى يوم الطلبية مرجعًا محافظًا (لا يخلق
+    // مسلمة لـSara قبل 2026-12-26 من مزامنة لاحقة).
+    const deliveredDay = dayOf(companyShip?.delivered_or_returned_date || companyShip?.delivery_date, orderDay);
+    const shipAt = companyShip?.delivered_or_returned_date || companyShip?.delivery_date || '';
+    const uploadAt = ship?.company_created_at || ship?.created_at || '';
+    const uploadDay = dayOf(uploadAt, orderDay);
+    // مالك واحد للأرباح: المؤكِّد أولًا ثم العامل عليها ثم المسندة إليه.
+    // طلبية أكّدها عامل وأُسندت لآخر لا تُحسب مؤكدة/مسلمة للاثنين.
+    const ownerId = o.confirmed_by_id || o.worked_by_id || o.assigned_to_id;
+    const isOwner = Number(ownerId) === Number(workerId);
+    const isAssigned = Number(o.assigned_to_id) === Number(workerId);
+    // المسلمة المنسوبة بأمر ميلود تُحسب ولو سبقت إعادة تعيين الحساب،
+    // لكنها لا تتجاوز أبدًا حد Sara 2026-12-26 ولا فلتر الفترة.
     const allDelivered = [CONF004_DELIVERED_SOURCE, ADM001_DELIVERED_SOURCE,
       CONF004_CONFIRMED_FROM_SOURCE, ADM001_CONFIRMED_BEFORE_SOURCE,
       CONF004_DELIVERED_85_SOURCE, ADM001_DELIVERED_REST_SOURCE, ADM001_PREVIOUS_DELIVERED_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
-    if (allDelivered || afterReset(workAt)) assigned++;
-    if ((isConfirmedStatus(o.status) || o.confirmed_by_id === workerId)
+    const assignedDay = dayOf(o.assigned_at, orderDay);
+    const conf004OrderVisible = !isConf004 || orderDay >= CONF004_ZERO_FROM_DAY;
+    if (conf004OrderVisible && isAssigned && inRange(assignedDay) && (allDelivered || afterReset(o.assigned_at, o.created_at))) assigned++;
+    const confirmedDay = dayOf(o.confirmed_at, orderDay);
+    // مؤكدة ثم ملغاة لا تُحسب مؤكدة أبدًا ولو بقي confirmed_by عليها.
+    if (conf004OrderVisible && isOwner && !isCancelledStatusText(o.status)
+      && (isConfirmedStatus(o.status) || !!ship)
+      && inRange(confirmedDay)
       && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
-    if (String(o.status || '').includes('ملغ') && afterReset(o.updated_at, o.created_at)) cancelled++;
-    if (ship && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
-    if (ship?.status_code === 'DTR' && (allDelivered || afterReset(shipAt, o.updated_at || o.created_at))) delivered++;
-    if (['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
-      && afterReset(shipAt, o.updated_at || o.created_at)) returned++;
+    const cancelledDay = dayOf(o.cancelled_at || o.updated_at, orderDay);
+    if (conf004OrderVisible && isOwner && isCancelledStatusText(o.status) && inRange(cancelledDay)
+      && afterReset(o.cancelled_at || o.updated_at, o.created_at)) cancelled++;
+    if (conf004OrderVisible && isOwner && ship && inRange(uploadDay) && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
+    if (isOwner && ship?.status_code === 'DTR' && inRange(deliveredDay)
+      && (allDelivered || afterReset(shipAt, o.updated_at || o.created_at))) delivered++;
+    if (isOwner && ['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
+      && inRange(deliveredDay) && afterReset(shipAt, o.updated_at || o.created_at)) returned++;
   }
   // شحنات شركة مسلمة منسوبة للعامل بلا طلبية محلية مرتبطة: تُحسب
-  // مسلمة له مرة واحدة، والمرتبطة محسوبة أعلاه فلا ازدواج.
+  // مسلمة له مرة واحدة بيوم تسليمها، والمرتبطة محسوبة أعلاه لمالكها
+  // وحده فلا ازدواج بين عاملين.
   for (const cs of companyShips) {
     if (cs.status_code !== 'DTR' || Number(cs.attributed_worker_id) !== Number(workerId)) continue;
     const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
     const linkedId = refId || orderByCode.get(cs.code) || 0;
     if (linkedId && allOrderIds.has(linkedId)) continue;
-    const day = String(cs.delivered_or_returned_date || cs.delivery_date || cs.company_created_at || cs.updated_at || '').slice(0, 10);
+    const day = dayOf(cs.delivered_or_returned_date || cs.delivery_date,
+      dayOf(cs.company_created_at || cs.updated_at));
     if (!inRange(day)) continue;
+    if (!afterReset(cs.delivered_or_returned_date || cs.delivery_date || cs.updated_at, cs.company_created_at)) continue;
     assigned++; confirmed++; uploaded++; delivered++;
   }
   return { assigned, confirmed, delivered, returned, uploaded, cancelled,
-    confirmationRate: assigned ? Math.round((confirmed / assigned) * 100) : null,
-    deliveryRate: uploaded ? Math.round((delivered / uploaded) * 100) : null,
+    confirmationRate: assigned ? Math.min(100, Math.round((confirmed / assigned) * 100)) : null,
+    deliveryRate: uploaded ? Math.min(100, Math.round((delivered / uploaded) * 100)) : null,
     resetAt: baseline || null };
 }
 export function workerEarnings(db, workerId, from = '', to = '') {
