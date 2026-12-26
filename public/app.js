@@ -533,7 +533,7 @@ function preserveUi(fn, opts = {}) {
 }
 
 // ---------- التوجيه: رابط خاص لكل تبويب ----------
-const ROUTES = ['overview', 'orders', 'search', 'audit', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
+const ROUTES = ['overview', 'orders', 'search', 'earnings', 'products', 'shipments', 'fees', 'inventory', 'payouts', 'channels', 'apps', 'members', 'settings'];
 const ORDER_FILTER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
 function routeFor(view, product) {
   return view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
@@ -574,7 +574,7 @@ function applyRoute() {
   const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
   if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
-  else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps' || r.view === 'audit') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
+  else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
@@ -824,8 +824,8 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
 // «الطلبيات» من أول لحظة، لا نظرة عامة ولا عدّادات محذوفة.
 let bootstrapDataReady = false;
 function pageHeading() {
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات', search: 'البحث', audit: 'سجل التدقيق' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings', search: 'Search', audit: 'Audit log' };
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات', search: 'البحث' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings', search: 'Search' };
   const en = state.adminLang === 'en';
   const adminHome = isAdmin() && state.view === 'overview';
   return {
@@ -1267,7 +1267,6 @@ function renderNav() {
     html += navItem({ view: 'channels', icon: 'channels', label: 'قنوات البيع', count: (state.channels || []).length });
     html += navItem({ view: 'apps', icon: 'apps', label: 'الإعلانات', count: (state.settings.metaApps || []).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
-    html += navItem({ view: 'audit', icon: 'audit', label: 'سجل التدقيق', count: (state.notifications||[]).filter(n=>!n.read_at).length || undefined });
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
@@ -1728,7 +1727,6 @@ function renderNow() {
   if (!bootstrapDataReady) { renderRouteSkeleton(); return; }
   if (state.view === 'orders') return preserveUi(renderWorkOrders);
   if (state.view === 'search') return preserveUi(renderSearch);
-  if (state.view === 'audit') return preserveUi(renderCrmAudit);
   if (state.view === 'earnings') return preserveUi(renderEarnings);
   if (state.view === 'products') return preserveUi(renderProducts);
   if (state.view === 'shipments') return preserveUi(renderShipments);
@@ -1809,62 +1807,6 @@ function bindSearchResults(){
     openOrderDetail(id);
   }));
 }
-async function renderCrmAudit(){
-  if(!state.auditData)$('#content').innerHTML='<div class="card empty">جارٍ تحميل سجل التدقيق…</div>';
-  if(!state.auditData){
-    try{
-      const [audit,automation,finance]=await Promise.all([api('/api/crm/audit'),api('/api/crm/automation'),api('/api/crm/finance-discrepancies')]);
-      state.auditData={audit:audit.audit||[],rules:automation.rules||[],runs:automation.runs||[],telegramConfigured:automation.telegramConfigured,discrepancies:finance.discrepancies||[]};
-    }catch(e){$('#content').innerHTML=`<div class="card empty">${esc(e.message)}</div>`;return;}
-  }
-  const d=state.auditData;
-  $('#content').innerHTML=`<div class="dorvilo-page">
-    ${notificationListHtml()}
-    <div class="card"><h3>قواعد الأتمتة بلا كود</h3>
-      <p class="muted">تعمل وحدها عند تحديث المنصة/السحب، وكل إجراء يُسجل هنا. تلغرام: ${d.telegramConfigured?'مربوط من بيئة الخادم':'غير مربوط — التنبيهات تصل داخل المنصة وإشعارات الجهاز، ولتلغرام اضبط TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID في بيئة الخادم'}</p>
-      ${d.rules.map(r=>`<div class="order-card"><label><input type="checkbox" class="automation-toggle" data-key="${esc(r.key)}" ${r.enabled?'checked':''}> <b>${esc(r.name)}</b></label>
-        <div class="cell-sub" dir="ltr">${esc(JSON.stringify(r.config||{}))}</div></div>`).join('')}
-      <button class="btn primary" id="automation-run">تشغيل الأتمتة الآن</button>
-      ${d.telegramConfigured?'<button class="btn outline" id="telegram-test">اختبار تلغرام</button>':''}
-    </div>
-    <div class="card"><h3>فروقات المال والرسوم (${d.discrepancies.length})</h3>
-      ${d.discrepancies.length?d.discrepancies.map(x=>`<div class="order-card"><b>${esc(x.type)} · <span dir="ltr">${esc(x.code)}</span></b>
-        <div>${esc(x.details)}</div><div class="cell-sub">متوقع ${x.expected??'—'} · فعلي ${x.actual??'—'} · فرق ${x.difference??'—'}</div></div>`).join('')
-        :'<div class="empty">لا فروقات مكشوفة من البيانات الحالية</div>'}
-    </div>
-    <div class="card"><h3>سجل التدقيق (${d.audit.length})</h3>
-      <label>بحث في السجل<input id="audit-search" value="${esc(state.auditSearch||'')}" placeholder="اسم، معرف، عملية، طلبية…"></label>
-      <div id="audit-rows">${auditRowsHtml(d.audit)}</div>
-    </div></div>`;
-  bindNotifications();
-  document.querySelectorAll('.automation-toggle').forEach(el=>el.addEventListener('change',async()=>{
-    try{await api(`/api/crm/automation/${el.dataset.key}`,{method:'PATCH',body:{enabled:el.checked}});
-      const rule=d.rules.find(r=>r.key===el.dataset.key);if(rule)rule.enabled=el.checked;
-      toast(el.checked?'فُعّلت القاعدة':'أُوقفت القاعدة');
-    }catch(e){toast(e.message,true);el.checked=!el.checked;}
-  }));
-  $('#automation-run')?.addEventListener('click',async()=>{
-    try{const r=await api('/api/crm/automation/run',{method:'POST',body:{}});
-      toast(`نفذت الأتمتة ${r.result?.count||0} إجراء`);state.auditData=null;preserveUi(renderCrmAudit);
-    }catch(e){toast(e.message,true);}
-  });
-  $('#telegram-test')?.addEventListener('click',async()=>{
-    try{await api('/api/crm/telegram/test',{method:'POST',body:{}});toast('أُرسل تنبيه تلغرام التجريبي');}
-    catch(e){toast(e.message,true);}
-  });
-  $('#audit-search')?.addEventListener('input',e=>{
-    state.auditSearch=e.target.value;const q=e.target.value.trim().toLowerCase();
-    $('#audit-rows').innerHTML=auditRowsHtml(d.audit.filter(r=>!q||JSON.stringify(r).toLowerCase().includes(q)));
-  });
-}
-function auditRowsHtml(rows){
-  return rows.length?rows.map(r=>`<div class="order-card"><b>${esc(r.action||'')}</b>
-    <div>${esc(r.actor_name||r.actor||'النظام')}${r.actor_code?` · <span dir="ltr">${esc(r.actor_code)}</span>`:''} · ${esc(r.entity||'')} ${esc(r.entity_id||'')}</div>
-    <div class="cell-sub">${esc(r.details||'')}</div>
-    <div class="cell-sub">${esc(String(r.created_at||'').replace('T',' ').slice(0,19))} · ${esc(r.source||'')}</div></div>`).join('')
-    :'<div class="empty">لا سجلات مطابقة</div>';
-}
-
 function renderDashboard() {
   const confirmationView = isConfirmation();
   // صفحة الاستقبال للمدير فقط، وإحصائيات كل منتج فردي للمدير بنفس
@@ -2800,19 +2742,6 @@ async function renderTasks() {
     try { await api(`/api/crm/tasks/${el.dataset.taskStatus}`, { method: 'PATCH', body: { status: el.value } }); toast('تحدّثت المهمة'); preserveUi(renderTasks); }
     catch (err) { toast(err.message, true); }
   }));
-}
-async function renderAudit() {
-  crmLoading('سجل التدقيق');
-  let audit = [];
-  try { audit = (await api('/api/crm/audit' + (state.auditSearch ? '?q=' + encodeURIComponent(state.auditSearch) : ''))).audit || []; }
-  catch (e) { $('#content').innerHTML = `<div class="card"><p class="error">${esc(e.message)}</p></div>`; return; }
-  if (state.view !== 'audit') return;
-  $('#content').innerHTML = `<div class="dorvilo-page">
-    <div class="card work-filters"><input id="audit-search" type="search" placeholder="بحث: عامل، إجراء، رقم طلب…" value="${esc(state.auditSearch || '')}"><button class="btn outline" id="audit-go">بحث</button></div>
-    <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>متى</th><th>من</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead>
-    <tbody>${audit.map((a) => `<tr><td>${esc(String(a.created_at || '').replace('T', ' ').slice(0, 16))}</td><td><b>${esc(a.actor_name || a.actor || '—')}</b>${a.actor_code ? ` <span class="chip" dir="ltr">${esc(a.actor_code)}</span>` : ''}${a.role ? `<div class="cell-sub">${esc(ROLE_AR[a.role] || a.role)}</div>` : ''}</td>
-      <td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.entity_id)}</td><td>${esc(a.details || '')}</td></tr>`).join('') || '<tr><td colspan="5">لا سجلات بعد</td></tr>'}</tbody></table></div></div></div>`;
-  $('#audit-go').addEventListener('click', () => { state.auditSearch = $('#audit-search').value; preserveUi(renderCrmAudit); });
 }
 async function renderTeam() {
   crmLoading('أداء الفريق');
@@ -5110,6 +5039,69 @@ function renderApps() {
 // أوزان/قنوات/إعلانات/أعضاء) باقية كما هي في تاباتها وقاعدة البيانات.
 let pendingAvatar; // undefined=بلا تغيير، ''=حذف، data URI=جديدة
 let pendingProfileDraft = null; // مسودة حقول الحساب حتى لا تضيع عند تغيير الصورة
+
+async function loadAdminAutomation() {
+  const box = $('#admin-automation-body'); if (!box) return;
+  try {
+    const d = await api('/api/crm/automation');
+    box.innerHTML = `<p class="muted">تعمل وحدها عند تحديث المنصة/السحب. تلغرام: ${d.telegramConfigured ? 'مربوط من بيئة الخادم' : 'غير مربوط — التنبيهات داخل المنصة وإشعارات الجهاز'}</p>
+      ${(d.rules || []).map((r) => `<div class="order-card"><label><input type="checkbox" class="automation-toggle" data-key="${esc(r.key)}" ${r.enabled ? 'checked' : ''}> <b>${esc(r.name)}</b></label>
+        <div class="cell-sub" dir="ltr">${esc(JSON.stringify(r.config || {}))}</div></div>`).join('')}
+      <button class="btn primary" id="automation-run">تشغيل الأتمتة الآن</button>
+      ${d.telegramConfigured ? '<button class="btn outline" id="telegram-test">اختبار تلغرام</button>' : ''}`;
+    box.querySelectorAll('.automation-toggle').forEach((el) => el.addEventListener('change', async () => {
+      try { await api(`/api/crm/automation/${el.dataset.key}`, { method: 'PATCH', body: { enabled: el.checked } });
+        toast(el.checked ? 'فُعّلت القاعدة' : 'أُوقفت القاعدة');
+      } catch (e) { toast(e.message, true); el.checked = !el.checked; }
+    }));
+    $('#automation-run')?.addEventListener('click', async () => {
+      try { const r = await api('/api/crm/automation/run', { method: 'POST', body: {} });
+        toast(`نفذت الأتمتة ${r.result?.count || 0} إجراء`); loadAdminAutomation();
+      } catch (e) { toast(e.message, true); }
+    });
+    $('#telegram-test')?.addEventListener('click', async () => {
+      try { await api('/api/crm/telegram/test', { method: 'POST', body: {} }); toast('أُرسل تنبيه تلغرام التجريبي'); }
+      catch (e) { toast(e.message, true); }
+    });
+  } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+async function loadAdminDbBackups() {
+  const box = $('#admin-db-backups-body'); if (!box) return;
+  try {
+    const d = await api('/api/admin/db-backups');
+    if (!d.configured) { box.innerHTML = '<p class="muted">Turso غير مربوط في بيئة الخادم، لا أجيال متاحة.</p>'; return; }
+    const gens = d.generations || [];
+    box.innerHTML = gens.length ? gens.map((g) => `<div class="order-card">
+        <b>${esc(String(g.updatedAt || '').replace('T', ' ').slice(0, 19))}</b>
+        ${g.current ? '<span class="chip">الحالية</span>' : ''}${g.label ? `<span class="chip grey">${esc(g.label)}</span>` : ''}
+        <div class="cell-sub">إصدار القاعدة ${g.version} · الحجم ${fmt(g.size)} بايت · <span dir="ltr">${esc(g.gen)}</span></div>
+        <button class="btn small outline db-backup-preview" data-gen="${esc(g.gen)}">معاينة وتحقق</button>
+        <button class="btn small db-backup-restore-statuses" data-gen="${esc(g.gen)}">استرجاع الحالات فقط</button>
+        <button class="btn small danger db-backup-restore-full" data-gen="${esc(g.gen)}">استرجاع كامل</button>
+        <div class="cell-sub" id="db-backup-result-${esc(g.gen)}"></div></div>`).join('')
+      : '<p class="muted">لا أجيال محفوظة بعد؛ تُحفظ الأجيال من أول نسخ بعد هذا التحديث.</p>';
+    const show = (gen, text) => { const el = document.getElementById(`db-backup-result-${gen}`); if (el) el.textContent = text; };
+    box.querySelectorAll('.db-backup-preview').forEach((el) => el.addEventListener('click', async () => {
+      el.disabled = true; show(el.dataset.gen, 'جارٍ التنزيل والتحقق…');
+      try { const r = await api('/api/admin/db-backups/preview', { method: 'POST', body: { gen: el.dataset.gen } });
+        const c = r.comparison;
+        show(el.dataset.gen, `سليمة ✓ طلبات النسخة ${c.backupOrders} · الحالية ${c.currentOrders} · حالات مختلفة ${c.statusDiffCount} · في النسخة فقط ${c.onlyInBackup} · في الحالية فقط ${c.onlyInCurrent}`);
+      } catch (e) { show(el.dataset.gen, e.message); } finally { el.disabled = false; }
+    }));
+    const restore = async (gen, mode) => {
+      const msg = mode === 'full'
+        ? 'استرجاع كامل يستبدل قاعدة البيانات كلها بهذه النسخة. تُؤخذ لقطة للحالية أولًا. متأكد؟'
+        : 'استرجاع حالات الطلبيات فقط من هذه النسخة، مع بقاء كل عمل لاحق آخر. تُؤخذ لقطة للحالية أولًا. متأكد؟';
+      if (!await confirmPopup(msg)) return;
+      try { const r = await api('/api/admin/db-backups/restore', { method: 'POST', body: { gen, mode, confirm: 'RESTORE' } });
+        toast(mode === 'full' ? 'استُرجعت قاعدة البيانات كاملة' : `استُرجعت ${r.restoredStatuses} حالة طلبية`);
+        if (mode === 'full') { await refresh(); } else { loadAdminDbBackups(); await refresh(); }
+      } catch (e) { toast(e.message, true); }
+    };
+    box.querySelectorAll('.db-backup-restore-statuses').forEach((el) => el.addEventListener('click', () => restore(el.dataset.gen, 'statuses')));
+    box.querySelectorAll('.db-backup-restore-full').forEach((el) => el.addEventListener('click', () => restore(el.dataset.gen, 'full')));
+  } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
 function renderAccountSettings() {
   const u = state.user || {};
   const avatarSrc = pendingAvatar !== undefined ? pendingAvatar : (u.avatar || '');
@@ -5162,6 +5154,11 @@ function renderAccountSettings() {
         <p class="muted">بعد الحفظ تُبطل كل الجلسات القديمة ويبقى هذا الجهاز وحده داخلًا.</p>
         <button class="btn primary full" type="submit">تغيير كلمة المرور</button>
       </form>
+      <div class="card account-card" id="admin-automation-card"><h3>قواعد الأتمتة بلا كود</h3>
+        <div id="admin-automation-body"><p class="muted">جارٍ التحميل…</p></div></div>
+      <div class="card account-card" id="admin-db-backups-card"><h3>نسخ قاعدة البيانات والاسترجاع</h3>
+        <p class="muted">أجيال محفوظة في Turso. المعاينة تتحقق من النسخة وتقارن حالات الطلبيات دون لمس الحالية. الاسترجاع يأخذ لقطة للحالة الحالية أولًا، و«الحالات فقط» يبقي كل عمل لاحق آخر.</p>
+        <div id="admin-db-backups-body"><p class="muted">جارٍ التحميل…</p></div></div>
       <form class="card account-card" id="account-super-form">
         <h3>كلمة مرور السوبر أدمن</h3>
         <p class="muted">لا يوجد سوبر أدمن منفصل في المنصة: أعلى دور هو المدير، فهذه هي كلمة مرور حساب المدير نفسه، وتغييرها هنا أو في البطاقة السابقة شيء واحد بنفس التحقق وإبطال الجلسات القديمة.</p>
@@ -5237,6 +5234,8 @@ function renderAccountSettings() {
   };
   bindPasswordForm('#account-password-form', 'account-pw', 'account');
   bindPasswordForm('#account-super-form', 'account-super', 'super');
+  loadAdminAutomation();
+  loadAdminDbBackups();
 }
 // ضغط الصورة الشخصية في المتصفح: قصّ مربع من الوسط وتصغير إلى
 // 256px بصيغة WebP (أو JPEG)، فلا تُحفظ صورة خام كبيرة في القاعدة.

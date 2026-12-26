@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync } from 'node:fs';
 import { join, dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
@@ -14,7 +14,8 @@ import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } fro
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004 } from './src/workers.js';
-import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured } from './src/turso-backup.js';
+import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
+import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 
@@ -46,6 +47,10 @@ async function syncDbFromTurso() {
   const result = await tursoSyncIfNewer(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
   return result;
+}
+function getDbVersionSafe() {
+  try { return Number(db.prepare("SELECT value FROM settings WHERE key='dbVersion'").get()?.value || 0); }
+  catch { return 0; }
 }
 async function backupDb() {
   if (!tursoConfigured()) return null;
@@ -2157,7 +2162,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['overview','orders','search','audit','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
+      const SPA_ROUTES = ['overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = path === '/' || SPA_ROUTES.includes(seg) || seg === 'product';
       const file = isSpa ? 'index.html' : path.slice(1);
@@ -2524,6 +2529,85 @@ const server = createServer(async (req, res) => {
           status === 'منجزة' ? nowIso() : null, task.id);
       logAudit(user, 'تحديث مهمة', 'task', task.id, `${task.title} ← ${status}`);
       return sendJson(res, 200, { task: db.prepare('SELECT * FROM crm_tasks WHERE id = ?').get(task.id) });
+    }
+    // استرجاع قاعدة البيانات من أجيال Turso المحفوظة — للمدير فقط.
+    // المعاينة تنزّل الجيل لملف مؤقت وتتحقق منه وتقارن الحالات دون
+    // لمس الحية. الاسترجاع يأخذ أولًا لقطة قسرية للحالة الحالية كجيل
+    // محفوظ، ثم وضعان: statuses يعيد حالات الطلبيات فقط ويبقي كل عمل
+    // لاحق آخر، وfull يستبدل القاعدة كلها بعد إثبات النسخة.
+    if (path === '/api/admin/db-backups' && req.method === 'GET') {
+      if (!need('admin')) return;
+      try {
+        const listed = await tursoListGenerations();
+        return sendJson(res, 200, { ...listed, currentVersion: getDbVersionSafe() });
+      } catch (e) { return fail(res, 502, e.message); }
+    }
+    if ((path === '/api/admin/db-backups/preview' || path === '/api/admin/db-backups/restore') && req.method === 'POST') {
+      if (!need('admin')) return;
+      const gen = String(body.gen || '');
+      if (!gen) return fail(res, 400, 'اختر جيل النسخة الاحتياطية');
+      const tmpPath = `${DB_PATH}.restore-preview-${Date.now()}`;
+      let previewDb = null;
+      try {
+        const info = await tursoDownloadGeneration(gen, tmpPath);
+        previewDb = new DatabaseSync(tmpPath, { readOnly: true });
+        const backupOrders = previewDb.prepare('SELECT id, status FROM orders').all();
+        const currentOrders = db.prepare('SELECT id, status FROM orders').all();
+        const currentById = new Map(currentOrders.map((o) => [o.id, o.status]));
+        const backupById = new Map(backupOrders.map((o) => [o.id, o.status]));
+        const statusDiff = backupOrders.filter((o) => currentById.has(o.id) && currentById.get(o.id) !== o.status);
+        const comparison = {
+          backupOrders: backupOrders.length, currentOrders: currentOrders.length,
+          statusDiffCount: statusDiff.length,
+          onlyInBackup: backupOrders.filter((o) => !currentById.has(o.id)).length,
+          onlyInCurrent: currentOrders.filter((o) => !backupById.has(o.id)).length,
+          statusDiffSample: statusDiff.slice(0, 20).map((o) => ({ id: o.id, current: currentById.get(o.id), backup: o.status })),
+        };
+        if (path.endsWith('/preview')) {
+          return sendJson(res, 200, { ok: true, generation: info, comparison });
+        }
+        const mode = body.mode === 'full' ? 'full' : 'statuses';
+        if (body.confirm !== 'RESTORE') return fail(res, 400, 'الاسترجاع يحتاج تأكيدًا صريحًا');
+        // لا مسح ولا استبدال قبل إثبات النسخة (تم أعلاه) ولقطة الحالية.
+        const preRestore = await tursoSnapshotNow(db, DB_PATH, 'pre-restore');
+        if (!preRestore.ok) return fail(res, 502, 'تعذرت لقطة الحالة الحالية قبل الاسترجاع، لم يُغيَّر شيء');
+        if (mode === 'statuses') {
+          const update = db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?');
+          db.exec('BEGIN');
+          try {
+            for (const o of statusDiff) update.run(o.status, nowIso(), o.id);
+            db.exec('COMMIT');
+          } catch (e) { db.exec('ROLLBACK'); throw e; }
+          const after = db.prepare('SELECT id, status FROM orders').all();
+          const afterById = new Map(after.map((o) => [o.id, o.status]));
+          const remainingDiff = backupOrders.filter((o) => afterById.has(o.id) && afterById.get(o.id) !== o.status).length;
+          return sendJson(res, 200, { ok: true, mode, restoredStatuses: statusDiff.length,
+            remainingDiff, preRestoreGen: preRestore.gen, generation: info, comparison });
+        }
+        // استبدال كامل: إصدار النسخة المسترجعة يُرفع فوق الحالي حتى لا
+        // تعيدها نسخة خادم أخرى، ثم تُنسخ كجيل جديد يراه الجميع.
+        const versionBefore = getDbVersionSafe();
+        previewDb.close(); previewDb = null;
+        const restoredDb = new DatabaseSync(tmpPath);
+        try {
+          restoredDb.prepare("INSERT INTO settings(key, value) VALUES('dbVersion', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .run(String(versionBefore + 1));
+        } finally { restoredDb.close(); }
+        try { db.close(); } catch { /* مغلق */ }
+        for (const suffix of ['-wal', '-shm']) { try { unlinkSync(DB_PATH + suffix); } catch { /* لا يوجد */ } }
+        renameSync(tmpPath, DB_PATH);
+        reopenDb(versionBefore + 1);
+        const published = await backupDb();
+        const counts = { orders: Number(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n),
+          users: Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n) };
+        return sendJson(res, 200, { ok: true, mode, preRestoreGen: preRestore.gen,
+          generation: info, comparison, counts, published: published?.action || null });
+      } catch (e) {
+        return fail(res, 502, e.message);
+      } finally {
+        try { previewDb?.close(); } catch { /* مغلق */ }
+        try { unlinkSync(tmpPath); } catch { /* نُقل أو حُذف */ }
+      }
     }
     if (path === '/api/crm/audit' && req.method === 'GET') {
       if (!need('admin')) return;
