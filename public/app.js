@@ -3033,6 +3033,7 @@ function buildWorkOrders(scopedProduct = '', en = false) {
     .sort((a, b) => priority(a) - priority(b)
       || String(a.day || a.created_at || '').localeCompare(String(b.day || b.created_at || ''))
       || a.id - b.id);
+  // حبة الحالة التي عددها صفر لا تُعرض أصلًا.
   const bubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-work-bubble ${state.workStatus === value ? 'active' : 'dim'}"
     data-work-status="${esc(value)}" aria-pressed="${state.workStatus === value}" style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
   const html = `<div class="dorvilo-work-orders" id="work-orders-section">
@@ -3045,8 +3046,8 @@ function buildWorkOrders(scopedProduct = '', en = false) {
         <label>${L('بحث هاتف/اسم', 'Search phone/name')}<input id="work-search" value="${esc(state.workSearch)}" placeholder="${L('ابحث برقم الهاتف أو اسم الزبون', 'Search by phone number or customer name')}"></label>
       </div>
       <div class="pill-strip dorvilo-work-bubbles">
-        ${bubble('', L('الكل', 'All'), base.length, '#10243E')}
-        ${ORDER_FILTER_STATUSES.map((st) => bubble(st, st, statusCounts.get(st)||0, statusColorAdmin(st))).join('')}
+        ${base.length ? bubble('', L('الكل', 'All'), base.length, '#10243E') : ''}
+        ${ORDER_FILTER_STATUSES.filter((st) => (statusCounts.get(st) || 0) > 0).map((st) => bubble(st, st, statusCounts.get(st), statusColorAdmin(st))).join('')}
       </div>
     </div>
     ${ordersTable(queue, statsOf(queue), en, { workQueue: true })}
