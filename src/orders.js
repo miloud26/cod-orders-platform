@@ -607,9 +607,9 @@ export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor 
   db.exec('BEGIN');
   try {
     const update = db.prepare(
-      "UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', hidden_from_table=0, updated_at=? WHERE id=?");
+      "UPDATE orders SET status='مؤكدة', sheet_status='مؤكدة', hidden_from_table=0, confirmed_at=?, updated_at=? WHERE id=?");
     for (const target of plan.targets.filter((o) => o.needsChange)) {
-      update.run(nowIso(), target.orderId);
+      const at = nowIso(); update.run(at, at, target.orderId);
       addEvent(db, target.orderId, {
         type: 'status', from: target.fromStatus, to: 'مؤكدة', source: 'system', actor,
         note: 'أُعيدت الطلبية لتظهر في الجدول وغُيّرت حالتها إلى مؤكدة من قاعدة البيانات بأمر ميلود (مرة واحدة)',
@@ -862,8 +862,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
      quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at,
-     sheet_status, sheet_notes, sheet_data)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+     sheet_status, sheet_notes, sheet_data, confirmed_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const update = db.prepare(`UPDATE orders SET dedupe_key=?, sheet_row=?, date_raw=?, day=?, hour=?, product=?,
     customer_name=?, phone=?, wilaya=?, commune=?, quantity=?, variant=?, offer=?, price=?, delevery=?, total=?, status=?,
     calls=?, signals=?, sheet_status=?, sheet_notes=?, sheet_data=?,
@@ -915,9 +915,10 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const confirmFromSheet = (existing, o) => {
     if (!confirmSync || !existing || !isConfirmedStatus(o.status)) return false;
     if (isConfirmedStatus(existing.status) || isCancelledStatus(existing.status)) return false;
+    const at = nowIso();
     db.prepare(`UPDATE orders SET status='مؤكدة', sheet_status=?,
-      confirmed_at=COALESCE(confirmed_at, ?), updated_at=? WHERE id=?`)
-      .run(o.sheet_status || o.status || 'مؤكدة', nowIso(), nowIso(), existing.id);
+      confirmed_at=?, updated_at=? WHERE id=?`)
+      .run(o.sheet_status || o.status || 'مؤكدة', at, at, existing.id);
     addEvent(db, existing.id, { type: 'status', from: existing.status || '',
       to: 'مؤكدة', source, actor,
       note: 'حُفظت مؤكدة في قاعدة البيانات من عمود حالة الطلب في الشيت' });
@@ -979,10 +980,14 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           continue;
         }
       }
+      // created_at لحظة دخول النظام من الشيت (لا تاريخ الشيت day)،
+      // وإن دخلت مؤكدة فتاريخ تأكيدها المعروف هو لحظة دخولها نفسها.
+      const enteredAt = nowIso();
       const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
         o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes || '',
-        o.signals || '', source, o.channel_id ?? null, o.channel_name || '', nowIso(), nowIso(),
-        o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '');
+        o.signals || '', source, o.channel_id ?? null, o.channel_name || '', enteredAt, enteredAt,
+        o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '',
+        isConfirmedStatus(o.status) ? enteredAt : null);
       const newId = Number(info.lastInsertRowid);
       addEvent(db, newId, {
         type: 'created', to: o.status || 'جديد', source, actor,

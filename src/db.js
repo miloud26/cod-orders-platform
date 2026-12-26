@@ -514,6 +514,18 @@ for (const [col,type] of [['worker_code',"TEXT NOT NULL DEFAULT ''"],['product_a
 for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['assignment_source',"TEXT NOT NULL DEFAULT ''"],['worked_by_id','INTEGER'],['worked_at','TEXT'],['confirmed_by_id','INTEGER'],['confirmed_at','TEXT']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch {}
 }
+// تاريخ التأكيد للطلبات المؤكدة القديمة بلا confirmed_at: أول حدث
+// تأكيد مسجل في تاريخ الطلبية، وإلا لحظة دخولها النظام. إضافة فقط.
+try { db.exec(`UPDATE orders SET confirmed_at = COALESCE(
+  (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = orders.id
+    AND e.type IN ('status','created')
+    AND (e.to_value LIKE '%مؤكد%' OR e.to_value LIKE '%تأكيد%' OR e.to_value LIKE '%أكد%' OR e.to_value LIKE '%اكد%')
+    AND e.to_value NOT LIKE '%غير%'),
+  created_at)
+  WHERE confirmed_at IS NULL
+    AND (status LIKE '%مؤكد%' OR status LIKE '%تأكيد%' OR status = 'مرفوعة لشركة التوصيل')`); } catch {}
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_confirmed_at ON orders(confirmed_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
   user_id INTEGER PRIMARY KEY, type TEXT NOT NULL DEFAULT 'commission',
   basis TEXT NOT NULL DEFAULT 'delivered', amount REAL NOT NULL DEFAULT 0,

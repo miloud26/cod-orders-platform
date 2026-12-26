@@ -1351,7 +1351,7 @@ async function shipOrder(order, params, actor) {
       shipmentDescription, resolvedVariant?.variant?.sku || '',
       resolvedVariant?.product?.sheet_name || order.product || '',
       JSON.stringify(created || {}), nowIso());
-  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', updated_at=? WHERE id=?").run(nowIso(), order.id);
+  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', confirmed_at=COALESCE(confirmed_at, ?), updated_at=? WHERE id=?").run(nowIso(), nowIso(), order.id);
   addEvent(db, order.id, {
     type: 'shipment', from: order.status || 'بدون حالة',
     to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
@@ -2796,7 +2796,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 292 });
+      return sendJson(res, 200, { ok: true, version: 293 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3632,7 +3632,7 @@ const server = createServer(async (req, res) => {
       const found=searchCrm(db,q,{orderIds:scope});
       const searchOrders = attachOrderRisk(db,attachPhoneProfiles(found.orders, user), user).map((o) => {
         if (!isConfirmation(user)) return o;
-        const { assigned_to_id, assigned_at, assignment_source, worked_by_id, worked_at, confirmed_by_id, confirmed_at, sheet_data, dedupe_key, ...own } = o;
+        const { assigned_to_id, assigned_at, assignment_source, worked_by_id, worked_at, confirmed_by_id, sheet_data, dedupe_key, ...own } = o;
         return own;
       });
       return sendJson(res,200,{q,orders:searchOrders,companyShipments:found.companyShipments});
@@ -3715,7 +3715,7 @@ const server = createServer(async (req, res) => {
       const ordersRaw = visibleOrders(user);
       const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw, user), user).map((row) => {
         const { sheet_data, dedupe_key, ...o } = row;
-        if (isConfirmation(user)) for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at']) delete o[f];
+        if (isConfirmation(user)) for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
         return stripNulls(o);
       });
       const catalog = listCatalog(db);
@@ -3984,7 +3984,7 @@ const server = createServer(async (req, res) => {
         events = events.filter((e) => e.type !== 'price' && e.type !== 'assignment');
         audit = audit.filter((a) => !/سعر|مبلغ|سحب|مستحق|محص/.test(`${a.action} ${a.details}`));
         tasks = tasks.map((t) => pickFields(t, ['id','title','type','status','due_at','note','created_at','updated_at','done_at']));
-        for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at','sheet_data','dedupe_key']) delete orderOut[f];
+        for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','sheet_data','dedupe_key']) delete orderOut[f];
       }
       const companyOut = companyRow ? { ...companyRow } : null;
       if (companyOut) {
@@ -4013,13 +4013,13 @@ const server = createServer(async (req, res) => {
       }
       const status = body.status;
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
-      const upd = db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?');
+      const upd = db.prepare('UPDATE orders SET status=?, confirmed_at=CASE WHEN ? THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?');
       let count = 0; const skipped = [];
       db.exec('BEGIN');
       try { for (const id of ids) {
         const before = db.prepare('SELECT status FROM orders WHERE id=?').get(id);
         if (!before || before.status === status) { skipped.push(id); continue; }
-        upd.run(status, nowIso(), id); count++; markWorked(db,id,user,status); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
+        const at = nowIso(); upd.run(status, isConfirmedStatus(status) && status !== 'مرفوعة لشركة التوصيل' ? 1 : 0, at, at, id); count++; markWorked(db,id,user,status); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
         addEvent(db, id, { type: 'status', from: before.status || '', to: status, source: 'bulk', actor: user });
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -4122,8 +4122,11 @@ const server = createServer(async (req, res) => {
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name ?? '').slice(0, 200) : (order.subzone_name || '');
       const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
-      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
-        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      const patchAt = nowIso();
+      const confirmTransition = status !== order.status && isConfirmedStatus(status)
+        && status !== 'مرفوعة لشركة التوصيل';
+      db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, confirmed_at=CASE WHEN ? THEN ? ELSE confirmed_at END, updated_at=? WHERE id=?')
+        .run(status, calls, notes, orderNotes, quantity, variant, price, delevery, total, wilaya, commune, subzoneName, zoneId, subzoneId, confirmTransition ? 1 : 0, patchAt, patchAt, order.id);
       if (price !== (order.price ?? null) || delevery !== (order.delevery ?? null) || total !== order.total) {
         const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;
         addEvent(db, order.id, { type: 'price', from: money(order.price, order.delevery, order.total),
