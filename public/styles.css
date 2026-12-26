@@ -1437,3 +1437,86 @@ body.dark .work-icon-btn{background:rgba(217,72,15,.14);border-color:#8A4A2B;col
 /* سكرول بار القائمة الجانبية مختفٍ، والتمرير نفسه يبقى يعمل. */
 #sidebar #nav{scrollbar-width:none;-ms-overflow-style:none}
 #sidebar #nav::-webkit-scrollbar{display:none;width:0;height:0}
+
+/* ===== إصلاحات لقطتي ميلود: فترة أكبر، ناف بار ثابت، سايد بار سلس،
+   حالات وفلتر وقت غير مثبتين، كارد هاتف منظم، تتبع كاردات، مالية. ===== */
+/* فلتر الوقت: كتابة أكبر في وسط البوكس الخاص بها */
+.period-pill,.drovia-home .period-pill{display:grid;place-items:center;text-align:center;font-size:15px;font-weight:850;min-height:48px;padding:10px 18px;line-height:1.35}
+.drovia-period-title b{font-size:15.5px}
+@media(max-width:820px){.period-pill,.drovia-home .period-pill{font-size:14.5px;min-height:46px;padding:9px 8px}}
+/* الناف بار في الأعلى دومًا، وفلتر الوقت لا يبقى ثابتًا */
+#dorvilo-bar{position:sticky;top:0;z-index:35;background:#F3F5F7;padding-bottom:8px}
+body.dark #dorvilo-bar{background:#0E1B2C}
+.drovia-period-card{position:static;top:auto;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+/* الحالات لا تبقى مثبتة في الأعلى */
+.order-status-bar{position:static;top:auto}
+/* سايد بار الهاتف سلس كفاية: انزلاق ناعم وظل يتلاشى */
+@media(max-width:820px){
+  #sidebar{transition:transform .34s cubic-bezier(.22,.9,.28,1),box-shadow .34s ease;will-change:transform}
+  #scrim{transition:opacity .3s ease}
+  #scrim[hidden]{display:block;opacity:0;pointer-events:none}
+}
+@media(prefers-reduced-motion:reduce){#sidebar,#scrim{transition:none}}
+/* تحديد الكل أكبر قليلًا وكلماته أمام بعضها في سطر واحد */
+.dorvilo-sel-all{flex-direction:row;align-items:center;justify-content:center;gap:7px;width:auto;min-width:0;white-space:nowrap}
+.dorvilo-work-table-card .dorvilo-sel-all{width:auto;min-width:0}
+.dorvilo-sel-all span{font-size:13px;font-weight:850;white-space:nowrap}
+.dorvilo-work-table-card .dorvilo-sel-all span{font-size:12.5px}
+.dorvilo-sel-all .dorvilo-sel-box{width:19px;height:19px;min-width:19px;min-height:19px}
+@media(max-width:820px){
+  .dorvilo-sel-all-mobile{padding:2px 12px 12px}
+  .dorvilo-sel-all-mobile .dorvilo-sel{flex-direction:row;align-items:center;gap:9px;font-size:15px}
+  .dorvilo-sel-all-mobile .dorvilo-sel span{font-size:15px}
+  .dorvilo-sel-all-mobile .dorvilo-sel-box{width:22px;height:22px;min-width:22px;min-height:22px}
+}
+/* كارد الهاتف أكثر تنظيمًا، و«طلب شحن» يظهر بشكل أفضل */
+.work-order-card{display:grid;gap:10px;padding:14px}
+.work-card-head{align-items:center}
+.work-card-title .cell-main{font-size:15.5px;line-height:1.5}
+.work-card-title .work-qty-line{text-align:start}
+.work-card-phone{margin:0;padding:9px 10px;border:1px solid #E2E8F0;border-radius:11px;background:#F8FAFC;justify-content:space-between}
+body.dark .work-card-phone{background:#10243E;border-color:#2A3D57}
+.work-card-phone .work-phone-link{font-size:15px}
+.work-order-card label.cell-sub{display:grid;gap:5px;font-weight:750}
+.work-order-card select,.work-order-card input{min-height:44px;border-radius:10px}
+.work-card-foot{display:grid;grid-template-columns:auto auto 1fr auto;align-items:center;gap:8px 12px;padding-top:10px;border-top:1px solid #E2E8F0}
+body.dark .work-card-foot{border-top-color:#2A3D57}
+.work-card-price b{font-size:17px;font-variant-numeric:tabular-nums}
+.work-card-date{font-variant-numeric:tabular-nums;white-space:nowrap}
+.work-ship-status{display:inline-grid;place-items:center;min-height:34px;padding:6px 14px;border-radius:999px;font-size:13.5px;font-weight:850;line-height:1.3;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(15,23,42,.14)}
+.work-card-foot .work-row-actions{margin-inline-start:0}
+@media(max-width:420px){.work-card-foot{grid-template-columns:auto 1fr auto}.work-card-date{grid-column:1/-1;order:5}}
+/* الطلبات والتتبع على الهاتف: كل طلب كارد مثل قبل الشحن، لا جدول */
+.ship-cards{display:none}
+@media(max-width:820px){
+  .ship-table-scroll{display:none!important}
+  .ship-cards{display:grid;gap:10px;padding:0 10px 12px}
+  .ship-card{display:grid;gap:7px;padding:14px}
+  .ship-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .ship-card-code{font-weight:900;font-size:15px;color:#C2410C;text-decoration:none;font-variant-numeric:tabular-nums}
+  .ship-card-name{font-weight:850;font-size:15.5px;line-height:1.5}
+  .ship-card-product{color:#5B6B7F;line-height:1.55}
+  body.dark .ship-card-product{color:#B8C4D4}
+  .ship-card-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-variant-numeric:tabular-nums}
+  .ship-card-money{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;padding:10px;border:1px solid #E2E8F0;border-radius:11px;background:#F8FAFC;font-size:12.5px;color:#5B6B7F}
+  body.dark .ship-card-money{background:#10243E;border-color:#2A3D57;color:#B8C4D4}
+  .ship-card-money b{color:#10243E;font-variant-numeric:tabular-nums}
+  body.dark .ship-card-money b{color:#F4F7FA}
+  .ship-card-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .ship-card-track{font-weight:850;color:#C2410C;text-decoration:none;padding:8px 12px;border:1px solid #F3B28F;border-radius:999px;background:#FFF7F2}
+}
+/* المعلومات المالية والبوب أب: أوضح وأسهل على الهاتف */
+.modal.payout-modal{width:min(1080px,100%);max-height:94dvh;padding:20px}
+.payout-modal h3{margin:0 0 14px;font-size:17px}
+.payout-modal .modal-foot{position:sticky;bottom:-20px;margin:16px -20px -20px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--border)}
+.payout-details-scroll{overflow:auto;scrollbar-width:thin}
+@media(max-width:820px){
+  .modal.payout-modal{width:100%;max-height:96dvh;padding:16px 14px}
+  .payout-modal .modal-foot{bottom:-16px;margin:14px -14px -16px;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .payout-detail-summary{grid-template-columns:1fr 1fr;gap:8px}
+  .payout-detail-tools{grid-template-columns:1fr 1fr;gap:8px}
+  .payout-details-scroll{max-height:46dvh}
+  .dorvilo-payout-row{gap:10px}
+  .payout-toolbar{gap:8px}
+  .payout-toolbar .btn{width:100%;min-height:44px;justify-content:center}
+}

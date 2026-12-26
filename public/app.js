@@ -279,6 +279,13 @@ function visibleSelectedIds() {
   state.selected = new Set([...state.selected].filter((id) => visible.has(id)));
   return [...state.selected];
 }
+const isPhoneViewport = () => window.matchMedia('(max-width: 820px)').matches;
+let lastPhoneViewport = null;
+window.addEventListener('resize', () => {
+  const phone = isPhoneViewport();
+  if (lastPhoneViewport === null) { lastPhoneViewport = phone; return; }
+  if (phone !== lastPhoneViewport) { lastPhoneViewport = phone; if (state.user && bootstrapDataReady) preserveUi(render); }
+});
 function pruneSelectedToOrders(orders) {
   const visible = new Set((orders || []).map((o) => o.id));
   state.selected = new Set([...state.selected].filter((id) => visible.has(id)));
@@ -329,7 +336,7 @@ function uiElementsByKey(key) {
 function uiKeyMap() {
   const byKey = new Map(); const byEl = new Map();
   for (const root of uiRoots()) {
-    for (const el of [root, ...root.querySelectorAll('*')]) {
+    for (const el of root.querySelectorAll('input,textarea,select,[contenteditable="true"],details,.table-scroll,.orders-scroll,.payout-details-scroll')) {
       const key = uiElementKey(el);
       const all = byKey.get(key) || [];
       byEl.set(el, { key, index: all.length });
@@ -386,7 +393,7 @@ function captureUiState() {
       }
       if (dirty || el === active) drafts.push({ ...keyed, value, checked, indeterminate });
     });
-    [root, ...root.querySelectorAll('*')].forEach((el) => {
+    [root, ...root.querySelectorAll('.table-scroll,.orders-scroll,.payout-details-scroll,#nav,.modal,.drawer,[data-scroll]')].forEach((el) => {
       if ((el.scrollTop || el.scrollLeft)
         && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)) {
         scrollers.push({ ...uiKeyed(el, keyMap), top: el.scrollTop, left: el.scrollLeft });
@@ -872,7 +879,7 @@ async function init() {
   // bootstrap وحده أولًا: يحمل المستخدم والبيانات معًا، فلا رحلة /api/me
   // متسلسلة قبلها. عند 401 فقط نتحقق من الإعداد الأول/الدخول.
   try {
-    const data = await apiRetry('/api/bootstrap');
+    const data = window.__dorviloBootstrap ? await window.__dorviloBootstrap.catch((e) => { if (e.status === 401) throw e; return apiRetry('/api/bootstrap'); }) : await apiRetry('/api/bootstrap');
     state.user = data.user;
     if (!state.user) throw Object.assign(new Error('سجّل الدخول أولًا'), { status: 401 });
     await loadApp(data);
@@ -1333,7 +1340,8 @@ function filteredOrders() {
     if (f.hourTo !== '' && (o.hour === null || o.hour > Number(f.hourTo))) return false;
     if (q && !`${o.customer_name} ${o.phone} ${o.commune} ${o.product} ${o.notes}`.toLowerCase().includes(q)) return false;
     return true;
-  });
+  }).sort((a, b) => ((canonicalStatus(a.status) || 'بدون حالة') === 'بدون حالة' ? 0 : 1)
+    - ((canonicalStatus(b.status) || 'بدون حالة') === 'بدون حالة' ? 0 : 1));
 }
 const PERIODS = [['today','اليوم'],['yesterday','أمس'],['3d','آخر 3 أيام'],['week','آخر أسبوع'],['month','آخر شهر'],['all','الكل']];
 function periodStart(period) {
@@ -1776,10 +1784,9 @@ async function renderSearch(){
       <label>رقم تتبع التوصيل أو رقم الطلبية في قاعدة البيانات أو الهاتف أو الاسم أو المنتج أو أي بيانات
       <input id="crm-search-q" value="${esc(state.searchQuery||'')}" placeholder="مثال: N7040000 أو 431 أو 0912345678 أو اسم الزبون" autocomplete="off"></label>
       <button class="btn primary" type="submit">بحث</button></form>
-    ${notificationListHtml()}
     <div id="crm-search-results">${r?searchResultsHtml(r):'<div class="card empty">اكتب أي بيانات وابحث؛ النتيجة تعرض الطلبية وتاريخها كله مرحلة مرحلة.</div>'}</div>
   </div>`;
-  bindNotifications(); bindSearchResults();
+  bindSearchResults();
   $('#crm-search-form').addEventListener('submit',async(e)=>{
     e.preventDefault();state.searchQuery=$('#crm-search-q').value.trim();
     const box=$('#crm-search-results');box.innerHTML='<div class="card empty">جارٍ البحث…</div>';
@@ -2998,7 +3005,8 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       ${canUploadOrders() && isConfirmedStatus(o.status) && o.status !== 'مرفوعة لشركة التوصيل' && !ship ? `<button type="button" class="work-action-chip work-upload-chip ship-btn" data-id="${o.id}">${L('رفع للشركة', 'Upload')}</button>` : ''}
       ${workQueue ? '' : hideBtn(o, en)}
     </div>`;
-  const rows = orders.map((o) => {
+  const phoneView = isPhoneViewport();
+  const rows = phoneView ? '' : orders.map((o) => {
     const ship = shipmentOf(o.id);
     return `<tr class="${workQueue ? 'work-order-row ' : ''}${(admin || workQueue) && state.selected.has(o.id) ? 'dorvilo-row-selected' : ''}">
       <td>${selCell(o, ship)}</td>
@@ -3024,7 +3032,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <td class="work-actions-cell">${rowActions(o, ship)}</td>
     </tr>`;
   }).join('');
-  const cards = orders.map((o) => {
+  const cards = phoneView ? orders.map((o) => {
     const ship = shipmentOf(o.id);
     return `<div class="order-card${workQueue ? ' work-order-card' : ''}${(admin || workQueue) && state.selected.has(o.id) ? ' dorvilo-row-selected' : ''}">
       <div class="work-card-head">
@@ -3040,11 +3048,11 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       </div>
       <label class="cell-sub" style="display:block;margin:8px 0">${L('ملاحظات', 'Notes')}${freeNotesInput(o, 'width:100%', en)}</label>
       <div class="work-card-foot">
-        <span>${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span>${workQueue ? `<label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${callsCell(o)}</label>` : ''}<span class="muted">${esc(o.day)}</span>
-        ${ship ? `<span class="pill" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
+        <span class="work-card-price">${(() => { const pp = orderPriceParts(o); return `<b>${pp.product === null ? '—' : fmt(pp.product)}</b><div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</span>${workQueue ? `<label class="work-calls"><span>${L('اتصالات', 'Calls')}</span>${callsCell(o)}</label>` : ''}<span class="muted work-card-date">${esc(o.day)}</span>
+        ${ship ? `<span class="pill work-ship-status" style="background:${admin ? shipColorAdmin(ship.status_code) : (SHIP_COLORS[ship.status_code] || '#9AA3AB')}">${esc(ship.status_name)}</span>` : ''}
         ${rowActions(o, ship)}
       </div></div>`;
-  }).join('');
+  }).join('') : '';
 
   return `<div class="card table-card orders-table-card${workQueue ? ' dorvilo-work-table-card' : ' '}">
     ${workQueue ? '' : `<div class="toolbar"><div class="spacer"></div><span class="bulk-actions${selectedIds.length ? ' is-visible' : ''}" id="bulk-actions" aria-hidden="${!selectedIds.length}">
@@ -3053,7 +3061,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
     ${orderStatusBar}
     ${orders.length && (admin || workQueue) ? `<div class="dorvilo-sel-all-mobile"><label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>${L('تحديد الكل', 'Select all')}</span></label></div>` : ''}
     ${orders.length ? `<div class="table-scroll orders-scroll" tabindex="0" aria-label="${L('جدول الطلبات، الأسهم يمينًا ويسارًا لتمرير الجدول فقط', 'Orders table, arrow keys scroll the table only')}"><table${workQueue ? ' class="dorvilo-work-table"' : ' '}>${workQueue ? '<colgroup><col class="wc-sel"><col class="wc-customer"><col class="wc-phone"><col class="wc-zone"><col class="wc-subzone"><col class="wc-date"><col class="wc-price"><col class="wc-calls"><col class="wc-local"><col class="wc-company"><col class="wc-notes"><col class="wc-qty"><col class="wc-actions"></colgroup>' : ''}<thead><tr>
-      <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>${workQueue ? `<th>${L('اتصالات', 'Calls')}</th>` : ''}
+      <th>${(admin || workQueue) ? `<label class="dorvilo-sel dorvilo-sel-all"><input type="checkbox" class="sel-all dorvilo-sel-box" title="تحديد كل الطلبات الظاهرة" aria-label="تحديد كل الطلبات الظاهرة"><span>تحديد الكل</span></label>` : `<input type="checkbox" class="sel-all" title="تحديد كل الطلبات">`}</th><th>${L('الزبون / المنتج', 'Customer / Product')}</th><th>${L('الهاتف', 'Phone')}</th><th>${L('المنطقة', 'Region')}</th><th>${L('الفرعية', 'Sub-region')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('السعر', 'Price')}</th>${workQueue ? `<th>${L('اتصالات', 'Calls')}</th>` : ''}
       ${workQueue ? '' : `<th>${L('حالة الطلب', 'Order status')}</th>`}<th>${L('المنتج محليًا', 'Local product')}</th><th>${L('المنتج', 'Product')}</th><th>${L('ملاحظات', 'Notes')}</th><th class="work-qty-head">${L('الكمية', 'Qty')}</th><th class="work-actions-head" aria-label="${L('الإجراءات', 'Actions')}"></th></tr></thead>
       <tbody>${rows}</tbody></table></div><div class="mobile-cards">${cards}</div>`
     : `<div class="empty"><div class="big">📭</div><b>${L('لا طلبات ظاهرة مطابقة', 'No matching visible orders')}</b><div>${L('المرفوعة لشركة التوصيل لا تظهر في الجدول؛ زامِن Google Sheet', 'Uploaded orders do not appear in the table; sync Google Sheet')}</div></div>`}
@@ -4118,7 +4126,7 @@ function renderShipments() {
   for (const x of cs) csCounts.set(x.status_code, (csCounts.get(x.status_code) || 0) + 1);
   const allTowardStatuses = TOWARD_CUSTOMER_SHIP_STATUSES;
   const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone, sheetProductNameOf(x)].join(' ').includes(cSearch)));
-  const cRows = csShown.map((x) => `<tr>
+  const cRows = isPhoneViewport() ? '' : csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(x.company_created_at || '')}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${companyNoteHtml(x)}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
@@ -4143,7 +4151,7 @@ function renderShipments() {
       ${aBubble('in-transit', 'قيد التوصيل', cs.length, '#10243E')}
       ${allTowardStatuses.map(([c, n]) => aBubble(c, allCompany.find((x) => x.status_code === c)?.status_name || n, csCounts.get(c) || 0, shipColorAdmin(c))).join('')}
     </div>` : '';
-  const aRows = aShown.map((x) => `<tr>
+  const aRows = isPhoneViewport() ? '' : aShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" dir="ltr">${esc(x.code)}</a></div>
         <div class="cell-sub">${esc(x.company_created_at || '')}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '—')}</div>
@@ -4158,6 +4166,17 @@ function renderShipments() {
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع</span>'}</td>
       <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</td>
     </tr>`).join('');
+  const shipCard = (x, adminCard) => `<article class="order-card ship-card">
+      <div class="ship-card-head"><a href="#" class="company-detail ship-card-code" data-code="${esc(x.code)}" dir="ltr">${esc(x.code)}</a>
+        <span class="pill work-ship-status" style="background:${adminCard ? shipColorAdmin(x.status_code) : (SHIP_COLORS[x.status_code] || '#9AA3AB')}">${esc(x.status_name || x.status_code)}</span></div>
+      <div class="ship-card-name">${esc(x.recipient_name || '—')}</div>
+      <div class="ship-card-product">${esc(sheetProductNameOf(x) || '—')}</div>
+      <div class="ship-card-meta"><span dir="ltr">${esc(x.recipient_mobile || '')}</span><span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
+      ${x.attempts != null ? `<div class="cell-sub">محاولات: ${esc(x.attempts)}</div>` : ''}${companyNoteHtml(x)}
+      ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${fmt(x.price || 0)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount || x.delivered_amount || 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
+      <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
+      <div class="ship-card-foot"><span class="muted">${esc(x.company_created_at || '')}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span>${x.tracking_url ? `<a class="ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener">تتبع</a>` : ''}</div>
+    </article>`;
   $('#content').innerHTML = `${admin ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
@@ -4175,7 +4194,7 @@ function renderShipments() {
       <button type="button" class="btn primary" id="company-full-sync">سحب كل بيانات شركة التوصيل الآن</button></div>
       <div id="company-full-sync-progress" class="muted" role="status" aria-live="polite"></div>
       ${aBubbles}
-      ${aShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود / التاريخ</th><th>الزبون</th><th>المنتج</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${aRows}</tbody></table></div>
+      ${aShown.length ? `${isPhoneViewport() ? `<div class="mobile-cards ship-cards">${aShown.map((x) => shipCard(x, true)).join('')}</div>` : `<div class="table-scroll ship-table-scroll"><table><thead><tr><th>الكود / التاريخ</th><th>الزبون</th><th>المنتج</th><th>الحالة</th><th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th><th></th></tr></thead><tbody>${aRows}</tbody></table></div>`}
       ${aShownAll.length > aShown.length ? `<div class="dorvilo-more"><span>المعروض في الجدول ${aShown.length} من ${aShownAll.length}</span><button type="button" class="btn outline" id="admin-ship-more">عرض المزيد</button></div>` : ''}`
       : `<div class="empty"><div class="big">🏢</div><b>${cs.length ? 'لا شحنات في هذه الحالة' : 'لا طلبيات قيد التوصيل نحو الزبون'}</b><div>النظام يحدّث بيانات شركة التوصيل كل ثلاث دقائق</div></div>`}
     </div></div>` : `
@@ -4191,7 +4210,7 @@ function renderShipments() {
         <button type="button" class="ship-status-chip ${cFilter === 'all' ? 'active' : ''}" data-ship-status="all">كل قيد التوصيل <span class="n">${cs.length}</span></button>
         ${allTowardStatuses.map(([c, n]) => `<button type="button" class="ship-status-chip ${cFilter === c ? 'active' : ''}" data-ship-status="${c}">${esc(n)} <span class="n">${csCounts.get(c) || 0}</span></button>`).join('')}
       </div>
-      ${csShown.length ? `<div class="table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`
+      ${csShown.length ? `${isPhoneViewport() ? `<div class="mobile-cards ship-cards">${csShown.map((x) => shipCard(x, false)).join('')}</div>` : `<div class="table-scroll ship-table-scroll"><table><thead><tr><th>الكود</th><th>الزبون</th><th>الحالة</th>${confirmationView ? '' : '<th>السعر / الشحن</th><th>المحصّل / المستحق لك</th><th>الدفع لك</th>'}<th></th></tr></thead><tbody>${cRows}</tbody></table></div>`}`
       : `<div class="empty"><div class="big">🏢</div><b>${allCompany.length ? 'لا شحنات قيد التوصيل' : 'لم تُجلب بيانات الشركة بعد'}</b><div>${allCompany.length ? 'كل الشحنات قيد التوصيل تظهر هنا بغض النظر عن الفترة' : confirmationView ? 'ستظهر الشحنات هنا عند جلبها من الشركة' : 'اضغط زر الجلب لعرض كل الشحنات والمبالغ'}</div></div>`}
     </div>
     `}

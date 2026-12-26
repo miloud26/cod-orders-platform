@@ -25,10 +25,10 @@
   if(localStorage.theme==='dark')document.documentElement.classList.add('boot-dark');
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=224" as="script">
-<link rel="preload" href="/styles.css?v=80" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/app.js?v=225" as="script">
+<link rel="preload" href="/styles.css?v=81" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=1" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=80"><link rel="stylesheet" href="/brand.css?v=1"></noscript>
+<noscript><link rel="stylesheet" href="/styles.css?v=81"><link rel="stylesheet" href="/brand.css?v=1"></noscript>
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -116,6 +116,7 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 <script>try{document.getElementById('page-title').textContent=document.documentElement.dataset.routeTitle||''}catch(e){}</script>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
-<script src="/app.js?v=224"></script>
+<script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
+<script defer src="/app.js?v=225"></script>
 </body>
 </html>

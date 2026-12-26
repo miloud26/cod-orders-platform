@@ -417,6 +417,9 @@ async function notifyPush({ title, body, url = '/overview', tag = 'dorvilo', rol
 }
 const notifyPushLater = (event) => { void notifyPush(event); };
 let lastAutomationAt=0;
+// كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
+// فيبطل الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
+const bootstrapCache=new Map();
 function runCrmAutomations(force=false){
   if(!force && Date.now()-lastAutomationAt<60000) return null;
   lastAutomationAt=Date.now();
@@ -2706,8 +2709,13 @@ const server = createServer(async (req, res) => {
         backfillPayoutShipmentDetails();
       }
       detectStoredCompanyPayoutOnce();
+      runCrmAutomations();
+      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
+      const bootKey = `${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
+      const bootHit = bootstrapCache.get(bootKey);
+      if (bootHit && Date.now() - bootHit.at < 20000) return sendJson(res, 200, bootHit.payload);
       const ordersRaw = visibleOrders(user);
-      runCrmAutomations(); const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map(({ sheet_data, dedupe_key, ...o }) => stripNulls(o));
+      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map(({ sheet_data, dedupe_key, ...o }) => stripNulls(o));
       const catalog = listCatalog(db);
       const linkedOrders = ordersForLink();
       const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
@@ -2715,7 +2723,7 @@ const server = createServer(async (req, res) => {
       const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
       const companyShipments = visibleCompanyShipments(user, companyAll, ordersRaw, shipments);
       const stats = computeStats(ordersRaw, shipments);
-      return sendJson(res, 200, {
+      const bootPayload = {
         user: ownAccount(user), orders,
         shipments: shipmentsForUser(user, shipments).map(stripNulls),
         companyShipments: shipmentsForUser(user, companyShipments).map(stripNulls),
@@ -2730,7 +2738,10 @@ const server = createServer(async (req, res) => {
         workers: user.role === 'admin' ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' ORDER BY id").all().map(publicPerson) : [],
         notifications: listNotifications(db,user,50), callbacksDue: dueCallbacks(db,user),
         financeDiscrepancies: user.role==='admin' ? financeDiscrepancies(db) : [],
-      });
+      };
+      bootstrapCache.set(bootKey, { at: Date.now(), payload: bootPayload });
+      if (bootstrapCache.size > 20) bootstrapCache.delete(bootstrapCache.keys().next().value);
+      return sendJson(res, 200, bootPayload);
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
