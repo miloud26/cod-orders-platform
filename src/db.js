@@ -380,6 +380,7 @@ try { db.exec("ALTER TABLE users ADD COLUMN person_code TEXT NOT NULL DEFAULT ''
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN password_must_change INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE sales_channels ADD COLUMN fetch_url_enc TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
 db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,

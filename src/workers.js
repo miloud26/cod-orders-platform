@@ -208,6 +208,67 @@ export function attributeReceivedOrdersToConf004(db) {
   setSetting(db, CONF004_ATTRIBUTION_KEY, JSON.stringify({ workerId: worker.id, count: orders.length, at: nowIso() }));
   return { done: true, found: true, workerId: worker.id, userName: displayName(worker), count: orders.length };
 }
+// طلب ميلود 2026-12-26: كل الطلبات المسلمة كليًا باسم CONF-004 حتى
+// تظهر في أرباحه. النسبة القديمة كانت مرة واحدة، فالمسلمة بعدها أو
+// شحنات الشركة المسلمة بلا طلبية محلية مرتبطة لم تكن تظهر له. هنا
+// تُنسب كل مسلمة حالية مرة واحدة: الطلبية المحلية المرتبطة بشحنة DTR
+// (برقمها أو كود التتبع) باسمه، وكل شحنة شركة DTR موسومة باسمه،
+// دون تغيير أي حالة أو مبلغ. إن لم يوجد العامل لا يُخترع ولا يُضبط
+// شاهد الإتمام.
+export const CONF004_DELIVERED_KEY = 'attributeAllDeliveredToConf00420261226';
+export const CONF004_DELIVERED_SOURCE = 'conf-004-delivered-20261226';
+export function attributeAllDeliveredToConf004(db) {
+  if (getSetting(db, CONF004_DELIVERED_KEY)) return { done: true, already: true, count: 0 };
+  ensurePersonCodes(db);
+  try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
+  const worker = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='confirmation' AND (person_code='CONF-004' OR worker_code='CONF-004') ORDER BY id LIMIT 1`).get();
+  if (!worker) return { done: false, found: false, count: 0 };
+  const localShips = db.prepare('SELECT order_id, code, status_code, created_at, updated_at FROM shipments').all();
+  const deliveredAtByOrder = new Map();
+  const orderByCode = new Map();
+  for (const sh of localShips) {
+    if (sh.code) orderByCode.set(sh.code, sh.order_id);
+    if (sh.status_code === 'DTR') deliveredAtByOrder.set(sh.order_id, sh.updated_at || sh.created_at || '');
+  }
+  let companyDelivered = [];
+  try { companyDelivered = db.prepare(`SELECT code, ref_number, delivered_or_returned_date,
+      delivery_date, company_created_at, updated_at FROM company_shipments WHERE status_code='DTR'`).all(); } catch { /* لا جدول شركة */ }
+  for (const cs of companyDelivered) {
+    const at = cs.delivered_or_returned_date || cs.delivery_date || cs.updated_at || cs.company_created_at || '';
+    const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
+    const orderId = refId || orderByCode.get(cs.code) || 0;
+    if (orderId && !deliveredAtByOrder.has(orderId)) deliveredAtByOrder.set(orderId, at);
+  }
+  const orders = db.prepare('SELECT id, created_at, updated_at, confirmed_at, assigned_at, worked_at FROM orders ORDER BY id').all()
+    .filter((o) => deliveredAtByOrder.has(o.id));
+  const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
+    assignment_source=?, worked_by_id=?, worked_at=COALESCE(worked_at,?),
+    confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
+  for (const o of orders) {
+    const at = o.confirmed_at || o.worked_at || o.assigned_at || o.updated_at || o.created_at || nowIso();
+    upd.run(worker.id, at, CONF004_DELIVERED_SOURCE, worker.id, at, worker.id, at, o.id);
+  }
+  let companyCount = 0;
+  try { companyCount = db.prepare("UPDATE company_shipments SET attributed_worker_id=? WHERE status_code='DTR'")
+    .run(worker.id).changes; } catch { /* لا جدول شركة */ }
+  const linkedOrderIds = new Set(orders.map((o) => o.id));
+  const unlinkedCompany = companyDelivered.filter((cs) => {
+    const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
+    const orderId = refId || orderByCode.get(cs.code) || 0;
+    return !orderId || !linkedOrderIds.has(orderId);
+  }).length;
+  try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(worker.id, displayName(worker), 'CONF-004', displayName(worker),
+    worker.username || '', 'confirmation', 'نسبة كل الطلبات المسلمة كليًا', 'user', String(worker.id),
+    `${orders.length} طلبية مسلمة و${companyCount} شحنة شركة مسلمة باسم ${displayName(worker)} (CONF-004)`, nowIso()); } catch { /* التدقيق لا يكسر النسبة */ }
+  const result = { done: true, found: true, workerId: worker.id, userName: displayName(worker),
+    count: orders.length, deliveredOrders: orders.length,
+    deliveredCompanyShipments: companyCount, unlinkedCompanyShipments: unlinkedCompany,
+    totalDelivered: orders.length + unlinkedCompany };
+  setSetting(db, CONF004_DELIVERED_KEY, JSON.stringify({ ...result, at: nowIso() }));
+  return result;
+}
 // ملف حرفي لكل هاتف: يُعاد حسابه من الطلبات والشحنات ويُحفظ، فيتحدث
 // كلما ظهر الرقم نفسه أو تغيرت حالة شحنته. القاعدة المعلنة للتنبيه:
 // غير موثوق إن مرتجعات>=2 ونسبة الاستلام<50% أو ملغاة>=3؛
@@ -321,25 +382,47 @@ export function workerStats(db, workerId, from = '', to = '') {
   };
   const orders = db.prepare('SELECT * FROM orders WHERE assigned_to_id=? OR worked_by_id=? OR confirmed_by_id=?')
     .all(workerId, workerId, workerId).filter((o) => inRange(o.day || String(o.created_at || '').slice(0, 10)));
-  const shipByOrder = new Map(db.prepare('SELECT order_id,status_code,code,created_at,updated_at FROM shipments').all()
-    .map((s) => [s.order_id, s]));
-  const companyByRef = new Map();
-  try { for (const s of db.prepare('SELECT ref_number,status_code,code,company_created_at,delivered_or_returned_date,updated_at FROM company_shipments').all())
-    if (s.ref_number) companyByRef.set(s.ref_number, s); } catch {}
+  const localShips = db.prepare('SELECT order_id,status_code,code,created_at,updated_at FROM shipments').all();
+  const shipByOrder = new Map(localShips.map((s) => [s.order_id, s]));
+  const orderByCode = new Map(localShips.filter((s) => s.code).map((s) => [s.code, s.order_id]));
+  const companyByRef = new Map(); const companyByCode = new Map(); let companyShips = [];
+  try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
+  try { companyShips = db.prepare('SELECT ref_number,status_code,code,company_created_at,delivered_or_returned_date,delivery_date,updated_at,attributed_worker_id FROM company_shipments').all();
+    for (const s of companyShips) { if (s.ref_number) companyByRef.set(s.ref_number, s); if (s.code) companyByCode.set(s.code, s); } } catch {}
+  const allOrderIds = new Set(db.prepare('SELECT id FROM orders').all().map((o) => o.id));
   let assigned = 0, confirmed = 0, delivered = 0, returned = 0, uploaded = 0, cancelled = 0;
   for (const o of orders) {
-    const ship = shipByOrder.get(o.id) || companyByRef.get(`ORD-${o.id}`);
-    const shipAt = ship?.delivered_or_returned_date || ship?.updated_at || '';
+    const localShip = shipByOrder.get(o.id);
+    const candidates = [localShip, companyByRef.get(`ORD-${o.id}`),
+      localShip?.code ? companyByCode.get(localShip.code) : null].filter(Boolean);
+    // المسلمة عند الشركة قد تكون DTR في company_shipments بينما صف
+    // الشحنة المحلي أقدم؛ نأخذ DTR إن وجدت حتى لا تختفي من الأرباح.
+    const ship = candidates.find((x) => x.status_code === 'DTR') || candidates[0] || null;
+    const shipAt = ship?.delivered_or_returned_date || ship?.delivery_date || ship?.updated_at || '';
     const uploadAt = ship?.company_created_at || ship?.created_at || shipAt;
     const workAt = [o.worked_at, o.confirmed_at, o.assigned_at, o.created_at].filter(Boolean).sort().at(-1) || '';
-    if (afterReset(workAt)) assigned++;
+    // مسلمة CONF-004 المنسوبة بأمر ميلود تُحسب كليًا ولو سبقت إعادة
+    // تعيين حسابه، فلا تختفي من أرباحه.
+    const allDelivered = o.assignment_source === CONF004_DELIVERED_SOURCE && ship?.status_code === 'DTR';
+    if (allDelivered || afterReset(workAt)) assigned++;
     if ((isConfirmedStatus(o.status) || o.confirmed_by_id === workerId)
-      && afterReset(o.confirmed_at || o.updated_at, o.created_at)) confirmed++;
+      && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
     if (String(o.status || '').includes('ملغ') && afterReset(o.updated_at, o.created_at)) cancelled++;
-    if (ship && afterReset(uploadAt, o.created_at)) uploaded++;
-    if (ship?.status_code === 'DTR' && afterReset(shipAt, o.updated_at || o.created_at)) delivered++;
+    if (ship && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
+    if (ship?.status_code === 'DTR' && (allDelivered || afterReset(shipAt, o.updated_at || o.created_at))) delivered++;
     if (['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
       && afterReset(shipAt, o.updated_at || o.created_at)) returned++;
+  }
+  // شحنات شركة مسلمة منسوبة للعامل بلا طلبية محلية مرتبطة: تُحسب
+  // مسلمة له مرة واحدة، والمرتبطة محسوبة أعلاه فلا ازدواج.
+  for (const cs of companyShips) {
+    if (cs.status_code !== 'DTR' || Number(cs.attributed_worker_id) !== Number(workerId)) continue;
+    const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
+    const linkedId = refId || orderByCode.get(cs.code) || 0;
+    if (linkedId && allOrderIds.has(linkedId)) continue;
+    const day = String(cs.delivered_or_returned_date || cs.delivery_date || cs.company_created_at || cs.updated_at || '').slice(0, 10);
+    if (!inRange(day)) continue;
+    assigned++; confirmed++; uploaded++; delivered++;
   }
   return { assigned, confirmed, delivered, returned, uploaded, cancelled,
     confirmationRate: assigned ? Math.round((confirmed / assigned) * 100) : null,

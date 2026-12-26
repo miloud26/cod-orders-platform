@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004 } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004 } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
@@ -383,6 +383,9 @@ ensurePersonCodes(db); ensureCrmTables(db);
 // طلب ميلود 2026-12-25: كل الطلبات المستلمة/المؤكدة الحالية باسم CONF-004،
 // مرة واحدة عند أول إقلاع يوجد فيه، دون تغيير حالات أو مبالغ.
 attributeReceivedOrdersToConf004(db);
+// طلب ميلود 2026-12-26: كل المسلمة كليًا باسم CONF-004 حتى تظهر في أرباحه،
+// مرة واحدة، دون تغيير حالات أو أموال.
+attributeAllDeliveredToConf004(db);
 // الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
 autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
@@ -704,7 +707,7 @@ const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) re
   const ids = new Set(orders.map((o) => o.id)); return (rows || []).filter((x) => ids.has(x.order_id)); };
 const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConfirmation(user)) return rows;
   const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
-  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code)); };
+  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code) || Number(x.attributed_worker_id) === Number(user.id)); };
 const attachPhoneProfiles = (orders) => { const profiles = refreshPhoneProfiles(db);
   // bootstrap يحمل ملخص الشارة فقط؛ تاريخ الهاتف الكامل يُجلب عند الضغط،
   // فلا يتكرر تاريخ كل هاتف داخل كل طلبية عند كل تحميل.

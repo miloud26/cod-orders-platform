@@ -3029,7 +3029,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=243') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=244') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3446,6 +3446,43 @@ try {
         && rows[1].assigned_to_id === wid && rows[1].total === 220
         && rows[2].assigned_to_id === null && rows[2].status === 'ملغاة',
       JSON.stringify({ missing, first, rows }));
+    d.close(); }
+  // كل المسلمة كليًا إلى CONF-004: مرتبطة وغير مرتبطة، وتظهر في أرباحه
+  { const { openDb } = await import('../src/db.js');
+    const { attributeAllDeliveredToConf004, workerEarnings, resetWorkerAccount } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'conf004-delivered.db'));
+    const missing = attributeAllDeliveredToConf004(d);
+    const now = new Date().toISOString();
+    const w = d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('conf4d','عامل أربعة','x','confirmation',1,?,'CONF-004','CONF-004')").run(now);
+    const wid = Number(w.lastInsertRowid);
+    const other = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('otherd','عامل آخر','x','confirmation',1,?,'CONF-009','CONF-009')").run(now).lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,day,created_at,updated_at,assigned_to_id) VALUES(?,?,?,?,?,?,?,?,?,?)");
+    const o1 = Number(insO.run('c4d-1','منتج','زبون','0911',110,'مرفوعة لشركة التوصيل','2026-12-20',now,now,other).lastInsertRowid);
+    const o2 = Number(insO.run('c4d-2','منتج','زبون','0912',220,'مرفوعة لشركة التوصيل','2026-12-20',now,now,other).lastInsertRowid);
+    const o3 = Number(insO.run('c4d-3','منتج','زبون','0913',330,'مؤكدة','2026-12-20',now,now,other).lastInsertRowid);
+    d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(o1, 'C4D-1', 'OTD', 'قيد التوصيل', now, now);
+    const insC = d.prepare("INSERT INTO company_shipments(code,ref_number,status_code,status_name,delivered_or_returned_date,company_created_at,updated_at,total_amount) VALUES(?,?,?,?,?,?,?,?)");
+    insC.run('C4D-1', '', 'DTR', 'تم التسليم', '2026-12-21', now, now, 110);
+    insC.run('C4D-2', `ORD-${o2}`, 'DTR', 'تم التسليم', '2026-12-21', now, now, 220);
+    insC.run('C4D-3', '', 'DTR', 'تم التسليم', '2026-12-21', now, now, 440);
+    insC.run('C4D-4', '', 'OTD', 'قيد التوصيل', null, now, now, 550);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',5,'LYD',?)").run(wid, now);
+    resetWorkerAccount(d, wid, null);
+    const first = attributeAllDeliveredToConf004(d);
+    const earn = workerEarnings(d, wid);
+    const rows = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source FROM orders ORDER BY id').all();
+    const company = d.prepare('SELECT code,status_code,total_amount,attributed_worker_id FROM company_shipments ORDER BY code').all();
+    const second = attributeAllDeliveredToConf004(d);
+    check('كل المسلمة كليًا إلى CONF-004 وتظهر في أرباحه بلا ازدواج أو تغيير حالة أو مال',
+      missing.found === false && first.deliveredOrders === 2 && first.deliveredCompanyShipments === 3
+        && first.unlinkedCompanyShipments === 1 && first.totalDelivered === 3 && second.already === true
+        && earn.stats.delivered === 3 && earn.stats.confirmed === 3 && earn.basisCount === 3 && earn.due === 15
+        && rows[0].assigned_to_id === wid && rows[1].assigned_to_id === wid && rows[2].assigned_to_id === other
+        && rows[0].status === 'مرفوعة لشركة التوصيل' && rows[0].total === 110 && rows[1].total === 220
+        && company.filter((x) => x.status_code === 'DTR').every((x) => x.attributed_worker_id === wid)
+        && company.find((x) => x.code === 'C4D-4').attributed_worker_id === null,
+      JSON.stringify({ missing, first, earn: earn.stats, due: earn.due, rows, company }));
     d.close(); }
   // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
   { const { openDb } = await import('../src/db.js');

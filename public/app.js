@@ -2924,9 +2924,9 @@ async function renderEarnings() {
     <div class="card" style="text-align:center;padding:28px">
       ${e.resetAt ? `<div class="muted">حسابك من جديد منذ ${esc(String(e.resetAt).replace('T', ' ').slice(0, 16))}</div>` : ''}
       <div class="muted">${c.type === 'salary' ? 'راتبك الشهري' : 'أرباحك المستحقة في الفترة'}</div>
-      <div style="font-size:42px;font-weight:900;color:#D9480F">${fmt(e.due)} ${esc(c.currency)}</div>
+      <div style="font-size:42px;font-weight:900;color:#D9480F">${c.type === 'commission' && !c.amount ? '—' : fmt(e.due) + ' ' + esc(c.currency)}</div>
       <div class="muted">${c.type === 'salary' ? 'مفاهمتك راتب شهري ثابت'
-        : `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}`}</div>
+        : c.amount ? `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}` : `مبلغ العمولة غير مضبوط بعد من المدير · المحسوبة ${e.basisCount}`}</div>
     </div>
     <div class="work-counters">
       <div class="work-counter"><b>${st.assigned}</b><span>طلبياتك</span></div>
