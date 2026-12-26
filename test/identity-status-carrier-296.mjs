@@ -91,5 +91,13 @@ const serverSrc = readFileSync(new URL('../server.js', import.meta.url), 'utf8')
 check('كلمة مرور البيئة تصل عميل الشحن لا مؤشر الإعدادات فقط',
   serverSrc.includes('process.env.ACCURATESS_PASSWORD') && serverSrc.includes('deliveryCredentials()'));
 
+check('v298: بيانات البيئة لمساحة صاحب المنصة أو حساب مطابق فقط',
+  serverSrc.includes('platformOwnerWorkspace') && serverSrc.includes('envPasswordApplies'));
+check('v298: محاولة غير مضبوطة لا تحجب والحسم التلقائي قبل الرفع',
+  serverSrc.includes("غير مضبوطة/.test") && serverSrc.includes('await syncCompanyShipments(actor)'));
+const accSrc = readFileSync(new URL('../src/accuratess.js', import.meta.url), 'utf8');
+check('v298: فشل تسجيل دخول الشركة مرحلة قبل إنشاء الشحنة',
+  accSrc.includes("phase: 'login'") && serverSrc.includes("e.phase === 'login'"));
+
 console.log(failures ? `\n❌ فشل ${failures} فحص v296` : '\n✅ كل فحوص v296 ناجحة');
 process.exit(failures ? 1 : 0);

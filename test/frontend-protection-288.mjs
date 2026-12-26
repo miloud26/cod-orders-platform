@@ -35,9 +35,9 @@ for (const f of ['index.html', 'landing.html', 'pricing.html', 'signup.html']) {
   const html = readFileSync(join(ROOT, 'public', f), 'utf8');
   check(`${f}: بلا تعليقات HTML`, !html.includes('<!--'));
 }
-check('index.html يشير v297', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=297'));
-check('sw.js كاش v297', readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8').includes('korvex-shell-v297'));
+check('index.html يشير v298', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=298'));
+check('sw.js كاش v298', readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8').includes('korvex-shell-v298'));
 check('frontend-src موجود محليًا', existsSync(join(ROOT, 'frontend-src', 'app.js')));
 
-console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ حماية الواجهة v297 ناجحة');
+console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ حماية الواجهة v298 ناجحة');
 process.exit(failures ? 1 : 0);

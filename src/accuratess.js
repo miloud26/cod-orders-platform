@@ -45,12 +45,15 @@ export class Accuratess {
   }
 
   async login() {
-    if (!this.configured) throw Object.assign(new Error('بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات'), { status: 400 });
-    const data = await this.raw(
-      'mutation Login($input: LoginInput!) { login(input: $input) { token } }',
-      { input: { username: this.username, password: this.password, rememberMe: true } }, false);
+    if (!this.configured) throw Object.assign(new Error('بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات'), { status: 400, phase: 'login' });
+    let data;
+    try {
+      data = await this.raw(
+        'mutation Login($input: LoginInput!) { login(input: $input) { token } }',
+        { input: { username: this.username, password: this.password, rememberMe: true } }, false);
+    } catch (e) { e.phase = 'login'; throw e; }
     this.token = data?.login?.token || '';
-    if (!this.token) throw Object.assign(new Error('فشل تسجيل الدخول لشركة التوصيل'), { status: 502 });
+    if (!this.token) throw Object.assign(new Error('فشل تسجيل الدخول لشركة التوصيل'), { status: 502, phase: 'login' });
     return true;
   }
 

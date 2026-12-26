@@ -612,15 +612,30 @@ if (totalChanges(db) !== bootChanges) {
 // لا روابط قدرية ولا أسماء حسابات مدمجة في الكود: التكاملات من
 // الإعدادات المشفرة أو متغيرات البيئة فقط، والغياب يفشل مغلقًا.
 function deliveryCredentials() {
-  const username = String(getSetting(db, 'accuratessUsername') || (activeWorkspaceId > 1 ? '' : process.env.ACCURATESS_USERNAME || '')).trim();
+  const storedUsername = String(getSetting(db, 'accuratessUsername') || '').trim();
+  const envUsername = String(process.env.ACCURATESS_USERNAME || '').trim();
+  const envPassword = String(process.env.ACCURATESS_PASSWORD || '').trim();
+  // v298: بيانات البيئة لصاحب المنصة وحده. مساحته قد تكون الرئيسية (1)
+  // أو مساحة مستأجر باسمه نفسه (رابطه الشخصي)، فحصرها في 1 كان يجعل
+  // المزامنة تقول «غير مربوطة» رغم v297. مستأجر آخر لا يرثها أبدًا،
+  // إلا إن ضبط اسم حساب الشركة نفسه المضبوط في البيئة فكلمة مرور
+  // البيئة لذلك الحساب بعينه.
+  let platformOwnerWorkspace = activeWorkspaceId === 1;
+  if (!platformOwnerWorkspace) {
+    try {
+      const owner = String(workspaceOwnerUsername(activeWorkspaceId) || '').trim().toLowerCase();
+      const platformOwner = String(workspaceOwnerUsername(1) || '').trim().toLowerCase();
+      platformOwnerWorkspace = !!owner && owner === platformOwner;
+    } catch { platformOwnerWorkspace = false; }
+  }
+  const username = storedUsername || (platformOwnerWorkspace ? envUsername : '');
   let password = decryptSecret(APP_SECRET, getSetting(db, 'accuratessPasswordEnc'));
-  // v297: كلمة مرور البيئة مصدر معتمد لمساحة العمل الرئيسية مثل اسم
-  // المستخدم تمامًا. غيابها من العميل كان يجعل الرفع يفشل «غير مضبوطة»
-  // رغم أن الإعدادات تعرض «مربوطة». إن تعذّر فك المحفوظة (تغيّر
-  // APP_SECRET) نستعمل البيئة ونعيد تشفيرها بالمفتاح الحالي للشفاء.
-  if (!password && activeWorkspaceId === 1 && process.env.ACCURATESS_PASSWORD) {
-    password = String(process.env.ACCURATESS_PASSWORD).trim();
-    if (password) { try { setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, password)); } catch { /* البيئة تكفي للتشغيل */ } }
+  const envPasswordApplies = platformOwnerWorkspace
+    || (!!username && !!envUsername && username.toLowerCase() === envUsername.toLowerCase());
+  if (!password && envPasswordApplies && envPassword) {
+    password = envPassword;
+    try { setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, password)); } catch { /* البيئة تكفي للتشغيل */ }
+    if (!storedUsername && username) { try { setSetting(db, 'accuratessUsername', username); } catch { /* */ } }
   }
   return { username, password: String(password || '').trim() };
 }
@@ -729,7 +744,7 @@ function publicSettings() {
     appsScriptTokenSet: !!(getSetting(db, 'appsScriptTokenEnc') || getSetting(db, 'appsScriptToken') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_TOKEN)),
     sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
-    accuratessUsername: getSetting(db, 'accuratessUsername'),
+    accuratessUsername: deliveryCredentials().username,
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
     productWeights, studies,
@@ -1182,8 +1197,29 @@ async function shipOrder(order, params, actor) {
     throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
   }
   ensureShipmentAttempts();
-  if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
-    throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة غامضة عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة أولًا لحسمها بمرجع ORD-${order.id}`);
+  let priorAttempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?').get(order.id);
+  if (priorAttempt && /غير مضبوطة/.test(String(priorAttempt.error || ''))) {
+    // خطأ «غير مضبوطة» يحدث قبل أي نداء للشركة حتمًا: لم تُنشأ شحنة،
+    // فالمحاولة ليست غامضة ولا تحجب الرفع (891/899/906/911/916).
+    db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+    priorAttempt = null;
+  }
+  if (priorAttempt) {
+    // حسم تلقائي بمزامنة كاملة قبل الحجب: مرجع موجود = مرفوعة،
+    // وسحب مكتمل بلا مرجع = لم تُنشأ فيُكمل الرفع في نفس الطلب.
+    if (!deliveryClient().configured) {
+      throw httpError(400, `الطلب ${order.id}: بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات`);
+    }
+    await syncCompanyShipments(actor);
+    if (orderCarrierShipment(order.id)) {
+      throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+    }
+    if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
+      throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة غامضة عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة أولًا لحسمها بمرجع ORD-${order.id}`);
+    }
+  }
+  if (!deliveryClient().configured) {
+    throw httpError(400, `الطلب ${order.id}: بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات`);
   }
   if (!Number.isInteger(Number(order.quantity)) || Number(order.quantity) < 1
     || Number(order.quantity) > 100000) {
@@ -1310,7 +1346,7 @@ async function shipOrder(order, params, actor) {
       if (/recipient ?mobile|رقم هاتف/i.test(e.message) && e.status === 400) continue;
       // رفض تحقق صريح = لم تُنشأ شحنة: تُمسح المحاولة ويُسمح بالتصحيح.
       // غيره (مهلة/شبكة/502) غامض: تبقى المحاولة مانعة للتكرار.
-      if (e.status === 400 && e.graphqlErrors?.length) {
+      if (e.status === 400 || e.phase === 'login') {
         db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
       } else {
         db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
@@ -2897,7 +2933,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 297 });
+      return sendJson(res, 200, { ok: true, version: 298 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
