@@ -681,6 +681,14 @@ export function workerEarnings(db, workerId, from = '', to = '') {
   ensureWorkerCodes(db);
   const user = publicPerson(db.prepare('SELECT id,username,full_name,person_code,role,active,worker_code,product_assignment_enabled,assigned_product,last_seen_at,created_at FROM users WHERE id=?').get(workerId));
   if (!user) return null;
+  // صورة ميلود 2026-12-26: أرباح CONF-004 أظهرت مستلمة 0 رغم تثبيت
+  // الـ85. السبب أن تصحيح الـ85 كان يعمل عند الإقلاع فقط: نسخة خادم
+  // أقدم أو استعادة قاعدة أحدث أثناء الطلب تعيد المسلمة إلى ADM-001
+  // ولا يُعاد التصحيح قبل الحساب. هنا يُعاد تطبيقه قبل حساب أرباحها
+  // مباشرة فتظهر الـ85 وعمولتها دائمًا، وبلا كتابة إن كانت صحيحة.
+  if (user.personCode === 'CONF-004') {
+    try { fixDeliveredAttribution85(db); } catch (e) { console.warn('تعذر تصحيح نسبة الـ85 قبل حساب الأرباح:', e.message); }
+  }
   const comp = db.prepare('SELECT * FROM worker_compensation WHERE user_id=?').get(workerId)
     || { type: 'commission', basis: 'delivered', amount: 0, currency: 'LYD' };
   const stats = workerStats(db, workerId, from, to);

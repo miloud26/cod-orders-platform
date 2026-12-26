@@ -3031,7 +3031,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=249') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=250') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3545,7 +3545,9 @@ try {
     const company = d.prepare('SELECT attributed_worker_id,total_amount FROM company_shipments WHERE code=?').get('SPLIT-1');
     const confEarn = workerEarnings(d, conf);
     const admEarn = workerEarnings(d, adm);
-    const second = splitConfirmedAttributionByDate(d);
+    // بعد تصحيح الـ85 (يُفعَّل قبل أرباح CONF-004) المسلمة محكومة به
+    // وحده، فالتقسيم عند الإقلاع يتخطاها كما في server.js.
+    const second = splitConfirmedAttributionByDate(d, { skipDelivered: true });
     check('المؤكدة من 2026-12-05 فقط إلى CONF-004 وقبلها إلى ADM-001 بلا سرقة عامل آخر أو تغيير حالة أو مال',
       first.count === 4 && first.conf004 === 2 && first.adm001 === 2
         && first.changedOrders === 4 && first.changedToConf004 === 2 && first.changedToAdm001 === 2
@@ -3650,6 +3652,16 @@ try {
         && rows.every((o) => o.status === 'مرفوعة لشركة التوصيل')
         && company.attributed_worker_id === adm && company.total_amount === 990,
       JSON.stringify({ first, second, third, confDelivered: confEarn.stats.delivered, freshRow, company }));
+    // صورة ميلود الحية: نسخة أقدم/استعادة مسحت الـ85 إلى ADM-001 فظهرت
+    // أرباح CONF-004 مستلمة 0؛ طلب الأرباح نفسه يعيد التصحيح قبل الحساب.
+    d.prepare("UPDATE orders SET assigned_to_id=?,worked_by_id=?,confirmed_by_id=?,assignment_source='adm-001-delivered-20261226' WHERE assignment_source='delivered-85-conf-004-20261226'").run(adm, adm, adm);
+    const healed = workerEarnings(d, conf);
+    const healedRows = d.prepare('SELECT assigned_to_id FROM orders').all();
+    check('أرباح CONF-004 تعيد الـ85 قبل الحساب ولو مسحتها نسخة أقدم إلى ADM-001',
+      healed.stats.delivered === 85 && healed.due === 425
+        && healedRows.filter((o) => o.assigned_to_id === conf).length === 85
+        && healedRows.filter((o) => o.assigned_to_id === adm).length === 9,
+      JSON.stringify({ delivered: healed.stats.delivered, due: healed.due }));
     d.close(); }
   // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
   { const { openDb } = await import('../src/db.js');
