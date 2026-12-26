@@ -631,7 +631,9 @@ const ORDER_FILTER_STATUSES = ['مؤكدة','خارج التغطية','مؤجل�
 function urlTenantPrefix() {
   const parts = location.pathname.replace(/^\//, '').split('/');
   const first = parts[0] || '';
-  if (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(first) || ROUTES.includes(first) || first === 'product' || first === 'login') return '';
+  // أسماء أصحاب قديمة ليست كلها بصيغة signup (admin/شرطة سفلية/حروف
+  // كبيرة): أي مقطع أول ليس تبويبًا ولا ملفًا هو بادئة الرابط المخصص.
+  if (!first || ROUTES.includes(first) || first === 'product' || first === 'login' || first.includes('.')) return '';
   return (parts.length === 1 || ROUTES.includes(parts[1]) || parts[1] === 'product') ? `/${first}` : '';
 }
 // بادئة صاحب البزنس من personalPath إن أرسلها الخادم، وإلا من اسم
@@ -639,15 +641,21 @@ function urlTenantPrefix() {
 // (لا wildcard على vercel.app) فلا يُعرض كرابط، لكن اسم صاحبه منه
 // يبني مسارًا عاملًا /username/overview على النطاق الحالي.
 function ownPersonalPrefix() {
-  if (state.user?.personalPath) return state.user.personalPath;
+  const personalPath = String(state.user?.personalPath || '').replace(/\/+$/, '');
+  if (/^\/[^/]+$/.test(personalPath) && !ROUTES.includes(personalPath.slice(1))) return personalPath;
   try {
     const host = new URL(state.user?.personalUrl || '').hostname;
-    if (host === location.hostname) return '';
-    const parts = host.split('.');
-    const isSubdomain = host.endsWith(`.${location.hostname}`) || parts.length >= 4;
-    if (isSubdomain && /^[a-z0-9][a-z0-9-]{2,29}$/.test(parts[0]) && parts[0] !== 'www')
-      return `/${parts[0]}`;
+    if (host !== location.hostname) {
+      const parts = host.split('.');
+      const isSubdomain = host.endsWith(`.${location.hostname}`) || parts.length >= 4;
+      if (isSubdomain && parts[0] && parts[0] !== 'www' && !ROUTES.includes(parts[0]))
+        return `/${encodeURIComponent(parts[0])}`;
+    }
   } catch { /* لا رابط شخصي من الخادم */ }
+  // احتياط لمدير وصلته بيانات قديمة بلا personalPath: رابطه باسمه هو.
+  const username = String(state.user?.username || '').trim();
+  if (state.user?.role === 'admin' && username && !ROUTES.includes(username) && username !== 'product' && username !== 'login')
+    return `/${encodeURIComponent(username)}`;
   return '';
 }
 function personalPrefix() {
@@ -663,10 +671,12 @@ function syncPersonalUrl() {
   if (!state.user || location.pathname === '/login') return;
   const own = ownPersonalPrefix();
   const current = urlTenantPrefix();
-  if (own === current) return;
+  // بلا بادئة معروفة لا نمسح رابطًا مخصصًا مفتوحًا إلى العام أبدًا.
+  if (!own || own === current) return;
   const rest = current ? location.pathname.slice(current.length) : location.pathname;
-  const target = own + (rest && rest !== '/' ? rest : '/overview');
-  if (target !== location.pathname) history.replaceState({}, '', target);
+  // /members العام يصير /<owner>/members نفسه: نفس التبويب، رابط مخصص.
+  const target = own + (rest && rest !== '/' ? rest : '/overview') + location.search + location.hash;
+  if (target !== location.pathname + location.search + location.hash) history.replaceState({}, '', target);
 }
 function renderRouteChange(changed) {
   // انتقال مقصود لصفحة أخرى: رسم واحد بلا حفظ/استعادة سكرول الصفحة
@@ -5671,7 +5681,7 @@ function renderAccountSettings() {
         <h3>حسابي</h3>
         <p class="account-head-name">${esc(displayName)} <span class="chip">${esc(ROLE_AR[u.role] || u.role || '')}</span>${personCode(u) ? ` <span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</p>
         <p class="muted" dir="ltr" style="text-align:right">${esc(u.email || '—')}</p>
-        ${ownPersonalPrefix() ? `<p class="muted">رابطك الشخصي: <a href="${esc(ownPersonalPrefix())}/overview" dir="ltr">${esc(ownPersonalPrefix())}/overview</a></p>` : ''}
+        ${personalPrefix() ? `<p class="muted">رابطك الشخصي: <a href="${esc(personalPrefix())}/overview" dir="ltr">${esc(personalPrefix())}/overview</a></p>` : ''}
       </div>
       ${isAdmin() ? '<span class="chip grey">إعدادات المدير والأتمتة للمدير فقط</span>' : '<span class="chip grey">بيانات حسابك فقط</span>'}
     </section>
@@ -5848,7 +5858,7 @@ function renderSettings() {
           <span class="chip">${channels.filter((c) => c.active).length} نشطة</span>
           ${channels.length ? '' : '<span class="chip red">لا قنوات بعد</span>'}</div>
         <p class="muted">الربط والتعديل والسحب الفوري والإيقاف والحذف من صفحة قنوات البيع.</p>
-        <a class="btn primary full" href="/channels">🛒 فتح قنوات البيع</a></div>
+        <a class="btn primary full" href="${routeFor('channels')}">🛒 فتح قنوات البيع</a></div>
     </section>
     <section class="settings-section" id="settings-apps">
       <div class="settings-section-head"><h2>🧩 التطبيقات</h2>
@@ -5858,7 +5868,7 @@ function renderSettings() {
           <span class="chip ${metaApps.some((x) => x.active && x.tokenSaved) ? '' : 'red'}">${metaApps.some((x) => x.active && x.tokenSaved) ? 'Meta Ads مربوط' : 'Meta Ads غير مربوط بعد'}</span>
           <span class="chip">${metaApps.length} اتصال</span></div>
         <p class="muted">إنشاء الاتصالات وتعديلها وحذفها وسحب البيانات من صفحة التطبيقات، والتوكن محفوظ مشفرًا ولا يظهر بعد الحفظ.</p>
-        <a class="btn primary full" href="/apps">🧩 فتح التطبيقات</a></div>
+        <a class="btn primary full" href="${routeFor('apps')}">🧩 فتح التطبيقات</a></div>
     </section>
     <section class="settings-section" id="settings-members">
       <div class="settings-section-head"><h2>👥 الأعضاء والأدوار</h2>
@@ -5868,7 +5878,7 @@ function renderSettings() {
           <span class="chip">👑 مدير</span><span class="chip">✅ عامل تأكيد</span>
           <span class="chip">🚚 عامل شحن</span><span class="chip">👁️ مشاهدة</span></div>
         <p class="muted">إضافة الأعضاء وتغيير أدوارهم وإيقافهم وكلمات مرورهم وحذفهم من صفحة الأعضاء والعمال.</p>
-        <a class="btn primary full" href="/members">👥 فتح الأعضاء والأدوار</a></div>
+        <a class="btn primary full" href="${routeFor('members')}">👥 فتح الأعضاء والأدوار</a></div>
     </section>
     <section class="settings-section" id="settings-studies">
       <div class="settings-section-head"><h2>📚 الدراسات والحسابات الإعلانية</h2>

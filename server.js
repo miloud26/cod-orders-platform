@@ -55,6 +55,22 @@ function ensureWorkspaceRegistry() {
   try { mainDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
   mainDb.prepare("INSERT OR IGNORE INTO workspaces(id, owner_username, db_blob, created_at, updated_at) VALUES(1, '', NULL, ?, ?)")
     .run(nowIso(), nowIso());
+  // مساحة ميلود الأصلية (1) لم تكن مسجلة باسم صاحبها، فكان رابطها
+  // الشخصي فارغًا وبقي على /members العام. صاحبها هو أول مدير فيها
+  // (ADM-001)، ويُزامَن هنا حتى يعمل /<username>/members فعليًا.
+  try {
+    const currentOwner = String(mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=1').get()?.owner_username || '');
+    const ownerStillAdmin = currentOwner && mainDb.prepare(
+      "SELECT id FROM users WHERE lower(username)=lower(?) AND role='admin' AND COALESCE(workspace_id,1)=1").get(currentOwner);
+    if (!ownerStillAdmin) {
+      const firstAdmin = mainDb.prepare(
+        "SELECT username FROM users WHERE role='admin' AND COALESCE(workspace_id,1)=1 ORDER BY CASE WHEN person_code='ADM-001' THEN 0 ELSE 1 END, id LIMIT 1").get();
+      if (firstAdmin?.username && firstAdmin.username !== currentOwner) {
+        mainDb.prepare('UPDATE workspaces SET owner_username=?, updated_at=? WHERE id=1')
+          .run(firstAdmin.username, nowIso());
+      }
+    }
+  } catch { /* جدول مستخدمين قديم بلا person_code: workspaceOwnerUsername يرجع للمدير الأول */ }
   try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
 }
 function activateMainDb() {
@@ -151,9 +167,21 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 const PUBLIC_BASE_DOMAIN = String(process.env.PUBLIC_BASE_DOMAIN || 'cod-orders-platform.vercel.app').toLowerCase();
 const WILDCARD_DOMAIN_ACTIVE = process.env.WILDCARD_DOMAIN_ACTIVE === '1';
 function workspaceOwnerUsername(workspaceId) {
-  if (Number(workspaceId) <= 1) return '';
+  const id = Number(workspaceId) || 1;
   ensureWorkspaceRegistry();
-  return mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(Number(workspaceId))?.owner_username || '';
+  const owner = mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(id)?.owner_username || '';
+  if (id !== 1) return owner;
+  // لا تستثنِ مساحة ميلود: إن كان سجلها فارغًا/قديمًا فصاحبها أول
+  // مدير فيها، وإلا لا رابط مخصص له وحده دون بقية أصحاب البزنس.
+  try {
+    if (owner && mainDb.prepare(
+      "SELECT id FROM users WHERE lower(username)=lower(?) AND role='admin' AND COALESCE(workspace_id,1)=1").get(owner)) return owner;
+    return mainDb.prepare(
+      "SELECT username FROM users WHERE role='admin' AND COALESCE(workspace_id,1)=1 ORDER BY CASE WHEN person_code='ADM-001' THEN 0 ELSE 1 END, id LIMIT 1").get()?.username || owner || '';
+  } catch {
+    return owner || mainDb.prepare(
+      "SELECT username FROM users WHERE role='admin' AND COALESCE(workspace_id,1)=1 ORDER BY id LIMIT 1").get()?.username || '';
+  }
 }
 // الرابط الشخصي بصيغة subdomain حرفيًا كما طلب ميلود:
 // https://<username>.cod-orders-platform.vercel.app/overview
@@ -161,9 +189,12 @@ function workspaceOwnerUsername(workspaceId) {
 // ولا توجيه لـ*.<project>.vercel.app)، فيعمل الرابط فعليًا فقط عند
 // نطاق خاص مع *.domain وWILDCARD_DOMAIN_ACTIVE=1؛ قبلها personalUrl
 // بالصيغة المطلوبة لكن personalUrlActive=false فلا يُحوَّل المستخدم
-// إلى مضيف ميت، ويدخل المنصة على النطاق الرئيسي.
-function personalPathForWorkspace() {
-  return '';
+// إلى مضيف ميت. الرابط العامل فعليًا الآن هو المسار المخصص على
+// النطاق الرئيسي نفسه: /<owner-username>/overview و/<owner>/members،
+// للمدير وعماله معًا، بما فيهم مساحة ميلود الأصلية.
+function personalPathForWorkspace(workspaceId) {
+  const owner = workspaceOwnerUsername(workspaceId);
+  return owner ? `/${encodeURIComponent(owner)}` : '';
 }
 function personalUrlForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
@@ -822,15 +853,16 @@ function setSessionCookie(req, res, token, expires) {
 // البريد والصورة لا يرجعان إلا لصاحبهما (me/login/bootstrap/account)،
 // ولا يدخلان قائمة الأعضاء أبدًا، وكلمة المرور لا ترجع بأي صيغة.
 const accountRow = (id) => db.prepare(
-  'SELECT id, username, role, active, email, phone, full_name, person_code, worker_code, avatar_data, password_must_change, password_prompt_seen, created_at FROM users WHERE id = ?').get(id);
+  'SELECT id, username, role, active, email, phone, full_name, person_code, worker_code, avatar_data, password_must_change, password_prompt_seen, created_at, workspace_id FROM users WHERE id = ?').get(id);
+const accountWorkspaceId = (row) => activeWorkspaceId > 1 ? activeWorkspaceId : (Number(row?.workspace_id) || 1);
 const publicAccount = (row) => row ? {
   id: row.id, username: row.username, fullName: row.full_name || '', personCode: row.person_code || row.worker_code || '',
   displayName: displayName(row), role: row.role, active: !!row.active,
   email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change, passwordPromptSeen: !!row.password_prompt_seen,
-  workspaceId: Number(row.workspace_id) || activeWorkspaceId,
-  personalPath: personalPathForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
-  personalUrl: personalUrlForWorkspace(Number(row.workspace_id) || activeWorkspaceId),
-  personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(Number(row.workspace_id) || activeWorkspaceId),
+  workspaceId: accountWorkspaceId(row),
+  personalPath: personalPathForWorkspace(accountWorkspaceId(row)),
+  personalUrl: personalUrlForWorkspace(accountWorkspaceId(row)),
+  personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(accountWorkspaceId(row)),
 } : null;
 const ownAccount = (user) => user ? (publicAccount(accountRow(user.id)) || user) : user;
 // سياسة كلمة مرور قوية للإنشاء والتغيير فقط؛ الحسابات الحالية لا تُقفل،
@@ -2426,7 +2458,7 @@ const server = createServer(async (req, res) => {
       // رابط مخصص بمسار: /<username>/overview و/<username>/orders…
       // يخدم هيكل المنصة نفسه، والواجهة تتحقق أن البادئة لصاحب
       // الجلسة فعلًا وتصححها إن كُتبت لغيره.
-      const tenantPath = /^[a-z0-9][a-z0-9-]{2,29}$/.test(seg) && !SPA_ROUTES.includes(seg)
+      const tenantPath = !!seg && !SPA_ROUTES.includes(seg) && seg !== 'product' && !seg.includes('.')
         && (segs.length === 1 || SPA_ROUTES.includes(segs[1]) || segs[1] === 'product');
       const isSpa = SPA_ROUTES.includes(seg) || seg === 'product' || tenantPath;
       const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : path.slice(1);
@@ -2760,9 +2792,10 @@ const server = createServer(async (req, res) => {
       if (email && db.prepare('SELECT id FROM users WHERE id <> ? AND lower(email) = lower(?)').get(user.id, email)) {
         return fail(res, 409, 'البريد الإلكتروني مستعمل في حساب آخر');
       }
+      const wasWorkspaceOwner = workspaceOwnerUsername(activeWorkspaceId) === row.username;
       db.prepare('UPDATE users SET username=?, full_name=?, email=?, avatar_data=? WHERE id=?')
         .run(username, fullName, email, avatar, user.id);
-      if (activeWorkspaceId > 1 && workspaceOwnerUsername(activeWorkspaceId) === row.username)
+      if (wasWorkspaceOwner)
         mainDb.prepare('UPDATE workspaces SET owner_username=?, updated_at=? WHERE id=?').run(username, nowIso(), activeWorkspaceId);
       // اسم المستخدم داخل التوكن الموقّع: تغييره يبطل الجلسات القديمة
       // كلها ويصدر جلسة جديدة لهذا الجهاز وحده حتى لا يُقفل عليه.

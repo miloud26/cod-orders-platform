@@ -247,7 +247,7 @@ try {
   let r = await call('/api/me');
   check('إعداد أول مدير مطلوب', r.data.setupRequired === true);
   r = await call('/api/setup', { method: 'POST', body: { fullName: 'المدير الرئيسي', username: 'admin', password: 'admin-pass-1' } });
-  check('إنشاء المدير بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.role === 'admin' && r.data.user.fullName === 'المدير الرئيسي' && r.data.user.displayName === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(r.data.user.personCode));
+  check('إنشاء المدير بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.role === 'admin' && r.data.user.fullName === 'المدير الرئيسي' && r.data.user.displayName === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(r.data.user.personCode) && r.data.user.personalPath === '/admin');
   const admin = r.cookie;
   r = await call('/api/users', { method: 'POST', cookie: admin, body: { fullName: 'عامل التأكيد الأول', username: 'worker1', password: 'worker-pass-1', role: 'confirmation' } });
   check('إضافة عامل تأكيد بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.fullName === 'عامل التأكيد الأول' && /^CONF-\d{3}$/.test(r.data.user.personCode));
@@ -624,8 +624,8 @@ try {
       && appJsHide.includes('id="settings-general"') && appJsHide.includes('id="settings-channels"')
       && appJsHide.includes('id="settings-apps"') && appJsHide.includes('id="settings-members"')
       && appJsHide.includes('id="settings-studies"')
-      && appJsHide.includes('href="/channels"') && appJsHide.includes('href="/apps"')
-      && appJsHide.includes('href="/members"'));
+      && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
+      && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
     indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes("orders:'الطلبيات'")
       && indexHtmlBoot.includes('orders-skeleton') && indexHtmlBoot.includes('boot-filters') && !indexHtmlBoot.includes('boot-counter')
@@ -4103,7 +4103,9 @@ try {
   const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=279')).text();
+  const mainMembersPage = await fetch(BASE + '/admin/members');
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=280')).text();
+  const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
       && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
@@ -4113,10 +4115,15 @@ try {
       && !(mainBootAfterTenants.data.orders||[]).some((o) => o.product === 'منتج مستخدم جديد')
       && tenantWorkerCreate.status === 201 && tenantWorkerLogin.status === 200
       && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
-      && signupRes.data.user.personalPath === '' && signupRes.data.user.personalUrlActive === false
-      && tenantWorkerLogin.data.user.personalPath === ''
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=279')
+      && signupRes.data.user.personalPath === '/signup-owner-1' && signupRes.data.user.personalUrlActive === false
+      && signupLogin.data.user.personalPath === '/signup-owner-1'
+      && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
+      && mainBootAfterTenants.data.user.personalPath === '/admin'
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=280')
+      && mainMembersPage.status === 200
+      && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
+      && appJsPersonal.includes('if (!own || own === current) return;')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);
   const subscriptionAdmin = await call('/api/subscription', { cookie: signupRes.cookie });
