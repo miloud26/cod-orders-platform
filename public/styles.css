@@ -1081,6 +1081,8 @@ body.dark.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C24
 
 .dorvilo-work-orders{display:grid;gap:12px}
 .dorvilo-work-filters{padding:14px 16px;display:grid;gap:12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
+.dorvilo-orders-summary{padding:12px 16px;display:grid;gap:4px;margin-bottom:12px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:14px;line-height:1.7}
+body.dark .dorvilo-orders-summary{background:#123524;border-color:#1E7A46}
 .dorvilo-work-filter-grid{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:10px}
 .dorvilo-work-filter-grid label{display:grid;gap:5px;font-size:12.5px;font-weight:700;color:#10243E}
 .dorvilo-work-filter-grid input,.dorvilo-work-filter-grid select{min-height:42px;border:1px solid #E2E8F0;border-radius:10px;background:#F3F5F7;color:#10243E;padding:0 10px}
