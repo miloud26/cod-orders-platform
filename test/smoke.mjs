@@ -4106,7 +4106,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members');
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=283')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=284')).text();
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4121,7 +4121,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=283')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=284')
       && mainMembersPage.status === 200
       && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
@@ -4169,10 +4169,50 @@ try {
       && tenantApiUnknown.status === 404 && apiNotFoundPage.status === 404
       && vercelConfig.includes('/api/tenant-page?tenant=:tenant')
       && vercelConfig.includes('/api/not-found')
-      && vercelConfig.includes('"source": "/:path((?!api/).*)"') && (vercelConfig.match(/\(\?!/g)||[]).length===1 && !vercelConfig.includes('/?') && !vercelConfig.includes('|')
+      && vercelConfig.includes('"source": "/:path((?!api/).*)"') && (vercelConfig.match(/:tenant\(\(\?!api\/\)/g)||[]).length===34 && !vercelConfig.includes(':tenant([A-Za-z0-9]') && !vercelConfig.includes('/?') && !vercelConfig.includes('|')
       && appJsPersonal.includes('هذا الرابط لبزنس آخر')
       && appJsPersonal.includes('if (!syncPersonalUrl()) return;'),
     `unknown=${unknownTenantPage.status} single=${unknownSinglePage.status} wrong=${wrongTenantPage.status} worker=${tenantWorkerPage.status}`);
+  // محاكاة ترتيب rewrites في Vercel: أول قاعدة مطابقة تفوز، فلا يجوز
+  // أن تلتقط قواعد الرابط المخصص /api/login (tenant=api) ولا أي API
+  // ثاني مقطع منه اسم تاب، وإلا رجع الدخول «خطأ الخادم (404)» حيًا
+  // في بطاقتي العامل وصاحب البزنس وكل الأدوار ومساحات العمل.
+  const vercelRewrites = JSON.parse(vercelConfig).rewrites || [];
+  const sourceToRegExp = (source) => {
+    let re = '^'; let i = 0;
+    while (i < source.length) {
+      const c = source[i];
+      if (c === ':') {
+        let j = i + 1;
+        while (j < source.length && /[A-Za-z0-9_]/.test(source[j])) j++;
+        if (source[j] === '(') {
+          let depth = 0; let k = j;
+          for (; k < source.length; k++) {
+            if (source[k] === '(') depth++;
+            else if (source[k] === ')') { depth--; if (depth === 0) break; }
+          }
+          re += '(' + source.slice(j + 1, k) + ')'; i = k + 1;
+        } else if (source[j] === '*') { re += '(.*)'; i = j + 1; }
+        else if (source[j] === '+') { re += '(.+)'; i = j + 1; }
+        else { re += '([^/]+)'; i = j; }
+      } else if ('/.+?^${}()|[]\\'.includes(c)) { re += '\\' + c; i++; }
+      else { re += c; i++; }
+    }
+    return new RegExp(re + '$', 'i');
+  };
+  const firstRewrite = (path) => vercelRewrites.find((r) => sourceToRegExp(r.source).test(path))?.destination;
+  const apiPathsUnrewritten = ['/api/login', '/api/apps', '/api/channels', '/api/products', '/api/payouts', '/api/settings', '/api/product/123', '/api/me', '/api/bootstrap', '/api/signup', '/api/signup/username-check', '/api/orders/123', '/api/tenant-page', '/api/not-found']
+    .every((p) => firstRewrite(p) === undefined);
+  check('rewrites لا تبتلع /api/login وبقية API والرابط المخصص الصحيح يبقى يعمل',
+    apiPathsUnrewritten
+      && firstRewrite('/miloud26/overview') === '/api/tenant-page?tenant=:tenant'
+      && firstRewrite('/signup-owner-1/orders') === '/api/tenant-page?tenant=:tenant'
+      && firstRewrite('/api-foo/login') === '/api/tenant-page?tenant=:tenant'
+      && firstRewrite('/testuserxyz123/overview') === '/api/tenant-page?tenant=:tenant'
+      && firstRewrite('/unknown/path') === '/api/not-found'
+      && firstRewrite('/login') === '/index.html'
+      && firstRewrite('/pricing') === '/pricing.html',
+    `login=${firstRewrite('/api/login')} tenant=${firstRewrite('/miloud26/overview')} unknown=${firstRewrite('/unknown/path')}`);
   check('اسم مستخدم بشرطات لا يُقفل عند تعذر الفحص اللحظي ومعاينة الرابط باتجاه LTR',
     usernameCheckFree.data.status === 'available'
       && signupSource.includes("result.data.status==='unknown'")

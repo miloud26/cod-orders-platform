@@ -244,139 +244,139 @@
       "destination": "/index.html"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/login",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/login/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/overview",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/overview",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/overview/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/overview/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/orders",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/orders",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/orders/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/orders/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/search",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/search",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/search/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/search/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/earnings",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/earnings",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/earnings/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/earnings/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/products",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/products",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/products/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/products/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/shipments",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/shipments",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/shipments/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/shipments/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/fees",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/fees",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/fees/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/fees/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/inventory",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/inventory",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/inventory/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/inventory/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/payouts",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/payouts",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/payouts/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/payouts/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/channels",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/channels",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/channels/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/channels/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/apps",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/apps",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/apps/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/apps/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/members",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/members",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/members/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/members/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/subscriptions",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/subscriptions",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/subscriptions/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/subscriptions/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/settings",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/settings",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/settings/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/settings/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/product/:product",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/product/:product",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/product/:product/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/product/:product/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:tenant([A-Za-z0-9][A-Za-z0-9-]*)/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/",
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
