@@ -2264,9 +2264,10 @@ async function syncChannel(channel, actor = 'auto') {
   const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
   const orders = channelRowsToOrders(rows, channel);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
-  // الشيت إدخال أول مرة فقط: لا تحديث ولا تغيير حالة للموجود أبدًا،
-  // ونفس الهاتف والمنتج مكرر لا يمر.
+  // الشيت إدخال أول مرة فقط: لا تحديث للموجود أبدًا إلا تأكيد الشيت
+  // وحده فيُحفظ مؤكدة في قاعدة البيانات، ونفس الهاتف والمنتج مكرر لا يمر.
   const msg = `${result.inserted} جديد، ${result.skipped - (result.testSkipped || 0)} موجود مسبقًا`
+    + (result.statusChanged ? `، ${result.statusChanged} مؤكدة حُفظت في قاعدة البيانات` : '')
     + (result.duplicateSkipped ? ` (منها ${result.duplicateSkipped} نفس الهاتف والمنتج)` : '')
     + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '')
     + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
@@ -2770,7 +2771,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 289 });
+      return sendJson(res, 200, { ok: true, version: 290 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4232,9 +4233,10 @@ const server = createServer(async (req, res) => {
         const sum = (k) => results.reduce((a, x) => a + (x[k] || 0), 0);
         const failed = results.filter((x) => !x.ok).length;
         return sendJson(res, 200, { path: 'channels', results,
-          inserted: sum('inserted'), updated: 0, statusChanged: 0,
+          inserted: sum('inserted'), updated: 0, statusChanged: sum('statusChanged'),
           duplicateSkipped: sum('duplicateSkipped'), deletedSkipped: sum('deletedSkipped'), testSkipped: sum('testSkipped'),
-          message: `مزامنة الشيت: ${sum('inserted')} جديد فقط، وقاعدة البيانات كما هي`
+          message: `مزامنة الشيت: ${sum('inserted')} جديد`
+            + (sum('statusChanged') ? `، ${sum('statusChanged')} مؤكدة حُفظت في قاعدة البيانات` : '')
             + (failed ? `، تعذّر سحب ${failed} قناة` : '') });
       }
       // سحب تلقائي مستحق: حسابات مفتوحة كثيرة لا تسحب الشيت المباشر
@@ -4260,7 +4262,8 @@ const server = createServer(async (req, res) => {
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
       setSetting(db, 'directSheetLastSyncAt', nowIso());
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
-      return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد فقط، وقاعدة البيانات كما هي` });
+      return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد`
+        + (result.statusChanged ? `، ${result.statusChanged} مؤكدة حُفظت في قاعدة البيانات` : '') });
     }
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;

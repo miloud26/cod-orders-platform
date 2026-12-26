@@ -1,4 +1,4 @@
-// v289: حماية مصدر الواجهة — public/ مصغّر مشوّش بلا تعليقات ولا
+// v290: حماية مصدر الواجهة — public/ مصغّر مشوّش بلا تعليقات ولا
 // source maps، والمناطق خلف مصادقة. المصدر في frontend-src/ محليًا فقط.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -35,9 +35,9 @@ for (const f of ['index.html', 'landing.html', 'pricing.html', 'signup.html']) {
   const html = readFileSync(join(ROOT, 'public', f), 'utf8');
   check(`${f}: بلا تعليقات HTML`, !html.includes('<!--'));
 }
-check('index.html يشير v289', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=289'));
-check('sw.js كاش v289', readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8').includes('korvex-shell-v289'));
+check('index.html يشير v290', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=290'));
+check('sw.js كاش v290', readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8').includes('korvex-shell-v290'));
 check('frontend-src موجود محليًا', existsSync(join(ROOT, 'frontend-src', 'app.js')));
 
-console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ حماية الواجهة v289 ناجحة');
+console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ حماية الواجهة v290 ناجحة');
 process.exit(failures ? 1 : 0);
