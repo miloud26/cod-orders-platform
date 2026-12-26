@@ -1,0 +1,43 @@
+200    24790 text/html                    lines=247 cache=MISS /
+200       25 application/json             lines=1 cache=MISS /api/health
+200    10981 text/html                    lines=144 cache=MISS /login
+200    18276 text/html                    lines=166 cache=MISS /pricing
+200     4895 text/html                    lines=52 cache=MISS /signup
+200   316884 application/javascript       lines=2 cache=MISS /app.js  FAIL original-source-markers:localStorage.sessionToken
+200   316884 application/javascript       lines=2 cache=HIT /app.js?v=286  FAIL original-source-markers:localStorage.sessionToken
+200   316884 application/javascript       lines=2 cache=HIT /app.js?v=287  FAIL original-source-markers:localStorage.sessionToken
+200   316884 application/javascript       lines=2 cache=HIT /app.js?v=288  FAIL original-source-markers:localStorage.sessionToken
+200   316884 application/javascript       lines=2 cache=HIT /app.js?v=289  FAIL original-source-markers:localStorage.sessionToken
+404     1174 text/html                    lines=1 cache=MISS /app.js.map
+200   157299 text/css                     lines=2276 cache=MISS /styles.css
+404     1174 text/html                    lines=1 cache=MISS /styles.css.map
+200    57477 text/css                     lines=4 cache=HIT /brand.css
+200    54837 text/css                     lines=4 cache=MISS /brand-dark.css
+200     1596 application/javascript       lines=2 cache=MISS /boot-route.js
+200      891 application/javascript       lines=2 cache=MISS /boot-skeleton.js
+200      441 application/javascript       lines=2 cache=MISS /bootstrap-early.js
+200     2981 application/javascript       lines=2 cache=MISS /login-early.js
+200     5403 application/javascript       lines=2 cache=MISS /signup.js
+200      702 application/javascript       lines=2 cache=MISS /pricing.js
+200     1627 application/javascript       lines=2 cache=MISS /sw.js
+200       13 application/json             lines=2 cache=MISS /zones.json
+200      363 application/manifest+json    lines=2 cache=MISS /manifest.webmanifest
+404     1174 text/html                    lines=1 cache=MISS /frontend-src/app.js
+404     1197 text/html                    lines=1 cache=MISS /frontend-src/
+404     1174 text/html                    lines=1 cache=MISS /server.js
+404     1174 text/html                    lines=1 cache=MISS /package.json
+404     1174 text/html                    lines=1 cache=MISS /vercel.json
+404     1174 text/html                    lines=1 cache=MISS /.env
+404     1174 text/html                    lines=1 cache=MISS /.env.example
+404     1174 text/html                    lines=1 cache=MISS /.git/config
+404     1174 text/html                    lines=1 cache=MISS /.git/HEAD
+404     1174 text/html                    lines=1 cache=MISS /src/auth.js
+404     1174 text/html                    lines=1 cache=MISS /src/db.js
+200       35 application/json             lines=1 cache=MISS /api/me  FAIL unauth-api-200
+401       44 application/json             lines=1 cache=MISS /api/bootstrap
+401       44 application/json             lines=1 cache=MISS /api/delivery/zones?full=1
+404     1174 text/html                    lines=1 cache=MISS /docs/dorvilo-complete-audit/00_INDEX.md
+404     1174 text/html                    lines=1 cache=MISS /test/smoke.mjs
+404     1174 text/html                    lines=1 cache=MISS /scripts/build-frontend.mjs
+
+BASE=https://cod-orders-platform.vercel.app checks=41 failures=6

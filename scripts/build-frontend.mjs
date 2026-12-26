@@ -47,6 +47,14 @@ for (const file of JS) {
   });
   if (!result.code) throw new Error(`terser failed: ${file}`);
   if (result.code.includes('sourceMappingURL')) throw new Error(`source map leaked: ${file}`);
+  // v289 guard: production bundle must never carry original-source markers or secrets.
+  for (const marker of ['isAdmin', 'function renderOverview', 'frontend-src']) {
+    if (result.code.includes(marker)) throw new Error(`original source marker leaked: ${file} ${marker}`);
+  }
+  for (const re of [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bghp_[A-Za-z0-9]{20,}/, /\bAKIA[0-9A-Z]{16}\b/,
+    /script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}/, /Bearer\s+[A-Za-z0-9._-]{30,}/]) {
+    if (re.test(result.code)) throw new Error(`secret pattern in bundle: ${file}`);
+  }
   writeFileSync(join(OUT, file), result.code + '\n');
   console.log(`${file}: ${code.length} -> ${result.code.length}`);
 }
