@@ -612,7 +612,7 @@ body.dark .drovia-home .chip{color:#FFB59D}
 /* الشعار الرسمي كاملًا بالاسم، بحجم لا يضخم الشريط؛ في الليلي
    نفس الشكل بألوان ليلية: أبيض مزرق وبرتقالي فاتح بلا بلاطة. */
 .dorvilo-logo-topbar{height:42px;max-width:196px}
-body.dark .dorvilo-logo-img,body.dark .dorvilo-mark-img,html.boot-dark .dorvilo-logo-img,html.boot-dark .dorvilo-mark-img{background-color:transparent;filter:invert(1) hue-rotate(190deg) saturate(.92) brightness(1.04);box-sizing:border-box}
+body.dark .dorvilo-logo-img,body.dark .dorvilo-mark-img,html.boot-dark .dorvilo-logo-img,html.boot-dark .dorvilo-mark-img{background-color:transparent;box-sizing:border-box}
 .drovia-center-actions{display:flex;align-items:center;justify-content:center;gap:6px}
 .drovia-icon-btn{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--dorvilo-border);border-radius:10px;background:var(--dorvilo-soft);color:var(--dorvilo-muted);cursor:pointer;padding:0;transition:color .15s,border-color .15s,background .15s}
 .drovia-icon-btn svg{width:18px;height:18px}

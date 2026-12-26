@@ -671,9 +671,9 @@ const validAdminDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
 // تصميمه أو ألوانه أو نصه: نسخة شفافة خفيفة ورمز وحده للأماكن الضيقة.
 // الصور نفسها مضمّنة data URI في brand.css المُرقّمة الإصدار (النشر
 // UTF-8 فقط)، فهذه عناصر خلفية لا طلبات صور منفصلة.
-// في الليلي نفس الشكل بألوان ليلية عبر filter في styles.css:
-// الكحلي يصبح أبيض مزرقًا #E3F2FF والبرتقالي #FC7B0D، بلا بلاطة
-// بيضاء وبلا صورة ثانية تثقل التحميل. الفاتح كما هو حرفيًا.
+// النهاري القديم لثيم النهار حرفيًا، والليلي الجديد نفسه
+// (brand-dark.css) لثيم dark فقط في كل موضع، يُحمَّل عند الحاجة
+// وحده فلا يثقل تحميل النهار ولا فلتر يغيّر الصورة.
 const dorviloMark = (cls = '') => `<span class="dorvilo-mark-img ${cls}" aria-hidden="true"></span>`;
 const dorviloLogo = (cls = '') => `<span class="dorvilo-logo-img ${cls}" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>`;
 const isConfirmation = () => state.user?.role === 'confirmation';
@@ -981,7 +981,22 @@ $('#logout').addEventListener('click', async (e) => { const btn = e.currentTarge
 // تبديل الوضع من الشريط الجديد لكل الأدوار: وضع المدير محفوظ
 // لحسابه وحده فلا يتسرب لغيره على نفس المتصفح، وغير المدير يبقى
 // على مفتاح الوضع القديم حرفيًا.
-const toggleTheme = () => {
+// شعار الليلي الجديد يُطلب مرة واحدة عند أول دخول لثيم dark
+// (سكربت الإقلاع طلبه أصلًا إن كان الثيم محفوظًا ليليًا)، ثم
+// يبقى في الكاش فالتبديل بعدها فوري.
+let brandDarkPromise = null;
+const ensureBrandDark = () => {
+  if (document.querySelector('link[href^="/brand-dark.css"]')) return Promise.resolve();
+  if (!brandDarkPromise) brandDarkPromise = new Promise((resolve) => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet'; l.href = '/brand-dark.css?v=1';
+    l.onload = resolve; l.onerror = resolve;
+    document.head.appendChild(l);
+  });
+  return brandDarkPromise;
+};
+const toggleTheme = async () => {
+  if (!document.body.classList.contains('dark')) await ensureBrandDark();
   document.body.classList.toggle('dark');
   const mode = document.body.classList.contains('dark') ? 'dark' : 'light';
   if (isAdmin()) localStorage.setItem(`adminTheme:${state.user.id}`, mode);
@@ -1818,8 +1833,9 @@ function renderNow() {
   // الأدوار. غير المدير لا يرى أي تعديل آخر من هذه الحزمة.
   document.body.classList.toggle('dorvilo-admin', isAdmin());
   document.body.classList.toggle('dorvilo-admin-product', isAdmin() && state.view === 'product');
-  // favicon علامة اللوغو نفسها من favicon.svg، تتأقلم مع لون
-  // تبويب Chrome عبر prefers-color-scheme داخل SVG نفسه.
+  // favicon علامة اللوغو نفسها برابطين media في index.html:
+  // القديمة الداكنة لتبويب Chrome الفاتح والجديدة الفاتحة
+  // للمظلم.
   const sidebarMark = document.querySelector('.brand-mark');
   const sidebarBrandText = document.querySelector('.brand-text');
   if (sidebarBrandText) {
