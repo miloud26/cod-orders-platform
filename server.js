@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004, attributeAllDeliveredToAdm001, splitConfirmedAttributionByDate } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, attributeReceivedOrdersToConf004, attributeAllDeliveredToConf004, attributeAllDeliveredToAdm001, splitConfirmedAttributionByDate, fixDeliveredAttribution85, DELIVERED_85_KEY } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
@@ -393,7 +393,11 @@ attributeAllDeliveredToAdm001(db);
 // المؤكدة من 2026-12-05 فقط، وقبل ذلك مسنودة إلى ADM-001. والمسلمة
 // من المؤكدة بداية من 2026-12-05 كلها إلى CONF-004، وباقي المسلمة
 // إلى ADM-001.
-splitConfirmedAttributionByDate(db);
+splitConfirmedAttributionByDate(db, { skipDelivered: !!getSetting(db, DELIVERED_85_KEY) });
+// طلب ميلود 2026-12-26 أخيرًا: 85 طلبًا مسلمًا لـCONF-004 وباقي
+// المسلمة له ADM-001، ومن الآن العد له مباشرة فكل مسلمة جديدة
+// تُسند إلى ADM-001 ولا تُضاف إلى CONF-004.
+fixDeliveredAttribution85(db);
 // الملغاة منذ أكثر من 24 ساعة تُخفى افتراضيًا وحدها عند كل إقلاع أيضًا
 autoHideCancelledOrders(db);
 if (totalChanges(db) !== bootChanges) {
@@ -1579,6 +1583,9 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       changed++;
     }
     setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
+    // مسلمة جديدة من الشركة تُسند فورًا حسب تصحيح الـ85: إلى ADM-001
+    // مباشرة، ولا تُضاف إلى CONF-004.
+    try { fixDeliveredAttribution85(db); } catch (e) { console.warn('تعذر تصحيح نسبة المسلمة بعد مزامنة الشركة:', e.message); }
     const detectedPayout = recordDetectedCompanyPayout(paidTransitions) || detectStoredCompanyPayoutOnce();
     return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout,
       pagesFetched, remoteTotal: remoteTotal || checked, statusCounts,
@@ -2523,6 +2530,9 @@ const server = createServer(async (req, res) => {
           deliveredAmount: body.deliveredAmount ?? null, collectedAmount: body.deliveredAmount ?? null,
           notes: body.notes || '', cancellationReasonId: body.cancellationReasonId ?? null,
         }, 'webhook');
+        if (body.shipmentStatusCode === 'DTR') {
+          try { fixDeliveredAttribution85(db); } catch { /* المزامنة التالية تصحح النسبة */ }
+        }
       }
       // ملاحظة رجل التوصيل عند قرار الحالة (ومنها الرجوع النهائي) وسبب
       // الإلغاء يصلان في webhook فقط: يُحفظان كما هما دون اختراع سبب.

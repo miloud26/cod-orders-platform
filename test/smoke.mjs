@@ -3031,7 +3031,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=248') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=94') && indexHtml.includes('/app.js?v=249') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3610,6 +3610,46 @@ try {
         && second.deliveredConf004 === 2 && second.deliveredAdm001 === 2 && second.unknownDate === 1
         && second.changedOrders === 0 && second.changedCompanyShipments === 0,
       JSON.stringify({ first, second, rows, company }));
+    d.close(); }
+  // تصحيح الـ85: 85 مسلمة لـCONF-004 والباقي والجديدة لـADM-001
+  { const { openDb } = await import('../src/db.js');
+    const { fixDeliveredAttribution85, workerEarnings } = await import('../src/workers.js');
+    const d = openDb(join(tmp, 'delivered-85.db'));
+    const now = new Date().toISOString();
+    const adm = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code) VALUES('miloud-85','ميلود','x','admin',1,?,'ADM-001')").run(now).lastInsertRowid);
+    const conf = Number(d.prepare("INSERT INTO users(username,full_name,password_hash,role,active,created_at,person_code,worker_code) VALUES('conf4-85','عامل أربعة','x','confirmation',1,?,'CONF-004','CONF-004')").run(now).lastInsertRowid);
+    const insO = d.prepare("INSERT INTO orders(dedupe_key,product,customer_name,phone,total,status,day,created_at,updated_at,assigned_to_id,worked_by_id,confirmed_by_id,assignment_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const insS = d.prepare("INSERT INTO shipments(order_id,code,status_code,status_name,created_at,updated_at) VALUES(?,?,?,?,?,?)");
+    const ids = [];
+    for (let i = 0; i < 3; i++) { const id = Number(insO.run(`d85-before-${i}`,'منتج','زبون','0911',100+i,'مرفوعة لشركة التوصيل','2026-12-04',now,now,conf,conf,conf,'round-robin').lastInsertRowid); insS.run(id,`D85-B${i}`,'DTR','تم التسليم',now,now); ids.push(id); }
+    for (let i = 0; i < 90; i++) { const day = `2026-12-${String(5 + Math.floor(i / 10)).padStart(2,'0')}`; const id = Number(insO.run(`d85-after-${i}`,'منتج','زبون','0912',200+i,'مرفوعة لشركة التوصيل',day,now,now,conf,conf,conf,'round-robin').lastInsertRowid); insS.run(id,`D85-A${i}`,'DTR','تم التسليم',now,now); ids.push(id); }
+    try { d.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch {}
+    d.prepare("INSERT INTO company_shipments(code,ref_number,status_code,status_name,delivered_or_returned_date,company_created_at,updated_at,total_amount,attributed_worker_id) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run('D85-UNLINKED','','DTR','تم التسليم','2026-12-20',now,now,990,conf);
+    d.prepare("INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at) VALUES(?,'commission','delivered',5,'LYD',?)").run(conf, now);
+    const first = fixDeliveredAttribution85(d);
+    const second = fixDeliveredAttribution85(d);
+    const confEarn = workerEarnings(d, conf);
+    // مسلمة جديدة بعد التصحيح: العد لـADM-001 مباشرة ولا تُضاف إلى CONF-004
+    const fresh = Number(insO.run('d85-fresh','منتج','زبون','0913',777,'مرفوعة لشركة التوصيل','2026-12-26',now,now,conf,conf,conf,'round-robin').lastInsertRowid);
+    insS.run(fresh,'D85-FRESH','DTR','تم التسليم',now,now);
+    const third = fixDeliveredAttribution85(d);
+    const rows = d.prepare('SELECT id,status,total,assigned_to_id,worked_by_id,confirmed_by_id FROM orders').all();
+    const freshRow = rows.find((o) => o.id === fresh);
+    const company = d.prepare("SELECT attributed_worker_id,total_amount FROM company_shipments WHERE code='D85-UNLINKED'").get();
+    check('85 مسلمة لـCONF-004 وباقي المسلمة والجديدة لـADM-001 بلا تغيير حالة أو مال',
+      first.firstFix === true && first.totalDelivered === 93 && first.deliveredConf004 === 85 && first.deliveredAdm001 === 8
+        && first.unlinkedCompanyAdm001 === 1
+        && second.changedOrders === 0 && second.deliveredConf004 === 85 && second.deliveredAdm001 === 8
+        && confEarn.stats.delivered === 85 && confEarn.due === 425
+        && third.totalDelivered === 94 && third.deliveredConf004 === 85 && third.deliveredAdm001 === 9
+        && freshRow.assigned_to_id === adm && freshRow.worked_by_id === adm && freshRow.confirmed_by_id === adm
+        && freshRow.status === 'مرفوعة لشركة التوصيل' && freshRow.total === 777
+        && rows.filter((o) => o.assigned_to_id === conf).length === 85
+        && rows.filter((o) => o.assigned_to_id === adm).length === 9
+        && rows.every((o) => o.status === 'مرفوعة لشركة التوصيل')
+        && company.attributed_worker_id === adm && company.total_amount === 990,
+      JSON.stringify({ first, second, third, confDelivered: confEarn.stats.delivered, freshRow, company }));
     d.close(); }
   // إعادة القسمة معزولة: مخصص/عام/منجزة/ملغاة/مخفية/مرفوعة/بلا نشط
   { const { openDb } = await import('../src/db.js');

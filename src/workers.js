@@ -223,6 +223,13 @@ export const CONF004_DELIVERED_SOURCE = 'conf-004-delivered-20261226';
 // الجديدة أيضًا تصير باسمه.
 export const ADM001_DELIVERED_KEY = 'attributeAllDeliveredToAdm00120261226';
 export const ADM001_DELIVERED_SOURCE = 'adm-001-delivered-20261226';
+// طلب ميلود 2026-12-26 أخيرًا: في قاعدة البيانات 85 طلبًا مسلمًا
+// لـCONF-004، وباقي المسلمة له ADM-001، ومن الآن يبدأ العد له مباشرة:
+// أي مسلمة جديدة بعد التصحيح تُسند إلى ADM-001 ولا تُضاف إلى CONF-004.
+export const CONF004_DELIVERED_LIMIT = 85;
+export const DELIVERED_85_KEY = 'fixDelivered85Conf004RestAdm00120261226';
+export const CONF004_DELIVERED_85_SOURCE = 'delivered-85-conf-004-20261226';
+export const ADM001_DELIVERED_REST_SOURCE = 'delivered-rest-adm-001-20261226';
 function attributeAllDelivered(db, { key, source, code, role, everyBoot = false }) {
   if (!everyBoot && getSetting(db, key)) return { done: true, already: true, count: 0 };
   ensurePersonCodes(db);
@@ -289,6 +296,9 @@ export function attributeAllDeliveredToConf004(db) {
     code: 'CONF-004', role: 'confirmation' });
 }
 export function attributeAllDeliveredToAdm001(db) {
+  // بعد تصحيح الـ85 صارت المسلمة محكومة به وحده، فلا تعود هذه النسبة
+  // الجماعية لتمسح الـ85 عند كل إقلاع.
+  if (getSetting(db, DELIVERED_85_KEY)) return { done: true, already: true, count: 0, supersededByDelivered85: true };
   return attributeAllDelivered(db, { key: ADM001_DELIVERED_KEY, source: ADM001_DELIVERED_SOURCE,
     code: 'ADM-001', role: 'admin', everyBoot: true });
 }
@@ -308,7 +318,7 @@ export const CONFIRMED_ATTRIBUTION_CUTOFF = '2026-12-05';
 export const CONF004_CONFIRMED_FROM_SOURCE = 'confirmed-from-20261205-conf-004';
 export const ADM001_CONFIRMED_BEFORE_SOURCE = 'confirmed-before-20261205-adm-001';
 export const CONFIRMED_ATTRIBUTION_KEY = 'splitConfirmedAttribution20261205';
-export function splitConfirmedAttributionByDate(db) {
+export function splitConfirmedAttributionByDate(db, { skipDelivered = false } = {}) {
   ensurePersonCodes(db);
   try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
   const conf = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
@@ -336,6 +346,7 @@ export function splitConfirmedAttributionByDate(db) {
   const targetIds = new Set([conf.id, adm.id]);
   const orders = db.prepare(`SELECT id, status, day, created_at, updated_at, assigned_at, worked_at, confirmed_at,
       assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
+    .filter((o) => !skipDelivered || !deliveredIds.has(o.id))
     .filter((o) => isConfirmedStatus(o.status) || deliveredIds.has(o.id))
     .filter((o) => deliveredIds.has(o.id)
       || blanketSources.has(o.assignment_source)
@@ -377,7 +388,7 @@ export function splitConfirmedAttributionByDate(db) {
       changedOrders++;
       if (toConf) changedToConf004++; else changedToAdm001++;
     }
-    for (const cs of companyDelivered) {
+    for (const cs of (skipDelivered ? [] : companyDelivered)) {
       const orderId = companyOrderId(cs);
       const workerId = targetByOrder.get(orderId) || adm.id;
       if (!targetByOrder.has(orderId)) unlinkedCompanyAdm001++;
@@ -396,6 +407,110 @@ export function splitConfirmedAttributionByDate(db) {
     }
     if (changedOrders || changedCompanyShipments || !getSetting(db, CONFIRMED_ATTRIBUTION_KEY))
       setSetting(db, CONFIRMED_ATTRIBUTION_KEY, JSON.stringify({ ...result, at: nowIso() }));
+    db.exec('COMMIT');
+    return result;
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
+}
+
+// تصحيح الـ85 حرفيًا: عند أول تشغيل تُثبَّت قائمة 85 طلبية مسلمة
+// باسم CONF-004 في الإعدادات (الأقدم من مؤكدة 2026-12-05 فما بعد،
+// ويُستكمل من باقي المسلمة الأقدم إن نقصت)، وباقي المسلمة كلها
+// باسم ADM-001. بعدها القائمة ثابتة لا تتغير: كل مسلمة ليست فيها —
+// موجودة أو جديدة بعد التصحيح — تُسند إلى ADM-001 مباشرة ولا تُضاف
+// إلى CONF-004 أبدًا. شحنة الشركة المسلمة المرتبطة بطلبية من الـ85
+// تتبعها، وغيرها (ومنها غير المرتبطة) إلى ADM-001. لا تغيير في أي
+// حالة أو مبلغ، وبلا كتابة إن كانت النسبة صحيحة أصلًا.
+export function fixDeliveredAttribution85(db) {
+  ensurePersonCodes(db);
+  try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
+  const conf = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='confirmation' AND (person_code='CONF-004' OR worker_code='CONF-004') ORDER BY id LIMIT 1`).get();
+  const adm = db.prepare(`SELECT id, username, full_name, person_code, worker_code, role FROM users
+    WHERE role='admin' AND (person_code='ADM-001' OR worker_code='ADM-001') ORDER BY id LIMIT 1`).get();
+  if (!conf || !adm) return { done: false, found: false, foundConf004: !!conf, foundAdm001: !!adm,
+    limit: CONF004_DELIVERED_LIMIT, deliveredConf004: 0, deliveredAdm001: 0, totalDelivered: 0, changedOrders: 0 };
+  const localShips = db.prepare('SELECT order_id, code, status_code FROM shipments').all();
+  const deliveredIds = new Set(localShips.filter((x) => x.status_code === 'DTR').map((x) => x.order_id));
+  const orderByCode = new Map(localShips.filter((x) => x.code).map((x) => [x.code, x.order_id]));
+  let companyDelivered = [];
+  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id
+    FROM company_shipments WHERE status_code='DTR'`).all(); } catch { /* لا جدول شركة */ }
+  const companyOrderId = (cs) => {
+    const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
+    return refId || orderByCode.get(cs.code) || 0;
+  };
+  for (const cs of companyDelivered) { const id = companyOrderId(cs); if (id) deliveredIds.add(id); }
+  const orders = db.prepare(`SELECT id, status, day, created_at, updated_at, assigned_at, worked_at, confirmed_at,
+      assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
+    .filter((o) => deliveredIds.has(o.id));
+  const dateOf = (o) => {
+    const day = String(o.day || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+    return algiersDay(o.confirmed_at || o.created_at || '');
+  };
+  let saved = null;
+  try { saved = JSON.parse(getSetting(db, DELIVERED_85_KEY) || 'null'); } catch { saved = null; }
+  let frozenIds = Array.isArray(saved?.frozenIds) ? saved.frozenIds.map(Number).filter(Boolean) : null;
+  const firstFix = !frozenIds;
+  if (firstFix) {
+    const byDate = [...orders].sort((a, b) => {
+      const da = dateOf(a) || '9999-12-31', db2 = dateOf(b) || '9999-12-31';
+      return da < db2 ? -1 : da > db2 ? 1 : a.id - b.id;
+    });
+    const fromCutoff = byDate.filter((o) => { const d = dateOf(o); return d && d >= CONFIRMED_ATTRIBUTION_CUTOFF; });
+    const rest = byDate.filter((o) => !fromCutoff.includes(o));
+    frozenIds = [...fromCutoff, ...rest].slice(0, CONF004_DELIVERED_LIMIT).map((o) => o.id);
+  }
+  const frozen = new Set(frozenIds);
+  const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
+    assignment_source=?, worked_by_id=?, worked_at=COALESCE(worked_at,?),
+    confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
+  const updCompany = db.prepare("UPDATE company_shipments SET attributed_worker_id=? WHERE code=? AND status_code='DTR'");
+  let deliveredConf004 = 0, deliveredAdm001 = 0, changedOrders = 0;
+  let changedToConf004 = 0, changedToAdm001 = 0, changedCompanyShipments = 0, unlinkedCompanyAdm001 = 0;
+  db.exec('BEGIN');
+  try {
+    for (const o of orders) {
+      const toConf = frozen.has(o.id);
+      const worker = toConf ? conf : adm;
+      const source = toConf ? CONF004_DELIVERED_85_SOURCE : ADM001_DELIVERED_REST_SOURCE;
+      if (toConf) deliveredConf004++; else deliveredAdm001++;
+      if (o.assigned_to_id === worker.id && o.worked_by_id === worker.id
+        && o.confirmed_by_id === worker.id && o.assignment_source === source) continue;
+      const date = dateOf(o);
+      const at = o.confirmed_at || o.worked_at || o.assigned_at
+        || (date ? `${date}T00:00:00.000Z` : nowIso());
+      const confirmedAt = o.confirmed_at || (date ? `${date}T00:00:00.000Z` : null);
+      upd.run(worker.id, at, source, worker.id, at, worker.id, confirmedAt, o.id);
+      changedOrders++;
+      if (toConf) changedToConf004++; else changedToAdm001++;
+    }
+    const deliveredOrderIds = new Set(orders.map((o) => o.id));
+    for (const cs of companyDelivered) {
+      const orderId = companyOrderId(cs);
+      const linked = orderId && deliveredOrderIds.has(orderId);
+      const workerId = linked && frozen.has(orderId) ? conf.id : adm.id;
+      if (!linked) unlinkedCompanyAdm001++;
+      if (Number(cs.attributed_worker_id) === Number(workerId)) continue;
+      changedCompanyShipments += updCompany.run(workerId, cs.code).changes;
+    }
+    const result = { done: true, found: true, limit: CONF004_DELIVERED_LIMIT, firstFix,
+      frozenCount: frozenIds.length, totalDelivered: orders.length,
+      deliveredConf004, deliveredAdm001, unlinkedCompanyAdm001,
+      changedOrders, changedToConf004, changedToAdm001, changedCompanyShipments };
+    if (changedOrders || changedCompanyShipments || firstFix) {
+      try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(adm.id, displayName(adm), 'ADM-001', displayName(adm),
+        adm.username || '', 'admin', 'تصحيح المسلمة 85 لـCONF-004 والباقي لـADM-001', 'user', String(adm.id),
+        `${deliveredConf004} طلبية مسلمة باسم CONF-004 و${deliveredAdm001} باسم ADM-001 من أصل ${orders.length} مسلمة، ومن الآن كل مسلمة جديدة باسم ADM-001`, nowIso()); } catch { /* التدقيق لا يكسر التصحيح */ }
+    }
+    const countsChanged = !saved || saved.totalDelivered !== result.totalDelivered
+      || saved.deliveredConf004 !== deliveredConf004 || saved.deliveredAdm001 !== deliveredAdm001
+      || saved.unlinkedCompanyAdm001 !== unlinkedCompanyAdm001;
+    if (firstFix || countsChanged)
+      setSetting(db, DELIVERED_85_KEY, JSON.stringify({ frozenIds, limit: CONF004_DELIVERED_LIMIT,
+        totalDelivered: result.totalDelivered, deliveredConf004, deliveredAdm001,
+        unlinkedCompanyAdm001, at: saved?.at || nowIso(), updatedAt: nowIso() }));
     db.exec('COMMIT');
     return result;
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
@@ -535,7 +650,8 @@ export function workerStats(db, workerId, from = '', to = '') {
     // المسلمة المنسوبة بأمر ميلود (CONF-004 ثم ADM-001) تُحسب كليًا ولو سبقت إعادة
     // تعيين حسابه، فلا تختفي من أرباحه.
     const allDelivered = [CONF004_DELIVERED_SOURCE, ADM001_DELIVERED_SOURCE,
-      CONF004_CONFIRMED_FROM_SOURCE, ADM001_CONFIRMED_BEFORE_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
+      CONF004_CONFIRMED_FROM_SOURCE, ADM001_CONFIRMED_BEFORE_SOURCE,
+      CONF004_DELIVERED_85_SOURCE, ADM001_DELIVERED_REST_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
     if (allDelivered || afterReset(workAt)) assigned++;
     if ((isConfirmedStatus(o.status) || o.confirmed_by_id === workerId)
       && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
