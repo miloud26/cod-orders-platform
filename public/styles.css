@@ -2340,3 +2340,32 @@ body.dark .track-btn{background:#E3F2FF;border-color:#E3F2FF;color:#10243E;box-s
 body.dark .track-btn:hover{background:#fff;border-color:#fff;color:#10243E}
 .ship-card-foot .track-btn{min-height:40px;padding:8px 16px}
 @media(prefers-reduced-motion:reduce){.track-btn,.track-btn-arrow{transition:none}.track-btn:hover,.track-btn:active{transform:none}}
+
+/* تغييرات التصميم بستايل E-COM DELIVERY على لوحات العمال كلها فقط:
+   المدير لا يمسّه أيٌّ منها، وكل قاعدة مربوطة بـbody.worker-view. */
+body.worker-view #main{background:repeating-linear-gradient(135deg,#fff 0 170px,#F7F9FB 170px 340px)}
+body.worker-view #dorvilo-bar{background:rgba(255,255,255,.94);border-bottom:2px solid #FE5905;box-shadow:0 8px 24px rgba(16,36,62,.06)}
+body.worker-view .drovia-current-page{padding-top:26px}
+body.worker-view .drovia-current-page h1{font-size:30px;font-weight:950;letter-spacing:-.3px}
+body.worker-view .page-title-icon{background:#FDECE4;color:#C2410C;border-radius:13px}
+body.worker-view .card,body.worker-view .table-card,body.worker-view .order-card,body.worker-view .ship-card{border:1px solid #EEF2F6;border-radius:18px;box-shadow:0 18px 42px rgba(16,36,62,.08)}
+body.worker-view .order-card,body.worker-view .ship-card{transition:transform .16s ease,box-shadow .16s ease}
+body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:translateY(-3px);box-shadow:0 24px 50px rgba(16,36,62,.12)}
+body.worker-view table thead th{background:#F8FAFC;color:#33475F;font-weight:900;border-bottom:2px solid #FDECE4}
+body.worker-view table tbody tr{transition:background .13s ease}
+body.worker-view table tbody tr:hover{background:#FFF8F4}
+body.worker-view .btn.primary,body.worker-view .btn-primary{background:linear-gradient(180deg,#FE6A1F,#F04E02);border-color:#FE5905;color:#fff;border-radius:9px;box-shadow:0 10px 24px rgba(254,89,5,.26)}
+body.worker-view .btn.primary:hover,body.worker-view .btn-primary:hover{box-shadow:0 14px 30px rgba(254,89,5,.34)}
+body.worker-view input,body.worker-view select,body.worker-view textarea{border-radius:10px}
+body.worker-view input:focus,body.worker-view select:focus,body.worker-view textarea:focus{border-color:#FE5905;box-shadow:0 0 0 3px rgba(254,89,5,.15);outline:none}
+body.worker-view #sidebar #nav a.active,body.worker-view #sidebar #nav button.active{background:linear-gradient(90deg,rgba(254,89,5,.28),rgba(254,89,5,.10));color:#FFC4A3}
+body.worker-view .status-pill,body.worker-view .order-status-chip{border-radius:999px;font-weight:900}
+body.worker-view .earnings-coming-soon{border:1px solid #EEF2F6;border-radius:20px;box-shadow:0 28px 64px rgba(16,36,62,.12);background:repeating-linear-gradient(135deg,#fff 0 150px,#F7F9FB 150px 300px)}
+body.dark.worker-view #main{background:#0E1B2C}
+body.dark.worker-view #dorvilo-bar{background:rgba(14,27,44,.94)}
+body.dark.worker-view .card,body.dark.worker-view .table-card,body.dark.worker-view .order-card,body.dark.worker-view .ship-card{border-color:#2A3D57;box-shadow:0 18px 42px rgba(0,0,0,.28)}
+body.dark.worker-view table thead th{background:#13263F;color:#DCE8F5;border-bottom-color:#2A3D57}
+body.dark.worker-view table tbody tr:hover{background:rgba(254,89,5,.08)}
+body.dark.worker-view .earnings-coming-soon{background:#13263F;border-color:#2A3D57}
+@media(max-width:640px){body.worker-view .drovia-current-page h1{font-size:24px}}
+@media(prefers-reduced-motion:reduce){body.worker-view .order-card,body.worker-view .ship-card{transition:none}body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:none}}

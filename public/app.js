@@ -1894,6 +1894,7 @@ function renderNow() {
   // قالب KORVEX لبقية واجهات المدير وحده؛ الشريط الجديد وحده لكل
   // الأدوار. غير المدير لا يرى أي تعديل آخر من هذه الحزمة.
   document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation());
+  document.body.classList.toggle('worker-view', isConfirmation());
   document.body.classList.toggle('dorvilo-admin-product', isAdmin() && state.view === 'product');
   // favicon علامة اللوغو نفسها برابطين media في index.html:
   // القديمة الداكنة لتبويب Chrome الفاتح والجديدة الفاتحة
