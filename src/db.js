@@ -241,6 +241,14 @@ export function openDb(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_payouts_period ON payouts(period);
     CREATE INDEX IF NOT EXISTS idx_payouts_date ON payouts(payout_date);
+    -- السحبات سجل مالي نهائي: لا حذف ولا تعديل من أي مسار، لا API ولا
+    -- كود داخلي؛ الإضافة وحدها مسموحة (يدويًا أو كشفًا من الشركة).
+    CREATE TRIGGER IF NOT EXISTS trg_payouts_no_delete
+      BEFORE DELETE ON payouts
+      BEGIN SELECT RAISE(ABORT, 'حذف السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُحذف'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_payouts_no_update
+      BEFORE UPDATE ON payouts
+      BEGIN SELECT RAISE(ABORT, 'تعديل السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُعدَّل'); END;
     CREATE TABLE IF NOT EXISTS company_paid_shipments (
       code TEXT PRIMARY KEY,
       amount REAL NOT NULL DEFAULT 0,

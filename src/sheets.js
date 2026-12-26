@@ -10,8 +10,12 @@ let tokenCache = { token: '', expires: 0, email: '' };
 export function loadServiceAccount({ json = '', path = '' } = {}) {
   const raw = json || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
   const file = path || process.env.GOOGLE_SERVICE_ACCOUNT_PATH || '';
-  if (raw) return JSON.parse(raw);
-  if (file) return JSON.parse(readFileSync(file, 'utf8'));
+  try {
+    if (raw) return JSON.parse(raw);
+    if (file) return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    throw Object.assign(new Error('حساب خدمة Google غير صالح: تعذر قراءة ملف/JSON حساب الخدمة من الإعدادات'), { status: 400 });
+  }
   return null;
 }
 
@@ -30,14 +34,17 @@ async function accessToken(sa) {
   const signer = createSign('RSA-SHA256');
   signer.update(`${header}.${claims}`);
   const jwt = `${header}.${claims}.${signer.sign(sa.private_key).toString('base64url')}`;
-  const res = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000),
+  let res;
+  try { res = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000),
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }),
-  });
+  }); } catch (e) {
+    throw Object.assign(new Error('تعذر الاتصال بـ Google للمصادقة: ' + e.message), { status: 502 });
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
-    throw new Error(`فشل مصادقة Google: ${data.error_description || data.error || res.status}`);
+    throw Object.assign(new Error(`فشل مصادقة Google: ${data.error_description || data.error || res.status}`), { status: 502 });
   }
   tokenCache = { token: data.access_token, expires: Date.now() + (data.expires_in || 3600) * 1000, email: sa.client_email };
   return data.access_token;
@@ -45,13 +52,18 @@ async function accessToken(sa) {
 
 async function sheetsFetch(sa, url, options = {}) {
   const token = await accessToken(sa);
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(20000),
-    ...options,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) },
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      signal: AbortSignal.timeout(20000),
+      ...options,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) },
+    });
+  } catch (e) {
+    throw Object.assign(new Error('تعذر الاتصال بـ Google Sheets: ' + e.message), { status: 502 });
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Google Sheets: ${data.error?.message || res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`Google Sheets: ${data.error?.message || res.status}`), { status: 502 });
   return data;
 }
 

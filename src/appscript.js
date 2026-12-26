@@ -4,19 +4,20 @@
 async function callAppsScript(url, options = {}) {
   let res;
   try { res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30000), ...options }); }
-  catch (e) { throw new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'Apps Script لم يرد خلال 30 ثانية' : 'تعذر الاتصال بـ Apps Script: ' + e.message); }
+  catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'Apps Script لم يرد خلال 30 ثانية' : 'تعذر الاتصال بـ Apps Script: ' + e.message), { status: 502 }); }
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch {
-    throw new Error('رد Apps Script غير صالح — تأكد أن النشر Web App بصلاحية Anyone وأن الرابط ينتهي بـ /exec');
+    throw Object.assign(new Error('رد Apps Script غير صالح — تأكد أن النشر Web App بصلاحية Anyone وأن الرابط ينتهي بـ /exec'), { status: 502 });
   }
-  if (!res.ok || data.error) throw new Error(`Apps Script: ${data.error || res.status}`);
+  if (!res.ok || data.error) throw Object.assign(new Error(`Apps Script: ${data.error || res.status}`), { status: 502 });
   return data;
 }
 
 // جلب كل صفوف الورقة: يعيد مصفوفة صفوف كما في الشيت (أول صف عناوين)
 export async function fetchRowsViaAppsScript(url, token, sheetName = 'Sheet1') {
-  const u = new URL(url);
+  let u;
+  try { u = new URL(url); } catch { throw Object.assign(new Error('رابط Apps Script غير صالح في الإعدادات/القناة'), { status: 400 }); }
   u.searchParams.set('action', 'rows');
   u.searchParams.set('sheet', sheetName);
   if (token) u.searchParams.set('token', token);
@@ -28,8 +29,8 @@ export async function fetchRowsViaAppsScript(url, token, sheetName = 'Sheet1') {
   for (const k of ['rows', 'content', 'data', 'values', 'result']) {
     if (Array.isArray(data?.[k])) return data[k];
   }
-  throw new Error('رد Apps Script لا يحتوي صفوفًا بصيغة معروفة (rows/content/values) — مفاتيح الرد: '
-    + Object.keys(data || {}).join(', '));
+  throw Object.assign(new Error('رد Apps Script لا يحتوي صفوفًا بصيغة معروفة (rows/content/values) — مفاتيح الرد: '
+    + Object.keys(data || {}).join(', ')), { status: 502 });
 }
 
 // دفع تحديث حالة ما قبل الشحن إلى صف الطلب في الشيت (K حالة، L اتصالات، M ملاحظات)

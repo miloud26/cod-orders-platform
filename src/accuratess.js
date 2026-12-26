@@ -23,24 +23,26 @@ export class Accuratess {
     if (withAuth && this.token) headers.Authorization = `Bearer ${this.token}`;
     let res;
     try { res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }); }
-    catch (e) { throw new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message); }
+    catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message), { status: 502 }); }
     const data = await res.json().catch(() => ({}));
     if (data.errors?.length) {
       const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));
+      // رفض تحقق من مدخلاتنا خطأ طلب واضح، وباقي أخطاء الشركة بوابة 502 لا 500
+      err.status = data.errors.some((e) => e.extensions?.validation) ? 400 : 502;
       err.graphqlErrors = data.errors;
       throw err;
     }
-    if (!res.ok) throw new Error(`شركة التوصيل: HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`شركة التوصيل: HTTP ${res.status}`), { status: 502 });
     return data.data;
   }
 
   async login() {
-    if (!this.configured) throw new Error('بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات');
+    if (!this.configured) throw Object.assign(new Error('بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات'), { status: 400 });
     const data = await this.raw(
       'mutation Login($input: LoginInput!) { login(input: $input) { token } }',
       { input: { username: this.username, password: this.password, rememberMe: true } }, false);
     this.token = data?.login?.token || '';
-    if (!this.token) throw new Error('فشل تسجيل الدخول لشركة التوصيل');
+    if (!this.token) throw Object.assign(new Error('فشل تسجيل الدخول لشركة التوصيل'), { status: 502 });
     return true;
   }
 

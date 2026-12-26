@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DORVILO — لوحة تحكم البزنس</title>
 <meta name="theme-color" content="#10243E">
+<meta name="color-scheme" content="light dark">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
@@ -16,19 +17,21 @@
 (function(){try{
   if(/^#\//.test(location.hash))history.replaceState({},'',location.hash.slice(1));
   var parts=location.pathname.replace(/^\//,'').split('/');
-  var routes=['overview','orders','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
+  var routes=['overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','settings'];
   var view=parts[0]==='product'&&parts[1]?'product':routes.indexOf(parts[0])>=0?parts[0]:'overview';
-  var titles={overview:'نظرة عامة',orders:'الطلبيات',earnings:'أرباحك',product:decodeURIComponent(parts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',settings:'الإعدادات'};
+  var titles={overview:'نظرة عامة',orders:'الطلبيات',search:'البحث',earnings:'أرباحك',product:decodeURIComponent(parts.slice(1).join('/')||'منتج'),products:'المنتجات',shipments:'الطلبات والتتبع',fees:'أسعار الشحن',inventory:'المخزون',payouts:'معاملات مالية',channels:'قنوات البيع',apps:'الإعلانات',members:'الأعضاء والعمال',settings:'الإعدادات'};
   document.documentElement.dataset.route=view;
   document.documentElement.dataset.routeTitle=titles[view]||'DORVILO';
   document.title=(titles[view]||'DORVILO')+' — لوحة تحكم البزنس';
-  if(localStorage.theme==='dark')document.documentElement.classList.add('boot-dark');
+  var bootDark=localStorage.theme==='dark';
+  if(!bootDark){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf('adminTheme:')===0&&localStorage.getItem(k)==='dark'){bootDark=true;break}}}
+  if(bootDark)document.documentElement.classList.add('boot-dark');
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=226" as="script">
-<link rel="preload" href="/styles.css?v=81" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/app.js?v=228" as="script">
+<link rel="preload" href="/styles.css?v=83" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=1" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=81"><link rel="stylesheet" href="/brand.css?v=1"></noscript>
+<noscript><link rel="stylesheet" href="/styles.css?v=83"><link rel="stylesheet" href="/brand.css?v=1"></noscript>
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -54,10 +57,12 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 .boot-filters{min-height:118px}.boot-status{min-height:58px}.boot-table{min-height:420px}
 .boot-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.boot-card{min-height:132px}.boot-wide{min-height:260px}
 @media(prefers-reduced-motion:reduce){.boot-spin,.boot-block:after{animation:none}}
+.boot-title{min-width:0}
+@media(max-width:640px){.boot-cards{grid-template-columns:1fr}.boot-card{min-height:96px}#boot{padding:12px}.boot-head{gap:10px;padding:8px 10px}}
 </style>
 </head>
 <body>
-<div id="boot" aria-busy="true"><div class="boot-inner">
+<div id="boot" role="status" aria-busy="true"><div class="boot-inner">
   <div class="boot-head"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-title" id="boot-title"></div><div class="boot-spin" aria-hidden="true"></div></div>
   <div class="boot-skeleton" id="boot-skeleton"></div>
 </div></div>
@@ -84,39 +89,40 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="DORVILO — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
     <h1 id="auth-title">تسجيل الدخول</h1>
     <p id="auth-subtitle" class="muted">لوحة تحكم طلبات الدفع عند الاستلام</p>
-    <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" autocomplete="name" maxlength="80"></label>
-    <label>اسم المستخدم للدخول<input id="auth-username" autocomplete="username" required></label>
-    <label>كلمة المرور<input id="auth-password" type="password" autocomplete="current-password" required></label>
-    <p id="auth-error" class="error" hidden></p>
+    <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" name="full-name" autocomplete="name" maxlength="80"></label>
+    <label>اسم المستخدم للدخول<input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>كلمة المرور<input id="auth-password" name="password" type="password" autocomplete="current-password" required></label>
+    <p id="auth-error" class="error" role="alert" hidden></p>
     <button class="btn primary full" type="submit" id="auth-submit">دخول</button>
   </form>
 </div>
 
 <div id="app" hidden>
-  <aside id="sidebar">
+  <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
+  <aside id="sidebar" aria-label="الجانب">
     <div class="brand"><span class="brand-mark dorvilo-sidebar-toggle" role="button" tabindex="0" data-dorvilo-sidebar-toggle aria-controls="sidebar" aria-expanded="true" aria-label="تمديد أو تقليص الجانب" title="تمديد أو تقليص الجانب"><span class="dorvilo-mark-img" aria-hidden="true"></span></span><span class="brand-text dorvilo-brand-text-hidden"></span></div>
-    <nav id="nav"></nav>
+    <nav id="nav" aria-label="التنقل الرئيسي"></nav>
     <div class="sidebar-foot">
       <div id="user-box"></div>
       <div id="pwa-actions" class="dorvilo-pwa-actions"></div>
-      <button id="logout" class="btn ghost-light full">تسجيل الخروج</button>
+      <button type="button" id="logout" class="btn ghost-light full">تسجيل الخروج</button>
     </div>
   </aside>
-  <div id="scrim" hidden></div>
+  <div id="scrim" hidden aria-hidden="true"></div>
   <main id="main">
     <!-- الشريط الجديد DORVILO لكل الأدوار وكل الواجهات (الاستثناء
          الصريح): بلا شريط بحث قديم. يُرسم محتواه من app.js حتى
          تتطابق اللغة والوضع واسم الصفحة الحالية. -->
     <div id="dorvilo-bar"></div>
-    <div class="drovia-current-page" id="current-page"><b id="page-title"></b><span id="page-subtitle"></span></div>
-    <section id="content"></section>
+    <div class="drovia-current-page" id="current-page"><h1 id="page-title"></h1><span id="page-subtitle"></span></div>
+    <section id="content" tabindex="-1" aria-label="محتوى الصفحة"></section>
   </main>
 </div>
 
 <script>try{document.getElementById('page-title').textContent=document.documentElement.dataset.routeTitle||''}catch(e){}</script>
 <div id="modal-root"></div>
-<div id="toast-root"></div>
+<div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
-<script defer src="/app.js?v=226"></script>
+<script defer src="/app.js?v=228"></script>
 </body>
 </html>

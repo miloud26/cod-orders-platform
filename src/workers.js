@@ -38,7 +38,15 @@ export const activeWorkers = (db) => {
     FROM users WHERE role='confirmation' AND active=1 ORDER BY id`).all();
 };
 export const workerProducts=(w)=>{let list=[];try{list=JSON.parse(w.assigned_products||'[]')}catch{} if(!Array.isArray(list))list=[]; if(w.assigned_product&&!list.includes(w.assigned_product))list.push(w.assigned_product); return list.filter(Boolean);};
-function assignedToday(db,workerId){const day=new Date().toISOString().slice(0,10);return db.prepare("SELECT COUNT(*) c FROM orders WHERE assigned_to_id=? AND substr(COALESCE(assigned_at,''),1,10)=?").get(workerId,day).c;}
+const algiersDayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'});
+export const algiersDay=(value=new Date())=>{const d=value instanceof Date?value:new Date(value);return Number.isNaN(d.getTime())?'':algiersDayFmt.format(d);};
+function assignedToday(db,workerId,now=new Date()){
+  // assigned_at مخزن ISO بتوقيت UTC، وحدّ اليوم بتوقيت الجزائر:
+  // نحوّل كل لحظة إسناد ليومها الجزائري بدل قصّ تاريخ UTC.
+  const day=algiersDay(now);
+  return db.prepare("SELECT assigned_at FROM orders WHERE assigned_to_id=? AND COALESCE(assigned_at,'')<>''").all(workerId)
+    .filter((r)=>algiersDay(r.assigned_at)===day).length;
+}
 function nextRoundRobin(db, key, workers) {
   if (!workers.length) return null;
   let cursor = Number(getSetting(db, key) || 0);
@@ -58,6 +66,13 @@ export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null } 
   if (dedicated.length) {
     worker = nextRoundRobin(db, `assignCursorProduct:${order.product}`, dedicated);
     source = 'product';
+    if (!worker) {
+      // كل المتخصصين بلغوا سقفهم اليومي: تسقط الطلبية للعامين
+      // بالدوران بدل بقائها بلا إسناد.
+      const general = workers.filter((w) => !(w.product_assignment_enabled && workerProducts(w).length));
+      worker = nextRoundRobin(db, 'assignCursorGeneral', general);
+      source = 'product-fallback-general';
+    }
   } else {
     const general = workers.filter((w) => !(w.product_assignment_enabled && workerProducts(w).length));
     worker = nextRoundRobin(db, 'assignCursorGeneral', general);

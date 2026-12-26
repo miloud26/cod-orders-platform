@@ -230,9 +230,9 @@ const check = (name, cond, extra = '') => {
   console.log(`${cond ? '✅' : '❌'} ${name}${extra ? ' — ' + extra : ''}`);
   if (!cond) failures++;
 };
-async function call(path, { method = 'GET', body, cookie } = {}) {
+async function call(path, { method = 'GET', body, cookie, headers = {} } = {}) {
   const res = await fetch(BASE + path, {
-    method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+    method, headers: { 'Content-Type': 'application/json', ...headers, ...(cookie ? { Cookie: cookie } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -377,7 +377,7 @@ try {
   // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
-    appJs.includes("<th>${L('الزبون / المنتج', 'Customer / Product')}</th>") && appJs.includes("<th>${L('حالة الطلب', 'Order status')}</th>")
+    appJs.includes("<th scope=\"col\">${L('الزبون / المنتج', 'Customer / Product')}</th>") && appJs.includes("<th scope=\"col\">${L('حالة الطلب', 'Order status')}</th>")
       && appJs.includes('function orderPriceParts(o)')
       && appJs.includes("L('سعر المنتج وحده', 'Product price only')")
       && appJs.includes("L('شحن', 'Shipping')"));
@@ -413,7 +413,7 @@ try {
       && stylesCss.includes('.icon-btn{width:36px;height:36px')
       && !stylesCss.includes('min-width:1760px')
       && !stylesCss.includes('#content{max-width:1600px}')
-      && appJs.includes("<th>${L('المنتج محليًا', 'Local product')}</th>")
+      && appJs.includes("<th scope=\"col\">${L('المنتج محليًا', 'Local product')}</th>")
       && appJs.includes('class="row-actions"'));
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
     appJs.includes('<div class="dashboard-top${confirmationView || adminProduct ? \' confirmation-top\' : \'\'}">')
@@ -1552,7 +1552,7 @@ try {
       && variantEnriched[4].variant_name === ''
       && variantEnriched[4].variant_partial === 'غير معروف — في الشيت: أحمر / M'
       && variantEnriched[5].variant_name === '' && variantEnriched[5].variant_partial === ''
-      && appJs.includes('showVariant: true') && appJs.includes("<th>${t('اسم المتغير', 'Variant')}</th>")
+      && appJs.includes('showVariant: true') && appJs.includes("<th scope=\"col\">${t('اسم المتغير', 'Variant')}</th>")
       && appJs.includes('variant_partial') && appJs.includes("'غير معروف'"),
     JSON.stringify(variantEnriched.map((x) => [x.code, x.sku, x.variant_name, x.variant_partial])));
   // سلسلة المتغير التفصيلي بمعرفه: اختيار صريح يفوز على مقاس شيت غامض،
@@ -2584,8 +2584,9 @@ try {
       delivered_or_returned_date, company_created_at, return_fees, description, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?)`).run('RET-NOTE-2', 'RTS', 'جارٍ الإرجاع', 2,
     noteNow, noteNow, 20, 'منتج اختبار', noteNow);
+  noteDb.prepare("INSERT INTO settings(key,value) VALUES('webhookSecret','test-secret') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
   noteDb.close();
-  r = await call('/api/webhooks/accuratess', { method: 'POST', body: {
+  r = await call('/api/webhooks/accuratess', { method: 'POST', headers: { 'x-webhook-secret': 'test-secret' }, body: {
     shipmentCode: 'RET-NOTE-2', shipmentStatusCode: 'RTS',
     notes: 'الهاتف لا يرد بعد 3 محاولات', cancellationReasonId: 7 } });
   r = await call('/api/bootstrap', { cookie: admin });
@@ -3023,7 +3024,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=81') && indexHtml.includes('/app.js?v=226') && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=1') && indexHtml.includes('/styles.css?v=83') && indexHtml.includes('/app.js?v=228') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة DORVILO: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3085,7 +3086,7 @@ try {
       && !appJs.includes("view: 'audit'") && appJs.includes("view: 'search'") && !appJs.includes("view: 'team'")
       && appJs.includes("const ROUTES = ['overview', 'orders', 'search', 'earnings'")
       && serverJs.includes("'overview','orders','search','earnings','products'")
-      && appJs.includes('loadAdminDbBackups') && appJs.includes('/api/admin/db-backups/restore')
+      && !appJs.includes('loadAdminDbBackups') && !appJs.includes('نسخ قاعدة البيانات والاسترجاع')
       && serverJs.includes("path === '/api/admin/db-backups'")
       && appJs.includes('phone_profiles') === false && appJs.includes('phone-profile-btn'));
   check('منتجات بلا كتلة معلومات تفصيلية وتعديل بلا قلم وأيقونات تابات SVG موحدة',
@@ -3503,7 +3504,7 @@ try {
   check('ملف لكل هاتف موحد الصيغة يتحدث: توصيل وروتور وملغاة ونسبة وتنبيه',
     phoneOrders.length === 3 && profile?.delivered === 1 && profile?.returned === 1
       && profile?.cancelled === 1 && profile?.rate === 50 && customersPhone?.total === 3
-      && appJsFinal.includes('phone-profile-btn') && appJsFinal.includes('توصيل ${o.phone_profile.delivered}'),
+      && appJsFinal.includes('phone-profile-btn') && appJsFinal.includes('--phone-hue') && appJsFinal.includes('✓${delivered}') && appJsFinal.includes('×${returned}'),
     JSON.stringify(profile));
   const workSeg = appJsFinal.slice(appJsFinal.indexOf('function buildWorkOrders('), appJsFinal.indexOf('function ordersTable('));
   check('تاب الطلبيات بلا فيلتر وقت وبلا عدّادات: الفقاعات والفلاتر والأولوية',
@@ -3598,7 +3599,7 @@ try {
       && workTableSeg.includes('virtual-delete-chip hide-btn')
       && workTableSeg.indexOf('virtual-delete-chip') < workTableSeg.indexOf('bulk-ship-btn')
       && !workTableSeg.includes('work-current-status')
-      && workTableSeg.includes("<th>${L('اتصالات', 'Calls')}</th>")
+      && workTableSeg.includes("<th scope=\"col\">${L('اتصالات', 'Calls')}</th>")
       && workTableSeg.indexOf('wc-price') < workTableSeg.indexOf('wc-calls')
       && workTableSeg.indexOf('wc-calls') < workTableSeg.indexOf('wc-local')
       && workTableSeg.includes('work-calls-cell')
@@ -3655,9 +3656,9 @@ try {
       .every((st) => appJsFinal.includes(st))
       && appJsFinal.includes("label: 'البحث'") && !appJsFinal.includes("label: 'سجل التدقيق'")
       && appJsFinal.includes('renderSearch') && !appJsFinal.includes('renderCrmAudit')
-      && appJsFinal.includes('نسخ قاعدة البيانات والاسترجاع')
+      && !appJsFinal.includes('نسخ قاعدة البيانات والاسترجاع') && appJsFinal.includes('automation-switch')
       && appJsFinal.includes('اختيار متعدد') && appJsFinal.includes('سقف يومي')
-      && appJsFinal.includes('ثقة ${'));
+      && appJsFinal.includes('--phone-hue'));
   const crmSearch = await call('/api/crm/search?q=' + encodeURIComponent(crmBoot.data.orders[0]?.phone || '09'), { cookie: adminW });
   check('بحث CRM بالهاتف/أي بيانات يعيد طلبية وتاريخها قابل للفتح',
     crmSearch.status === 200 && Array.isArray(crmSearch.data.orders) && Array.isArray(crmSearch.data.companyShipments));

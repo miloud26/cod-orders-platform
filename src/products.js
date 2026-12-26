@@ -109,6 +109,9 @@ export function listCatalog(db) {
 
 function cleanPurchasePrice(rawPrice, label) {
   if (rawPrice === null || rawPrice === '') return null;
+  if (typeof rawPrice === 'boolean' || typeof rawPrice === 'object') {
+    throw Object.assign(new Error(`${label} يجب أن يكون رقمًا صفرًا أو أكثر`), { status: 400 });
+  }
   const price = Number(rawPrice);
   if (!Number.isFinite(price) || price < 0 || price > 100000000) {
     throw Object.assign(new Error(`${label} يجب أن يكون رقمًا صفرًا أو أكثر`), { status: 400 });
@@ -146,9 +149,17 @@ function cleanVariants(variants) {
 }
 
 export function saveCatalogProduct(db, { id = null, sheetName, purchasePrice, variants, campaignNames } = {}) {
+  if (sheetName !== undefined && typeof sheetName !== 'string') {
+    throw Object.assign(new Error('اسم المنتج في الشيت يجب أن يكون نصًا'), { status: 400 });
+  }
   const sheet_name = String(sheetName ?? '').trim().slice(0, 200);
   if (!sheet_name) throw Object.assign(new Error('أدخل اسم المنتج في الشيت'), { status: 400 });
-  const clean = cleanVariants(variants || []);
+  // غياب variants عند التعديل يعني إبقاء المتغيرات المحفوظة، لا مسحها
+  const clean = variants === undefined && id
+    ? db.prepare('SELECT * FROM product_variants WHERE product_id = ? ORDER BY id').all(Number(id))
+      .map((v) => ({ variant_name: v.variant_name || '', hasName: true, sku: String(v.sku),
+        purchase_price: v.purchase_price ?? null, hasPurchasePrice: true }))
+    : cleanVariants(variants || []);
   // سعر المنتج العام أمام اسم الشيت: غياب الحقل يبقي المحفوظ عند التعديل،
   // والفارغ يمسحه صراحة فيرجع كل متغير لسعره الخاص وحده.
   const hasGeneralPrice = purchasePrice !== undefined;

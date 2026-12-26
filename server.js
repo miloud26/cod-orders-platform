@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync } from 'node:fs';
-import { join, dirname, extname, resolve } from 'node:path';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, statSync } from 'node:fs';
+import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -37,10 +37,16 @@ mkdirSync(DATA_DIR, { recursive: true });
 const DB_PATH = process.env.DB_PATH || join(DATA_DIR, 'app.db');
 // قاعدة واحدة لكل عملية، تُعاد فتحها إن استُبدل ملفها بنسخة Turso الأحدث.
 let db = openDb(DB_PATH);
+// كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
+// ويفرّغ الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
+const bootstrapCache = new Map();
+const invalidateBootstrapCache = () => bootstrapCache.clear();
+const httpError = (status, message) => Object.assign(new Error(message), { status });
 function reopenDb(version = 0) {
   try { db.close(); } catch { /* مغلق أصلًا عند الاستعادة */ }
   db = openDb(DB_PATH);
   ensureDbVersion(db, version);
+  invalidateBootstrapCache();
 }
 async function syncDbFromTurso() {
   if (!tursoConfigured()) return null;
@@ -56,6 +62,21 @@ async function backupDb() {
   if (!tursoConfigured()) return null;
   const result = await tursoBackupNow(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
+  if (!result.ok) {
+    // تنبيه فشل النسخ للمدير داخل المنصة وPush، بلا بطاقة واجهة
+    // جديدة؛ مرة كل ساعة لنفس الخطأ حتى لا يغرق التنبيهات.
+    try {
+      const hour = new Date().toISOString().slice(0, 13);
+      const created = createNotification(db, { role: 'admin', type: 'db_backup_failed',
+        title: 'فشل نسخ قاعدة البيانات الاحتياطي',
+        body: `تعذر النسخ إلى Turso: ${String(result.error || 'خطأ غير معروف').slice(0, 300)}`,
+        url: '/overview', entity: 'database', entityId: 'turso',
+        dedupeKey: `db-backup-failed:${hour}:${String(result.error || '').slice(0, 80)}` }).created;
+      if (created) notifyPushLater({ title: 'فشل نسخ قاعدة البيانات الاحتياطي',
+        body: String(result.error || 'تعذر النسخ إلى Turso').slice(0, 160),
+        url: '/overview', tag: 'db-backup-failed', roles: ['admin'] });
+    } catch (e) { console.warn('تعذر تنبيه فشل النسخ:', e.message); }
+  }
   return result;
 }
 // قفل داخل العملية: لا تتداخل طلبات/مزامنة قنوات أثناء فحص الإصدار أو
@@ -417,9 +438,6 @@ async function notifyPush({ title, body, url = '/overview', tag = 'dorvilo', rol
 }
 const notifyPushLater = (event) => { void notifyPush(event); };
 let lastAutomationAt=0;
-// كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
-// فيبطل الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
-const bootstrapCache=new Map();
 function runCrmAutomations(force=false){
   if(!force && Date.now()-lastAutomationAt<60000) return null;
   lastAutomationAt=Date.now();
@@ -591,6 +609,20 @@ const fullNameError = (v, required = false) => {
   return '';
 };
 const fail = (res, status, message) => sendJson(res, status, { error: message });
+const usernameError = (v) => {
+  if (typeof v !== 'string') return 'أدخل اسم المستخدم';
+  const name = v.trim();
+  if (name.length < 2 || name.length > 40 || /[\s\u0000-\u001f\u007f]/.test(name)) {
+    return 'اسم المستخدم من حرفين إلى 40 حرفًا وبلا مسافات';
+  }
+  return '';
+};
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const validDateOnly = (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !isNaN(d) && d.toISOString().slice(0, 10) === v;
+};
 function readBody(req) {
   return new Promise((resolveBody, reject) => {
     let data = ''; let settled = false;
@@ -617,7 +649,8 @@ function cookieToken(req) {
   const auth = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
   if (auth) return auth[1].trim();
   const m = String(req.headers.cookie || '').match(/(?:^|;\s*)session=([^;]+)/);
-  return m ? decodeURIComponent(m[1]) : '';
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]); } catch { return ''; }
 }
 function setSessionCookie(req, res, token, expires) {
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
@@ -738,12 +771,36 @@ const catalogWithStats = (orders, companyShipments, opts = {}) => {
 
 // ---------- منطق الشحن ----------
 async function shipOrder(order, params, actor) {
+  params = params && typeof params === 'object' ? params : {};
+  for (const [field, label] of [['serviceId', 'خدمة الشحن'], ['zoneId', 'المنطقة'],
+    ['subzoneId', 'المنطقة الفرعية'], ['variantId', 'المتغير']]) {
+    if (params[field] !== undefined && params[field] !== null && params[field] !== ''
+      && (!Number.isInteger(Number(params[field])) || Number(params[field]) <= 0)) {
+      throw httpError(400, `${label} يجب أن تكون معرفًا رقميًا صحيحًا`);
+    }
+  }
+  if (params.sku !== undefined && params.sku !== null && params.sku !== ''
+    && !/^\d+$/.test(String(params.sku).trim())) {
+    throw httpError(400, 'معرف SKU يجب أن يكون رقمًا كما هو عند شركة التوصيل');
+  }
+  if (params.weight !== undefined && params.weight !== null && params.weight !== ''
+    && (!Number.isFinite(Number(params.weight)) || Number(params.weight) <= 0 || Number(params.weight) > 1000)) {
+    throw httpError(400, 'وزن الشحنة يجب أن يكون رقمًا أكبر من صفر');
+  }
+  for (const field of ['address', 'phone', 'dimensions', 'openableCode', 'zoneName', 'subzoneName']) {
+    if (params[field] !== undefined && params[field] !== null && typeof params[field] !== 'string') {
+      throw httpError(400, `حقل ${field} يجب أن يكون نصًا`);
+    }
+    if (typeof params[field] === 'string' && params[field].length > 500) {
+      throw httpError(400, `حقل ${field} طويل جدًا`);
+    }
+  }
   // حالة الشيت حرفيًا: مؤكدة/تم التأكيد كلها تأكيد، والمرفوعة لا تُرفع ثانية
   if (!isConfirmedStatus(order.status) || order.status === 'مرفوعة لشركة التوصيل') {
-    throw new Error(`الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+    throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
   }
   if (db.prepare('SELECT id FROM shipments WHERE order_id = ?').get(order.id)) {
-    throw new Error(`الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
   }
   const serviceId = params.serviceId || 1;
   let zoneId = params.zoneId || order.zone_id;
@@ -756,7 +813,7 @@ async function shipOrder(order, params, actor) {
   }
   const zoneName = params.zoneName || order.commune || '';
   const subzoneName = params.subzoneName || order.subzone_name || '';
-  if (!zoneId || !subzoneId) throw new Error(`الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بزر تعديل في جدول الطلبات`);
+  if (!zoneId || !subzoneId) throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بزر تعديل في جدول الطلبات`);
   // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
   const zoneObj = deliveryZonesStatic.zones.find((x) => String(x.id) === String(zoneId));
@@ -768,7 +825,7 @@ async function shipOrder(order, params, actor) {
   const productPrice = order.price !== null && order.price !== undefined && order.price !== ''
     ? Math.max(0, Number(order.price))
     : (deliveryFee === null ? null : Math.max(0, (Number(order.total) || 0) - deliveryFee));
-  if (productPrice === null) throw new Error(`الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
+  if (productPrice === null) throw httpError(400, `الطلب ${order.id}: سعر شحن المنطقة الفرعية غير معروف، لا يمكن اشتقاق سعر المنتج — حدّد منطقة فرعية لها سعر شحن`);
   // ربط SKU: يُرسل مع كل طلبية أولًا بالشكل الصحيح الذي تفرضه أخطاء
   // خادم الشركة الحي: shipmentProducts وحده بلا weight/piecesCount/price
   // في الأعلى وبلا typeCode داخل المنتج. إن رفضته الشركة صراحة لأن
@@ -795,9 +852,9 @@ async function shipOrder(order, params, actor) {
       v.variant_name && String(v.variant_name).trim() === chosenNotes)));
   if (!explicitChoice || !resolvedVariant?.variant?.sku
     || !/^\d+$/.test(String(resolvedVariant.variant.sku))) {
-    throw new Error(`الطلب ${order.id}: اختر المتغير بمعرف SKU في خانة «المنتج» أولًا — المتغير يُحدَّد بمعرفه وحده، وإن لم يكن مسجلًا سجّله بمعرفه في قسم «المنتجات» ثم اختره`);
+    throw httpError(400, `الطلب ${order.id}: اختر المتغير بمعرف SKU في خانة «المنتج» أولًا — المتغير يُحدَّد بمعرفه وحده، وإن لم يكن مسجلًا سجّله بمعرفه في قسم «المنتجات» ثم اختره`);
   }
-  if (!order.phone) throw new Error('رقم هاتف الزبون مفقود');
+  if (!order.phone) throw httpError(400, 'رقم هاتف الزبون مفقود');
   // المخزون المعروف صفرًا أو أقل من كمية الطلبية: لا رفع ولا شحنة للشركة،
   // والخطأ يظهر توستًا أحمر في المفرد والجماعي. بلا كمية مدخلة لا منع.
   assertShipmentStockAvailable(catalog,
@@ -858,7 +915,7 @@ async function shipOrder(order, params, actor) {
       if (!/recipient ?mobile|رقم هاتف/i.test(e.message)) throw e;
     }
   }
-  if (!created) throw lastErr || new Error('فشل إنشاء الشحنة');
+  if (!created) throw lastErr || httpError(502, 'فشل إنشاء الشحنة عند شركة التوصيل');
   let shippingFee = deliveryFee;
   try {
     const fees = await client.fees({
@@ -897,8 +954,9 @@ async function shipOrder(order, params, actor) {
       `${zoneName} / ${subzoneName}`].filter(Boolean).join(' · '),
   });
   // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
-  const cfg = sheetConfig();
-  if (cfg.appsScriptPushUrl || cfg.appsScriptUrl) {
+  let cfg = null;
+  try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة، لم يُرسل الرفع للشيت:', e.message); }
+  if (cfg && (cfg.appsScriptPushUrl || cfg.appsScriptUrl)) {
     sendOrderToSheet(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName,
       { ...order, zone_id: Number(zoneId), subzone_id: Number(subzoneId) }, deliveryZonesStatic.zones)
       .catch((e) => console.warn('فشل إرسال الطلبية إلى الشيت:', e.message));
@@ -1283,7 +1341,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
     // كل الصفحات حرفيًا بلا سقف 50: نتبع hasMorePages/lastPage حتى
     // آخر شحنة، بكل الحالات مسلمة ومرتجعة وقيد توصيل ومرفوضة.
     for (let page = 1; ; page++) {
-      if (page > 10000) throw new Error('عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
+      if (page > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
       const remote = await client.listShipments(page, 100);
       pagesFetched++;
       remoteTotal = Number(remote?.paginatorInfo?.total) || remoteTotal;
@@ -1678,7 +1736,7 @@ async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 
     run = db.prepare('SELECT * FROM company_full_sync_runs WHERE id=?').get(Number(info.lastInsertRowid));
     try {
       listResult = await syncCompanyShipments(actor, { collectCodes: true });
-      if (listResult.skipped) throw new Error('جارٍ جلب آخر لشركة التوصيل الآن، أعد المحاولة بعد لحظات');
+      if (listResult.skipped) throw httpError(409, 'جارٍ جلب آخر لشركة التوصيل الآن، أعد المحاولة بعد لحظات');
       const ins = db.prepare(`INSERT OR IGNORE INTO company_full_sync_items
         (run_id, code, status, updated_at) VALUES(?,?,'pending',?)`);
       for (const code of listResult.codes || []) ins.run(run.id, code, nowIso());
@@ -1705,7 +1763,7 @@ async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 
           const { code } = items[cursor++];
           try {
             const detail = await client.shipmentFullDetail(code);
-            if (!detail?.code) throw new Error('شركة التوصيل لم ترجع تفاصيل الشحنة');
+            if (!detail?.code) throw httpError(502, 'شركة التوصيل لم ترجع تفاصيل الشحنة');
             const saved = saveCompanyShipmentFullDetail(code, detail);
             db.prepare(`UPDATE company_full_sync_items SET status='done',
               attempts=attempts+1, history_count=?, error='', updated_at=?
@@ -1860,6 +1918,25 @@ async function runAutoHideCancelled() {
   finally { release(); }
 }
 setInterval(() => { void runAutoHideCancelled(); }, 15 * 60 * 1000).unref?.();
+
+// أتمتة CRM بمؤقت خادم مستقل كل دقيقة، لا تنتظر فتح الواجهة أو
+// تحديثها. على Vercel يعمل ما دامت نسخة الخادم حية؛ وكل تشغيل يفحص
+// Turso أولًا ويُنسخ إن أنشأ تنبيهًا/مهمة/إعادة توزيع، كالمزامنات.
+async function runAutomaticCrmAutomations() {
+  const release = await acquireDbLock();
+  try {
+    await syncDbFromTurso();
+    const before = totalChanges(db);
+    runCrmAutomations();
+    if (totalChanges(db) !== before) {
+      bumpDbVersion(db);
+      await backupDb();
+    }
+  } catch (e) { console.warn('تعذرت أتمتة CRM التلقائية:', e.message); }
+  finally { release(); }
+}
+setTimeout(() => { void runAutomaticCrmAutomations(); }, 15000).unref?.();
+setInterval(() => { void runAutomaticCrmAutomations(); }, 60 * 1000).unref?.();
 
 // ---------- Ads Manager: سحب أوتوماتيكي كل 15 دقيقة + حفظ اللقطات ----------
 // مؤقّت الخادم يسحب إنفاق كل اتصالات Meta Ads وحساباتها لكل فترات العرض
@@ -2159,7 +2236,10 @@ let lastSyncCheckAt = 0;
 const staticCache = new Map();
 let lastBootstrapMaintenanceAt = 0;
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); }
+  catch { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ error: 'رابط الطلب غير صالح' })); }
   const path = url.pathname;
   try {
     if (!path.startsWith('/api/')) {
@@ -2169,8 +2249,10 @@ const server = createServer(async (req, res) => {
       const seg = path.replace(/^\//, '').split('/')[0];
       const isSpa = path === '/' || SPA_ROUTES.includes(seg) || seg === 'product';
       const file = isSpa ? 'index.html' : path.slice(1);
-      const full = resolve(join(ROOT, 'public', file));
-      if (!full.startsWith(join(ROOT, 'public')) || !existsSync(full)) {
+      const publicDir = join(ROOT, 'public');
+      const full = resolve(join(publicDir, file));
+      if (!(full === publicDir || full.startsWith(publicDir + sep))
+        || !existsSync(full) || !statSync(full).isFile()) {
         res.writeHead(404); return res.end('Not found');
       }
       const cacheControl = url.searchParams.has('v')
@@ -2224,6 +2306,9 @@ const server = createServer(async (req, res) => {
       (async () => {
         try {
           if (path !== '/api/presence' && totalChanges(db) !== changesAtStart) {
+            // أي تعديل فعلي يفرّغ كاش bootstrap قبل خروج الرد، فلا
+            // يقدّم الطلب التالي بيانات قبل التعديل مهما كان مصدره.
+            invalidateBootstrapCache();
             bumpDbVersion(db);
             await backupDb();
           }
@@ -2251,7 +2336,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/setup' && req.method === 'POST') {
       if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
       const { username, password } = body;
-      if (!username) return fail(res, 400, 'أدخل اسم المستخدم');
+      const setupUsernameError = usernameError(username);
+      if (setupUsernameError) return fail(res, 400, setupUsernameError);
+      if (typeof body.fullName !== 'string') return fail(res, 400, 'أدخل الاسم الكامل');
       const setupNameError = fullNameError(body.fullName, true);
       if (setupNameError) return fail(res, 400, setupNameError);
       const setupPwError = passwordPolicyError(password, username);
@@ -2309,14 +2396,18 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
       if (!row) return fail(res, 404, 'الحساب غير موجود');
+      for (const field of ['username', 'fullName', 'email']) {
+        if (body[field] !== undefined && typeof body[field] !== 'string') {
+          return fail(res, 400, `حقل ${field} يجب أن يكون نصًا`);
+        }
+      }
       const username = body.username === undefined ? row.username : String(body.username).trim();
       const fullName = body.fullName === undefined ? (row.full_name || '') : cleanFullName(body.fullName);
       const email = body.email === undefined ? (row.email || '') : String(body.email).trim().toLowerCase();
       const accountNameError = fullNameError(fullName, body.fullName !== undefined);
       if (accountNameError) return fail(res, 400, accountNameError);
-      if (username.length < 2 || username.length > 40 || /[\s\u0000-\u001f]/.test(username)) {
-        return fail(res, 400, 'اسم المستخدم من حرفين إلى 40 حرفًا وبلا مسافات');
-      }
+      const accountUsernameError = usernameError(username);
+      if (accountUsernameError) return fail(res, 400, accountUsernameError);
       if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
         return fail(res, 400, 'البريد الإلكتروني غير صالح');
       }
@@ -2381,16 +2472,46 @@ const server = createServer(async (req, res) => {
     }
 
 
-    // --- Webhook شركة التوصيل (بدون جلسة، بسر اختياري) ---
+    // --- Webhook شركة التوصيل (بدون جلسة، بسر إلزامي) ---
+    // بلا سر مضبوط لا يُقبل أي webhook: وإلا استطاع أي شخص تزوير حالة
+    // شحنة ومبلغها وملاحظة ساعيها بتخمين كود التتبع.
     if (path === '/api/webhooks/accuratess' && req.method === 'POST') {
       const secret = decryptSecret(APP_SECRET, getSetting(db, 'webhookSecretEnc')) || getSetting(db, 'webhookSecret');
-      if (secret && req.headers['x-webhook-secret'] !== secret) return fail(res, 401, 'سر webhook غير صحيح');
+      if (!secret) return fail(res, 503, 'webhook شركة التوصيل غير مفعّل: اضبط سر webhook في الإعدادات أولًا');
+      if (req.headers['x-webhook-secret'] !== secret) return fail(res, 401, 'سر webhook غير صحيح');
+      if (body.shipmentCode !== undefined && (typeof body.shipmentCode !== 'string' || body.shipmentCode.length > 64)) {
+        return fail(res, 400, 'كود الشحنة في webhook غير صالح');
+      }
+      if (body.shipmentId !== undefined && body.shipmentId !== null
+        && (!Number.isInteger(Number(body.shipmentId)) || Number(body.shipmentId) <= 0)) {
+        return fail(res, 400, 'معرف الشحنة في webhook غير صالح');
+      }
+      if (body.shipmentStatusCode !== undefined
+        && (typeof body.shipmentStatusCode !== 'string' || !/^[A-Z]{2,8}$/.test(body.shipmentStatusCode))) {
+        return fail(res, 400, 'كود حالة الشحنة في webhook غير صالح');
+      }
+      if (body.deliveredAmount !== undefined && body.deliveredAmount !== null
+        && (!Number.isFinite(Number(body.deliveredAmount)) || Number(body.deliveredAmount) < 0)) {
+        return fail(res, 400, 'مبلغ التسليم في webhook غير صالح');
+      }
+      if (body.notes !== undefined && body.notes !== null
+        && (typeof body.notes !== 'string' || body.notes.length > 2000)) {
+        return fail(res, 400, 'ملاحظة webhook غير صالحة');
+      }
+      if (body.cancellationReasonId !== undefined && body.cancellationReasonId !== null
+        && (!Number.isInteger(Number(body.cancellationReasonId)) || Number(body.cancellationReasonId) < 0)) {
+        return fail(res, 400, 'معرف سبب الإلغاء في webhook غير صالح');
+      }
+      if (body.refNumber !== undefined && body.refNumber !== null
+        && (typeof body.refNumber !== 'string' || body.refNumber.length > 64)) {
+        return fail(res, 400, 'مرجع الشحنة في webhook غير صالح');
+      }
       const shipment = db.prepare('SELECT * FROM shipments WHERE code = ? OR id = ?')
         .get(String(body.shipmentCode || ''), Number(body.shipmentId) || -1);
       if (shipment && body.shipmentStatusCode) {
         updateShipmentStatus(shipment, {
           statusCode: body.shipmentStatusCode,
-          deliveredAmount: body.deliveredAmount, collectedAmount: body.deliveredAmount,
+          deliveredAmount: body.deliveredAmount ?? null, collectedAmount: body.deliveredAmount ?? null,
           notes: body.notes || '', cancellationReasonId: body.cancellationReasonId ?? null,
         }, 'webhook');
       }
@@ -2415,9 +2536,10 @@ const server = createServer(async (req, res) => {
       }
       if (whCode && body.notes) {
         const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.id WHERE s.code=? OR o.id=?').get(whCode,Number(String(body.refNumber||'').replace(/^ORD-/,''))||-1);
-        notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder});
-        notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${whCode}: ${String(body.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${whCode}`,roles:['admin','confirmation']});
-        void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
+        if(notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder}).created){
+          notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${whCode}: ${String(body.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${whCode}`,roles:['admin','confirmation']});
+          void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
+        }
       }
       if (whCode && ['DEX', 'RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode)) {
         notifyPushLater({
@@ -2440,7 +2562,11 @@ const server = createServer(async (req, res) => {
       const endpoint = String(body.endpoint || '');
       const p256dh = String(body.keys?.p256dh || '');
       const auth = String(body.keys?.auth || '');
-      if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) return fail(res, 400, 'اشتراك إشعارات غير صالح');
+      if (!/^https:\/\//.test(endpoint) || endpoint.length > 2000
+        || !/^[A-Za-z0-9_-]+$/.test(p256dh) || p256dh.length > 200
+        || !/^[A-Za-z0-9_-]+$/.test(auth) || auth.length > 200) {
+        return fail(res, 400, 'اشتراك إشعارات غير صالح');
+      }
       db.prepare(`INSERT INTO push_subscriptions(endpoint, user_id, p256dh, auth, user_agent, created_at, updated_at)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,
         p256dh=excluded.p256dh, auth=excluded.auth, user_agent=excluded.user_agent, updated_at=excluded.updated_at`)
@@ -2449,8 +2575,11 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/push/unsubscribe' && req.method === 'POST') {
       if (!need('read')) return;
+      if (typeof body.endpoint !== 'string' || !body.endpoint || body.endpoint.length > 2000) {
+        return fail(res, 400, 'اشتراك إشعارات غير صالح');
+      }
       const info = db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?')
-        .run(String(body.endpoint || ''), user.id);
+        .run(body.endpoint, user.id);
       return sendJson(res, 200, { ok: true, removed: info.changes });
     }
     if (path === '/api/push/test' && req.method === 'POST') {
@@ -2496,11 +2625,27 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/crm/tasks' && req.method === 'POST') {
       if (!need('confirm')) return;
-      const title = String(body.title || '').trim().slice(0, 200);
-      if (!title) return fail(res, 400, 'أدخل عنوان المهمة');
+      if (typeof body.title !== 'string' || !body.title.trim()) return fail(res, 400, 'أدخل عنوان المهمة');
+      const title = body.title.trim().slice(0, 200);
+      for (const field of ['assigneeId', 'orderId']) {
+        if (body[field] !== undefined && body[field] !== null && body[field] !== ''
+          && (!Number.isInteger(Number(body[field])) || Number(body[field]) <= 0)) {
+          return fail(res, 400, `معرف ${field} غير صالح`);
+        }
+      }
+      if (body.dueAt !== undefined && body.dueAt !== null && body.dueAt !== ''
+        && (typeof body.dueAt !== 'string' || isNaN(Date.parse(body.dueAt)))) {
+        return fail(res, 400, 'تاريخ استحقاق المهمة غير صالح');
+      }
       const assigneeRow = body.assigneeId ? db.prepare('SELECT id, username, full_name, person_code, worker_code FROM users WHERE id = ? AND active = 1').get(Number(body.assigneeId)) : null;
+      if (body.assigneeId && !assigneeRow) return fail(res, 400, 'المسند إليه غير موجود أو موقوف');
       const assignee = assigneeRow ? publicPerson(assigneeRow) : null;
-      const order = body.orderId ? db.prepare('SELECT id, phone, customer_name FROM orders WHERE id = ?').get(Number(body.orderId)) : null;
+      const order = body.orderId ? db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(body.orderId)) : null;
+      if (body.orderId && !order) return fail(res, 404, 'الطلب غير موجود');
+      // عامل التأكيد لا يجلب هاتف/اسم زبون طلبية ليست من عمله عبر مهمة
+      if (order && isConfirmation(user) && !orderBelongsToWorker(order, user.id)) {
+        return fail(res, 403, 'هذه الطلبية ليست من عملك');
+      }
       const taskActor = actorSnapshot(user);
       const info = db.prepare(`INSERT INTO crm_tasks(title, type, status, due_at, assignee_id, assignee_name, assignee_code, order_id, phone, customer_name, note, created_by, created_by_id, created_by_code, created_by_name, created_at, updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(title, String(body.type || 'اتصال').slice(0, 40), 'مفتوحة',
@@ -2525,7 +2670,15 @@ const server = createServer(async (req, res) => {
         logAudit(user, 'حذف مهمة', 'task', task.id, task.title);
         return sendJson(res, 200, { ok: true });
       }
-      const status = ['مفتوحة', 'قيد التنفيذ', 'منجزة', 'مؤجلة'].includes(body.status) ? body.status : task.status;
+      if (body.status !== undefined && !['مفتوحة', 'قيد التنفيذ', 'منجزة', 'مؤجلة'].includes(body.status)) {
+        return fail(res, 400, 'حالة المهمة غير معروفة');
+      }
+      if (body.dueAt !== undefined && body.dueAt !== null && body.dueAt !== ''
+        && (typeof body.dueAt !== 'string' || isNaN(Date.parse(body.dueAt)))) {
+        return fail(res, 400, 'تاريخ استحقاق المهمة غير صالح');
+      }
+      if (body.note !== undefined && typeof body.note !== 'string') return fail(res, 400, 'ملاحظة المهمة يجب أن تكون نصًا');
+      const status = body.status !== undefined ? body.status : task.status;
       db.prepare('UPDATE crm_tasks SET status = ?, due_at = ?, note = ?, updated_at = ?, done_at = ? WHERE id = ?')
         .run(status, body.dueAt !== undefined ? String(body.dueAt).slice(0, 40) : task.due_at,
           body.note !== undefined ? String(body.note).slice(0, 1000) : task.note, nowIso(),
@@ -2547,8 +2700,17 @@ const server = createServer(async (req, res) => {
     }
     if ((path === '/api/admin/db-backups/preview' || path === '/api/admin/db-backups/restore') && req.method === 'POST') {
       if (!need('admin')) return;
-      const gen = String(body.gen || '');
-      if (!gen) return fail(res, 400, 'اختر جيل النسخة الاحتياطية');
+      if (typeof body.gen !== 'string' || !body.gen.trim() || body.gen.length > 200) {
+        return fail(res, 400, 'اختر جيل النسخة الاحتياطية');
+      }
+      const gen = body.gen.trim();
+      // التحقق من وضع الاسترجاع وتأكيده قبل تنزيل أي جيل أو لمس أي شيء
+      if (path.endsWith('/restore')) {
+        if (body.mode !== undefined && !['statuses', 'full'].includes(body.mode)) {
+          return fail(res, 400, 'وضع الاسترجاع غير معروف: statuses أو full');
+        }
+        if (body.confirm !== 'RESTORE') return fail(res, 400, 'الاسترجاع يحتاج تأكيدًا صريحًا');
+      }
       const tmpPath = `${DB_PATH}.restore-preview-${Date.now()}`;
       let previewDb = null;
       try {
@@ -2570,7 +2732,6 @@ const server = createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true, generation: info, comparison });
         }
         const mode = body.mode === 'full' ? 'full' : 'statuses';
-        if (body.confirm !== 'RESTORE') return fail(res, 400, 'الاسترجاع يحتاج تأكيدًا صريحًا');
         // لا مسح ولا استبدال قبل إثبات النسخة (تم أعلاه) ولقطة الحالية.
         const preRestore = await tursoSnapshotNow(db, DB_PATH, 'pre-restore');
         if (!preRestore.ok) return fail(res, 502, 'تعذرت لقطة الحالة الحالية قبل الاسترجاع، لم يُغيَّر شيء');
@@ -2614,7 +2775,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/crm/audit' && req.method === 'GET') {
       if (!need('admin')) return;
-      const q = String(url.searchParams.get('q') || '').trim();
+      const q = String(url.searchParams.get('q') || '').trim().slice(0, 200);
       const rows = q
         ? db.prepare('SELECT * FROM audit_log WHERE actor LIKE ? OR actor_name LIKE ? OR actor_code LIKE ? OR action LIKE ? OR entity_id LIKE ? OR details LIKE ? ORDER BY id DESC LIMIT 500').all(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
         : db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 500').all();
@@ -2656,7 +2817,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/search' && req.method === 'GET') {
       if (!need('read')) return;
       if (!['admin','confirmation'].includes(user.role)) return fail(res,403,'البحث للمدير وعامل التأكيد');
-      const q=url.searchParams.get('q')||'';
+      const q=(url.searchParams.get('q')||'').slice(0,200);
       const scope=isConfirmation(user)?new Set(visibleOrders(user).map(o=>o.id)):null;
       const found=searchCrm(db,q,{orderIds:scope});
       return sendJson(res,200,{q,orders:attachOrderRisk(db,attachPhoneProfiles(found.orders)),companyShipments:found.companyShipments});
@@ -2668,7 +2829,11 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
-      return sendJson(res,200,{ok:true,read:markNotificationsRead(db,user,Array.isArray(body.ids)?body.ids:null)});
+      if (body.ids !== undefined && !Array.isArray(body.ids)) return fail(res, 400, 'ids يجب أن تكون مصفوفة');
+      const ids = Array.isArray(body.ids)
+        ? [...new Set(body.ids.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : null;
+      if (ids && ids.length > 500) return fail(res, 400, 'معرفات إشعارات كثيرة جدًا');
+      return sendJson(res,200,{ok:true,read:markNotificationsRead(db,user,ids)});
     }
     if (path === '/api/crm/automation' && req.method === 'GET') {
       if (!need('admin')) return;
@@ -2678,6 +2843,17 @@ const server = createServer(async (req, res) => {
     const automationMatch=path.match(/^\/api\/crm\/automation\/([a-z_]+)$/);
     if (automationMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
+      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+        return fail(res, 400, 'enabled يجب أن تكون true أو false');
+      }
+      if (body.config !== undefined && !isPlainObject(body.config)) {
+        return fail(res, 400, 'config يجب أن تكون كائنًا');
+      }
+      for (const [k, v] of Object.entries(body.config || {})) {
+        if (!Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > 100000) {
+          return fail(res, 400, `قيمة إعداد الأتمتة ${k} غير صالحة`);
+        }
+      }
       const rule=updateAutomationRule(db,automationMatch[1],body);
       if(!rule)return fail(res,404,'قاعدة الأتمتة غير موجودة');
       logAudit(user,'تعديل قاعدة أتمتة','automation',rule.key,`${rule.name} · ${rule.enabled?'مفعلة':'موقوفة'} · ${JSON.stringify(rule.config)}`);
@@ -2711,7 +2887,7 @@ const server = createServer(async (req, res) => {
       detectStoredCompanyPayoutOnce();
       runCrmAutomations();
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
-      const bootKey = `${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
+      const bootKey = `${user.id}|${user.role}|${getDbVersionSafe()}|${totalChanges(db)}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
       const bootHit = bootstrapCache.get(bootKey);
       if (bootHit && Date.now() - bootHit.at < 20000) return sendJson(res, 200, bootHit.payload);
       const ordersRaw = visibleOrders(user);
@@ -2759,6 +2935,7 @@ const server = createServer(async (req, res) => {
     const variantStockMatch = path.match(/^\/api\/products\/variants\/(\d+)\/stock$/);
     if (variantStockMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
+      if (!('initial' in body)) return fail(res, 400, 'أرسل المخزون الابتدائي initial (أو null لمسحه)');
       setVariantStock(db, Number(variantStockMatch[1]), body.initial);
       return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
@@ -2766,6 +2943,7 @@ const server = createServer(async (req, res) => {
     const catalogStockMatch = path.match(/^\/api\/products\/(\d+)\/stock$/);
     if (catalogStockMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
+      if (!('initial' in body)) return fail(res, 400, 'أرسل المخزون الابتدائي initial (أو null لمسحه)');
       setProductStock(db, Number(catalogStockMatch[1]), body.initial);
       return sendJson(res, 200, { productCatalog: catalogWithStats(allOrders(),
         db.prepare('SELECT * FROM company_shipments').all()) });
@@ -2795,6 +2973,8 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/apps/meta-ads' && req.method === 'POST') {
       if (!need('admin')) return;
+      if (body.token !== undefined && typeof body.token !== 'string') return fail(res, 400, 'توكن Meta Ads يجب أن يكون نصًا');
+      if (body.active !== undefined && typeof body.active !== 'boolean') return fail(res, 400, 'active يجب أن تكون true أو false');
       const token = String(body.token || '').trim();
       const app = saveMetaConnection(db, {
         name: body.name,
@@ -2817,8 +2997,10 @@ const server = createServer(async (req, res) => {
       if (presetRaw === 'custom' && (!validDate(from) || !validDate(to) || from > to || to > algiersToday())) {
         return fail(res, 400, 'تاريخا الفترة المخصصة غير صالحين');
       }
-      const preset = presetRaw === 'custom' ? `custom:${from}:${to}`
-        : (META_SPEND_PRESETS.includes(presetRaw) ? presetRaw : 'last_30d');
+      if (presetRaw !== 'custom' && !META_SPEND_PRESETS.includes(presetRaw)) {
+        return fail(res, 400, 'فترة سحب Meta Ads غير معروفة');
+      }
+      const preset = presetRaw === 'custom' ? `custom:${from}:${to}` : presetRaw;
       let result = null, syncError = null;
       releaseDbLockTemporarily();
       try {
@@ -2832,6 +3014,8 @@ const server = createServer(async (req, res) => {
     const metaAppMatch = path.match(/^\/api\/apps\/meta-ads\/(\d+)$/);
     if (metaAppMatch && req.method === 'PATCH') {
       if (!need('admin')) return;
+      if (body.token !== undefined && typeof body.token !== 'string') return fail(res, 400, 'توكن Meta Ads يجب أن يكون نصًا');
+      if (body.active !== undefined && typeof body.active !== 'boolean') return fail(res, 400, 'active يجب أن تكون true أو false');
       const token = String(body.token || '').trim();
       const app = saveMetaConnection(db, {
         id: Number(metaAppMatch[1]), name: body.name,
@@ -2856,13 +3040,23 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/payouts' && req.method === 'POST') {
       if (!need('admin')) return;
-      const amount = Number(body.amount);
-      if (!Number.isFinite(amount) || amount <= 0) return fail(res, 400, 'مبلغ السحب يجب أن يكون رقمًا أكبر من صفر');
+      const amount = Math.round(Number(body.amount) * 100) / 100;
+      if (typeof body.amount === 'boolean' || !Number.isFinite(amount) || amount <= 0 || amount > 100000000) {
+        return fail(res, 400, 'مبلغ السحب يجب أن يكون رقمًا أكبر من صفر');
+      }
       const period = String(body.period || 'all');
       if (!PAYOUT_PERIODS.includes(period)) return fail(res, 400, 'فترة السحب غير معروفة');
-      const dateOk = (v) => v === undefined || v === null || v === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(v));
+      const dateOk = (v) => v === undefined || v === null || v === '' || validDateOnly(v);
       if (!dateOk(body.payoutDate) || !dateOk(body.periodFrom) || !dateOk(body.periodTo)) {
-        return fail(res, 400, 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD');
+        return fail(res, 400, 'التاريخ يجب أن يكون تاريخًا حقيقيًا بصيغة YYYY-MM-DD');
+      }
+      if (body.periodFrom && body.periodTo && String(body.periodFrom) > String(body.periodTo)) {
+        return fail(res, 400, 'بداية فترة السحب بعد نهايتها');
+      }
+      for (const field of ['reference', 'note']) {
+        if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
+          return fail(res, 400, `حقل ${field} يجب أن يكون نصًا`);
+        }
       }
       const payoutDate = String(body.payoutDate || nowIso().slice(0, 10));
       const payoutActor = actorSnapshot(user);
@@ -2980,11 +3174,14 @@ const server = createServer(async (req, res) => {
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
       if (!need('confirm')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
-      let ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      if (body.orderIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
+      let ids = [...new Set(body.orderIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
       if (isConfirmation(user)) ids = ids.filter((id) => { const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o && orderBelongsToWorker(o,user.id); });
-      const status = String(body.status || '');
+      if (typeof body.status !== 'string' || (body.status && !PRE_SHIPMENT_STATUSES.includes(body.status))) {
+        return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
+      }
+      const status = body.status;
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
-      if (status && !PRE_SHIPMENT_STATUSES.includes(status)) return fail(res, 400, 'حالة ما قبل شحن غير معروفة');
       const upd = db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?');
       db.exec('BEGIN');
       try { for (const id of ids) {
@@ -3000,7 +3197,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/orders/bulk-hide' && req.method === 'POST') {
       if (!need('confirm')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
-      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      if (body.orderIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
+      if (body.hidden !== undefined && typeof body.hidden !== 'boolean') return fail(res, 400, 'hidden يجب أن تكون true أو false');
+      const ids = [...new Set(body.orderIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       // حذف افتراضي: تُمحى من جدول الطلبات فقط، بلا أي حذف فعلي من قاعدة
       // البيانات وبلا شواهد حذف؛ تبقى الطلبية محسوبة في كل الإحصائيات.
@@ -3021,7 +3220,8 @@ const server = createServer(async (req, res) => {
     if (path === '/api/orders/bulk-delete' && req.method === 'POST') {
       if (!need('admin')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
-      const ids = [...new Set(body.orderIds.map(Number).filter(Boolean))];
+      if (body.orderIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
+      const ids = [...new Set(body.orderIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       // حذف نهائي من قاعدة البيانات مع شاهد يمنع عودتها عند سحب قنوات البيع
       const count = deleteOrders(db, ids, user);
@@ -3046,25 +3246,41 @@ const server = createServer(async (req, res) => {
       // والمشاهد لا يعدّل شيئًا.
       if (!can(user, 'confirm')) return fail(res, 403, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
       if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
-      const status = body.status !== undefined ? String(body.status).trim().slice(0, 80) : order.status;
+      for (const field of ['status', 'calls', 'notes', 'order_notes', 'variant', 'wilaya', 'commune', 'subzone_name']) {
+        if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
+          return fail(res, 400, `حقل ${field} يجب أن يكون نصًا`);
+        }
+      }
+      const status = body.status !== undefined ? String(body.status ?? '').trim() : order.status;
       // حالات الشيت حرفيًا مقبولة كما هي (عمود L)، لا قائمة مغلقة فقط
       if (status.length > 80) return fail(res, 400, 'حالة الطلب طويلة جدًا');
-      const calls = body.calls !== undefined ? String(body.calls) : order.calls;
-      const notes = body.notes !== undefined ? String(body.notes) : order.notes;
-      const orderNotes = body.order_notes !== undefined ? String(body.order_notes).slice(0, 2000) : (order.order_notes || '');
-      if (body.quantity !== undefined && (!Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1)) return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
-      if (body.total !== undefined && (!Number.isFinite(Number(body.total)) || Number(body.total) < 0)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
-      if (body.price !== undefined && body.price !== null && (!Number.isFinite(Number(body.price)) || Number(body.price) < 0)) return fail(res, 400, 'سعر المنتج يجب أن يكون رقمًا غير سالب');
-      if (body.delevery !== undefined && body.delevery !== null && (!Number.isFinite(Number(body.delevery)) || Number(body.delevery) < 0)) return fail(res, 400, 'سعر الشحن يجب أن يكون رقمًا غير سالب');
+      const calls = body.calls !== undefined ? String(body.calls ?? '').slice(0, 100) : order.calls;
+      const notes = body.notes !== undefined ? String(body.notes ?? '').slice(0, 500) : order.notes;
+      const orderNotes = body.order_notes !== undefined ? String(body.order_notes ?? '').slice(0, 2000) : (order.order_notes || '');
+      const moneyOk = (v) => typeof v !== 'boolean' && Number.isFinite(Number(v))
+        && Number(v) >= 0 && Number(v) <= 100000000;
+      if (body.quantity !== undefined && (typeof body.quantity === 'boolean'
+        || !Number.isFinite(Number(body.quantity)) || Number(body.quantity) < 1 || Number(body.quantity) > 100000)) {
+        return fail(res, 400, 'الكمية يجب أن تكون 1 على الأقل');
+      }
+      if (body.total !== undefined && !moneyOk(body.total)) return fail(res, 400, 'السعر يجب أن يكون رقمًا غير سالب');
+      if (body.price !== undefined && body.price !== null && !moneyOk(body.price)) return fail(res, 400, 'سعر المنتج يجب أن يكون رقمًا غير سالب');
+      if (body.delevery !== undefined && body.delevery !== null && !moneyOk(body.delevery)) return fail(res, 400, 'سعر الشحن يجب أن يكون رقمًا غير سالب');
+      for (const field of ['zone_id', 'subzone_id']) {
+        if (body[field] !== undefined && body[field] !== null && body[field] !== ''
+          && (!Number.isInteger(Number(body[field])) || Number(body[field]) <= 0)) {
+          return fail(res, 400, `معرف ${field} غير صالح`);
+        }
+      }
       const quantity = body.quantity !== undefined ? Math.max(1, Math.round(Number(body.quantity))) : order.quantity;
-      const variant = body.variant !== undefined ? String(body.variant) : (order.variant || '');
+      const variant = body.variant !== undefined ? String(body.variant ?? '').slice(0, 500) : (order.variant || '');
       const price = body.price !== undefined ? (body.price === null ? null : Math.max(0, Number(body.price))) : (order.price ?? null);
       const delevery = body.delevery !== undefined ? (body.delevery === null ? null : Math.max(0, Number(body.delevery))) : (order.delevery ?? null);
       const total = body.total !== undefined ? Math.max(0, Number(body.total))
         : (price !== null && delevery !== null ? price + delevery : order.total);
-      const wilaya = body.wilaya !== undefined ? String(body.wilaya) : order.wilaya;
-      const commune = body.commune !== undefined ? String(body.commune) : order.commune;
-      const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name) : (order.subzone_name || '');
+      const wilaya = body.wilaya !== undefined ? String(body.wilaya ?? '').slice(0, 200) : order.wilaya;
+      const commune = body.commune !== undefined ? String(body.commune ?? '').slice(0, 200) : order.commune;
+      const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name ?? '').slice(0, 200) : (order.subzone_name || '');
       const zoneId = body.zone_id !== undefined ? (Number(body.zone_id) || null) : order.zone_id;
       const subzoneId = body.subzone_id !== undefined ? (Number(body.subzone_id) || null) : order.subzone_id;
       db.prepare('UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, updated_at=? WHERE id=?')
@@ -3090,14 +3306,17 @@ const server = createServer(async (req, res) => {
       if (calls !== order.calls) logAudit(user, 'محاولات اتصال', 'order', order.id, `${order.calls || '—'} ← ${calls || '—'}`);
       markWorked(db, order.id, user, status); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status); runCrmAutomations(true);
       refreshPhoneProfiles(db);
-      const sheetWarning = '';
-      const cfg = sheetConfig();
+      let sheetWarning = '';
+      let cfg = null;
+      try { cfg = sheetConfig(); } catch (e) { sheetWarning = e.message; }
+      if (cfg) {
       if (order.sheet_row && (cfg.appsScriptUrl || cfg.appsScriptPushUrl || (cfg.spreadsheetId && cfg.sa))) {
         // الكتابة في الشيت في الخلفية: لا تُبطئ رد الحفظ في قاعدة البيانات
         const push = (cfg.appsScriptUrl || cfg.appsScriptPushUrl)
           ? pushUpdateViaAppsScript(cfg.appsScriptPushUrl || cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName, order.sheet_row, { status, calls, notes })
           : writeOrderBack(cfg.sa, cfg.spreadsheetId, cfg.sheetName, order.sheet_row, { status, calls, notes });
         push.catch((e) => console.warn('فشلت الكتابة في الشيت:', e.message));
+      }
       }
       return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)])[0], sheetWarning });
     }
@@ -3110,10 +3329,14 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/channels' && req.method === 'POST') {
       if (!need('admin')) return;
-      const name = String(body.name || '').trim();
+      if (typeof body.name !== 'string' || !body.name.trim()) return fail(res, 400, 'أدخل اسم القناة');
+      const name = body.name.trim().slice(0, 200);
       const fetchUrl = String(body.fetchUrl || '').trim();
+      if (body.startRow !== undefined && (!Number.isInteger(Number(body.startRow))
+        || Number(body.startRow) < 2 || Number(body.startRow) > 1000000)) {
+        return fail(res, 400, 'صف بداية السحب يجب أن يكون 2 على الأقل');
+      }
       const startRow = Math.max(2, Number(body.startRow) || 2);
-      if (!name) return fail(res, 400, 'أدخل اسم القناة');
       if (!/^https:\/\//.test(fetchUrl)) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
       const info = db.prepare(`INSERT INTO sales_channels(name, fetch_url, fetch_url_enc, start_row, active, created_at, updated_at)
         VALUES(?,?,?,?,?,?,?)`).run(name, '', encryptSecret(APP_SECRET, fetchUrl), startRow, 1, nowIso(), nowIso());
@@ -3131,6 +3354,10 @@ const server = createServer(async (req, res) => {
     }
     const channelMatch = path.match(/^\/api\/channels\/(\d+)(\/sync)?$/);
     if (channelMatch) {
+      // الصلاحية قبل كشف وجود القناة من عدمه لأي طلب غير مخوّل
+      if (channelMatch[2] && req.method === 'POST') { if (!need('sync')) return; }
+      else if (req.method === 'PATCH' || req.method === 'DELETE') { if (!need('admin')) return; }
+      else return fail(res, 404, 'مسار غير موجود');
       const channel = channelRow(db.prepare('SELECT * FROM sales_channels WHERE id=?').get(Number(channelMatch[1])));
       if (!channel) return fail(res, 404, 'القناة غير موجودة');
       if (channelMatch[2] && req.method === 'POST') {
@@ -3146,7 +3373,16 @@ const server = createServer(async (req, res) => {
         }
       }
       if (req.method === 'PATCH') {
-        if (!need('admin')) return;
+        if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) {
+          return fail(res, 400, 'أدخل اسم القناة');
+        }
+        if (body.startRow !== undefined && (!Number.isInteger(Number(body.startRow))
+          || Number(body.startRow) < 2 || Number(body.startRow) > 1000000)) {
+          return fail(res, 400, 'صف بداية السحب يجب أن يكون 2 على الأقل');
+        }
+        if (body.active !== undefined && typeof body.active !== 'boolean') {
+          return fail(res, 400, 'active يجب أن تكون true أو false');
+        }
         if (body.fetchUrl !== undefined && !/^https:\/\//.test(String(body.fetchUrl).trim())) return fail(res, 400, 'أدخل رابط سحب الداتا الصحيح');
         db.prepare('UPDATE sales_channels SET name=?, fetch_url=?, fetch_url_enc=?, start_row=?, active=?, updated_at=? WHERE id=?')
           .run(String(body.name ?? channel.name).trim() || channel.name, '',
@@ -3156,7 +3392,6 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { channel: publicChannel(db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id)) });
       }
       if (req.method === 'DELETE') {
-        if (!need('admin')) return;
         db.prepare('DELETE FROM sales_channels WHERE id=?').run(channel.id);
         return sendJson(res, 200, { ok: true });
       }
@@ -3210,6 +3445,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/import/csv' && req.method === 'POST') {
       if (!need('sync')) return;
       if (!body.csv || typeof body.csv !== 'string') return fail(res, 400, 'أرسل محتوى CSV');
+      if (body.csv.length > 5000000) return fail(res, 413, 'ملف CSV كبير جدًا');
       // استيراد المدير الخارجي كوردود الشيت حرفيًا: بنية الأعمدة
       // نفسها، إدخال مرة واحدة بهوية هاتف+منتج، والموجود لا يُلمس
       // ولا تتغير حالته، وغير المطابق يُرفض ويُبلَّغ. غير المدير
@@ -3227,8 +3463,10 @@ const server = createServer(async (req, res) => {
           message: `استيراد خارجي: ${result.inserted} جديد، ${result.duplicateSkipped} مكرر هاتف+منتج لم يدخل، الموجود لم يتغير${deletedText}${rejectedText}` });
       }
       const orders = csvToOrders(body.csv).filter((o) => o.date_raw || o.phone);
-      const result = upsertOrders(db, orders, { source: 'csv', actor: user });
-      return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد، ${result.updated} محدّث` });
+      // قاعدة البيانات مصدر الحقيقة للكل: الاستيراد إدخال أول مرة فقط،
+      // فلا يعدّل عاملٌ بملفٍ طلبيات موجودة (له أو لغيره) ولا حالاتها.
+      const result = upsertOrders(db, orders, { source: 'csv', actor: user, insertOnly: true });
+      return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد فقط، والموجود لم يتغير` });
     }
     if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
       if (!need('read')) return;
@@ -3239,6 +3477,7 @@ const server = createServer(async (req, res) => {
         const rawIds = req.method === 'POST'
           ? (Array.isArray(body.ids) ? body.ids : [])
           : String(url.searchParams.get('ids') || '').split(',');
+        if (rawIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
         const ids = [...new Set(rawIds
           .map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))];
         if (!ids.length) {
@@ -3262,7 +3501,7 @@ const server = createServer(async (req, res) => {
       return res.end(ordersToCsv(orders));
     }
 
-    if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
+    if ((path === '/api/delivery/zones' || path === '/api/delivery/subzones') && req.method === 'GET') {
       if (!need('read')) return;
       if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: deliveryZonesStatic.zones.map((z) => ({ id: z.id, name: z.name })) });
       const z = deliveryZonesStatic.zones.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
@@ -3293,7 +3532,7 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/dropdowns') { if (!need('admin')) return; return sendJson(res, 200, await client.dropdowns()); }
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();
-        if (!code) return fail(res, 400, 'أدخل كود الشحنة');
+        if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
         if (isConfirmation(user)) {
           const own = visibleOrders(user); const ownIds = new Set(own.map((o)=>o.id));
           const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
@@ -3332,6 +3571,19 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
       }
       if (path === '/api/delivery/fees' && req.method === 'POST') {
+        for (const field of ['recipientZoneId', 'recipientSubzoneId', 'serviceId', 'senderZoneId', 'senderSubzoneId']) {
+          if (body[field] !== undefined && body[field] !== null && body[field] !== ''
+            && (!Number.isInteger(Number(body[field])) || Number(body[field]) <= 0)) {
+            return fail(res, 400, `معرف ${field} غير صالح`);
+          }
+        }
+        for (const field of ['weight', 'price']) {
+          if (body[field] !== undefined && body[field] !== null && body[field] !== ''
+            && (typeof body[field] === 'boolean' || !Number.isFinite(Number(body[field]))
+              || Number(body[field]) < 0 || Number(body[field]) > 100000000)) {
+            return fail(res, 400, `قيمة ${field} غير صالحة`);
+          }
+        }
         if (!Number(body.recipientZoneId) || !Number(body.recipientSubzoneId)) return fail(res, 400, 'اختر المنطقة والمنطقة الفرعية أولًا');
         const fees = await client.fees({
           ...body,
@@ -3360,6 +3612,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/orders/ship-bulk' && req.method === 'POST') {
         if (!Array.isArray(body.orderIds) || !body.orderIds.length) return fail(res, 400, 'لم تُحدد طلبات للرفع');
+        if (body.orderIds.length > 500) return fail(res, 400, 'طلبات رفع كثيرة جدًا (500 كحد أقصى)');
         const results = [];
         for (const id of [...new Set(body.orderIds.map(Number).filter(Boolean))]) {
           const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
@@ -3397,7 +3650,12 @@ const server = createServer(async (req, res) => {
         const dueOnly = !!body.dueOnly;
         if (!need('read')) return;
         const result = await syncCompanyShipments(user, { dueOnly });
-        refreshPhoneProfiles(db); return sendJson(res, 200, { ...result, shipments: shipmentsForUser(user, visibleShipments(user, allShipments(), visibleOrders(user))) });
+        refreshPhoneProfiles(db);
+        // السحب المكتشف أثناء التحديث مالٌ: يخرج للمدير وحده، لا لعامل التأكيد
+        const { detectedPayout, ...safeResult } = result;
+        return sendJson(res, 200, { ...safeResult,
+          ...(user.role === 'admin' ? { detectedPayout } : {}),
+          shipments: shipmentsForUser(user, visibleShipments(user, allShipments(), visibleOrders(user))) });
       }
     }
 
@@ -3409,15 +3667,26 @@ const server = createServer(async (req, res) => {
     }
 
     // --- أرباح العامل وإعادة الإسناد ---
+    const earningsRangeError = () => {
+      const from = String(url.searchParams.get('from') || '');
+      const to = String(url.searchParams.get('to') || '');
+      if ((from && !validDateOnly(from)) || (to && !validDateOnly(to))) return 'تاريخا فترة الأرباح غير صالحين';
+      if (from && to && from > to) return 'بداية فترة الأرباح بعد نهايتها';
+      return '';
+    };
     if (path === '/api/workers/me/earnings' && req.method === 'GET') {
       if (!need('read')) return;
       if (!isConfirmation(user)) return fail(res, 403, 'أرباحك لعامل التأكيد');
+      const rangeError = earningsRangeError();
+      if (rangeError) return fail(res, 400, rangeError);
       return sendJson(res, 200, { earnings: workerEarnings(db, user.id,
         String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || '')) });
     }
     const workerEarningsMatch = path.match(/^\/api\/workers\/(\d+)\/earnings$/);
     if (workerEarningsMatch && req.method === 'GET') {
       if (!need('admin')) return;
+      const rangeError = earningsRangeError();
+      if (rangeError) return fail(res, 400, rangeError);
       const e = workerEarnings(db, Number(workerEarningsMatch[1]),
         String(url.searchParams.get('from') || ''), String(url.searchParams.get('to') || ''));
       if (!e || e.user.role !== 'confirmation') return fail(res, 404, 'عامل التأكيد غير موجود');
@@ -3437,6 +3706,10 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(assignMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
+      if (body.workerId !== undefined && body.workerId !== null && body.workerId !== ''
+        && (!Number.isInteger(Number(body.workerId)) || Number(body.workerId) <= 0)) {
+        return fail(res, 400, 'معرف عامل التأكيد غير صالح');
+      }
       const workerId = body.workerId ? Number(body.workerId) : null;
       if (workerId) {
         const w = db.prepare("SELECT id FROM users WHERE id=? AND role='confirmation' AND active=1").get(workerId);
@@ -3472,7 +3745,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/users' && req.method === 'POST') {
       if (!need('admin')) return;
       const { username, password, role } = body;
-      if (!username) return fail(res, 400, 'أدخل اسم المستخدم');
+      const newUsernameError = usernameError(username);
+      if (newUsernameError) return fail(res, 400, newUsernameError);
+      if (typeof body.fullName !== 'string') return fail(res, 400, 'أدخل الاسم الكامل');
       const newNameError = fullNameError(body.fullName, true);
       if (newNameError) return fail(res, 400, newNameError);
       const userPwError = passwordPolicyError(password, username);
@@ -3500,43 +3775,83 @@ const server = createServer(async (req, res) => {
       }
       const role = body.role !== undefined ? body.role : target.role;
       if (body.role !== undefined && !ROLES.includes(role)) return fail(res, 400, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
+      // تعطيل/تخفيض النفس ممنوع خادميًا (حذف النفس ممنوع أعلاه)،
+      // حتى لو وُجد مدير آخر — لا يقفل المدير على نفسه من الواجهة أو API
+      if (target.id === user.id && body.active === false) return fail(res, 400, 'لا يمكنك تعطيل نفسك');
+      if (target.id === user.id && body.role !== undefined && role !== target.role) return fail(res, 400, 'لا يمكنك تغيير دور نفسك');
       const active = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
       if (target.role === 'admin' && adminCount <= 1 && (role !== 'admin' || !active)) {
         return fail(res, 400, 'لا يمكن إيقاف أو تخفيض آخر مدير');
       }
+      if (body.active !== undefined && typeof body.active !== 'boolean') {
+        return fail(res, 400, 'active يجب أن تكون true أو false');
+      }
       if (body.password) { const resetPwError = passwordPolicyError(body.password, target.username); if (resetPwError) return fail(res, 400, resetPwError); }
       if (body.fullName !== undefined) {
+        if (typeof body.fullName !== 'string') return fail(res, 400, 'أدخل الاسم الكامل');
         const memberNameError = fullNameError(body.fullName, true);
         if (memberNameError) return fail(res, 400, memberNameError);
-        db.prepare('UPDATE users SET full_name=? WHERE id=?').run(cleanFullName(body.fullName), target.id);
       }
-      db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
-      ensurePersonCodes(db);
+      // التحقق الكامل قبل أي كتابة: خطأ في التخصص/المفاهمة لا يترك
+      // تعديلًا جزئيًا (دور/اسم تغيّرا ثم جاءت رسالة خطأ).
+      let assignmentPlan = null;
       if (body.productAssignmentEnabled !== undefined || body.assignedProduct !== undefined || body.assignedProducts !== undefined || body.dailyCap !== undefined) {
         if (role !== 'confirmation') return fail(res, 400, 'المنتج المخصص لعامل التأكيد فقط');
+        if (body.productAssignmentEnabled !== undefined && typeof body.productAssignmentEnabled !== 'boolean') {
+          return fail(res, 400, 'productAssignmentEnabled يجب أن تكون true أو false');
+        }
+        if (body.assignedProducts !== undefined && !Array.isArray(body.assignedProducts)) {
+          return fail(res, 400, 'assignedProducts يجب أن تكون مصفوفة');
+        }
+        if (body.assignedProduct !== undefined && typeof body.assignedProduct !== 'string') {
+          return fail(res, 400, 'assignedProduct يجب أن يكون نصًا');
+        }
         const enabled = body.productAssignmentEnabled !== undefined ? (body.productAssignmentEnabled ? 1 : 0) : target.product_assignment_enabled;
         let products=Array.isArray(body.assignedProducts)?body.assignedProducts.map(x=>String(x).trim()).filter(Boolean):null;
         if(!products){try{products=JSON.parse(target.assigned_products||'[]')}catch{products=[]}}
         if(body.assignedProduct!==undefined&&String(body.assignedProduct).trim()&&!products.includes(String(body.assignedProduct).trim()))products=[String(body.assignedProduct).trim()];
-        products=[...new Set(products)];
+        products=[...new Set(products)].slice(0, 100);
         if (enabled && !products.length) return fail(res, 400, 'اختر منتجًا واحدًا على الأقل للعامل المخصص');
-        const cap=body.dailyCap!==undefined?(body.dailyCap===null||body.dailyCap===''?null:Math.max(0,Math.round(Number(body.dailyCap)))):(target.daily_cap??null);
-        if(body.dailyCap!==undefined&&cap!==null&&!Number.isFinite(cap))return fail(res,400,'السقف اليومي غير صالح');
+        if (body.dailyCap !== undefined && body.dailyCap !== null && body.dailyCap !== ''
+          && (typeof body.dailyCap === 'boolean' || !Number.isFinite(Number(body.dailyCap))
+            || Number(body.dailyCap) < 0 || Number(body.dailyCap) > 100000)) {
+          return fail(res, 400, 'السقف اليومي غير صالح');
+        }
+        const cap=body.dailyCap!==undefined?(body.dailyCap===null||body.dailyCap===''?null:Math.round(Number(body.dailyCap))):(target.daily_cap??null);
+        assignmentPlan = { enabled, products, cap };
+      }
+      let compensationPlan = null;
+      if (body.compensation !== undefined) {
+        if (role !== 'confirmation') return fail(res, 400, 'المفاهمة لعامل التأكيد فقط');
+        if (!isPlainObject(body.compensation)) return fail(res, 400, 'المفاهمة غير صالحة');
+        const c = body.compensation;
+        if (c.type !== undefined && !['salary','commission'].includes(c.type)) return fail(res, 400, 'نوع المفاهمة غير معروف');
+        if (c.basis !== undefined && !['confirmed','delivered'].includes(c.basis)) return fail(res, 400, 'أساس المفاهمة غير معروف');
+        const type = c.type || 'commission';
+        const basis = c.basis || 'delivered';
+        const amount = Number(c.amount);
+        if (typeof c.amount === 'boolean' || !Number.isFinite(amount) || amount < 0 || amount > 100000000) {
+          return fail(res, 400, 'مبلغ الراتب/العمولة غير صالح');
+        }
+        compensationPlan = { type, basis, amount, currency: String(c.currency || 'LYD').slice(0,10) };
+      }
+      if (body.fullName !== undefined) {
+        db.prepare('UPDATE users SET full_name=? WHERE id=?').run(cleanFullName(body.fullName), target.id);
+      }
+      db.prepare('UPDATE users SET role=?, active=? WHERE id=?').run(role, active, target.id);
+      ensurePersonCodes(db);
+      if (assignmentPlan) {
+        const { enabled, products, cap } = assignmentPlan;
         db.prepare('UPDATE users SET product_assignment_enabled=?, assigned_product=?, assigned_products=?, daily_cap=? WHERE id=?')
           .run(enabled, enabled ? (products[0]||'') : '', JSON.stringify(enabled?products:[]), cap, target.id);
         logAudit(user,'تعديل تخصص/سقف عامل','user',target.id,`${displayName(target)} · منتجات: ${enabled?products.join('، '):'عام'} · سقف يومي: ${cap??'بلا سقف'}`);
       }
-      if (body.compensation !== undefined) {
-        if (role !== 'confirmation') return fail(res, 400, 'المفاهمة لعامل التأكيد فقط');
-        const c = body.compensation || {};
-        const type = ['salary','commission'].includes(c.type) ? c.type : 'commission';
-        const basis = ['confirmed','delivered'].includes(c.basis) ? c.basis : 'delivered';
-        const amount = Number(c.amount);
-        if (!Number.isFinite(amount) || amount < 0) return fail(res, 400, 'مبلغ الراتب/العمولة غير صالح');
+      if (compensationPlan) {
+        const { type, basis, amount, currency } = compensationPlan;
         const compActor = actorSnapshot(user);
         db.prepare(`INSERT INTO worker_compensation(user_id,type,basis,amount,currency,updated_at,updated_by,updated_by_id,updated_by_code,updated_by_name) VALUES(?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(user_id) DO UPDATE SET type=excluded.type,basis=excluded.basis,amount=excluded.amount,currency=excluded.currency,updated_at=excluded.updated_at,updated_by=excluded.updated_by,updated_by_id=excluded.updated_by_id,updated_by_code=excluded.updated_by_code,updated_by_name=excluded.updated_by_name`)
-          .run(target.id, type, basis, amount, String(c.currency || 'LYD').slice(0,10), nowIso(), compActor.name, compActor.id, compActor.code, compActor.name);
+          .run(target.id, type, basis, amount, currency, nowIso(), compActor.name, compActor.id, compActor.code, compActor.name);
       }
       // تعطيل عامل التأكيد أو خروجه من الدور: طلبياته القابلة للعمل
       // تتقسم فورًا على النشطين الآخرين بنفس القواعد، وعمله السابق
@@ -3580,10 +3895,12 @@ const server = createServer(async (req, res) => {
             || customTo > algiersToday())) {
         return fail(res, 400, 'تاريخا الفترة المخصصة غير صالحين');
       }
-      const preset = url.searchParams.get('preset') === 'custom'
-        ? `custom:${customFrom}:${customTo}`
-        : (META_SPEND_PRESETS.includes(url.searchParams.get('preset'))
-          ? url.searchParams.get('preset') : 'last_30d');
+      const presetParam = url.searchParams.get('preset') || 'last_30d';
+      if (presetParam !== 'custom' && !META_SPEND_PRESETS.includes(presetParam)) {
+        return fail(res, 400, 'فترة إنفاق Meta Ads غير معروفة');
+      }
+      const preset = presetParam === 'custom'
+        ? `custom:${customFrom}:${customTo}` : presetParam;
       const force = url.searchParams.get('force') === '1';
       // عامل التأكيد: زر التحديث الفوري فقط (force) يسحب ويحفظ اللقطة،
       // والرد تأكيد تحديث وحده بلا إنفاق ولا حملات؛ القراءة محجوبة.
@@ -3617,34 +3934,92 @@ const server = createServer(async (req, res) => {
     // --- الإعدادات ---
     if (path === '/api/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
+      // التحقق الكامل قبل أي كتابة حتى لا تُحفظ نصف الإعدادات مع خطأ
       const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'accuratessEndpoint',
         'accuratessUsername', 'senderZoneId', 'senderSubzoneId'];
+      for (const key of allowed) {
+        if (body[key] === undefined) continue;
+        if (key === 'senderZoneId' || key === 'senderSubzoneId') {
+          if (body[key] !== null && body[key] !== ''
+            && (!Number.isInteger(Number(body[key])) || Number(body[key]) <= 0)) {
+            return fail(res, 400, `معرف ${key} غير صالح`);
+          }
+        } else if (typeof body[key] !== 'string' || body[key].length > 2000) {
+          return fail(res, 400, `إعداد ${key} يجب أن يكون نصًا`);
+        }
+      }
+      if (body.accuratessEndpoint && !/^https:\/\//.test(body.accuratessEndpoint.trim())) {
+        return fail(res, 400, 'رابط شركة التوصيل يجب أن يبدأ بـ https://');
+      }
+      for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
+        if (body[key] === undefined) continue;
+        if (typeof body[key] !== 'string' || body[key].length > 4000) {
+          return fail(res, 400, `إعداد ${key} يجب أن يكون نصًا`);
+        }
+        if ((key === 'appsScriptUrl' || key === 'appsScriptPushUrl') && body[key].trim()
+          && !/^https:\/\//.test(body[key].trim())) {
+          return fail(res, 400, 'رابط Apps Script يجب أن يبدأ بـ https://');
+        }
+      }
+      if (body.accuratessPassword !== undefined
+        && (typeof body.accuratessPassword !== 'string' || body.accuratessPassword.length > 500)) {
+        return fail(res, 400, 'كلمة مرور شركة التوصيل غير صالحة');
+      }
+      if (body.productWeights !== undefined) {
+        if (!isPlainObject(body.productWeights)) return fail(res, 400, 'productWeights يجب أن تكون كائنًا');
+        for (const [k, v] of Object.entries(body.productWeights)) {
+          if (typeof v === 'boolean' || !Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > 1000) {
+            return fail(res, 400, `وزن المنتج «${k}» غير صالح`);
+          }
+        }
+      }
+      if (body.studies !== undefined) {
+        if (!Array.isArray(body.studies) || body.studies.length > 500
+          || body.studies.some((st) => !isPlainObject(st))) {
+          return fail(res, 400, 'studies يجب أن تكون مصفوفة كائنات');
+        }
+      }
+      let cleanAdAccounts = null;
+      if (body.adAccounts !== undefined) {
+        if (!Array.isArray(body.adAccounts)) return fail(res, 400, 'adAccounts يجب أن تكون مصفوفة');
+        cleanAdAccounts = body.adAccounts.map((a) => String(a).replace(/^act_/, '').trim()).filter(Boolean);
+        if (cleanAdAccounts.some((a) => !/^\d+$/.test(a)) || cleanAdAccounts.length > 100) {
+          return fail(res, 400, 'معرف حساب إعلاني غير صحيح في adAccounts');
+        }
+      }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
         if (body[key] !== undefined) { setSetting(db, key + 'Enc', encryptSecret(APP_SECRET, body[key])); setSetting(db, key, ''); }
       }
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
       if (body.productWeights !== undefined) {
-        if (!body.productWeights || typeof body.productWeights !== 'object' || Array.isArray(body.productWeights)) return fail(res, 400, 'productWeights يجب أن تكون كائنًا');
         setSetting(db, 'productWeights', JSON.stringify(body.productWeights));
       }
       if (body.studies !== undefined) {
-        if (!Array.isArray(body.studies)) return fail(res, 400, 'studies يجب أن تكون مصفوفة');
         setSetting(db, 'studies', JSON.stringify(body.studies));
       }
-      if (body.adAccounts !== undefined) {
-        if (!Array.isArray(body.adAccounts)) return fail(res, 400, 'adAccounts يجب أن تكون مصفوفة');
-        setSetting(db, 'adAccounts', JSON.stringify(body.adAccounts.map((a) => String(a).replace(/^act_/, '').trim()).filter(Boolean)));
+      if (cleanAdAccounts) {
+        setSetting(db, 'adAccounts', JSON.stringify(cleanAdAccounts));
       }
       return sendJson(res, 200, { settings: publicSettings() });
     }
 
     return fail(res, 404, 'مسار غير موجود');
   } catch (e) {
-    const status = Number(e.status) >= 400 && Number(e.status) < 600 ? Number(e.status) : 500;
-    if (status >= 500) console.error(e);
+    let status = Number(e.status) >= 400 && Number(e.status) < 600 ? Number(e.status) : 500;
+    let message = e.message || 'خطأ داخلي';
+    if (status === 500 && /UNIQUE constraint/i.test(message)) {
+      status = 409; message = 'هذه البيانات مسجلة أصلًا، لم يُحفظ شيء جديد';
+    } else if (status === 500 && /CHECK constraint|FOREIGN KEY constraint/i.test(message)) {
+      status = 400; message = 'بيانات غير صالحة أو مرتبطة بسجل غير موجود، لم يُحفظ شيء';
+    } else if (status >= 500) {
+      // خطأ داخلي غير متوقع: يُسجَّل كاملًا في الخادم ولا يتسرب نصه
+      // (SQL/مسارات/تفاصيل) إلى الواجهة، والرسالة واضحة للمستخدم.
+      console.error(e);
+      message = 'حدث خطأ داخلي في الخادم، حاول مجددًا بعد لحظات';
+    }
     if (res.headersSent) return res.end();
-    return fail(res, status, e.message || 'خطأ داخلي');
+    return fail(res, status, message);
   }
 });
 

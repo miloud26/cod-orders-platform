@@ -104,8 +104,21 @@ export function listMetaConnections(db) {
 // حفظ اتصال Meta Ads: tokenEnc مشفر جاهز من الخادم (بمفتاحه)، وغيابه
 // عند التعديل يعني إبقاء التوكن المحفوظ كما هو دون عرضه.
 export function saveMetaConnection(db, { id = null, name, tokenEnc, adAccounts, active } = {}) {
-  const cleanName = String(name ?? '').trim().slice(0, 200) || 'Meta Ads';
-  const accounts = cleanAdAccountIds(adAccounts ?? []);
+  if (name !== undefined && typeof name !== 'string') {
+    throw Object.assign(new Error('اسم تطبيق Meta Ads يجب أن يكون نصًا'), { status: 400 });
+  }
+  const existingForDefaults = id
+    ? db.prepare('SELECT * FROM meta_ads_connections WHERE id = ?').get(Number(id)) : null;
+  if (id && !existingForDefaults) {
+    throw Object.assign(new Error('اتصال Meta Ads غير موجود'), { status: 404 });
+  }
+  // غياب الاسم/الحسابات عند التعديل يعني إبقاء المحفوظ، لا استبداله
+  const cleanName = name === undefined && existingForDefaults
+    ? (existingForDefaults.name || 'Meta Ads')
+    : (String(name ?? '').trim().slice(0, 200) || 'Meta Ads');
+  const accounts = adAccounts === undefined && existingForDefaults
+    ? cleanAdAccountIds(JSON.parse(existingForDefaults.ad_account_ids || '[]'))
+    : cleanAdAccountIds(adAccounts ?? []);
   if (!accounts.length) {
     throw Object.assign(new Error('أضف حسابًا إعلانيًا واحدًا على الأقل لهذا التوكن'), { status: 400 });
   }

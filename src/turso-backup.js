@@ -93,22 +93,31 @@ async function downloadMeta(meta, dbPath) {
 }
 async function recordHistory(meta, label = '') {
   if (!meta?.gen) return;
-  await pipeline([exec(
-    'INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label) VALUES(?,?,?,?,?,?)',
-    [meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || new Date().toISOString(), label])]).catch(() => { /* الاحتفاظ لا يكسر النسخ */ });
+  // الاحتفاظ مضمون لا أفضل جهد: فشل التسجيل يفشل النسخ ويُبلَّغ
+  // للمدير، ولا يُبتلع بصمت. إعادة محاولة قصيرة لأعطال عابرة.
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await pipeline([exec(
+        'INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label) VALUES(?,?,?,?,?,?)',
+        [meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || new Date().toISOString(), label])]);
+      return;
+    } catch (e) { lastError = e; }
+  }
+  throw new Error(`تعذر تسجيل جيل النسخة الاحتياطية ${meta.gen} في الأجيال المحفوظة: ${lastError?.message || lastError}`);
 }
 async function pruneHistory(currentGen) {
-  try {
-    const res = await pipeline([exec('SELECT gen FROM __db_backup_history ORDER BY updated_at DESC, gen DESC')]);
-    const gens = (res[0]?.response?.result?.rows || []).map((r) => cell(r, 0));
-    const keep = new Set(gens.slice(0, BACKUP_GENERATIONS_KEPT));
-    if (currentGen) keep.add(currentGen);
-    for (const gen of gens) {
-      if (keep.has(gen)) continue;
-      await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen]),
-        exec('DELETE FROM __db_backup_history WHERE gen = ?', [gen])]).catch(() => { /* تنظيف فقط */ });
-    }
-  } catch { /* التنظيف لا يكسر النسخ */ }
+  // فشل التنظيف يُبلَّغ أيضًا بدل ابتلاعه: الأجيال الزائدة تبقى
+  // محفوظة (لا فقدان)، لكن المدير يعلم أن الحد لم يُفرض.
+  const res = await pipeline([exec('SELECT gen FROM __db_backup_history ORDER BY updated_at DESC, gen DESC')]);
+  const gens = (res[0]?.response?.result?.rows || []).map((r) => cell(r, 0));
+  const keep = new Set(gens.slice(0, BACKUP_GENERATIONS_KEPT));
+  if (currentGen) keep.add(currentGen);
+  for (const gen of gens) {
+    if (keep.has(gen)) continue;
+    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen]),
+      exec('DELETE FROM __db_backup_history WHERE gen = ?', [gen])]);
+  }
 }
 // قائمة الأجيال المتاحة للاسترجاع (الحالي + المحفوظة)، للمدير فقط في الخادم.
 export async function tursoListGenerations() {
@@ -270,15 +279,22 @@ async function backupOnce(db, dbPath) {
   const reqs = [...CREATE];
   chunks.forEach((c, i) => reqs.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)', [gen, i, c])));
   await pipeline(reqs);
+  // نسجل الجيل السابق والجديد في الأجيال المحفوظة قبل تحريك المؤشر:
+  // إن ماتت العملية في المنتصف يبقى الجيلان قابلين للاسترجاع،
+  // وفشل التسجيل يوقف النسخ قبل أن يضيع السابق.
+  const newEntry = { gen, sha256: hash, size: buf.length, version: localVersion, updatedAt: new Date().toISOString() };
+  if (meta) await recordHistory(meta);
+  await recordHistory(newEntry);
   const pointer = meta
     ? exec('UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=? WHERE id=1 AND gen=? AND db_version=?',
-      [gen, hash, buf.length, localVersion, new Date().toISOString(), meta.gen, meta.version])
+      [gen, hash, buf.length, localVersion, newEntry.updatedAt, meta.gen, meta.version])
     : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
         SELECT 1,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)`,
-      [gen, hash, buf.length, localVersion, new Date().toISOString()]);
+      [gen, hash, buf.length, localVersion, newEntry.updatedAt]);
   const pointerRes = await pipeline([pointer]);
   if (!affected(pointerRes[0])) {
-    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen])]).catch(() => { /* تنظيف فقط */ });
+    await pipeline([exec('DELETE FROM __db_backup_v2 WHERE gen = ?', [gen]),
+      exec('DELETE FROM __db_backup_history WHERE gen = ?', [gen])]).catch(() => { /* تنظيف فقط */ });
     const fresh = await readMeta();
     if (!fresh) throw new Error('اختفت ميتا Turso أثناء النسخ');
     console.warn('رُفض النسخ إلى Turso: سبقتنا نسخة خادم أخرى — تُستعاد الأحدث');
@@ -291,10 +307,7 @@ async function backupOnce(db, dbPath) {
   lastBackedUpHash = hash;
   lastKnownGen = gen;
   lastKnownVersion = localVersion;
-  // الجيل السابق لا يُحذف: يُسجل في الأجيال المحفوظة للاسترجاع،
-  // والجديد كذلك، ثم يُنظَّف ما زاد عن الحد.
-  if (meta) await recordHistory(meta);
-  await recordHistory({ gen, sha256: hash, size: buf.length, version: localVersion, updatedAt: new Date().toISOString() });
+  // الجيلان سُجلا قبل تحريك المؤشر أعلاه؛ هنا يُنظَّف ما زاد عن الحد فقط.
   await pruneHistory(gen);
   console.log(`تم النسخ الاحتياطي إلى Turso (الإصدار ${localVersion}، ${chunks.length} جزء)`);
   return { ok: true, action: 'backed-up', version: localVersion, dbClosed: false };

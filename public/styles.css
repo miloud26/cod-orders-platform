@@ -1520,3 +1520,414 @@ body.dark .work-card-foot{border-top-color:#2A3D57}
   .payout-toolbar{gap:8px}
   .payout-toolbar .btn{width:100%;min-height:44px;justify-content:center}
 }
+
+/* ===== فحص واجهة شامل: وصولية/لمس/فيض/ليلي — كل الصفحات =====
+   قسم أخير مقصودًا ليغلب القواعد القديمة المتفرقة دون إعادة كتابتها. */
+:root{color-scheme:light;--muted:#5F6E7E}
+html:has(>body.dark){color-scheme:dark}
+html{scroll-padding-top:88px}
+body{-webkit-tap-highlight-color:transparent}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.skip-link{position:fixed;top:-60px;inset-inline-start:12px;z-index:300;background:#10243E;color:#fff;padding:10px 16px;border-radius:10px;font-weight:800;text-decoration:none;transition:top .15s ease}
+.skip-link:focus{top:12px}
+h1,h2,h3{text-wrap:balance}
+img,svg{max-width:100%}
+.grid>*,.settings-sections>*,.dorvilo-page>*{min-width:0}
+.card,.order-card{min-width:0}
+.study-head b,.study-keys span,.order-card b,.member-identity .cell-main{overflow-wrap:anywhere}
+button,a,input,select,textarea,summary,label{touch-action:manipulation}
+/* تركيز لوحة مفاتيح ظاهر في كل عنصر تفاعلي، لا في خانات مختارة فقط */
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid #C2410C;outline-offset:2px}
+body.dark button:focus-visible,body.dark a:focus-visible,body.dark input:focus-visible,
+body.dark select:focus-visible,body.dark textarea:focus-visible,body.dark summary:focus-visible,
+body.dark [tabindex]:focus-visible{outline-color:#FF8A5C}
+#content:focus{outline:none}
+.table-wrap{overflow-x:auto;max-width:100%;overscroll-behavior-x:contain}
+.table-scroll{max-width:100%;overscroll-behavior-x:contain}
+.table-wrap:focus-visible,.table-scroll:focus-visible{outline-offset:-2px}
+table{font-variant-numeric:tabular-nums}
+.kpi-num{font-variant-numeric:tabular-nums}
+.chip{color:#0369A1}
+.chip.red{color:#B91C1C}
+body.dark .chip{color:#7DD3FC}
+body.dark .chip.red{color:#FCA5A5}
+body.dorvilo-admin .chip{color:#9A3412}
+body.dark.dorvilo-admin .chip{color:#FFB59D}
+body.dorvilo-admin .chip.red{color:#C92A2A}
+body.dark.dorvilo-admin .chip.red{color:#FF8787}
+body.dark.dorvilo-admin .chip.grey{color:#B8C4D4;background:rgba(148,163,184,.16)}
+.kpi-hint{color:#0369A1}
+body.dark .kpi-hint{color:#7DD3FC}
+.drovia-home .kpi-hint{color:var(--dorvilo-muted)}
+.drovia-current-page h1{font-size:17px;color:var(--dorvilo-ink);margin:0;line-height:1.4}
+/* عدّادات وفلاتر CRM/الأرباح كانت بلا أي تنسيق */
+.work-counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0}
+.work-counter{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;text-align:center;min-width:0}
+.work-counter b{display:block;font-size:24px;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.work-counter span{display:block;color:var(--muted);font-size:12.5px;font-weight:700;margin-top:2px}
+.work-counter.warn{border-color:#F3B28F}
+body.dark .work-counter.warn{border-color:#8A4A2B}
+.work-filters{padding:14px 16px;margin-bottom:12px}
+form.work-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px;align-items:end}
+form.work-filters input,form.work-filters select{margin:0}
+.company-detail{color:#C2410C;font-weight:800;text-decoration:none;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.company-detail:hover{text-decoration:underline;text-underline-offset:3px}
+body.dark .company-detail{color:#FFB59D}
+.ship-card-code{color:#C2410C}
+body.dark .ship-card-code{color:#FFB59D}
+/* شارة تاريخ الهاتف: لونها تدريجي حسب نسبة التوصيل (--phone-hue من
+   0 أحمر إلى 120 أخضر)، و✓ أخضر و× أحمر دائمًا، والصفر مخفي أصلًا. */
+.phone-profile-btn{
+  background:hsl(var(--phone-hue,0) 85% 92%);
+  border:1px solid hsl(var(--phone-hue,0) 55% 72%);
+  color:hsl(var(--phone-hue,0) 70% 26%);
+  cursor:pointer;font:inherit;font-size:11.5px;font-weight:850;line-height:1.35;
+  padding:3px 9px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.phone-profile-btn:hover{border-color:hsl(var(--phone-hue,0) 60% 45%)}
+.phone-profile-btn .phone-delivered{color:#166534}
+.phone-profile-btn .phone-returned{color:#B42318}
+body.dark .phone-profile-btn{
+  background:hsl(var(--phone-hue,0) 45% 18%);
+  border-color:hsl(var(--phone-hue,0) 45% 38%);
+  color:hsl(var(--phone-hue,0) 90% 84%)}
+body.dark .phone-profile-btn .phone-delivered{color:#6EE7A0}
+body.dark .phone-profile-btn .phone-returned{color:#FFA8A8}
+/* ليلي الهاتف لغير المدير: قواعد الهاتف القديمة كانت تفرض أبيض فوق
+   نص فاتح في الوضع الليلي (بطاقات بيضاء بكتابة بيضاء). */
+@media(max-width:820px){
+  body.dark{background:var(--bg)}
+  body.dark .card,body.dark .kpi-card,body.dark .order-card{
+    background:var(--card);border-color:var(--border);color:var(--body)}
+  body.dark .kpi-label{color:var(--muted)}
+  body.dark .kpi-inset{background:rgba(22,163,74,.16);border-color:rgba(22,163,74,.45);color:#6EE7A0}
+  body.dark.dorvilo-admin .card,body.dark.dorvilo-admin .order-card{background:#16283F;border-color:#2A3D57}
+  .orders-table-card .toolbar{flex-wrap:wrap}
+  .catalog-product-row{grid-template-columns:minmax(0,1fr)}
+  .member-name-row .member-field{min-width:min(100%,220px)}
+  .account-head-text{min-width:min(100%,180px)}
+  #dorvilo-bar{padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right))}
+}
+@media(max-width:560px){
+  .catalog-variant-row{grid-template-columns:minmax(0,1fr)}
+  .catalog-variant-row .cv-del{width:100%}
+  .payout-kind-summary{grid-template-columns:1fr 1fr}
+  .donut-wrap{flex-wrap:wrap}
+}
+@media(max-width:360px){
+  .dorvilo-logo-topbar{height:30px;max-width:82px}
+  .drovia-icon-btn,.drovia-theme-btn{width:30px;height:30px}
+  .drovia-lang button{padding:4px 5px;font-size:10.5px}
+  .drovia-topbar{gap:3px;padding:6px}
+}
+/* متوسط/واسع: أعمدة المدفوعات والأعضاء تنكمش بدل الفيض قبل نقطة كسرها */
+.dorvilo-payout-row{grid-template-columns:minmax(0,1.1fr) minmax(0,.55fr) minmax(0,1.35fr) minmax(0,.8fr) minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.85fr) auto}
+.dorvilo-payout-row>*{min-width:0}
+@media(max-width:1180px){
+  .dorvilo-payout-row{grid-template-columns:minmax(0,1fr) minmax(0,.5fr) minmax(0,1.2fr) minmax(0,.7fr) minmax(0,.8fr) auto}
+}
+.member-toggle{white-space:normal}
+body.dark .dorvilo-work-filter-grid label{color:#F4F7FA}
+/* أهداف لمس: مؤشر خشن (هاتف/لوحي) 40-44px، وكثافة جدول المكتب كما هي */
+@media(pointer:coarse){
+  .btn{min-height:44px}
+  .btn.small{min-height:40px}
+  .icon-btn,.work-icon-btn,.work-row-actions .icon-btn{width:40px;height:40px;min-height:40px}
+  .drovia-icon-btn,.drovia-theme-btn{width:40px;height:40px}
+  .drovia-lang button{min-height:38px;padding-inline:12px}
+  .status-pill,.ship-status-chip,.dorvilo-ship-bubble{min-height:40px}
+  .orders-tool,.orders-selected-chip{min-height:40px}
+  .settings-nav button{min-height:44px}
+  .member-actions .btn{min-height:44px}
+  .phone-profile-btn{min-height:32px;padding:5px 11px}
+  .work-profile-chip{min-height:32px}
+  .dorvilo-sel{min-height:44px;justify-content:center}
+  .member-toggle input,.automation-toggle{width:22px;height:22px;flex:none}
+  label:has(>.automation-toggle),label:has(>#meta-app-active){min-height:44px;align-items:center}
+  .ship-card-track{display:inline-flex;align-items:center;min-height:40px}
+  td select,td input[type=text],td input[type=number]{min-height:40px}
+  .dorvilo-work-table select,.dorvilo-work-table input{min-height:36px}
+  .work-calls select,.work-calls-cell .work-calls-sel{min-height:38px;height:38px}
+}
+@media(pointer:coarse) and (max-width:430px){
+  .drovia-icon-btn,.drovia-theme-btn{width:36px;height:36px}
+}
+/* نوافذ ودرج: احتواء التمرير وارتفاع ديناميكي ومناطق آمنة */
+.modal,.drawer{overscroll-behavior:contain}
+.drawer{height:100dvh}
+#sidebar{height:100dvh}
+.auth-wrap{min-height:100dvh}
+.modal-scrim{padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+@media(max-width:820px){
+  .modal-scrim{padding:0}
+  .modal{max-height:94dvh}
+}
+#toast-root{top:max(20px,env(safe-area-inset-top));max-width:min(420px,calc(100vw - 24px))}
+.toast{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  button:active,.kpi-clickable:active,.payout-date-btn:active{transform:none}
+}
+
+/* ===== إصلاح فحص حي بصري (محلي): فيض جداول، سايد بار منتجات،
+   منتجات/مالية ضيقة، أعضاء غير مصطفة، شعار ليلي، أزرار DORVILO،
+   أفضل منتجات فارغ. قسم أخير يغلب المتفرق، بلا تغيير بنية. ===== */
+
+/* احتواء عام: لا عنصر يدفع الصفحة أفقيًا مهما طال محتواه */
+#app,#main,#content,.card,.table-card,.order-card,.modal,.drawer{min-width:0;max-width:100%}
+#main{flex:1 1 auto}
+#content{width:100%}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.grid.kpi{grid-template-columns:repeat(3,minmax(0,1fr))}
+.settings-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.followup-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.fee-result{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+.payout-detail-summary{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
+.form-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.kv{grid-template-columns:110px minmax(0,1fr)}
+.modal{width:min(560px,100%)}
+.modal.kpi-detail-modal{width:min(1180px,calc(100vw - 32px))}
+.drawer{width:min(440px,100vw)}
+
+/* الجداول: التمرير داخل غلافها وحده وبشريط ظاهر، والعناوين تلتف
+   بدل أن توسّع الجدول وتقصّ الأعمدة الأخيرة عن الشاشة */
+.table-card{overflow:hidden}
+.table-scroll:not(.orders-scroll),.table-wrap{
+  display:block;width:100%;max-width:100%;min-width:0;
+  overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;
+  overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#B9C6D6 transparent}
+.table-scroll:not(.orders-scroll)::-webkit-scrollbar,.table-wrap::-webkit-scrollbar{height:8px}
+.table-scroll:not(.orders-scroll)::-webkit-scrollbar-thumb,.table-wrap::-webkit-scrollbar-thumb{
+  background:#B9C6D6;border-radius:99px}
+body.dark .table-scroll:not(.orders-scroll),body.dark .table-wrap{scrollbar-color:#49627F transparent}
+body.dark .table-scroll:not(.orders-scroll)::-webkit-scrollbar-thumb,
+body.dark .table-wrap::-webkit-scrollbar-thumb{background:#49627F}
+table{width:100%}
+th{white-space:normal;line-height:1.4;overflow-wrap:anywhere}
+td{overflow-wrap:anywhere}
+td select,td input[type=text],td input[type=number]{min-width:0;max-width:100%}
+.row-actions{flex-wrap:wrap}
+.drovia-simple-table th:first-child,.drovia-simple-table td:first-child{
+  max-width:190px;box-shadow:-6px 0 8px -6px rgba(16,36,62,.25)}
+html[dir="ltr"] .drovia-simple-table th:first-child,
+html[dir="ltr"] .drovia-simple-table td:first-child{box-shadow:6px 0 8px -6px rgba(16,36,62,.25)}
+.dorvilo-work-table td select{text-overflow:ellipsis}
+
+/* أزرار حفظ/تحديث وكل primary: برتقالي DORVILO لا أحمر، لكل الأدوار
+   والنوافذ، مع بقاء الخطر دلاليًا وحده بلون أهدأ */
+.btn.primary{background:#C2410C;border-color:#C2410C;color:#fff;
+  box-shadow:0 1px 2px rgba(154,52,18,.22)}
+.btn.primary:hover{background:#9A3412;border-color:#9A3412}
+.btn.primary:active{background:#7C2D12;border-color:#7C2D12}
+body.dark .btn.primary{background:#D9480F;border-color:#F08A4B;color:#fff}
+body.dark .btn.primary:hover{background:#C2410C;border-color:#F08A4B}
+.btn.primary.bulk-ship-btn{background:#FDECE4;color:#9A3412;border-color:#F3B28F;box-shadow:none}
+body.dark .btn.primary.bulk-ship-btn{background:rgba(217,72,15,.18);color:#FFB59D;border-color:#8A4A2B}
+.btn.danger{color:#B42318;border-color:#F3C6C6;background:#FFF7F7}
+body.dark .btn.danger{color:#FFA8A8;border-color:#7A3434;background:rgba(201,42,42,.12)}
+.settings-nav button.active{background:#C2410C;color:#fff}
+#topbar{border-bottom-color:#D9480F}
+.toolbar .count{color:#C2410C}
+#sidebar .nav-item .ic{color:#FF8A5C}
+.brand-mark{background:#C2410C}
+.brand-mark.dorvilo-sidebar-toggle{background:#fff}
+.auth-logo{background:#C2410C}
+.timeline-item::before{background:#D9480F}
+
+/* الشعار: أبعاد من العرض ونسبته ثابتة، وفي الليلي بلاطة بيضاء
+   بحواف وحشوة متسقة حوله كله لا قصّ ولا كحلي على كحلي */
+.dorvilo-logo-img{box-sizing:border-box}
+.dorvilo-logo-topbar{width:min(196px,44vw);height:auto;max-width:44vw}
+.dorvilo-logo-footer{width:min(260px,78vw);height:auto;max-width:78vw}
+.auth-logo-img{width:min(280px,80vw);height:auto}
+.dorvilo-logo-loading{width:min(320px,76vw);height:auto}
+body.dark .dorvilo-logo-img,html.boot-dark .dorvilo-logo-img{
+  background-color:#fff;border-radius:10px;padding:4px 10px;
+  box-shadow:0 0 0 1px rgba(255,138,92,.35)}
+body.dark .auth-logo-img,body.dark .dorvilo-logo-footer,
+body.dark .dorvilo-logo-loading{padding:8px 14px;border-radius:14px}
+body.dark .brand-mark.dorvilo-sidebar-toggle{
+  background:#fff;border:1px solid rgba(255,138,92,.55)}
+
+/* سايد بار المنتجات: القائمة لها سقف وسكرولها الخاص فلا تدفع بقية
+   الروابط خارج الشاشة، والاسم الطويل يُختصر بدل دفع العدّاد/السهم */
+#nav{overflow-x:hidden;overflow-y:auto;min-width:0}
+.nav-item,.nav-dropdown summary{min-width:0;max-width:100%}
+.nav-label{flex:1 1 auto;min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.nav-count,.nav-chevron{flex:none}
+.nav-dropdown-inner{max-height:min(38vh,320px);overflow-y:auto;overflow-x:hidden;
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent;
+  padding-inline-end:2px}
+.nav-dropdown-inner::-webkit-scrollbar{width:6px}
+.nav-dropdown-inner::-webkit-scrollbar-thumb{background:rgba(255,255,255,.35);border-radius:99px}
+#sidebar.collapsed .nav-dropdown-inner{max-height:min(46vh,360px)}
+
+/* المنتجات: القائمة أعرض من النموذج، والمتغيرات في عمودين مصطفين
+   بدل أربعة أعمدة ضيقة، وجدول المتغيرات بعرض يكفي أعمدته العشرة */
+.grid.two.dorvilo-products{grid-template-columns:minmax(340px,.85fr) minmax(0,1.35fr)}
+.catalog-product-row{grid-template-columns:minmax(0,1fr) minmax(0,.45fr)}
+.catalog-variant-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end}
+.catalog-variant-row label,.catalog-product-row label,
+.catalog-campaign-row label{min-width:0;margin-bottom:8px}
+.catalog-variant-row input,.catalog-product-row input,
+.catalog-campaign-row input{min-width:0}
+.catalog-variant-row .cv-del{width:100%;min-height:40px;margin-bottom:8px}
+.catalog-card{min-width:0;overflow:hidden}
+.catalog-table{min-width:700px}
+.catalog-table th,.catalog-table td{padding:9px 8px}
+.catalog-table td:first-child{min-width:150px}
+.catalog-table td:nth-child(n+3){white-space:nowrap}
+.catalog-table .row-actions{flex-wrap:nowrap}
+.dorvilo-inventory table,.dorvilo-ship-card table{min-width:820px}
+
+/* المالية: صف الدفعة على سطرين قبل أن تنضغط أعمدته، والمبالغ لا
+   تلتف ولا تُقص، ومجاميعها أزواج اسم/قيمة مصطفة */
+.dorvilo-payout-row{gap:12px}
+.dorvilo-payout-amount b,.dorvilo-payout-sums b,
+.dorvilo-payout-parcels b,.dorvilo-payout-ratio b{white-space:nowrap}
+.dorvilo-payout-sums span{display:flex;justify-content:space-between;
+  align-items:baseline;gap:8px;min-width:0}
+.dorvilo-payout-badges .pill{white-space:normal;text-align:center;line-height:1.4}
+.payout-details-scroll table{min-width:820px}
+.payout-details-scroll td:first-child{min-width:170px}
+.payout-details-scroll td:nth-child(n+2){white-space:nowrap}
+.dorvilo-work-filter-grid label{margin:0}
+.dorvilo-work-filter-grid .btn{align-self:end;min-height:42px}
+
+/* الأعضاء: إضافة في سطر واحد واسعًا، وبطاقة العامل شبكة 12 عمودًا
+   بسطرين مقصودين (تخصص/سقف ثم مفاهمة) وكل زر بعرض خليته وارتفاع
+   الحقول نفسه، فلا التفاف عشوائي ولا أزرار عائمة */
+.member-add-grid{grid-template-columns:repeat(4,minmax(0,1fr)) auto;align-items:end}
+.member-add-grid label{margin:0;min-width:0}
+.member-add-grid input,.member-add-grid select,
+.member-field input,.member-field select{min-height:42px;min-width:0}
+.member-add-btn{min-height:42px}
+.member-head-controls{align-items:flex-end}
+.member-head-controls .member-field{width:min(210px,100%)}
+.member-head-controls .chip{margin-bottom:11px;white-space:nowrap}
+.member-work-grid{grid-template-columns:repeat(12,minmax(0,1fr));align-items:end}
+.member-work-grid>*{min-width:0}
+.member-work-grid>:nth-child(1){grid-column:span 3;align-self:center}
+.member-work-grid>:nth-child(2){grid-column:span 5}
+.member-work-grid>:nth-child(3){grid-column:span 2}
+.member-work-grid>:nth-child(4){grid-column:span 2}
+.member-work-grid>:nth-child(5){grid-column:span 3}
+.member-work-grid>:nth-child(6){grid-column:span 3}
+.member-work-grid>:nth-child(7){grid-column:span 2}
+.member-work-grid>:nth-child(8){grid-column:span 2}
+.member-work-grid>:nth-child(9){grid-column:span 2}
+.member-work-grid select[multiple]{height:auto;min-height:96px;padding:6px}
+.member-work-grid .btn{width:100%;min-height:42px;white-space:normal;line-height:1.35}
+.member-name-row{align-items:flex-end}
+.member-name-row .member-field{flex:1 1 220px;min-width:min(100%,220px)}
+.member-name-row .btn{min-height:42px;white-space:nowrap}
+.member-actions .btn{min-height:40px}
+
+/* أفضل المنتجات فارغ: سطح محايد هادئ لا وردي، بلا هامش يدفعه */
+.best-products-empty{flex:1;margin:12px 0 0;min-height:180px;
+  padding:28px 18px;display:grid;place-content:center;justify-items:center;
+  gap:6px;text-align:center;background:#F3F5F7;
+  border:1.5px dashed #CBD5E1;border-radius:14px;color:#5B6B7F}
+.best-products-empty .big{font-size:34px;margin:0;opacity:.75;filter:grayscale(.35)}
+.best-products-empty b{color:#334155;line-height:1.6;overflow-wrap:anywhere}
+body.dark .best-products-empty{background:#10243E;border-color:#2A3D57;color:#B8C4D4}
+body.dark .best-products-empty b{color:#F4F7FA}
+.best-product-row,.best-product-main{min-width:0}
+
+/* واسع/متوسط: الجدول العام وجدول العمل ينكمشان قبل الفيض،
+   والمنتجات/الأعضاء/المالية تهبط لسطرين بدل أعمدة مضغوطة */
+@media(max-width:1500px){
+  table{min-width:700px}
+  .catalog-table{min-width:700px}
+  .payout-details-scroll table,.dorvilo-inventory table,
+  .dorvilo-ship-card table{min-width:780px}
+}
+@media(min-width:821px) and (max-width:1500px){
+  .dorvilo-work-table{min-width:1098px}
+  .dorvilo-work-table .wc-sel{width:48px}.dorvilo-work-table .wc-customer{width:132px}
+  .dorvilo-work-table .wc-phone{width:100px}.dorvilo-work-table .wc-zone{width:68px}
+  .dorvilo-work-table .wc-subzone{width:76px}.dorvilo-work-table .wc-date{width:80px}
+  .dorvilo-work-table .wc-price{width:60px}.dorvilo-work-table .wc-calls{width:68px}
+  .dorvilo-work-table .wc-local{width:118px}.dorvilo-work-table .wc-company{width:128px}
+  .dorvilo-work-table .wc-notes{width:118px}.dorvilo-work-table .wc-qty{width:44px}
+  .dorvilo-work-table .wc-actions{width:58px}
+  .dorvilo-payout-row{
+    grid-template-columns:minmax(0,1fr) minmax(0,.5fr) minmax(0,1.25fr) minmax(0,.75fr) minmax(0,.85fr) auto;
+    grid-template-areas:'id parcels badges ratio amount details'
+                        'sums sums sums sums receipt details'}
+  .dorvilo-payout-id{grid-area:id}.dorvilo-payout-parcels{grid-area:parcels}
+  .dorvilo-payout-badges{grid-area:badges}.dorvilo-payout-ratio{grid-area:ratio}
+  .dorvilo-payout-sums{grid-area:sums}.dorvilo-payout-amount{grid-area:amount}
+  .dorvilo-payout-receipt{grid-area:receipt}.dorvilo-payout-details{grid-area:details}
+}
+@media(max-width:1280px){
+  .grid.two.dorvilo-products{grid-template-columns:minmax(0,1fr)}
+  .member-add-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .member-add-btn{grid-column:1/-1;width:100%}
+}
+@media(min-width:821px) and (max-width:1100px){
+  #sidebar{width:224px}
+  #sidebar.collapsed{width:68px}
+  #app{--sidebar-w:224px}
+  #content{padding:16px}
+  .nav-item,.nav-dropdown summary{font-size:13.5px;padding-inline:10px}
+  .grid.kpi{grid-template-columns:repeat(2,minmax(0,1fr))}
+  table{min-width:660px}
+  .catalog-table{min-width:680px}
+}
+@media(max-width:1100px){
+  .member-work-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .member-work-grid>:nth-child(1){grid-column:span 6}
+  .member-work-grid>:nth-child(2){grid-column:span 4}
+  .member-work-grid>:nth-child(3){grid-column:span 2}
+  .member-work-grid>:nth-child(4){grid-column:span 2}
+  .member-work-grid>:nth-child(5){grid-column:span 2}
+  .member-work-grid>:nth-child(6){grid-column:span 2}
+  .member-work-grid>:nth-child(7){grid-column:span 2}
+  .member-work-grid>:nth-child(8){grid-column:span 2}
+  .member-work-grid>:nth-child(9){grid-column:span 2}
+}
+
+/* هاتف: الجداول العامة تملأ الشاشة وتلتف، والكثيفة وحدها تمرّر
+   داخل غلافها؛ لا جدول أوسع من الشاشة ولا عمود مقصوص بلا سكرول */
+@media(max-width:820px){
+  #sidebar{width:min(86vw,300px)}
+  #sidebar.collapsed{width:min(86vw,300px)}
+  .nav-dropdown-inner{max-height:min(42vh,340px)}
+  .grid.kpi{grid-template-columns:minmax(0,1fr)}
+  .grid.two,.grid.two.dorvilo-products{grid-template-columns:minmax(0,1fr)}
+  .form-grid{grid-template-columns:minmax(0,1fr)}
+  table{min-width:0}
+  th,td{padding:8px 6px;font-size:12.5px}
+  .catalog-table{min-width:620px}
+  .payout-details-scroll table,.kpi-detail-table,
+  .drovia-simple-table{min-width:640px}
+  .dorvilo-inventory table,.dorvilo-ship-card table{min-width:680px}
+  .dorvilo-logo-topbar{width:min(150px,40vw)}
+  .dorvilo-logo-footer{width:min(220px,72vw)}
+  .catalog-product-row{grid-template-columns:minmax(0,1fr) minmax(0,.5fr)}
+  .member-head-controls{width:100%}
+  .member-head-controls .member-field{flex:1 1 180px;width:auto}
+  .best-products-empty{min-height:150px;padding:22px 14px}
+}
+@media(max-width:640px){
+  .member-add-grid,.member-work-grid{grid-template-columns:minmax(0,1fr)}
+  .member-work-grid>*{grid-column:1/-1}
+  .member-toggle{grid-column:1/-1}
+  .member-name-row .btn{width:100%}
+  .catalog-product-row{grid-template-columns:minmax(0,1fr)}
+  .payout-kind-summary{grid-template-columns:1fr 1fr}
+  .payout-kind-summary>div:last-child{grid-column:span 2}
+  .dorvilo-payout-sums{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:430px){
+  .dorvilo-logo-topbar{width:min(128px,38vw)}
+  .catalog-variant-row{grid-template-columns:minmax(0,1fr)}
+  .best-rate{grid-template-columns:68px 42px minmax(0,1fr);gap:6px}
+}
+@media(max-width:360px){
+  .dorvilo-logo-topbar{width:min(104px,36vw)}
+  th,td{padding:7px 5px;font-size:12px}
+}

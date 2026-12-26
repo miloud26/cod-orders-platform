@@ -32,7 +32,7 @@ export function ensureCrmTables(db){
     dedupe_key TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_dedupe ON automation_runs(dedupe_key) WHERE dedupe_key<>''`);
   const defaults=[
-    ['no_answer_postpone','إذا لم يرد 3 مرات أجّل',{attempts:3}],
+    ['no_answer_postpone','إذا لم يرد 3 مرات نبّه المسؤول (بلا تغيير حالة)',{attempts:3}],
     ['stuck_shipment_task','إذا تعثر الطرد أنشئ مهمة متابعة',{hours:48,attempts:3}],
     ['callback_due','تنبيه إعادة الاتصال عند حلوله',{}],
     ['confirmed_no_upload','تنبيه مؤكدة بلا رفع',{hours:24}],
@@ -191,10 +191,16 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
     const rows=db.prepare(`SELECT * FROM orders WHERE COALESCE(hidden_from_table,0)=0 AND status IN ('لم يتم الرد','مغلق','خارج التغطية','خارج الخدمة')`).all()
       .filter(o=>{const n=Number(String(o.calls||'').match(/\d+/)?.[0]||0);return n>=attempts;});
     for(const o of rows){
-      db.prepare("UPDATE orders SET status='مؤجلة',updated_at=? WHERE id=?").run(nowIso(),o.id);
-      addEvent(db,o.id,{type:'status',from:o.status,to:'مؤجلة',source:'automation',actor:'النظام',note:`أتمتة: لم يرد ${attempts} مرات فأُجّلت`});
-      scheduleCallback(db,o,'مؤجلة',now);
-      if(automationLog(db,'no_answer_postpone','order',o.id,'تأجيل تلقائي',`${attempts} محاولات`,`no-answer:${o.id}:${o.calls}:${o.updated_at}`))actions.push({rule:'no_answer_postpone',orderId:o.id});
+      // قاعدة ثابتة: لا مسار تلقائي يغيّر حالة طلبية أبدًا. الأتمتة
+      // تنبّه المسؤول فقط، والحالة لا تتغير إلا بفعل عضو مخوّل.
+      const key=`no-answer:${o.id}:${o.calls}:${o.updated_at}`;
+      if(automationLog(db,'no_answer_postpone','order',o.id,'تنبيه عدم رد بلا تغيير حالة',`${attempts} محاولات`,key)){
+        createNotification(db,{userId:o.assigned_to_id||o.worked_by_id||null,
+          role:o.assigned_to_id||o.worked_by_id?'':'confirmation',type:'no_answer',
+          title:'طلبية بلا رد تحتاج قرارك',body:`طلبية #${o.id} · ${o.customer_name||''} · ${o.phone||''} · ${o.calls||''} — حالتها كما هي (${o.status})`,
+          url:'/orders',entity:'order',entityId:o.id,dedupeKey:key+':notify'});
+        actions.push({rule:'no_answer_postpone',orderId:o.id});
+      }
     }
   }
   if(enabled('confirmed_no_upload')){
@@ -247,6 +253,11 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
 }
 export function notifyCourierNote(db,{code,note,order=null}){
   if(!note)return{created:false};
+  // مفتاح القاعدة يحكم التنبيه فعلًا: إيقافها يوقف تنبيه المنصة،
+  // والمستدعي لا يرسل Push/تلغرام إلا إن created=true.
+  ensureCrmTables(db);
+  const rule=db.prepare("SELECT enabled FROM automation_rules WHERE key='courier_note'").get();
+  if(rule&&!rule.enabled)return{created:false,disabled:true};
   const key=`courier-note:${code}:${Buffer.from(String(note)).toString('base64url').slice(0,80)}`;
   return createNotification(db,{userId:order?.assigned_to_id||order?.worked_by_id||null,
     role:order?.assigned_to_id||order?.worked_by_id?'':'admin',type:'courier_note',title:'ملاحظة ساعي جديدة',

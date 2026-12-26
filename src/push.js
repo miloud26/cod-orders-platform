@@ -33,7 +33,7 @@ function vapidJwt(endpoint, privateJwk, subject) {
 export function encryptPushPayload(subscription, payloadText) {
   const uaPublic = fromB64url(subscription.keys?.p256dh);
   const authSecret = fromB64url(subscription.keys?.auth);
-  if (uaPublic.length !== 65 || authSecret.length < 16) throw new Error('اشتراك Push غير صالح');
+  if (uaPublic.length !== 65 || authSecret.length < 16) throw Object.assign(new Error('اشتراك Push غير صالح'), { status: 400 });
   const ecdh = createECDH('prime256v1');
   const asPublic = ecdh.generateKeys();
   const shared = ecdh.computeSecret(uaPublic);
