@@ -2129,3 +2129,33 @@ html{scroll-padding-top:16px}
   .settings-nav{top:14px}
   .settings-section{scroll-margin-top:14px}
 }
+
+/* تحديد الكل واضح: خانة بمقاس موحد 20 وحدّ أقوى ولون DORVILO عند
+   الاختيار، والنص والخانة في سطر واحد محاذيان وسط عموده. عمود
+   التحديد اتسع ليحمل السطر، وأُخذ الفرق من أعمدة واسعة فبقي مجموع
+   عرض الجدول كما هو. على الهاتف حبة بيضاء واضحة فوق البطاقات. */
+.dorvilo-work-table .wc-sel{width:104px}
+.dorvilo-work-table .wc-local{width:138px}
+.dorvilo-work-table .wc-company{width:140px}
+.dorvilo-work-table .wc-notes{width:140px}
+.dorvilo-sel-all{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:8px;width:auto;min-width:0;white-space:nowrap;color:#10243E}
+body.dark .dorvilo-sel-all{color:#F4F7FA}
+.dorvilo-sel-all span{font-size:13px;font-weight:850;line-height:1;white-space:nowrap}
+.dorvilo-sel-all .dorvilo-sel-box{width:20px;height:20px;min-width:20px;min-height:20px;border:2px solid #8FA3B8;border-radius:5px;background:#fff}
+.dorvilo-sel-all .dorvilo-sel-box:hover{border-color:#D9480F;background:#FFF7F2}
+.dorvilo-sel-all .dorvilo-sel-box:checked{background:#D9480F;border-color:#C2410C}
+.dorvilo-sel-all .dorvilo-sel-box:indeterminate{background:#D9480F;border-color:#C2410C}
+.dorvilo-sel-all .dorvilo-sel-box:indeterminate::after{width:10px;height:2px;border:0;background:#fff;transform:none}
+body.dark .dorvilo-sel-all .dorvilo-sel-box{background:#10243E;border-color:#6E87A3}
+body.dark .dorvilo-sel-all .dorvilo-sel-box:checked,body.dark .dorvilo-sel-all .dorvilo-sel-box:indeterminate{background:#D9480F;border-color:#F08A4B}
+@media(max-width:820px){
+  .dorvilo-sel-all-mobile .dorvilo-sel-all{display:inline-flex;padding:8px 14px;background:#fff;border:1px solid #DCE4EE;border-radius:999px;box-shadow:var(--shadow-xs)}
+  body.dark .dorvilo-sel-all-mobile .dorvilo-sel-all{background:#16283F;border-color:#2A3D57}
+  .dorvilo-sel-all-mobile .dorvilo-sel-all span{font-size:14px}
+  .dorvilo-sel-all-mobile .dorvilo-sel-all .dorvilo-sel-box{width:22px;height:22px;min-width:22px;min-height:22px}
+}
+/* حذف نهائي بجانب الافتراضي: أحمر ممتلئ يفرّقه عن الافتراضي،
+   للمدير فقط في الواجهة والخادم، وباهت بلا تحديد. */
+.final-delete-chip{background:#C92A2A;border-color:#A61E1E;color:#fff;font-weight:850}
+.final-delete-chip:hover:not(:disabled){background:#A61E1E}
+body.dark .final-delete-chip{background:#C92A2A;border-color:#E05252;color:#fff}

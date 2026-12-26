@@ -512,6 +512,7 @@ function restoreUiState(snap, opts = {}) {
     });
     const vdel = statusBar.querySelector('.virtual-delete-chip');
     if (vdel) { vdel.dataset.id = one?.id ?? ''; vdel.dataset.hidden = one?.hidden_from_table ? '1' : '0'; vdel.disabled = !ids.length; }
+    statusBar.querySelectorAll('.bulk-inline-btn').forEach((b) => { b.disabled = !ids.length; b.tabIndex = ids.length ? 0 : -1; });
   }
   const keyMap = uiKeyMap();
   for (const d of snap.drafts) {
@@ -3082,6 +3083,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <div class="order-status-actions">
         ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${esc(statusLabel(v))}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
         <button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>
+        ${isAdmin() ? `<button type="button" class="order-status-chip final-delete-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}" title="${L('حذف نهائي من قاعدة البيانات للمحددة فقط، للمدير فقط', 'Permanent delete from the database, selected only, admin only')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف نهائي', 'Permanent delete')}</button>` : ''}
         ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
         <button type="button" class="order-status-chip bulk-inline-btn export-selected-btn" tabindex="${selectedIds.length ? 0 : -1}" title="${L('تنزيل الطلبيات المحددة فقط', 'Download selected orders only')}" ${selectedIds.length ? '' : 'disabled'}>${L('تصدير الطلبيات', 'Export orders')} <b class="bulk-selected-count">${selectedIds.length}</b></button>
       </div>
