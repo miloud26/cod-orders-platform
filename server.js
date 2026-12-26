@@ -4,7 +4,7 @@ import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges } from './src/db.js';
+import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
@@ -414,6 +414,16 @@ function touchPresence(userId, persist = false) {
 const bootSync = await syncDbFromTurso();
 ensureDbVersion(db, bootSync?.version || 0);
 const bootChanges = totalChanges(db);
+// ترميم confirmed_at التاريخي (v294) بعد مزامنة Turso حتى تُحفظ
+// نتيجته وتُنسخ مع تغييرات الإقلاع، لا على نسخة محلية ستُستبدل.
+try {
+  const rep = repairConfirmedAtBackfill(db);
+  // الترميم قد يكون جرى داخل openDb عند إعادة الفتح بعد مزامنة Turso
+  // قبل عدّاد bootChanges؛ إعادة كتابة المفتاح تجعل تغييرات الإقلاع
+  // تُنسخ إلى Turso فلا يُعاد الترميم على نسخة قديمة كل إقلاع.
+  if (rep.changed || db.__confirmedAtRepairChanged)
+    setSetting(db, CONFIRMED_AT_REPAIR_KEY, getSetting(db, CONFIRMED_AT_REPAIR_KEY));
+} catch { /* لا يكسر الإقلاع */ }
 let bootMigrated = false;
 // محو كامل مرة واحدة (2026-12-19): البدء من الداتا المسحوبة من قنوات البيع فقط.
 // يمسح الطلبات والشحنات القديمة، ويبقي المستخدمين والإعدادات والدراسات والقنوات كما هي.
@@ -2796,7 +2806,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 293 });
+      return sendJson(res, 200, { ok: true, version: 294 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

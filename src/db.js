@@ -514,16 +514,14 @@ for (const [col,type] of [['worker_code',"TEXT NOT NULL DEFAULT ''"],['product_a
 for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['assignment_source',"TEXT NOT NULL DEFAULT ''"],['worked_by_id','INTEGER'],['worked_at','TEXT'],['confirmed_by_id','INTEGER'],['confirmed_at','TEXT']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch {}
 }
-// تاريخ التأكيد للطلبات المؤكدة القديمة بلا confirmed_at: أول حدث
-// تأكيد مسجل في تاريخ الطلبية، وإلا لحظة دخولها النظام. إضافة فقط.
-try { db.exec(`UPDATE orders SET confirmed_at = COALESCE(
-  (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = orders.id
-    AND e.type IN ('status','created')
-    AND (e.to_value LIKE '%مؤكد%' OR e.to_value LIKE '%تأكيد%' OR e.to_value LIKE '%أكد%' OR e.to_value LIKE '%اكد%')
-    AND e.to_value NOT LIKE '%غير%'),
-  created_at)
-  WHERE confirmed_at IS NULL
-    AND (status LIKE '%مؤكد%' OR status LIKE '%تأكيد%' OR status = 'مرفوعة لشركة التوصيل')`); } catch {}
+// ترميم confirmed_at مرة واحدة (v294): الملء الرجعي السابق ختم كل
+// المؤكدة التاريخية بتاريخ دخولها النظام عند إعادة سحب الشيت جماعيًا
+// أو بتاريخ آخر تحديث/نسبة، فظهرت 324 مؤكدة في «آخر 3 أيام» ونسبة
+// 395.1% رغم أن المرفوعة في الفترة 30 فقط. الترميم في
+// repairConfirmedAtBackfill أدناه: حدث تأكيد حقيقي أولًا، ثم يوم
+// الشيت، ثم تاريخ الشحنة عند الشركة — لا created_at/updated_at أبدًا
+// لطلبية قديمة. محروس بمفتاح إعدادات حتى لا يمس تأكيدًا حقيقيًا لاحقًا.
+try { repairConfirmedAtBackfill(db); } catch { /* الترميم لا يكسر الإقلاع */ }
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_confirmed_at ON orders(confirmed_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
@@ -575,6 +573,100 @@ for (const [table,col,type] of [
 }
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person_code ON users(person_code) WHERE person_code <> ''"); } catch { /* تكرار قديم يُصلح عند الإقلاع */ }
   return db;
+}
+
+// ترميم تاريخ تأكيد المؤكدة التاريخية مرة واحدة لكل قاعدة (v294).
+// السبب: confirmed_at أُضيف متأخرًا، فمُلئت القديمة بتاريخ دخولها
+// النظام عند إعادة سحب الشيت جماعيًا (حدث created/created_at) أو
+// بتاريخ آخر تحديث عند نسبة العمال (updated_at)، فصارت كل المرفوعة
+// تاريخيًا «مؤكدة آخر 3 أيام» (324، نسبة 395.1%).
+// القاعدة: حدث حالة تأكيد حقيقي (يدوي/جماعي/نظام) هو تاريخ التأكيد؛
+// وبلا حدث حقيقي فالبديل الأصدق يوم الطلبية في الشيت (day) ثم تاريخ
+// إنشاء شحنتها عند الشركة، ولا يُستعمل created_at/updated_at لقديمة.
+// الختم المعقول القريب من يوم الشيت (±يومين) يبقى كما هو، والتأكيد
+// الحقيقي اللاحق لا يمسه الترميم لأنه مرة واحدة بمفتاح إعدادات.
+export const CONFIRMED_AT_REPAIR_KEY = 'repairConfirmedAtBackfill20261226v294';
+const normStatusDb = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
+  .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+const isConfirmedDb = (status) => {
+  const st = normStatusDb(status);
+  if (!st) return false;
+  if (st === 'مرفوعه لشركه التوصيل') return true;
+  if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(st)) return false;
+  if (st.includes('ملغ') || st.includes('الغاء')) return false;
+  return st.includes('موكد') || st.includes('تاكيد') || st.includes('اكد') || st.includes('اكيد')
+    || /(^| )confirm/.test(st);
+};
+export function repairConfirmedAtBackfill(db, { force = false } = {}) {
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+  const done = db.prepare('SELECT value FROM settings WHERE key = ?').get(CONFIRMED_AT_REPAIR_KEY);
+  if (done && !force) return { done: true, already: true, changed: 0 };
+  const orders = db.prepare(
+    'SELECT id, status, day, created_at, confirmed_at FROM orders').all()
+    .filter((o) => isConfirmedDb(o.status));
+  // أحدث حدث تأكيد حقيقي لكل طلبية: انتقال حالة فعلي داخل المنصة،
+  // لا حدث إنشاء عند سحب الشيت ولا مزامنة تأكيد الشيت الأولى (تلك
+  // لحظة ملاحظة لا لحظة تأكيد، وبها خُتمت القديمة بتاريخ حديث).
+  const genuine = new Map();
+  for (const e of db.prepare(
+    "SELECT order_id, to_value, source, created_at FROM order_events WHERE type = 'status'").all()) {
+    if (!isConfirmedDb(e.to_value)) continue;
+    if (['sheet', 'channel'].includes(String(e.source || ''))) continue;
+    const prev = genuine.get(e.order_id);
+    if (!prev || Date.parse(e.created_at) > Date.parse(prev)) genuine.set(e.order_id, e.created_at);
+  }
+  // تاريخ إنشاء الشحنة عند الشركة: التأكيد قبله حتمًا، فهو حد أعلى
+  // صادق لطلبية مرفوعة بلا يوم شيت، بخلاف تاريخ تحديث الصف المحلي.
+  const shippedAt = new Map();
+  try {
+    for (const s of db.prepare(
+      "SELECT ref_number, company_created_at FROM company_shipments WHERE ref_number LIKE 'ORD-%'").all()) {
+      const id = Number(String(s.ref_number).slice(4));
+      if (id && s.company_created_at) shippedAt.set(id, s.company_created_at);
+    }
+  } catch { /* لا جدول شركة بعد */ }
+  try {
+    for (const s of db.prepare('SELECT order_id, created_at FROM shipments').all()) {
+      if (s.created_at && !shippedAt.has(s.order_id)) shippedAt.set(s.order_id, s.created_at);
+    }
+  } catch { /* لا جدول شحنات بعد */ }
+  const upd = db.prepare('UPDATE orders SET confirmed_at = ? WHERE id = ?');
+  let changed = 0, fromEvent = 0, fromDay = 0, fromShipment = 0, kept = 0;
+  db.exec('BEGIN');
+  try {
+    for (const o of orders) {
+      const eventAt = genuine.get(o.id);
+      if (eventAt) {
+        if (o.confirmed_at !== eventAt) { upd.run(eventAt, o.id); changed++; fromEvent++; }
+        else kept++;
+        continue;
+      }
+      const day = String(o.day || '').trim();
+      const validDay = /^\d{4}-\d{2}-\d{2}$/.test(day)
+        && !Number.isNaN(Date.parse(`${day}T00:00:00.000Z`));
+      const proxy = validDay ? `${day}T00:00:00.000Z` : (shippedAt.get(o.id) || null);
+      if (!proxy) { kept++; continue; }
+      const cur = o.confirmed_at ? Date.parse(o.confirmed_at) : NaN;
+      const proxyMs = Date.parse(proxy);
+      // ختم قريب من يوم الشيت معقول (دخلت وتأكدت في أيامه) فيبقى؛
+      // الختم البعيد بعده بأكثر من يومين هو ختم الملء الرجعي الحديث.
+      if (!Number.isNaN(cur) && cur >= proxyMs - 864e5 && cur <= proxyMs + 2 * 864e5) {
+        kept++; continue;
+      }
+      upd.run(proxy, o.id); changed++;
+      if (validDay) fromDay++; else fromShipment++;
+    }
+    db.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(CONFIRMED_AT_REPAIR_KEY, JSON.stringify({
+        changed, fromEvent, fromDay, fromShipment, kept, at: new Date().toISOString() }));
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
+  db.__confirmedAtRepairChanged = changed;
+  return { done: true, already: false, changed, fromEvent, fromDay, fromShipment, kept };
 }
 
 export const nowIso = () => new Date().toISOString();

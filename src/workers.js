@@ -240,13 +240,14 @@ export function attributeReceivedOrdersToConf004(db) {
   for (const r of db.prepare("SELECT order_id FROM shipments WHERE status_code='DTR'").all()) deliveredIds.add(r.order_id);
   try { for (const r of db.prepare("SELECT ref_number FROM company_shipments WHERE status_code='DTR' AND ref_number LIKE 'ORD-%'").all()) {
     const id = Number(String(r.ref_number).slice(4)); if (id) deliveredIds.add(id); } } catch { /* لا جدول شركة */ }
-  const orders = db.prepare('SELECT id, status, created_at, updated_at, confirmed_at, assigned_at FROM orders ORDER BY id').all()
+  const orders = db.prepare('SELECT id, status, day, created_at, updated_at, confirmed_at, assigned_at FROM orders ORDER BY id').all()
     .filter((o) => isConfirmedStatus(o.status) || deliveredIds.has(o.id));
   const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
     assignment_source='conf-004-attribution', worked_by_id=?, worked_at=COALESCE(worked_at,?),
     confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
   for (const o of orders) {
-    const at = o.confirmed_at || o.updated_at || o.created_at || nowIso();
+    // لا updated_at أبدًا: آخر تحديث/مزامنة ليس تاريخ تأكيد (v294)
+    const at = o.confirmed_at || (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? `${o.day}T00:00:00.000Z` : o.created_at) || nowIso();
     upd.run(worker.id, at, worker.id, at, worker.id, at, o.id);
   }
   try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
@@ -301,7 +302,7 @@ function attributeAllDelivered(db, { key, source, code, role, everyBoot = false 
     const orderId = refId || orderByCode.get(cs.code) || 0;
     if (orderId && !deliveredAtByOrder.has(orderId)) deliveredAtByOrder.set(orderId, at);
   }
-  const orders = db.prepare(`SELECT id, created_at, updated_at, confirmed_at, assigned_at, worked_at,
+  const orders = db.prepare(`SELECT id, day, created_at, updated_at, confirmed_at, assigned_at, worked_at,
       assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
     .filter((o) => deliveredAtByOrder.has(o.id));
   const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
@@ -311,7 +312,8 @@ function attributeAllDelivered(db, { key, source, code, role, everyBoot = false 
   for (const o of orders) {
     if (o.assigned_to_id === worker.id && o.worked_by_id === worker.id
       && o.confirmed_by_id === worker.id && o.assignment_source === source) continue;
-    const at = o.confirmed_at || o.worked_at || o.assigned_at || o.updated_at || o.created_at || nowIso();
+    const at = o.confirmed_at || o.worked_at || o.assigned_at
+      || (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? `${o.day}T00:00:00.000Z` : o.created_at) || nowIso();
     upd.run(worker.id, at, source, worker.id, at, worker.id, at, o.id);
     changedOrders++;
   }

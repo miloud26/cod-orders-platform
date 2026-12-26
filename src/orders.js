@@ -980,14 +980,23 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           continue;
         }
       }
-      // created_at لحظة دخول النظام من الشيت (لا تاريخ الشيت day)،
-      // وإن دخلت مؤكدة فتاريخ تأكيدها المعروف هو لحظة دخولها نفسها.
+      // created_at لحظة دخول النظام من الشيت (لا تاريخ الشيت day).
+      // وإن دخلت مؤكدة وهي جديدة (يومها قريب من دخولها) فتأكيدها
+      // لحظة دخولها؛ أما القديمة الداخلة مؤكدة عند إعادة سحب جماعي
+      // فتأكيدها قبل دخولها بزمن، وختمها بلحظة الدخول هو ما جعل كل
+      // المرفوعة تاريخيًا «مؤكدة آخر 3 أيام» (324/395.1%، v294)،
+      // فيُؤخذ يوم الشيت بديلًا أصدق لها.
       const enteredAt = nowIso();
+      const enteredDay = enteredAt.slice(0, 10);
+      const sheetDay = /^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? o.day : '';
+      const confirmedAtOnEntry = !isConfirmedStatus(o.status) ? null
+        : (sheetDay && (Date.parse(enteredDay) - Date.parse(sheetDay)) > 2 * 864e5
+          ? `${sheetDay}T00:00:00.000Z` : enteredAt);
       const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
         o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null, o.delevery ?? null, o.total, o.status, o.calls, o.notes || '',
         o.signals || '', source, o.channel_id ?? null, o.channel_name || '', enteredAt, enteredAt,
         o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '',
-        isConfirmedStatus(o.status) ? enteredAt : null);
+        confirmedAtOnEntry);
       const newId = Number(info.lastInsertRowid);
       addEvent(db, newId, {
         type: 'created', to: o.status || 'جديد', source, actor,
