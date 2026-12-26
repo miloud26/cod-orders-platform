@@ -75,6 +75,16 @@ const displayPhone = (v) => {
   if (d.startsWith('0')) d = d.slice(1);
   return d ? '0' + d : '';
 };
+// الهاتف ورقم تتبع الشركة نص عادي بلا رابط اتصال/تتبع، والضغط عليه
+// ينسخه كما هو معروض (الهاتف محليًا 09…) ويظهر تأكيد النسخ.
+const copyTextHtml = (value, kind = 'phone', cls = '', inner = null) => {
+  const text = String(value ?? '').trim();
+  if (!text || text === '—') return esc(text || '—');
+  const label = kind === 'tracking' ? 'اضغط لنسخ رقم التتبع' : 'اضغط لنسخ رقم الهاتف';
+  return `<span class="copy-text ${cls}" dir="ltr" role="button" tabindex="0" data-copy-text="${esc(text)}" data-copy-kind="${kind}" title="${label}" aria-label="${label}: ${esc(text)}">${inner ?? esc(text)}</span>`;
+};
+const phoneCopyHtml = (value, cls = '', inner = null) => copyTextHtml(displayPhone(value), 'phone', cls, inner);
+const trackingCopyHtml = (value, cls = '', inner = null) => copyTextHtml(value, 'tracking', cls, inner);
 const searchHit = (query, ...vals) => {
   const q = normStatus(query);
   if (!q) return true;
@@ -763,6 +773,34 @@ function toast(msg, isErr = false, kind = '') {
   while (root.children.length > 5) root.firstElementChild.remove();
   setTimeout(() => t.remove(), 4200);
 }
+
+async function copyPlainText(text) {
+  if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return; }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select();
+  try { if (!document.execCommand('copy')) throw new Error('copy failed'); }
+  finally { ta.remove(); }
+}
+async function handleCopyText(el) {
+  const text = el?.dataset.copyText || '';
+  if (!text) return;
+  try {
+    await copyPlainText(text);
+    el.classList.add('copied'); setTimeout(() => el.classList.remove('copied'), 1200);
+    toast(el.dataset.copyKind === 'tracking' ? 'تم نسخ رقم التتبع' : 'تم نسخ رقم الهاتف');
+  } catch { toast('تعذر النسخ من المتصفح', true); }
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('.copy-text');
+  if (!el) return;
+  e.preventDefault(); e.stopPropagation(); handleCopyText(el);
+});
+document.addEventListener('keydown', (e) => {
+  const el = e.target.closest?.('.copy-text');
+  if (!el || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault(); e.stopPropagation(); handleCopyText(el);
+});
 
 function confirmPopup(msg, en = false) {
   return new Promise((resolve) => {
@@ -1969,10 +2007,10 @@ function searchResultsHtml(r){
   return `<div class="card"><h3>النتائج (${orders.length} طلبية · ${ships.length} شحنة شركة)</h3>
     <div class="cell-sub" style="margin-bottom:10px">بحثت عن: <b>${esc(q)}</b> — المطابقة مميزة بالأصفر</div>
     ${orders.map(o=>`<div class="order-card"><b>#${hl(o.id)} · ${hl(o.customer_name||'—')}</b>
-      <div>${hl(o.product||'')} · <span dir="ltr">${hl(o.phone||'')}</span> · ${hl(o.wilaya||'')} / ${hl(o.commune||'')}</div>
+      <div>${hl(o.product||'')} · ${phoneCopyHtml(o.phone, '', hl(displayPhone(o.phone)))} · ${hl(o.wilaya||'')} / ${hl(o.commune||'')}</div>
       <div class="cell-sub">${esc(o.day||'')} · ${hl(canonicalStatus(o.status)||'بدون حالة')} · ${esc(o.crm_risk?`ثقة ${o.crm_risk.trustScore??'—'}% · استلام ${o.crm_risk.deliveryProbability??'—'}% · رجوع ${o.crm_risk.returnProbability??'—'}%`:'')}</div>
       <button type="button" class="btn small primary search-history-btn" data-id="${o.id}">تاريخ الطلب كله</button></div>`).join('')}
-    ${ships.map(x=>`<div class="order-card"><b dir="ltr">${hl(x.code)}</b><div>${hl(x.recipient_name||'')} · ${hl(x.status_name||x.status_code||'')}</div>
+    ${ships.map(x=>`<div class="order-card"><b>${trackingCopyHtml(x.code, '', hl(x.code))}</b><div>${hl(x.recipient_name||'')} · ${hl(x.status_name||x.status_code||'')}</div>
       <div class="cell-sub">${hl(x.ref_number||'')} · ${hl(x.sheet_product_name||x.description||'')}</div></div>`).join('')}
   </div>`;
 }
@@ -2560,12 +2598,12 @@ function renderDashboard() {
       ${d.extraHtml || ''}
       ${d.rows.length && d.adminSimple ? `<div class="table-scroll kpi-detail-scroll" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table class="kpi-detail-table drovia-simple-table">
         <thead><tr><th scope="col">${t('الرقم في قاعدة البيانات', 'Database number')}</th><th scope="col">${t('رقم التتبع', 'Tracking number')}</th><th scope="col">${t('اسم الزبون', 'Customer')}</th><th scope="col">${t('اسم المنتج', 'Product')}</th><th scope="col">${t('المنطقة / المنطقة الفرعية', 'Region / Sub-region')}</th><th scope="col">${t('القيمة', 'Value')}</th></tr></thead>
-        <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.dbNum || r.num)}</b></td><td><b>${esc(r.tracking || '—')}</b></td><td>${esc(r.customer)}</td><td>${esc(r.product)}</td><td class="muted">${esc([...new Set(String(r.zone || '').split(' / ').filter(Boolean))].join(' / ') || '—')}</td><td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
+        <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.dbNum || r.num)}</b></td><td><b>${trackingCopyHtml(r.tracking || '—')}</b></td><td>${esc(r.customer)}</td><td>${esc(r.product)}</td><td class="muted">${esc([...new Set(String(r.zone || '').split(' / ').filter(Boolean))].join(' / ') || '—')}</td><td><b>${esc(r.value)}</b></td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="5">${t('الإجمالي', 'Total')}</td><td>${esc(d.total)}</td></tr></tfoot>
       </table></div>`
       : d.rows.length ? `<div class="table-scroll kpi-detail-scroll" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table class="kpi-detail-table">
         <thead><tr><th scope="col">${t('الرقم', 'Number')}</th><th scope="col">${t('الزبون', 'Customer')}</th><th scope="col">${t('المنتج', 'Product')}</th>${d.showVariant ? `<th scope="col">${t('اسم المتغير', 'Variant')}</th>` : ''}<th scope="col">${t('المنطقة', 'Region')}</th><th scope="col">${t('الحالة', 'Status')}</th>${confirmationView ? '' : `<th scope="col">${t('القيمة', 'Value')}</th>`}</tr></thead>
-        <tbody>${d.rows.map((r) => `<tr><td><b>${esc(r.num)}</b></td><td>${esc(r.customer)}</td>
+        <tbody>${d.rows.map((r) => `<tr><td><b>${r.tracking && r.tracking !== '—' ? trackingCopyHtml(r.num) : esc(r.num)}</b></td><td>${esc(r.customer)}</td>
           <td>${esc(r.product)}</td>${d.showVariant ? `<td>${esc(r.variant || '—')}</td>` : ''}<td class="muted">${esc(r.zone)}</td><td>${esc(r.status)}${r.note ? `<div class="cell-sub">📝 ${esc(r.note)}</div>` : ''}${r.attempts != null ? `<div class="cell-sub">${t('المحاولات', 'Attempts')}: ${esc(r.attempts)}</div>` : ''}</td>
           ${confirmationView ? '' : `<td><b>${esc(r.value)}</b>${r.pieces != null ? `<div class="cell-sub">${t('القطع', 'Pieces')}: ${esc(r.pieces)}</div>` : ''}${r.deductions ? `<div class="cell-sub">🧾 ${esc(r.deductions)}</div>` : ''}</td>`}</tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="${(d.showVariant ? 6 : 5) - (confirmationView ? 1 : 0)}">${esc(d.totalLabel || t('الإجمالي', 'Total'))}</td><td>${esc(d.total)}</td></tr></tfoot>
@@ -2859,7 +2897,7 @@ async function renderCustomers() {
     <div class="card work-filters"><input id="crm-search" type="search" name="crm-search" autocomplete="off" aria-label="بحث الزبائن بالهاتف أو الاسم" placeholder="بحث بالهاتف أو الاسم…" value="${esc(state.crmSearch || '')}"></div>
     <div class="card table-card"><div class="table-wrap" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table><thead><tr><th scope="col">الزبون</th><th scope="col">الطلبات</th><th scope="col">مستلمة</th><th scope="col">مرتجعة</th><th scope="col">نسبة الاستلام</th><th scope="col">تنبيه</th><th scope="col">آخر طلب</th><th scope="col"><span class="sr-only">إجراءات</span></th></tr></thead>
     <tbody>${shown.slice(0, 300).map((c) => `<tr>
-      <td><b>${esc(c.name || '—')}</b><div class="cell-sub" dir="ltr">${esc(c.phone)}</div></td>
+      <td><b>${esc(c.name || '—')}</b><div class="cell-sub">${phoneCopyHtml(c.phone)}</div></td>
       <td>${c.total}</td><td>${c.delivered}</td><td>${c.returned}</td>
       <td>${c.rate === null ? '—' : c.rate + '%'}</td>
       <td>${c.flag ? `<span class="pill" style="background:${c.flag === 'وفي' ? '#1E7A46' : '#C92A2A'}">${c.flag}</span>` : ''}${c.duplicates.length ? ` <span class="chip">مكرر: ${c.duplicates.map((d) => esc(d.product) + ' ×' + d.n).join('، ')}</span>` : ''}</td>
@@ -2900,7 +2938,7 @@ async function renderTasks() {
     <tbody>${data.tasks.map((t) => `<tr class="${t.status !== 'منجزة' && t.due_at && t.due_at.slice(0, 10) <= today ? 'dorvilo-row-selected' : ''}">
       <td><b>${esc(t.title)}</b>${t.note ? `<div class="cell-sub">${esc(t.note)}</div>` : ''}</td><td>${esc(t.type)}</td>
       <td>${esc(String(t.due_at || '—').replace('T', ' ').slice(0, 16))}</td><td>${esc(t.assignee_name)}</td>
-      <td>${esc(t.customer_name || '')} ${t.phone ? `<span dir="ltr">${esc(t.phone)}</span>` : ''}${t.order_id ? ` · طلب #${t.order_id}` : ''}</td>
+      <td>${esc(t.customer_name || '')} ${t.phone ? phoneCopyHtml(t.phone) : ''}${t.order_id ? ` · طلب #${t.order_id}` : ''}</td>
       <td><select data-task-status="${t.id}" aria-label="حالة المهمة">${['مفتوحة','قيد التنفيذ','مؤجلة','منجزة'].map((x) => `<option ${x === t.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
       <td>${t.phone ? `<a class="btn outline" href="tel:${esc(t.phone)}">اتصال</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="7">لا مهام بعد</td></tr>'}</tbody></table></div></div>
   </div>`;
@@ -3111,7 +3149,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   // الطلب فقط، بلا تاريخ تحته. غير المدير كما كان.
   const workQueue = !!opts.workQueue;
   const selCell = (o, ship) => (admin || workQueue)
-    ? `<label class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"><span class="dorvilo-sel-code" dir="ltr">${esc(ship?.code || ('#' + o.id))}</span></label>`
+    ? `<div class="dorvilo-sel${workQueue ? ' dorvilo-sel-compact' : ' '}"><label class="dorvilo-sel-check"><input type="checkbox" class="sel dorvilo-sel-box" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}"></label>${ship?.code ? trackingCopyHtml(ship.code, 'dorvilo-sel-code') : `<span class="dorvilo-sel-code" dir="ltr">#${o.id}</span>`}</div>`
     : `<input type="checkbox" class="sel" data-id="${o.id}" ${state.selected.has(o.id) ? 'checked' : ''} aria-label="تحديد الطلب ${o.id}">`;
   const phoneText = (o) => displayPhone(o.phone);
   // شارة تاريخ الهاتف: النسبة أولًا ثم ✓ التوصيل بالأخضر و× الروتور
@@ -3133,9 +3171,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       + (p.flag ? `، ${p.flag}` : '');
     return `<button type="button" class="chip phone-profile-btn${workQueue ? ' work-profile-chip' : ''}" data-id="${o.id}" style="--phone-hue:${Math.round(pct * 1.2)}" title="${esc(label)}" aria-label="${esc(label)}">${parts.join(' ')}</button>`;
   };
-  const phoneCell = (o) => workQueue
-    ? `<a class="work-phone-link" dir="ltr" href="tel:${esc(String(o.phone || '').replace(/[^+\d]/g, ''))}" title="${L('اضغط رقم الهاتف للاتصال', 'Tap phone number to call')}">${esc(phoneText(o))}</a>`
-    : `<div class="cell-main" dir="ltr" style="text-align:right;white-space:nowrap">${esc(phoneText(o))}</div>`;
+  const phoneCell = (o) => `<div class="cell-main work-phone-text" style="white-space:nowrap">${phoneCopyHtml(o.phone)}</div>`;
   const zoneCell = (o, kind, value, fallback) => {
     const shown = value ? esc(value) : `<span class="muted">${esc(fallback)}</span>`;
     if (!canPrepareShipment()) return `<div class="cell-main work-name">${shown}</div>`;
@@ -3207,7 +3243,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
         ${workQueue ? `<div class="work-card-zones">${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}<span aria-hidden="true">·</span>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</div>`
           : `<div class="cell-sub">${esc(o.commune)}${o.subzone_name ? ' / ' + esc(o.subzone_name) : ''}</div>`}</div>
         ${workQueue ? '' : `<span class="pill" style="background:${admin ? statusColorAdmin(o.status) : statusColor(o.status)}">${esc(canonicalStatus(o.status) || L('بدون حالة', 'No status'))}</span>`}</div>
-      <div class="work-card-phone">${workQueue ? phoneCell(o) : `<span class="cell-sub" dir="ltr">${esc(phoneText(o))}</span>`}${phoneProfileBadge(o)}</div>
+      <div class="work-card-phone">${phoneCell(o)}${phoneProfileBadge(o)}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
         <label class="cell-sub">${L('المنتج محليًا', 'Local product')}${localProductInput(o, 'width:100%', en)}</label>
         <label class="cell-sub">${L('المنتج', 'Product')}${companyProductSelect(o, 'width:100%', en)}</label>
@@ -3295,7 +3331,7 @@ function bindTable() {
   document.querySelectorAll('.phone-profile-btn').forEach((el) => el.addEventListener('click', async () => {
     const o = state.orders.find((x) => x.id === Number(el.dataset.id)); const summary = o?.phone_profile; if (!summary) return;
     // النافذة تظهر فورًا بالملخص، وتاريخ الهاتف الكامل يصل في مكانه.
-    openModal(`<h2>ملف الهاتف <span dir="ltr">${esc(summary.phone)}</span></h2>
+    openModal(`<h2>ملف الهاتف ${phoneCopyHtml(summary.phone)}</h2>
       <div id="phone-profile-body"><div class="history-skeleton"><div class="skl"></div><div class="skl"></div></div></div>
       <div class="modal-foot"><button type="button" class="btn" id="phone-profile-close">إغلاق</button></div>`);
     $('#phone-profile-close')?.addEventListener('click', closeModal);
@@ -3312,7 +3348,7 @@ function bindTable() {
       </div>
       ${c.duplicates?.length ? `<p class="muted">مكرر: ${c.duplicates.map((d)=>esc(d.product)+' ×'+d.n).join('، ')}</p>` : ''}
       <div class="table-wrap" tabindex="0" role="region" aria-label="جدول قابل للتمرير أفقيًا"><table><thead><tr><th scope="col">#</th><th scope="col">المنتج</th><th scope="col">الحالة</th><th scope="col">الشحنة</th><th scope="col">التاريخ</th></tr></thead>
-      <tbody>${(c.orders||[]).map((x)=>`<tr><td>${x.id ?? '—'}</td><td>${esc(x.product)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.code||x.shipStatus||'—')}</td><td>${esc(String(x.day||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>`;
+      <tbody>${(c.orders||[]).map((x)=>`<tr><td>${x.id ?? '—'}</td><td>${esc(x.product)}</td><td>${esc(x.status||'—')}</td><td>${x.code ? trackingCopyHtml(x.code) : esc(x.shipStatus||'—')}</td><td>${esc(String(x.day||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>`;
     } catch (e) {
       const body = $('#phone-profile-body');
       if (body) body.innerHTML = `<div class="history-empty">تعذر تحميل ملف الهاتف: ${esc(e.message)}</div>`;
@@ -3566,6 +3602,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
   };
   const item = (label, value) => value === null || value === undefined || value === ''
     ? '' : `<div class="history-item"><span>${esc(label)}</span><b>${esc(textOf(value))}</b></div>`;
+  const itemHtml = (label, html) => !html ? '' : `<div class="history-item"><span>${esc(label)}</span><b>${html}</b></div>`;
   const section = (title, body) => body
     ? `<section class="history-section"><h3>${esc(title)}</h3>${body}</section>` : '';
   const grid = (items) => {
@@ -3609,7 +3646,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
     })() : '';
 
     const summary = grid([
-      item('الزبون', o.customer_name), item('الهاتف', phone),
+      item('الزبون', o.customer_name), itemHtml('الهاتف', phoneCopyHtml(phone)),
       item('المنتج', o.product), item('الكمية', o.quantity),
       item('المتغير في الشيت', o.variant), item('المتغير المختار', chosen?.variant?.variant_name || ''),
       item('SKU المختار/المرفوع', chosen?.variant?.sku || shipment?.sku || company?.sku || ''),
@@ -3665,7 +3702,7 @@ async function openOrderDetail(id, opener = document.activeElement) {
     const branch = textOf(detail.branch);
     const originBranch = textOf(detail.originBranch);
     const shipmentGrid = (shipment || company) ? grid([
-      item('كود التتبع', shipment?.code || company?.code),
+      itemHtml('كود التتبع', trackingCopyHtml(shipment?.code || company?.code)),
       item('مرجع المنصة', shipment?.ref_number || company?.ref_number || `ORD-${id}`),
       item('حالة الشركة الحالية', company?.status_name || shipment?.status_name || textOf(detail.status)),
       item('كود حالة الشركة', company?.status_code || shipment?.status_code || detail.status?.code),
@@ -4309,13 +4346,13 @@ function renderShipments() {
   const allTowardStatuses = TOWARD_CUSTOMER_SHIP_STATUSES;
   const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && searchHit(cSearch, x.code, x.ref_number, x.recipient_name, x.recipient_mobile, x.recipient_zone, x.recipient_subzone, sheetProductNameOf(x), x.description, x.status_name, x.status_code));
   const cRows = isPhoneViewport() ? '' : csShown.map((x) => `<tr>
-      <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(fmtDateTime(x.company_created_at))}</div></td>
-      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(displayPhone(x.recipient_mobile))} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
+      <td><div class="cell-main">${trackingCopyHtml(x.code)}</div><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button><div class="cell-sub">${esc(x.ref_number || '')} ${esc(fmtDateTime(x.company_created_at))}</div></td>
+      <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${phoneCopyHtml(x.recipient_mobile)} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${companyNoteHtml(x)}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
       ${confirmationView ? '' : `<td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
-      <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)">تتبع</a>` : ''}</td>
+      <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
   // الطلبات والتتبع: قيد التوصيل نحو الزبون حصرًا في الفقاعات
   // والجدول؛ المسلمة والمرتجعة والمرفوضة وكل ما ليس نحو الزبون
@@ -4334,10 +4371,10 @@ function renderShipments() {
       ${allTowardStatuses.map(([c, n]) => aBubble(c, allCompany.find((x) => x.status_code === c)?.status_name || n, csCounts.get(c) || 0, shipColorAdmin(c))).join('')}
     </div>` : '';
   const aRows = isPhoneViewport() ? '' : aShown.map((x) => `<tr>
-      <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" dir="ltr" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a></div>
+      <td><div class="cell-main">${trackingCopyHtml(x.code)}</div><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>
         <div class="cell-sub">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '—')}</div>
-        <div class="cell-sub" dir="ltr" style="text-align:right">${esc(displayPhone(x.recipient_mobile))}</div>
+        <div class="cell-sub" style="text-align:right">${phoneCopyHtml(x.recipient_mobile)}</div>
         <div class="cell-sub">${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</div></td>
       <td><div class="cell-main">${esc(sheetProductNameOf(x) || '—')}</div></td>
       <td><span class="pill" style="background:${shipColorAdmin(x.status_code)}">${esc(x.status_name || x.status_code)}</span>
@@ -4346,18 +4383,18 @@ function renderShipments() {
       <td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)}</div></td>
       <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div></td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع</span>'}</td>
-      <td>${x.tracking_url ? `<a href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)">تتبع</a>` : ''}</td>
+      <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
   const shipCard = (x, adminCard) => `<article class="order-card ship-card">
-      <div class="ship-card-head"><a href="#" class="company-detail ship-card-code" data-code="${esc(x.code)}" dir="ltr" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a>
+      <div class="ship-card-head">${trackingCopyHtml(x.code, 'ship-card-code')}
         <span class="pill work-ship-status" style="background:${adminCard ? shipColorAdmin(x.status_code) : (SHIP_COLORS[x.status_code] || '#9AA3AB')}">${esc(x.status_name || x.status_code)}</span></div>
       <div class="ship-card-name">${esc(x.recipient_name || '—')}</div>
       <div class="ship-card-product">${esc(sheetProductNameOf(x) || '—')}</div>
-      <div class="ship-card-meta"><span dir="ltr">${esc(displayPhone(x.recipient_mobile))}</span><span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
+      <div class="ship-card-meta">${phoneCopyHtml(x.recipient_mobile)}<span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
       ${x.attempts != null ? `<div class="cell-sub">محاولات: ${esc(x.attempts)}</div>` : ''}${companyNoteHtml(x)}
       ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${priceOrDash(x.price)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount || x.delivered_amount || 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
       <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
-      <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span>${x.tracking_url ? `<a class="ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)">تتبع</a>` : ''}</div>
+      <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>${x.tracking_url ? `<a class="track-btn ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</div>
     </article>`;
   $('#content').innerHTML = `${admin || confirmationView ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
@@ -4445,17 +4482,18 @@ function renderShipments() {
   $('#company-search')?.addEventListener('input', (e) => { state.companySearch = e.target.value; const v = e.target.value; preserveUi(renderShipments); const el = $('#company-search'); el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length); });
   document.querySelectorAll('.company-detail').forEach((a) => a.addEventListener('click', async (e) => {
     e.preventDefault();
-    openModal(`<h3>شحنة <span dir="ltr">${esc(a.dataset.code)}</span></h3><div class="empty">جارٍ تحميل التفاصيل…</div>
+    openModal(`<h3>شحنة ${trackingCopyHtml(a.dataset.code)}</h3><div class="empty">جارٍ تحميل التفاصيل…</div>
       <div class="modal-foot"><button type="button" class="btn" data-close-modal>إغلاق</button></div>`);
     try {
       const { shipment: d } = await api(`/api/delivery/shipment?code=${encodeURIComponent(a.dataset.code)}`);
       if (!$('#modal-root #modal-scrim')) return;
       const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
+      const rowHtml = (k, html) => !html ? '' : `<dt>${k}</dt><dd>${html}</dd>`;
       // أرقام الشركة كما هي في API: المستحق customerDue حرفيًا،
       // والبنود تُعرض بأسمائها وقيمها دون جمع أو طرح من عندنا.
       const effDue = Number(d.customerDue) || 0;
-      openModal(`<h3>شحنة ${esc(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
-        ${row('الزبون', d.recipientName)}${row('الهاتف', displayPhone(d.recipientMobile))}${row('العنوان', d.recipientAddress)}
+      openModal(`<h3>شحنة ${trackingCopyHtml(d.code)} — ${esc(d.status?.name || '')}</h3><dl class="kv">
+        ${row('الزبون', d.recipientName)}${rowHtml('الهاتف', phoneCopyHtml(d.recipientMobile))}${row('العنوان', d.recipientAddress)}
         ${row('المنطقة', `${d.recipientZone?.name || ''} / ${d.recipientSubzone?.name || ''}`)}
         ${row('المنتج', d.sheet_product_name || sheetProductNameOf((state.companyShipments || []).find((x) => x.code === d.code)))}${row('الخدمة', d.service?.name)}${row('الفرع', d.branch?.name)}${row('المحاولات', d.attempts)}
         ${confirmationView ? '' : `${row('سعر البيع', priceOrDash(d.price))}${row('الشحن', fmt(d.deliveryFees))}${row('الإجمالي', fmt(d.totalAmount))}
@@ -4473,7 +4511,7 @@ function renderShipments() {
       <div class="modal-foot"><button type="button" class="btn" data-close-modal>إغلاق</button></div>`);
     } catch (err) {
       toast(err.message, true);
-      if ($('#modal-root #modal-scrim')) openModal(`<h3>شحنة <span dir="ltr">${esc(a.dataset.code)}</span></h3><p class="error">${esc(err.message)}</p>
+      if ($('#modal-root #modal-scrim')) openModal(`<h3>شحنة ${trackingCopyHtml(a.dataset.code)}</h3><p class="error">${esc(err.message)}</p>
         <div class="modal-foot"><button type="button" class="btn" data-close-modal>إغلاق</button></div>`);
     }
   }));
@@ -4587,7 +4625,7 @@ function payoutDetailsHtml(detailsList) {
     // صف طرد واحد بكل تفاصيله المخزنة: مبلغه المستحق والمحصّل ورسوم
     // الإرجاع وتاريخ التسليم/الرجوع والزبون والهاتف والمنطقة والمنتج.
     const shipmentRow = (r) => `<tr data-kind="${payoutShipmentKind(r)}" data-amount="${Number(r.amount) || 0}" data-date="${esc(String(r.delivered_or_returned_date || '').slice(0, 10))}" data-search="${esc([r.code, r.ref_number, kindLabel(r), r.status_name, r.recipient_name, r.recipient_zone, r.recipient_subzone, r.recipient_mobile, sheetProductNameOf(r)].filter(Boolean).join(' ').toLowerCase())}">
-        <td><div class="cell-main">${esc(r.code)}</div>
+        <td><div class="cell-main">${trackingCopyHtml(r.code)}</div>
           ${r.ref_number ? `<div class="cell-sub">${esc(r.ref_number)}</div>` : ''}
           ${r.order_id ? `<div class="cell-sub">طلبية #${esc(r.order_id)}</div>` : ''}
           <div class="cell-sub"><span class="pill" style="background:${SHIP_COLORS[r.status_code] || '#9AA3AB'}">${esc(kindLabel(r))}</span>${r.status_name && r.status_name !== kindLabel(r) ? ` ${esc(r.status_name)}` : ''}</div></td>
@@ -4598,7 +4636,7 @@ function payoutDetailsHtml(detailsList) {
         <td>${money(r.return_fees)}</td>
         <td>${esc(String(r.delivered_or_returned_date || '').slice(0, 10)) || '—'}</td>
         <td><div class="cell-main">${esc(r.recipient_name) || '—'}</div>
-          ${r.recipient_mobile ? `<div class="cell-sub" dir="ltr">${esc(r.recipient_mobile)}</div>` : ''}
+          ${r.recipient_mobile ? `<div class="cell-sub">${phoneCopyHtml(r.recipient_mobile)}</div>` : ''}
           <div class="cell-sub">${esc([r.recipient_zone, r.recipient_subzone].filter(Boolean).join(' / ')) || '—'}</div></td>
         <td>${esc(sheetProductNameOf(r)) || '—'}</td>
         <td><div class="cell-sub">${[
