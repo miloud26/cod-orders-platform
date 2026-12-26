@@ -99,5 +99,11 @@ const accSrc = readFileSync(new URL('../src/accuratess.js', import.meta.url), 'u
 check('v298: فشل تسجيل دخول الشركة مرحلة قبل إنشاء الشحنة',
   accSrc.includes("phase: 'login'") && serverSrc.includes("e.phase === 'login'"));
 
+check('v299: تاب شركات التوصيل واختبار ربط فعلي قبل الحفظ',
+  serverSrc.includes("'/api/delivery-companies/accuratess/test'")
+  && serverSrc.includes('await testClient.login()')
+  && readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8').includes('renderDeliveryCompanies')
+  && readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8').includes('شركات التوصيل'));
+
 console.log(failures ? `\n❌ فشل ${failures} فحص v296` : '\n✅ كل فحوص v296 ناجحة');
 process.exit(failures ? 1 : 0);

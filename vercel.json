@@ -417,6 +417,22 @@
       "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
     {
+      "source": "/delivery-companies",
+      "destination": "/api/app-page?view=delivery-companies"
+    },
+    {
+      "source": "/delivery-companies/",
+      "destination": "/api/app-page?view=delivery-companies"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/delivery-companies",
+      "destination": "/api/tenant-page?tenant=:tenant&view=delivery-companies"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/delivery-companies/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=delivery-companies"
+    },
+    {
       "source": "/:path((?!api/).*)",
       "destination": "/api/not-found"
     }

@@ -218,7 +218,7 @@ function workspaceIdForOwner(username) {
   // مساحة المنصة الأصلية قد يكون سجلها قديمًا فارغًا؛ صاحبها أول مدير.
   return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
 }
-const ADMIN_VIEWS = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions'];
+const ADMIN_VIEWS = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies'];
 const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings'];
 const SHARED_VIEWS = ['orders','search','shipments','settings'];
 function escapeHtml(value) {
@@ -746,6 +746,8 @@ function publicSettings() {
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: deliveryCredentials().username,
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
+    deliveryUsernameSet: !!deliveryCredentials().username,
+    deliveryPasswordSet: !!deliveryCredentials().password,
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
     productWeights, studies,
     // الحسابات القديمة في الإعدادات + حسابات تطبيقات Meta Ads، بلا تكرار
@@ -2864,7 +2866,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','settings'];
+      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings'];
       const rawSegs = path.replace(/^\//, '').split('/');
       const segs = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '' ? rawSegs.slice(0, -1) : rawSegs;
       let decodedSegs;
@@ -2933,7 +2935,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 298 });
+      return sendJson(res, 200, { ok: true, version: 299 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4592,7 +4594,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
     }
     // --- شركة التوصيل ---
-    if (path.startsWith('/api/delivery/') || path === '/api/company/full-sync' || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
+    if (path.startsWith('/api/delivery/') || path.startsWith('/api/delivery-companies/') || path === '/api/company/full-sync' || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
       // عامل التأكيد يرى التتبع والشحن وأسعار الشحن، وله صلاحية رفع
       // الطلبية المؤكدة لشركة التوصيل (مفردًا وجماعيًا) بعد تأكيدها،
       // وزر تحديث الشركة الفوري لكل الأدوار؛ خدمات/قوائم الشركة
@@ -4611,6 +4613,24 @@ const server = createServer(async (req, res) => {
           : [...new Set([...listCatalog(db).map((pr) => pr.sheet_name),
             ...db.prepare("SELECT DISTINCT sheet_product_name FROM company_shipments WHERE sheet_product_name <> ''").all().map((r) => r.sheet_product_name)].filter(Boolean))];
         return sendJson(res, 200, { products });
+      }
+      if (path === '/api/delivery-companies/accuratess/test' && req.method === 'POST') {
+        if (!need('admin')) return;
+        const current = deliveryCredentials();
+        const endpoint = String(body.accuratessEndpoint || getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql')).trim();
+        const username = String(body.accuratessUsername || current.username || '').trim();
+        const password = String(body.accuratessPassword || current.password || '').trim();
+        if (!/^https:\/\//.test(endpoint)) return fail(res, 400, 'رابط شركة التوصيل يجب أن يبدأ بـ https://');
+        if (!username || !password) return fail(res, 400, 'أدخل اسم مستخدم وكلمة مرور شركة التوصيل أولًا');
+        if (username.length > 200 || password.length > 500 || endpoint.length > 2000) return fail(res, 400, 'بيانات شركة التوصيل غير صالحة');
+        try { await assertSafeOutboundUrl(endpoint, { label: 'رابط شركة التوصيل' }); }
+        catch (e) { return fail(res, e.status || 400, e.message); }
+        const testClient = new Accuratess({ endpoint, username, password });
+        await testClient.login();
+        const services = await testClient.services().catch(() => []);
+        logAudit(user, 'اختبار ربط شركة التوصيل', 'delivery-company', activeWorkspaceId, 'accuratess');
+        return sendJson(res, 200, { ok: true, company: 'accuratess', username,
+          services: (services || []).map((x) => ({ id: x.id, name: x.name })) });
       }
       if (path === '/api/delivery/services') { if (!need('admin')) return; return sendJson(res, 200, { services: await client.services() }); }
       if (path === '/api/delivery/dropdowns') { if (!need('admin')) return; return sendJson(res, 200, await client.dropdowns()); }
@@ -5125,6 +5145,15 @@ const server = createServer(async (req, res) => {
       }
       if (body.spreadsheetId && !/^[A-Za-z0-9_-]{10,200}$/.test(String(body.spreadsheetId).trim())) {
         return fail(res, 400, 'معرف Google Sheet غير صالح');
+      }
+      if (body.accuratessEndpoint !== undefined || body.accuratessUsername !== undefined || body.accuratessPassword) {
+        const current = deliveryCredentials();
+        const endpoint = String(body.accuratessEndpoint ?? getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql')).trim();
+        const username = String(body.accuratessUsername ?? current.username ?? '').trim();
+        const password = String(body.accuratessPassword || current.password || '').trim();
+        if (!username || !password) return fail(res, 400, 'أدخل اسم مستخدم وكلمة مرور شركة التوصيل أولًا');
+        const testClient = new Accuratess({ endpoint, username, password });
+        await testClient.login();
       }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
