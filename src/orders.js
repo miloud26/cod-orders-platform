@@ -123,7 +123,13 @@ const clean = (v) => String(v ?? '')
   .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
   .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
   .trim();
-const num = (v) => { const n = parseFloat(clean(v).replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
+const num = (v) => {
+  let text = clean(v).replace(/٫/g, '.');
+  if (!text.includes('.') && /^-?\d+,\d{1,2}$/.test(text.replace(/[^\d,\-]/g, ''))) text = text.replace(',', '.');
+  const n = parseFloat(text.replace(/[^\d.\-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const moneyOrNull = (v) => v === null ? null : Math.max(0, v);
 // الكمية أول رقم في الخلية فقط: «1+1» أو «2 قطعة» لا تلتصق أرقامها
 // فتصير 11 قطعة وهمية تضخّم سعر الشراء في الفايدة.
 const qtyNum = (v) => { const m = clean(v).match(/\d+(?:\.\d+)?/);
@@ -142,10 +148,10 @@ const canonicalPhone = (v) => {
 // (L حالة الطلب، M عدد الاتصالات، N ملاحظات إن وُجدت بعدها)
 export function rowToOrder(row, sheetRow) {
   const { day, hour } = parseSheetDate(row[0]);
-  const price = clean(row[8]) === '' ? null : num(row[8]);
-  const delevery = clean(row[9]) === '' ? null : num(row[9]);
+  const price = clean(row[8]) === '' ? null : moneyOrNull(num(row[8]));
+  const delevery = clean(row[9]) === '' ? null : moneyOrNull(num(row[9]));
   const total = clean(row[10]) === '' && price !== null
-    ? price + (delevery || 0) : num(row[10]);
+    ? price + (delevery || 0) : Math.max(0, num(row[10]));
   return {
     sheet_row: sheetRow,
     date_raw: clean(row[0]), day, hour,
@@ -241,9 +247,9 @@ export function channelRowsToOrders(rows, channel) {
       const priceRaw = clean(get('price',''));
       const deleveryRaw = clean(get('delevery',''));
       const totalRaw = clean(get('total',''));
-      const price = priceRaw === '' ? null : num(priceRaw);
-      const delevery = deleveryRaw === '' ? null : num(deleveryRaw);
-      const total = totalRaw === '' && price !== null ? price + (delevery || 0) : num(totalRaw);
+      const price = priceRaw === '' ? null : moneyOrNull(num(priceRaw));
+      const delevery = deleveryRaw === '' ? null : moneyOrNull(num(deleveryRaw));
+      const total = totalRaw === '' && price !== null ? price + (delevery || 0) : Math.max(0, num(totalRaw));
       // variant من عموده، أو من اللون/المقاس إن جاءا منفصلين من المتجر
       const variant = clean(get('variant',''))
         || [clean(get('color','')), clean(get('size',''))].filter(Boolean).join('/');

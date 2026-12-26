@@ -5,7 +5,7 @@ services:
       - "3000:3000"
     environment:
       # ضع سرًا طويلًا عشوائيًا هنا أو في ملف .env بجانب هذا الملف
-      APP_SECRET: ${APP_SECRET:-change-me-to-a-long-random-secret}
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
     volumes:
       # قاعدة البيانات تبقى هنا حتى بعد إعادة بناء الحاوية
       - ./data:/app/data

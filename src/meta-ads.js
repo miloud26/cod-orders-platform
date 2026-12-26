@@ -122,7 +122,7 @@ export function saveMetaConnection(db, { id = null, name, tokenEnc, adAccounts, 
   if (!accounts.length) {
     throw Object.assign(new Error('أضف حسابًا إعلانيًا واحدًا على الأقل لهذا التوكن'), { status: 400 });
   }
-  const isActive = active === undefined ? 1 : (active ? 1 : 0);
+  const isActive = active === undefined ? (existingForDefaults ? existingForDefaults.active : 1) : (active ? 1 : 0);
   if (id) {
     const existing = db.prepare('SELECT * FROM meta_ads_connections WHERE id = ?').get(Number(id));
     if (!existing) throw Object.assign(new Error('اتصال Meta Ads غير موجود'), { status: 404 });

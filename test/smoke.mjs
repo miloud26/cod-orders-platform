@@ -218,7 +218,7 @@ const sheetMock = createMockServer((req, res) => {
 await new Promise((resolveMock) => sheetMock.listen(3220, resolveMock));
 const server = spawn('node', ['server.js'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
+  env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
     MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218',
     APPS_SCRIPT_URL: 'http://localhost:3220/exec', APPS_SCRIPT_PUSH_URL: 'http://localhost:3220/exec',
     // محاكيات localhost في الاختبار فقط؛ الإنتاج يبقى HTTPS وحده
@@ -415,7 +415,7 @@ try {
       && !stylesCss.includes('min-width:1760px')
       && !stylesCss.includes('#content{max-width:1600px}')
       && appJs.includes("<th scope=\"col\">${L('المنتج محليًا', 'Local product')}</th>")
-      && appJs.includes('class="row-actions"'));
+      && appJs.includes('class="row-actions member-actions"'));
   check('خانات KPI متراصة masonry في نصف الصفحة وأفضل المنتجات في النصف الآخر',
     appJs.includes('<div class="dashboard-top${confirmationView || adminProduct ? \' confirmation-top\' : \'\'}">')
       && appJs.includes('<div class="grid kpi kpi-half kpi-masonry">')
@@ -462,7 +462,7 @@ try {
       && appJs.includes('const cInTransitNow = companyScoped.filter(isInTransitShipment);')
       && appJs.includes("'الطلبات قيد التوصيل الآن'")
       && appJs.includes("periodText: 'الآن لحظيًا، لا حسب فلتر الفترة'")
-      && appJs.includes('rows: cInTransitNow.map((x) => shipRow(x, fmt(x.price || 0)))'),
+      && appJs.includes('rows: cInTransitNow.map((x) => shipRow(x, priceOrDash(x.price)))'),
     `inTransit=${inTransitCases.filter((x) => inTransitFn(x)).length}/${inTransitCases.length}`);
   // جدول شحنات شركة التوصيل يعرض كل الشحنات قيد التوصيل دائمًا بلا فلتر
   // فترة، بينما خانات الأعداد cUploaded/cDelivered/cReturned حسب الفترة.
@@ -474,12 +474,12 @@ try {
       && !appJs.includes('const cs = [...new Map([...cUploaded, ...cDelivered, ...cReturned]')
       && appJs.includes('const cUploaded = allCompany.filter((x) => inPeriod(x.company_created_at, state.shipPeriod));')
       && appJs.includes("const cDelivered = allCompany.filter((x) => x.status_code === 'DTR' && inPeriod(x.delivered_or_returned_date, state.shipPeriod));")
-      && appJs.includes('شحنات شركة التوصيل قيد التوصيل')
+      && appJs.includes('شحنات شركة التوصيل — ${')
       && ['PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR']
         .every((c) => appJs.includes(`['${c}',`))
       && appJs.includes('TOWARD_CUSTOMER_SHIP_STATUSES')
       && appJs.includes('data-ship-status')
-      && appJs.includes('كل قيد التوصيل (${cs.length})')
+      && appJs.includes('كل قيد التوصيل <span class="n">${cs.length}</span>')
       && !appJs.includes('<option value="unpaid"'));
   // المرفوعة المعروضة = المؤكدة في الفترة − طلبيتا كرسي الصلاة
   // المؤكدتان فقط، حساب عرض بلا حذف ولا مساس بشحنات الشركة الفعلية.
@@ -1496,7 +1496,7 @@ try {
       && !appJs.includes('catalog-total')
       && appJs.includes('اسم المتغير') && appJs.includes('cv-name')
       && appJs.includes('سعر الشراء') && appJs.includes('cv-purchase')
-      && appJs.includes('data-edit-variant'));
+      && appJs.includes('data-edit-catalog') && appJs.includes('cv-del'));
 
   // الربط بالمعرف في الكواليس والعرض باسم الشيت فقط: المسجل يعطي الاسم،
   // وغير المسجل بلا اسم مخترع، والمعرف لا يظهر خارج نموذج الإدخال.
@@ -2272,7 +2272,7 @@ try {
       && appJs.includes('best-final-cost')
       && appJs.includes("row.finalCostUsd === null ? '—'")
       && (20 / 4).toFixed(2) === '5.00'
-      && appJs.includes('data-del-variant') && appJs.includes('data-edit-channel')
+      && appJs.includes('cv-del') && appJs.includes('data-edit-channel')
       && appJs.includes('data-edit-acc')
       && !appJs.includes("confirm('حذف")
       && appJs.includes('adSpendKnown') && appJs.includes('finalCostUsd !== null')
@@ -3064,7 +3064,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=104') && indexHtml.includes('/app.js?v=273') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && /\/styles\.css\?v=\d+/.test(indexHtml) && /\/app\.js\?v=\d+/.test(indexHtml) && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3157,9 +3157,9 @@ try {
       && shipSeg.includes('csCounts.get(c) || 0')
       && shipSeg.includes('towardCodes.has(x.status_code)')
       && !shipSeg.includes("aBubble('all'")
-      && shipSeg.includes('id="company-filter"') && shipSeg.includes('id="company-search"')
+      && shipSeg.includes('data-ship-status') && shipSeg.includes('id="company-search"')
       && shipSeg.includes('id="refresh-company"')
-      && shipSeg.indexOf('dorvilo-ship-card') < shipSeg.indexOf('id="company-filter"'));
+      && shipSeg.indexOf('dorvilo-ship-card') < shipSeg.indexOf('data-ship-status'));
   check('مخزون المدير بقالب KORVEX بلا سعر شراء في عرضه والكميات والمتغيرات باقية',
     invSeg.includes('dorvilo-inventory') && invSeg.includes('admin || v.effective_purchase_price')
       && invSeg.includes('variant-stock-inp') && invSeg.includes('stock-inp'));
@@ -3198,8 +3198,8 @@ try {
     appJs.indexOf('function renderSettings()'));
   const bootSettings = await call('/api/bootstrap', { cookie: admin });
   check('حسابي للمدير بgrid KORVEX والبيانات والتابات باقية في الخلفية',
-    settingsSeg.includes('dorvilo-account') && settingsSeg.includes('account-super-form')
-      && settingsSeg.includes('compressAvatar') && settingsSeg.includes('لا يوجد سوبر أدمن منفصل')
+    settingsSeg.includes('dorvilo-account') && settingsSeg.includes('super-password-form')
+      && settingsSeg.includes('compressAvatar') && settingsSeg.includes('كلمة مرور السوبر أدمن')
       && !appJs.includes('dorvilo-settings-empty') && !droviaStylesCss.includes('dorvilo-settings-empty')
       && bootSettings.data.settings && Array.isArray(bootSettings.data.channels)
       && navSeg.includes("view: 'channels'") && navSeg.includes("view: 'apps'")
@@ -4106,7 +4106,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members');
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=284')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=285')).text();
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4121,7 +4121,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=284')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=285')
       && mainMembersPage.status === 200
       && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')

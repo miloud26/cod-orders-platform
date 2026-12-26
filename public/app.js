@@ -1913,7 +1913,7 @@ function statsOf(orders) {
     shipped: ships.length, delivered: delivered.length, returned: returned.length,
     // نسبة التوصيل = المسلّمة ÷ المرفوعة
     deliveryRate: ships.length ? Math.round(delivered.length / ships.length * 1000) / 10 : 0,
-    collected: ships.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
+    collected: ships.reduce((a, s) => a + (s.collected_amount ?? s.delivered_amount ?? 0), 0),
     pendingUpload: confirmed.filter((o) => !state.shipments.some((s) => s.order_id === o.id)).length,
   };
 }
@@ -2712,7 +2712,7 @@ function renderDashboard() {
       rows: confirmedOrders.map((o) => orderRow(o, fmt(o.total || 0))),
       note: 'التي تم تأكيدها ووُضعت حالتها مؤكدة في الفترة، وتشمل من رُفعت بعد تأكيدها. نسبة التأكيد = المؤكدة ÷ الواردة.' },
     delivered: { title: '📦 الطلبات المسلّمة', total: `${cDelivered.length} (${deliveryRate}%)`,
-      rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount || x.delivered_amount || 0))),
+      rows: cDelivered.map((x) => shipRow(x, fmt(x.collected_amount ?? x.delivered_amount ?? 0))),
       note: confirmationView
         ? 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المستلمة ÷ المرفوعة في الفترة.'
         : 'من بيانات شركة التوصيل بتاريخ التسليم في الفترة. نسبة التوصيل = المسلّمة ÷ المرفوعة في الفترة. القيمة هي المحصّل.' },
@@ -4549,7 +4549,7 @@ function renderShipments() {
       || (!x.delivered_or_returned_date && periodIncludesToday)));
   const towardCodes = new Set(TOWARD_CUSTOMER_SHIP_STATUSES.map(([c]) => c));
   const cs = allCompany.filter((x) => towardCodes.has(x.status_code));
-  const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount || x.delivered_amount || 0), 0);
+  const cCollected = cDelivered.reduce((a, x) => a + (x.collected_amount ?? x.delivered_amount ?? 0), 0);
   const cDue = [...cDelivered, ...cReturned].reduce((a, x) => a + effectiveDue(x), 0);
   const cWithdrawn = withdrawnForPeriod(state.shipPeriod);
   const cDueRemaining = remainingDue(cDue, state.shipPeriod);
@@ -4569,7 +4569,7 @@ function renderShipments() {
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${phoneCopyHtml(x.recipient_mobile)} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
       <td><span class="pill" style="background:${SHIP_COLORS[x.status_code] || '#9AA3AB'}">${esc(x.status_name || x.status_code)}</span>${companyNoteHtml(x)}${x.attempts != null ? `<div class="cell-sub">المحاولات: ${esc(x.attempts)}</div>` : ''}</td>
       ${confirmationView ? '' : `<td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)} · إجمالي: ${fmt(x.total_amount || 0)}</div></td>
-      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
+      <td><div class="cell-main">${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div>${companyDeductionsLine(x) ? `<div class="cell-sub">${esc(companyDeductionsLine(x))}</div>` : ''}</td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك ✅</span>' : '<span class="muted">غير مدفوع بعد</span>'}</td>`}
       <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
@@ -4600,7 +4600,7 @@ function renderShipments() {
         ${x.attempts != null ? `<div class="cell-sub">محاولات: ${x.attempts}</div>` : ''}
         ${companyNoteHtml(x)}</td>
       <td><div class="cell-main">${priceOrDash(x.price)}</div><div class="cell-sub">شحن: ${fmt(x.delivery_fees || 0)}</div></td>
-      <td><div class="cell-main">${fmt(x.collected_amount || x.delivered_amount || 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div></td>
+      <td><div class="cell-main">${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</div><div class="cell-sub">مستحق لك: ${fmt(effectiveDue(x))}</div></td>
       <td>${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع</span>'}</td>
       <td>${x.tracking_url ? `<a class="track-btn" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</td>
     </tr>`).join('');
@@ -4611,7 +4611,7 @@ function renderShipments() {
       <div class="ship-card-product">${esc(sheetProductNameOf(x) || '—')}</div>
       <div class="ship-card-meta">${phoneCopyHtml(x.recipient_mobile)}<span>${esc(x.recipient_zone || '')}${x.recipient_subzone ? ' / ' + esc(x.recipient_subzone) : ''}</span></div>
       ${x.attempts != null ? `<div class="cell-sub">محاولات: ${esc(x.attempts)}</div>` : ''}${companyNoteHtml(x)}
-      ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${priceOrDash(x.price)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount || x.delivered_amount || 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
+      ${confirmationView ? '' : `<div class="ship-card-money"><span>السعر <b>${priceOrDash(x.price)}</b></span><span>شحن <b>${fmt(x.delivery_fees || 0)}</b></span><span>المحصّل <b>${fmt(x.collected_amount ?? x.delivered_amount ?? 0)}</b></span><span>مستحق لك <b>${fmt(effectiveDue(x))}</b></span></div>
       <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
       <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span><button type="button" class="company-detail company-detail-btn" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">تفاصيل</button>${x.tracking_url ? `<a class="track-btn ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)"><span>تتبع</span><span class="track-btn-arrow" aria-hidden="true">↗</span></a>` : ''}</div>
     </article>`;

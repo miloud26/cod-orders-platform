@@ -1,0 +1,110 @@
+# 02 — الحسابات الاصطناعية الـ100
+
+- التاريخ: 2026-12-26
+- البيئة: معزولة/اصطناعية فقط، بلا بيانات إنتاج وبلا أسرار.
+- الإصدار المحلي بعد الإصلاح: KORVEX v285 (غير مدّعى حيًا قبل دفع ونشر وتحقق متصفح).
+
+5 شركات × 20 حسابًا عبر signup/member APIs حقيقية محليًا. لا كلمات مرور هنا. الأدوار الوظيفية delivery/finance/marketing/viewer تسميات فقط؛ الدور الخادمي الفعلي confirmation لأن المنتج فيه admin/confirmation فقط.
+
+| شركة | اسم المستخدم | دور وظيفي | دور فعلي | كود |
+|---|---|---|---|---|
+| 1 | `ops-owner-1` | owner | admin | — |
+| 1 | `ops-c1-manager-1` | manager | admin | ADM-002 |
+| 1 | `ops-c1-manager-2` | manager | admin | ADM-003 |
+| 1 | `ops-c1-confirmation-1` | confirmation | confirmation | CONF-004 |
+| 1 | `ops-c1-confirmation-2` | confirmation | confirmation | CONF-005 |
+| 1 | `ops-c1-confirmation-3` | confirmation | confirmation | CONF-006 |
+| 1 | `ops-c1-confirmation-4` | confirmation | confirmation | CONF-007 |
+| 1 | `ops-c1-confirmation-5` | confirmation | confirmation | CONF-008 |
+| 1 | `ops-c1-confirmation-6` | confirmation | confirmation | CONF-009 |
+| 1 | `ops-c1-confirmation-7` | confirmation | confirmation | CONF-010 |
+| 1 | `ops-c1-confirmation-8` | confirmation | confirmation | CONF-011 |
+| 1 | `ops-c1-confirmation-9` | confirmation | confirmation | CONF-012 |
+| 1 | `ops-c1-confirmation-10` | confirmation | confirmation | CONF-013 |
+| 1 | `ops-c1-delivery-1` | delivery | confirmation | CONF-014 |
+| 1 | `ops-c1-delivery-2` | delivery | confirmation | CONF-015 |
+| 1 | `ops-c1-delivery-3` | delivery | confirmation | CONF-016 |
+| 1 | `ops-c1-finance-1` | finance | confirmation | CONF-017 |
+| 1 | `ops-c1-finance-2` | finance | confirmation | CONF-018 |
+| 1 | `ops-c1-marketing-1` | marketing | confirmation | CONF-019 |
+| 1 | `ops-c1-viewer-1` | viewer | confirmation | CONF-020 |
+| 2 | `ops-owner-2` | owner | admin | — |
+| 2 | `ops-c2-manager-1` | manager | admin | ADM-002 |
+| 2 | `ops-c2-manager-2` | manager | admin | ADM-003 |
+| 2 | `ops-c2-confirmation-1` | confirmation | confirmation | CONF-004 |
+| 2 | `ops-c2-confirmation-2` | confirmation | confirmation | CONF-005 |
+| 2 | `ops-c2-confirmation-3` | confirmation | confirmation | CONF-006 |
+| 2 | `ops-c2-confirmation-4` | confirmation | confirmation | CONF-007 |
+| 2 | `ops-c2-confirmation-5` | confirmation | confirmation | CONF-008 |
+| 2 | `ops-c2-confirmation-6` | confirmation | confirmation | CONF-009 |
+| 2 | `ops-c2-confirmation-7` | confirmation | confirmation | CONF-010 |
+| 2 | `ops-c2-confirmation-8` | confirmation | confirmation | CONF-011 |
+| 2 | `ops-c2-confirmation-9` | confirmation | confirmation | CONF-012 |
+| 2 | `ops-c2-confirmation-10` | confirmation | confirmation | CONF-013 |
+| 2 | `ops-c2-delivery-1` | delivery | confirmation | CONF-014 |
+| 2 | `ops-c2-delivery-2` | delivery | confirmation | CONF-015 |
+| 2 | `ops-c2-delivery-3` | delivery | confirmation | CONF-016 |
+| 2 | `ops-c2-finance-1` | finance | confirmation | CONF-017 |
+| 2 | `ops-c2-finance-2` | finance | confirmation | CONF-018 |
+| 2 | `ops-c2-marketing-1` | marketing | confirmation | CONF-019 |
+| 2 | `ops-c2-viewer-1` | viewer | confirmation | CONF-020 |
+| 3 | `ops-owner-3` | owner | admin | — |
+| 3 | `ops-c3-manager-1` | manager | admin | ADM-002 |
+| 3 | `ops-c3-manager-2` | manager | admin | ADM-003 |
+| 3 | `ops-c3-confirmation-1` | confirmation | confirmation | CONF-004 |
+| 3 | `ops-c3-confirmation-2` | confirmation | confirmation | CONF-005 |
+| 3 | `ops-c3-confirmation-3` | confirmation | confirmation | CONF-006 |
+| 3 | `ops-c3-confirmation-4` | confirmation | confirmation | CONF-007 |
+| 3 | `ops-c3-confirmation-5` | confirmation | confirmation | CONF-008 |
+| 3 | `ops-c3-confirmation-6` | confirmation | confirmation | CONF-009 |
+| 3 | `ops-c3-confirmation-7` | confirmation | confirmation | CONF-010 |
+| 3 | `ops-c3-confirmation-8` | confirmation | confirmation | CONF-011 |
+| 3 | `ops-c3-confirmation-9` | confirmation | confirmation | CONF-012 |
+| 3 | `ops-c3-confirmation-10` | confirmation | confirmation | CONF-013 |
+| 3 | `ops-c3-delivery-1` | delivery | confirmation | CONF-014 |
+| 3 | `ops-c3-delivery-2` | delivery | confirmation | CONF-015 |
+| 3 | `ops-c3-delivery-3` | delivery | confirmation | CONF-016 |
+| 3 | `ops-c3-finance-1` | finance | confirmation | CONF-017 |
+| 3 | `ops-c3-finance-2` | finance | confirmation | CONF-018 |
+| 3 | `ops-c3-marketing-1` | marketing | confirmation | CONF-019 |
+| 3 | `ops-c3-viewer-1` | viewer | confirmation | CONF-020 |
+| 4 | `ops-owner-4` | owner | admin | — |
+| 4 | `ops-c4-manager-1` | manager | admin | ADM-002 |
+| 4 | `ops-c4-manager-2` | manager | admin | ADM-003 |
+| 4 | `ops-c4-confirmation-1` | confirmation | confirmation | CONF-004 |
+| 4 | `ops-c4-confirmation-2` | confirmation | confirmation | CONF-005 |
+| 4 | `ops-c4-confirmation-3` | confirmation | confirmation | CONF-006 |
+| 4 | `ops-c4-confirmation-4` | confirmation | confirmation | CONF-007 |
+| 4 | `ops-c4-confirmation-5` | confirmation | confirmation | CONF-008 |
+| 4 | `ops-c4-confirmation-6` | confirmation | confirmation | CONF-009 |
+| 4 | `ops-c4-confirmation-7` | confirmation | confirmation | CONF-010 |
+| 4 | `ops-c4-confirmation-8` | confirmation | confirmation | CONF-011 |
+| 4 | `ops-c4-confirmation-9` | confirmation | confirmation | CONF-012 |
+| 4 | `ops-c4-confirmation-10` | confirmation | confirmation | CONF-013 |
+| 4 | `ops-c4-delivery-1` | delivery | confirmation | CONF-014 |
+| 4 | `ops-c4-delivery-2` | delivery | confirmation | CONF-015 |
+| 4 | `ops-c4-delivery-3` | delivery | confirmation | CONF-016 |
+| 4 | `ops-c4-finance-1` | finance | confirmation | CONF-017 |
+| 4 | `ops-c4-finance-2` | finance | confirmation | CONF-018 |
+| 4 | `ops-c4-marketing-1` | marketing | confirmation | CONF-019 |
+| 4 | `ops-c4-viewer-1` | viewer | confirmation | CONF-020 |
+| 5 | `ops-owner-5` | owner | admin | — |
+| 5 | `ops-c5-manager-1` | manager | admin | ADM-002 |
+| 5 | `ops-c5-manager-2` | manager | admin | ADM-003 |
+| 5 | `ops-c5-confirmation-1` | confirmation | confirmation | CONF-004 |
+| 5 | `ops-c5-confirmation-2` | confirmation | confirmation | CONF-005 |
+| 5 | `ops-c5-confirmation-3` | confirmation | confirmation | CONF-006 |
+| 5 | `ops-c5-confirmation-4` | confirmation | confirmation | CONF-007 |
+| 5 | `ops-c5-confirmation-5` | confirmation | confirmation | CONF-008 |
+| 5 | `ops-c5-confirmation-6` | confirmation | confirmation | CONF-009 |
+| 5 | `ops-c5-confirmation-7` | confirmation | confirmation | CONF-010 |
+| 5 | `ops-c5-confirmation-8` | confirmation | confirmation | CONF-011 |
+| 5 | `ops-c5-confirmation-9` | confirmation | confirmation | CONF-012 |
+| 5 | `ops-c5-confirmation-10` | confirmation | confirmation | CONF-013 |
+| 5 | `ops-c5-delivery-1` | delivery | confirmation | CONF-014 |
+| 5 | `ops-c5-delivery-2` | delivery | confirmation | CONF-015 |
+| 5 | `ops-c5-delivery-3` | delivery | confirmation | CONF-016 |
+| 5 | `ops-c5-finance-1` | finance | confirmation | CONF-017 |
+| 5 | `ops-c5-finance-2` | finance | confirmation | CONF-018 |
+| 5 | `ops-c5-marketing-1` | marketing | confirmation | CONF-019 |
+| 5 | `ops-c5-viewer-1` | viewer | confirmation | CONF-020 |

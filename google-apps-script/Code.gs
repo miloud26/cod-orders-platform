@@ -1,81 +1,94 @@
 /**
- * ربط منصة طلبات COD مع Google Sheet عبر Apps Script
- *
- * خطوات التركيب (مرة واحدة):
- * 1) افتح الشيت > Extensions (الإضافات) > Apps Script
- * 2) امسح المحتوى والصق هذا الكود كاملًا، وغيّر SECRET_TOKEN إلى كلمة سر من عندك
- * 3) Deploy (نشر) > New deployment > Web app
- *    - Execute as: Me (أنا)
- *    - Who has access: Anyone (أي شخص) — الحماية بالتوكن السري
- * 4) انسخ رابط /exec والصقه في إعدادات المنصة مع نفس التوكن
- *
- * الأعمدة المتوقعة: A تاريخ، B منتج، C اسم، D هاتف، E ولاية، F مدينة،
- * H كمية، I عرض، J مجموع، K حالة الطلب، L عدد الاتصالات، M ملاحظات
+ * ربط منصة KORVEX مع Google Sheet عبر Apps Script.
+ * الأعمدة: A تاريخ، B منتج، C اسم، D هاتف، E ولاية، F مدينة، G كمية،
+ * H متغير، I سعر، J توصيل (delevery)، K مجموع، L حالة، M اتصالات، N ملاحظات.
+ * غيّر SECRET_TOKEN قبل النشر؛ التوكن الافتراضي مرفوض عمدًا.
  */
-
-var SECRET_TOKEN = 'CHANGE_ME'; // ← ضع نفس التوكن في إعدادات المنصة
+var SECRET_TOKEN = 'CHANGE_ME';
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
-
 function checkToken_(token) {
-  return SECRET_TOKEN === 'CHANGE_ME' || token === SECRET_TOKEN;
+  return SECRET_TOKEN !== 'CHANGE_ME' && !!SECRET_TOKEN && token === SECRET_TOKEN;
 }
-
 function getSheet_(name) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  return (name && ss.getSheetByName(name)) || ss.getSheets()[0];
+  if (!name) return ss.getSheets()[0];
+  return ss.getSheetByName(name); // null عند الغياب: لا كتابة في ورقة أخرى بصمت
 }
-
-// جلب البيانات: GET ?action=rows&sheet=Sheet1&token=...
+function safeText_(value) {
+  var text = value === null || value === undefined ? '' : String(value);
+  return /^[=+\-@]/.test(text) ? "'" + text : text;
+}
+function phoneKey_(value) {
+  var digits = String(value || '').replace(/\D/g, '');
+  return digits.slice(-9);
+}
 function doGet(e) {
   var p = (e && e.parameter) || {};
-  if (!checkToken_(p.token)) return json_({ error: 'توكن غير صحيح' });
+  if (!checkToken_(p.token)) return json_({ error: 'توكن غير صحيح أو غير مضبوط' });
   if (p.action === 'ping') return json_({ ok: true });
   var sheet = getSheet_(p.sheet);
-  var values = sheet.getDataRange().getDisplayValues();
-  return json_({ ok: true, sheet: sheet.getName(), rows: values });
+  if (!sheet) return json_({ error: 'الورقة غير موجودة: ' + p.sheet });
+  return json_({ ok: true, sheet: sheet.getName(), rows: sheet.getDataRange().getDisplayValues() });
 }
-
-// دفع البيانات: POST {action:'update', token, sheet, row, status, calls, notes}
 function doPost(e) {
   var body = {};
-  try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ error: 'JSON غير صالح' }); }
-  if (!checkToken_(body.token)) return json_({ error: 'توكن غير صحيح' });
+  var raw = e && e.postData && e.postData.contents;
+  if (raw) {
+    try { body = JSON.parse(raw); } catch (err) { body = (e && e.parameter) || {}; }
+  } else body = (e && e.parameter) || {};
+  if (!checkToken_(body.token)) return json_({ error: 'توكن غير صحيح أو غير مضبوط' });
   var sheet = getSheet_(body.sheet);
-  if (body.action === 'update') {
-    var row = Number(body.row);
-    if (!row || row < 2) return json_({ error: 'رقم صف غير صالح' });
-    if (body.status !== undefined) sheet.getRange(row, 11).setValue(body.status); // K حالة الطلب
-    if (body.calls !== undefined) sheet.getRange(row, 12).setValue(body.calls);   // L عدد الاتصالات
-    if (body.notes !== undefined) sheet.getRange(row, 13).setValue(body.notes);   // M ملاحظات
-    return json_({ ok: true, row: row });
+  if (!sheet) return json_({ error: 'الورقة غير موجودة: ' + body.sheet });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    if (body.action === 'update') {
+      var row = Number(body.row);
+      if (!Number.isInteger(row) || row < 2 || row > sheet.getLastRow()) {
+        return json_({ error: 'رقم صف غير صالح' });
+      }
+      if (body.phone && phoneKey_(sheet.getRange(row, 4).getDisplayValue()) !== phoneKey_(body.phone)) {
+        return json_({ error: 'هاتف الصف لا يطابق الطلبية؛ لم تُكتب الحالة' });
+      }
+      if (body.product && String(sheet.getRange(row, 2).getDisplayValue()).trim() !== String(body.product).trim()) {
+        return json_({ error: 'منتج الصف لا يطابق الطلبية؛ لم تُكتب الحالة' });
+      }
+      if (body.status !== undefined) sheet.getRange(row, 12).setValue(safeText_(body.status)); // L
+      if (body.calls !== undefined) sheet.getRange(row, 13).setValue(safeText_(body.calls));   // M
+      if (body.notes !== undefined) sheet.getRange(row, 14).setValue(safeText_(body.notes));   // N
+      return json_({ ok: true, row: row });
+    }
+    var data = body.order || body;
+    if (body.action === 'appendOrder' || (data && data.product !== undefined && data.phone !== undefined)) {
+      var props = PropertiesService.getScriptProperties();
+      var key = String(body.idempotencyKey || data.idempotencyKey || '');
+      if (key && props.getProperty('append:' + key)) {
+        return json_({ ok: true, duplicate: true, row: Number(props.getProperty('append:' + key)) });
+      }
+      sheet.appendRow([
+        safeText_(data.date), safeText_(data.product), safeText_(data.name), safeText_(data.phone),
+        safeText_(data.wilaya), safeText_(data.commune), Number(data.quantity) || 1,
+        safeText_(data.variant), Number(data.price) || 0,
+        data.deleveryPrice === '' || data.deleveryPrice === undefined ? '' : Number(data.deleveryPrice),
+        Number(data.total) || 0, safeText_(data.status || ''), safeText_(data.calls || ''),
+        safeText_(data.notes || '')
+      ]);
+      var appendedRow = sheet.getLastRow();
+      if (key) props.setProperty('append:' + key, String(appendedRow));
+      return json_({ ok: true, row: appendedRow });
+    }
+    if (body.action === 'append') {
+      var values = Array.isArray(body.values) ? body.values.slice(0, 14).map(safeText_) : [];
+      if (!values.length) return json_({ error: 'values فارغة' });
+      sheet.appendRow(values);
+      return json_({ ok: true, row: sheet.getLastRow() });
+    }
+    return json_({ error: 'action غير معروف' });
+  } finally {
+    lock.releaseLock();
   }
-  // طلبية بصيغة المنصة حرفيًا: date, product, name, phone, wilaya, commune,
-  // quantity, variant, price, deleveryPrice, total
-  var data = body.order || body;
-  if (data && data.product !== undefined && data.phone !== undefined) {
-    sheet.appendRow([
-      data.date,       // A - Date
-      data.product,    // B - Product
-      data.name,       // C - full name
-      data.phone,      // D - Phone
-      data.wilaya,     // E - Wilaya
-      data.commune,    // F - commune
-      data.quantity,   // G - Quantity
-      data.variant,    // H - variant مثل أسود/xl
-      data.price,      // I - price
-      data.deleveryPrice, // J - deleveryPrice
-      data.total       // K - Total = price + deleveryPrice
-    ]);
-    return json_({ ok: true, row: sheet.getLastRow() });
-  }
-  if (body.action === 'append') {
-    // إضافة طلب جديد في آخر الشيت: {values: [..16 قيمة..]}
-    sheet.appendRow(body.values || []);
-    return json_({ ok: true, row: sheet.getLastRow() });
-  }
-  return json_({ error: 'action غير معروف' });
 }

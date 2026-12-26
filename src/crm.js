@@ -309,7 +309,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
   }
   if(enabled('stale_worker')){
     const hours=Number(cfg('stale_worker').hours)||24,cutoff=new Date(now-hours*3600000).toISOString();
-    const workers=db.prepare(`SELECT u.* FROM users u WHERE u.role='confirmation' AND u.active=1
+    const workers=db.prepare(`SELECT u.* FROM users u WHERE u.role='confirmation' AND u.active=1 AND (u.workspace_id IS NULL OR u.workspace_id=1)
       AND COALESCE(u.last_seen_at,'')<>'' AND u.last_seen_at<?
       AND EXISTS(SELECT 1 FROM orders o WHERE o.assigned_to_id=u.id AND COALESCE(o.hidden_from_table,0)=0
         AND o.status NOT LIKE '%ملغ%' AND o.status<>'مرفوعة لشركة التوصيل')`).all(cutoff);
