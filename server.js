@@ -2372,6 +2372,29 @@ const META_AUTO_INTERVAL_MS = Math.max(1000,
   Number(process.env.META_ADS_AUTO_SYNC_INTERVAL_MS) || 5 * 60 * 1000);
 const META_SPEND_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
 const META_AUTO_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_30d', 'maximum'];
+// فترات Meta الجاهزة last_3d/last_7d/last_30d تعني أيامًا سابقة بلا
+// اليوم، بينما فترات الواجهة تشمل اليوم (اليوم، آخر 3 أيام = اليوم
+// وقبله يومان…). لذلك يُطلب الإنفاق بنطاق تاريخ صريح مطابق لفترة
+// الواجهة حرفيًا بتوقيت الجزائر، لا بـdate_preset منزاح يومًا.
+const META_PRESET_DAYS_BACK = { today: 0, yesterday: 1, last_3d: 2, last_7d: 6, last_14d: 13, last_30d: 29, last_90d: 89 };
+function metaRangeForPreset(preset, from = '', to = '') {
+  if (preset.startsWith('custom:')) return { since: from, until: to };
+  if (!(preset in META_PRESET_DAYS_BACK)) return null; // maximum: بلا نطاق
+  const back = META_PRESET_DAYS_BACK[preset];
+  const endBack = preset === 'yesterday' ? 1 : 0;
+  const day = (daysBack) => {
+    const d = new Date(`${algiersToday()}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - daysBack);
+    return d.toISOString().slice(0, 10);
+  };
+  return { since: day(back), until: day(endBack) };
+}
+// مفتاح اللقطة يشمل نطاقها: لقطة «اليوم» من أمس أو بنطاق قديم منزاح
+// لا تُقرأ أبدًا كإنفاق فترة اليوم، بل تُسحب من جديد فورًا.
+const metaSnapshotKey = (preset, from = '', to = '') => {
+  const range = metaRangeForPreset(preset, from, to);
+  return range ? `${preset}:${range.since}:${range.until}` : preset;
+};
 let metaSyncQueue = Promise.resolve();
 let metaAutoCycleRunning = false;
 function enqueueMetaSync(task) {
@@ -2404,8 +2427,9 @@ function collectMetaSources() {
 }
 const metaSourceAccounts = (sources) => [...new Set(sources
   .flatMap((s) => s.accounts.map((a) => String(a).replace(/^act_/, ''))))];
-function readMetaSnapshot(preset) {
-  const row = db.prepare('SELECT * FROM meta_spend_snapshots WHERE preset = ?').get(preset);
+function readMetaSnapshot(preset, from = '', to = '') {
+  const row = db.prepare('SELECT * FROM meta_spend_snapshots WHERE preset = ?')
+    .get(metaSnapshotKey(preset, from, to));
   if (!row) return null;
   return {
     preset: row.preset,
@@ -2489,7 +2513,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       // حسابات اللقطة كل المصادر، حتى لا تُحذف حملات التطبيقات الأخرى
       sources.allAccounts = metaSourceAccounts(allSources);
     }
-    previous = readMetaSnapshot(preset);
+    previous = readMetaSnapshot(preset, from, to);
     cooldowns = readMetaCooldowns();
   } finally { release(); }
   if (!sources.length) {
@@ -2531,8 +2555,9 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       attempted.add(id);
       const accountCampaigns = [];
       let accountError = null;
-      const dateQuery = preset.startsWith('custom:')
-        ? `time_range=${encodeURIComponent(JSON.stringify({ since: from, until: to }))}`
+      const metaRange = metaRangeForPreset(preset, from, to);
+      const dateQuery = metaRange
+        ? `time_range=${encodeURIComponent(JSON.stringify(metaRange))}`
         : `date_preset=${preset}`;
       let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&${dateQuery}&limit=200`;
       // كل صفحات الحملات، لا أول 200 فقط، وتسلسليًا حسابًا بعد حساب
@@ -2613,7 +2638,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
         last_attempt_at=excluded.last_attempt_at, campaigns_json=excluded.campaigns_json,
         errors_json=excluded.errors_json, accounts_json=excluded.accounts_json,
         gross_spend=excluded.gross_spend, updated_at=excluded.updated_at`)
-      .run(preset, snapshot.fetchedAt, snapshot.lastAttemptAt, JSON.stringify(campaigns),
+      .run(metaSnapshotKey(preset, from, to), snapshot.fetchedAt, snapshot.lastAttemptAt, JSON.stringify(campaigns),
         JSON.stringify(uniqueErrors), JSON.stringify(accounts), snapshot.grossSpend, attemptAt);
     if (cooldownUpdates.size) {
       const current = readMetaCooldowns();
@@ -2771,7 +2796,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 291 });
+      return sendJson(res, 200, { ok: true, version: 292 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4766,7 +4791,7 @@ const server = createServer(async (req, res) => {
         return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');
       }
       if (!force) {
-        const snapshot = readMetaSnapshot(preset);
+        const snapshot = readMetaSnapshot(preset, customFrom, customTo);
         if (!metaSnapshotDue(snapshot, metaSourceAccounts(sources))) {
           return sendJson(res, 200, metaSnapshotResponse(snapshot, preset,
             { cached: true, stale: !snapshot?.fetchedAt }));
