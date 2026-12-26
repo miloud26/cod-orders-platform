@@ -2119,3 +2119,13 @@ html[dir="ltr"] .drovia-simple-table td:first-child{
   .settings-nav{top:111px}
   .settings-section{scroll-margin-top:111px}
 }
+
+/* الناف بار يختفي مع السكرول: static في تدفق الصفحة، يصعد معها
+   بسلاسة ولا يبقى في الأعلى دومًا، بلا قفز ولا تداخل، حاسوبًا
+   وهاتفًا. قائمة الإعدادات اللاصقة تعود قرب الأعلى بلا فراغ. */
+html{scroll-padding-top:16px}
+#dorvilo-bar{position:static;top:auto;z-index:auto}
+@media(min-width:821px){
+  .settings-nav{top:14px}
+  .settings-section{scroll-margin-top:14px}
+}
