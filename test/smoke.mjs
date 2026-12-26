@@ -4080,6 +4080,16 @@ try {
       && signupRes.data.user?.phone === '+213700000001' && !!signupRes.data.sessionToken
       && signupDup.status === 409 && signupLogin.status === 200,
     `page=${signupPage.status} signup=${signupRes.status} dup=${signupDup.status} login=${signupLogin.status}`);
+  // انحدار test2026 (سُجل مرتين): نسخ Turso كان يُتخطى لأن إصدار
+  // القاعدة الرئيسية لا يُرفع عند تعديل مساحة مستأجر، وفحص الاسم
+  // كان يقرأ نسخة محلية قديمة بلا مزامنة فيقول «متاح» لمسجل فعلًا.
+  const serverSourceDup = readFileSync(join(ROOT, 'server.js'), 'utf8');
+  check('اسم المستخدم لا يتسجل مرتين: إصدار الرئيسية يُرفع قبل نسخ Turso وفحص الاسم يزامن الأحدث',
+    serverSourceDup.includes('bumpDbVersion(mainDb);')
+      && serverSourceDup.includes('await syncDbFromTurso(1000)')
+      && serverSourceDup.includes("lower(owner_username) = ?")
+      && signupDup.status === 409 && usernameCheckTaken.data.status === 'taken',
+    `dup=${signupDup.status} taken=${usernameCheckTaken.data.status}`);
   const tenantBoot0 = await call('/api/bootstrap', { cookie: signupRes.cookie });
   const tenantCsv = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n2026-12-26,منتج مستخدم جديد,زبون جديد,0912345678,طرابلس,طرابلس,1,,100,10,110,';
   const tenantImport = await call('/api/import/csv', { method: 'POST', cookie: signupRes.cookie, body: { csv: tenantCsv } });
@@ -4092,7 +4102,7 @@ try {
   const wrongHost = await fetch(BASE + '/api/bootstrap', { headers: { cookie: signupRes.cookie, 'x-forwarded-host': 'kara21.cod-orders-platform.vercel.app' } });
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=277')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=278')).text();
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
       && signupRes.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
@@ -4104,7 +4114,7 @@ try {
       && tenantWorkerLogin.data.user.personalUrl === 'https://signup-owner-1.cod-orders-platform.vercel.app/overview'
       && signupRes.data.user.personalPath === '' && signupRes.data.user.personalUrlActive === false
       && tenantWorkerLogin.data.user.personalPath === ''
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=277')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=278')
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);

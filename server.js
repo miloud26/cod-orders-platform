@@ -188,6 +188,12 @@ async function backupDb() {
   if (activeWorkspaceId > 1) { persistActiveWorkspace(); activateMainDb(); }
   ensureWorkspaceRegistry();
   if (!tursoConfigured()) return null;
+  // إصدار القاعدة الرئيسية يُرفع هنا دائمًا قبل النسخ: تعديلات مساحة
+  // عمل مستأجر (تسجيل signup مثلًا) كانت ترفع إصدار قاعدة المستأجر
+  // وحدها، فيبقى إصدار الرئيسية مساويًا لميتا Turso ويُتخطى النسخ
+  // كأنه «بلا تغيير»، فيضيع التسجيل وتسمح نسخة خادم أخرى بتسجيل
+  // اسم المستخدم نفسه مرة ثانية (test2026 سُجل مرتين).
+  bumpDbVersion(mainDb);
   const result = await tursoBackupNow(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
   if (!result.ok) {
@@ -2429,18 +2435,35 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, headers); return res.end(entry.buf);
     }
 
-    // فحص اسم المستخدم لحظي (هدف ميلود: 0.1 ثانية كحد أقصى): قراءة
-    // محلية متزامنة من سجل المستخدمين، بلا قفل قاعدة وبلا رحلة Turso
-    // وبلا انتظار نسخ/سحب جارٍ. التسجيل النهائي وحده تحت القفل مع
-    // فحص Turso، فلا يمر اسم مأخوذ ولو سبقته نسخة خادم أخرى.
+    // فحص اسم المستخدم لحظي (هدف ميلود: 0.1 ثانية كحد أقصى): إن كان
+    // الاسم مأخوذًا محليًا أو صيغته خاطئة يُرد فورًا، وإن بدا متاحًا
+    // تُزامَن نسخة Turso الأحدث أولًا (مرة كل ثانية كحد أقصى، وقفل
+    // بانتظار 60ms فقط حتى لا يتجمد الفحص خلف نسخ جارٍ) ثم يُعاد
+    // الفحص: نسخة خادم أخرى قد سجلت الاسم للتو، والقراءة المحلية
+    // وحدها كانت تقول «متاح» لاسم مسجل فعلًا (test2026).
     if (path === '/api/signup/username-check' && req.method === 'GET') {
       const startedAt = performance.now();
       const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      const usernameTaken = () => !!mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
+        || !!mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username);
+      if (username && !signupUsernameError(username) && !usernameTaken() && tursoConfigured()) {
+        const lockPromise = acquireDbLock();
+        const releaseCheckLock = await Promise.race([
+          lockPromise,
+          new Promise((resolveRace) => setTimeout(() => resolveRace(null), 60)),
+        ]);
+        if (releaseCheckLock) {
+          try { await syncDbFromTurso(1000); } catch { /* الرد المحلي والتسجيل النهائي الحارس */ }
+          finally { releaseCheckLock(); }
+        } else {
+          void lockPromise.then((releaseLate) => releaseLate());
+        }
+      }
       let payload;
       if (!username) payload = { username, status: 'empty', available: false, message: '' };
       else if (signupUsernameError(username)) {
         payload = { username, status: 'invalid', available: false, message: signupUsernameError(username) };
-      } else if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
+      } else if (usernameTaken()) {
         payload = { username, status: 'taken', available: false, message: 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر' };
       } else {
         payload = { username, status: 'available', available: true, message: 'اسم المستخدم متاح',
@@ -2557,7 +2580,8 @@ const server = createServer(async (req, res) => {
       const signupFormatError = signupUsernameError(username);
       if (signupFormatError) return fail(res, 400, signupFormatError);
       activateMainDb(); ensureWorkspaceRegistry();
-      if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
+      if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
+        || mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
       const created = createWorkspaceDatabase({ fullName, phone, username, password });
       requestWorkspaceId = created.workspaceId;
       const s = createSession(db, { id: created.tenantUserId, username, role: 'admin' }, APP_SECRET);
