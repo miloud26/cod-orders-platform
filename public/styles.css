@@ -1091,10 +1091,6 @@ body.dark.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C24
 
 /* ===== تاب الطلبيات: طابور عمل التأكيد بتصميم DORVILO ===== */
 .dorvilo-work-orders{display:grid;gap:12px}
-.dorvilo-work-counters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.dorvilo-work-counter{padding:14px;text-align:center;background:#fff;border:1px solid #E2E8F0;border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
-.dorvilo-work-counter b{display:block;font-size:24px;color:#10243E;font-variant-numeric:tabular-nums}
-.dorvilo-work-counter span{font-size:12px;color:#5B6B7F;font-weight:700}
 .dorvilo-work-filters{padding:14px 16px;display:grid;gap:12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
 .dorvilo-work-filter-grid{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:10px}
 .dorvilo-work-filter-grid label{display:grid;gap:5px;font-size:12.5px;font-weight:700;color:#10243E}
@@ -1103,14 +1099,10 @@ body.dark.dorvilo-admin .period-pill.active{background:#C2410C;border-color:#C24
 .dorvilo-call-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .dorvilo-call-actions .btn{min-height:36px;display:inline-flex;align-items:center}
 .dorvilo-courier-note{max-width:340px;white-space:normal;line-height:1.7;color:#9A3412;font-weight:650}
-body.dark .dorvilo-work-counter,body.dark .dorvilo-work-filters{background:#16283F;border-color:#2A3D57}
-body.dark .dorvilo-work-counter b,body.dark .dorvilo-work-filter-grid label{color:#F4F7FA}
-body.dark .dorvilo-work-counter span{color:#B8C4D4}
+body.dark .dorvilo-work-filters{background:#16283F;border-color:#2A3D57}
 body.dark .dorvilo-work-filter-grid input,body.dark .dorvilo-work-filter-grid select{background:#10243E;border-color:#2A3D57;color:#F4F7FA}
 body.dark .dorvilo-courier-note{color:#FFB59D}
-@media(max-width:1100px){.dorvilo-work-counters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:820px){
-  .dorvilo-work-counters{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dorvilo-work-filter-grid{grid-template-columns:1fr}
   .dorvilo-work-bubbles{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}
   .dorvilo-work-bubbles::-webkit-scrollbar{display:none}
@@ -1332,22 +1324,13 @@ html[dir="ltr"] .skl::after{transform:translateX(-100%);animation-name:dorviloSk
 @keyframes dorviloSklLtr{to{transform:translateX(100%)}}
 body.dark .skl{background:#16283F;border-color:#2A3D57}
 body.dark .skl::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.09),transparent)}
-.skl-counters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.skl-counter{min-height:82px;padding:14px;text-align:center;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
-.skl-counter b{display:block;font-size:24px;color:#94A3B8;font-variant-numeric:tabular-nums}
-.skl-counter span{display:block;margin-top:4px;font-size:12px;font-weight:750;color:#5B6B7F}
-body.dark .skl-counter{background:#16283F;border-color:#2A3D57}
-body.dark .skl-counter b{color:#7C8DA6}
-body.dark .skl-counter span{color:#B8C4D4}
 .skl-filters{min-height:118px}
 .skl-status{min-height:58px}
 .skl-table{min-height:420px}
 .skl-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .skl-card{min-height:132px}
 .skl-wide{min-height:260px}
-@media(max-width:1100px){.skl-counters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:820px){
-  .skl-counters{grid-template-columns:repeat(2,minmax(0,1fr))}
   .skl-cards{grid-template-columns:1fr}
   .skl-table{min-height:360px}
 }

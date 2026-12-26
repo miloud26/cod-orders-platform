@@ -787,7 +787,7 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
     syncMetaSpend({ connectionId: Number(b.dataset.metaSyncApp), appName: b.dataset.metaSyncName, button: b }); }));
 
 // عنوان وهيكل الصفحة من الرابط نفسه قبل وصول البيانات: /orders يظهر
-// «الطلبيات» وعدّادات هيكلية «—» من أول لحظة، لا نظرة عامة ولا صفر مضلل.
+// «الطلبيات» من أول لحظة، لا نظرة عامة ولا عدّادات محذوفة.
 let bootstrapDataReady = false;
 function pageHeading() {
   const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات', search: 'البحث', audit: 'سجل التدقيق' };
@@ -811,10 +811,7 @@ function setPageHeading() {
 }
 function routeSkeletonHtml(view = state.view) {
   if (view === 'orders') {
-    const counters = ['كل المتاحة للعمل', 'واردة اليوم', 'مؤكدة اليوم', 'بانتظار الاتصال', 'لا يرد/مغلق', 'مؤكدة بانتظار الرفع'];
     return `<div class="route-skeleton orders-skeleton" aria-label="جارٍ تحميل الطلبيات" aria-busy="true">
-      <div class="skl-counters">${counters.map((label) =>
-        `<div class="skl-counter"><b>—</b><span>${label}</span></div>`).join('')}</div>
       <div class="skl skl-filters"></div>
       <div class="skl skl-status"></div>
       <div class="skl skl-table"></div>
@@ -2882,11 +2879,9 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 function renderWorkOrders() {
-  const today = localDateStr();
   // كل الطلبيات المتاحة للعمل بلا فيلتر وقت، ما عدا الملغاة والمرفوعة
   // والمخفية؛ state.orders نفسها مقيدة خادميًا بإسناد العامل أو كلها للمدير.
   const base = state.orders.filter((o) => !o.hidden_from_table);
-  const available = base.filter((o) => !isUploadedOrder(o) && !isCancelledStatus(o.status));
   const products = [...new Set(base.map((o) => o.product).filter(Boolean))].sort();
   const regions = [...new Set(base.map((o) => o.wilaya || o.commune).filter(Boolean))].sort();
   const statusCounts = new Map();
@@ -2910,20 +2905,9 @@ function renderWorkOrders() {
     .sort((a, b) => priority(a) - priority(b)
       || String(a.day || a.created_at || '').localeCompare(String(b.day || b.created_at || ''))
       || a.id - b.id);
-  const todayOrders = state.orders.filter((o) => (o.day || '') === today);
-  const counters = [
-    ['كل المتاحة للعمل', available.length],
-    ['واردة اليوم', todayOrders.filter((o) => !isCancelledStatus(o.status)).length],
-    ['مؤكدة اليوم', todayOrders.filter((o) => isConfirmedStatus(o.status)).length],
-    ['بانتظار الاتصال', available.filter((o) => !(canonicalStatus(o.status) || '')).length],
-    ['لا يرد/مغلق', available.filter((o) => isNoAnswerStatus(o.status) || canonicalStatus(o.status) === 'مغلق').length],
-    ['مؤكدة بانتظار الرفع', available.filter((o) => isConfirmedStatus(o.status) && canonicalStatus(o.status)==='مؤكدة').length],
-  ];
   const bubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-work-bubble ${state.workStatus === value ? 'active' : 'dim'}"
     data-work-status="${esc(value)}" aria-pressed="${state.workStatus === value}" style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
   $('#content').innerHTML = `<div class="dorvilo-page dorvilo-work-orders">
-    <div class="dorvilo-work-counters">${counters.map(([label, n]) =>
-      `<div class="card dorvilo-work-counter"><b>${n}</b><span>${label}</span></div>`).join('')}</div>
     <div class="card dorvilo-work-filters">
       <div class="dorvilo-work-filter-grid">
         <label>المنتج<select id="work-product"><option value="">كل المنتجات</option>
@@ -2973,7 +2957,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   // الحالات مرة واحدة فقط فوق الجدول كله، في موضع محجوز ثابت الارتفاع:
   // بلا تحديد تبقى باهتة، وعند تحديد طلبية واحدة تتفعّل بسلاسة في مكانها
   // نفسه بلا قفزة ولا إزاحة للجدول ولا سكرول. التحديد المتعدد للرفع/الحذف
-  // الجماعي والتصدير، وتغيير الحالة لطلبية واحدة محددة حرفيًا.
+  // الجماعي وتصدير الطلبيات المحددة فقط، وتغيير الحالة للمحددة.
   const selectedIds = [...state.selected];
   const oneSelected = selectedIds.length === 1
     ? state.orders.find((o) => o.id === selectedIds[0]) : null;
@@ -2986,7 +2970,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
         ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${esc(statusLabel(v))}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
         <button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>
         ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
-        ${admin ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('حذف المحددة', 'Delete selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
+        <button type="button" class="order-status-chip bulk-inline-btn export-selected-btn" tabindex="${selectedIds.length ? 0 : -1}" title="${L('تنزيل الطلبيات المحددة فقط', 'Download selected orders only')}" ${selectedIds.length ? '' : 'disabled'}>${L('تصدير الطلبيات', 'Export orders')} <b class="bulk-selected-count">${selectedIds.length}</b></button>
       </div>
     </div>` : '';
   // عدد مرات الاتصال بعد السعر مباشرة وقبل المنتج محليًا
@@ -3282,7 +3266,34 @@ function bindTable() {
       await refresh();
     } catch (e) { toast(e.message, true); }
   }));
-  // الحذف النهائي جماعي فقط من شريط المحددة؛ لا أيقونة حذف عند كل طلبية.
+  // تصدير الطلبيات خيار في شريط الحالات لا حالة: ينزّل المحددة فقط
+  // عبر الخادم (عامل التأكيد طلبياته فقط)، وباهت بلا تحديد.
+  document.querySelectorAll('.export-selected-btn').forEach((btn) => btn.addEventListener('click', async () => {
+    const ids = [...state.selected];
+    if (!ids.length || btn.disabled) return;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    try {
+      const token = localStorage.sessionToken || '';
+      const res = await fetch('/api/export/csv', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ ids }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `خطأ الخادم (${res.status})`);
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'orders-selected.csv';
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast(L(`تم تصدير ${ids.length} طلبية محددة فقط`, `Exported ${ids.length} selected orders only`));
+    } catch (e) { toast(e.message, true); }
+    finally { if (btn.isConnected) { btn.disabled = !state.selected.size; btn.removeAttribute('aria-busy'); } }
+  }));
+  // الحذف النهائي جماعي فقط؛ لا أيقونة حذف عند كل طلبية.
   document.querySelectorAll('.bulk-delete-btn').forEach((btn) => btn.addEventListener('click', async () => {
     const ids = [...state.selected];
     if (!ids.length) return;
