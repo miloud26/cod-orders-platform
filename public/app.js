@@ -2351,7 +2351,7 @@ function renderDashboard() {
   // اسم المنتج كما في الشيت إن أمكن، حتى لا ينقسم المنتج الواحد بين اسم الدراسة واسم الطلبية
   const canonicalStudyName = (study) => (state.products || []).find((prod) =>
     kwList(study.sheetKeywords).some((k) => prod.toLowerCase().includes(k) || k.includes(prod.toLowerCase()))) || study.name;
-  // إنفاق ميتا آخر 30 يومًا (حساب 2295736347934484، جُلب 2026-12-16)
+  // إنفاق ميتا آخر 30 يومًا (يُجلب من Ads Manager)
   const AD_SPEND_USD = {};
   const spendMap = new Map();
   const addSpend = (name, amount) => {
@@ -5548,7 +5548,7 @@ function renderApps() {
         placeholder="${editing?.tokenSaved ? '🔒 •••••••• محفوظ — اتركه فارغًا للإبقاء عليه' : 'الصق التوكن هنا'}"></label>
       <p class="muted">التوكن يُحفظ مشفرًا في قاعدة البيانات ولا يظهر بعد الحفظ أبدًا.</p>
       <label>الحسابات الإعلانية لهذا التوكن (معرف في كل سطر)
-        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="2295736347934484">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
+        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="معرف الحساب الإعلاني">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="meta-app-active" ${!editing || editing.active ? 'checked' : ''} style="width:auto"> نشط (يُسحب إنفاقه)</label>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="submit" style="flex:1">💾 حفظ</button>
@@ -5602,7 +5602,7 @@ function renderApps() {
         placeholder="${editing?.tokenSaved ? '🔒 •••••••• محفوظ — اتركه فارغًا للإبقاء عليه' : 'الصق التوكن هنا'}"></label>
       <p class="muted">التوكن يُحفظ مشفرًا في قاعدة البيانات ولا يظهر بعد الحفظ أبدًا.</p>
       <label>الحسابات الإعلانية لهذا التوكن (معرف في كل سطر)
-        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="2295736347934484">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
+        <textarea id="meta-app-accounts" dir="ltr" rows="4" placeholder="معرف الحساب الإعلاني">${esc((editing?.adAccounts || []).join('\n'))}</textarea></label>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="meta-app-active" ${!editing || editing.active ? 'checked' : ''} style="width:auto"> نشط (يُسحب إنفاقه)</label>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="submit" style="flex:1">💾 حفظ</button>
@@ -5983,7 +5983,7 @@ function renderSettings() {
       <div>${(s.legacyAdAccounts ?? s.adAccounts ?? []).map((a, i) => `<div class="order-card" style="margin-bottom:8px"><b dir="ltr">${esc(a)}</b>
         <button type="button" class="btn small" data-edit-acc="${i}">تعديل</button>
         <button type="button" class="btn danger small" data-del-acc="${i}">حذف</button></div>`).join('') || '<p class="muted">لا حسابات قديمة بعد</p>'}</div>
-      <label>معرف الحساب الإعلاني<input id="acc-id" dir="text" inputmode="numeric" autocomplete="off" spellcheck="false" dir="ltr" placeholder="2295736347934484"></label>
+      <label>معرف الحساب الإعلاني<input id="acc-id" dir="text" inputmode="numeric" autocomplete="off" spellcheck="false" dir="ltr" placeholder="معرف الحساب الإعلاني"></label>
       <button type="button" class="btn primary full" id="add-acc">+ إضافة حساب</button></div>
       </div></section>
     </div></div>

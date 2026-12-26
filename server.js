@@ -646,7 +646,11 @@ if (!APP_SECRET) {
   }
 }
 if (APP_SECRET.length < 32 || WEAK_APP_SECRETS.has(APP_SECRET.toLowerCase())) {
-  throw new Error('APP_SECRET يجب أن يكون سرًا عشوائيًا من 32 حرفًا على الأقل؛ لن يبدأ الخادم بسر ضعيف أو placeholder');
+  // v287: رفض الإقلاع في v286 أسقط الإنتاج كله (FUNCTION_INVOCATION_FAILED)
+  // لأن APP_SECRET المضبوط في Vercel أقصر من 32. لا نغيّر قيمة السر هنا:
+  // الأسرار المشفرة والجلسات القائمة مربوطة بها، وتغييرها ييتّمها. نحذّر
+  // بصوت عالٍ في السجلات ونكمل، والتدوير إلى سر ≥32 يتم بخطة هجرة واعية.
+  console.error('تحذير أمني: APP_SECRET أقصر من 32 حرفًا أو placeholder؛ دوّره إلى سر عشوائي طويل مع هجرة الأسرار المشفرة');
 }
 // إعدادات افتراضية من env عند أول تشغيل
 for (const [key, env] of [['spreadsheetId', 'SPREADSHEET_ID'], ['sheetName', 'SHEET_NAME'],
@@ -2762,7 +2766,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 286 });
+      return sendJson(res, 200, { ok: true, version: 287 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

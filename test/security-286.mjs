@@ -88,12 +88,12 @@ unitDb.exec('DELETE FROM sessions');
 check('حذف صف جلسة v286 لا يُحيي التوكن الموقّع', userFromSession(unitDb, s1.token, SECRET) === null);
 unitDb.close();
 
-// سر ضعيف: الخادم يرفض الإقلاع
+// سر ضعيف: v287 لا يسقط الإنتاج (انهيار v286)، يحذّر ويقلع
 const weak = spawn('node', ['server.js'], { cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME,
   PORT: '3299', DB_PATH: join(tmpUnit, 'weak.db'), APP_SECRET: 'abc123' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let weakLog = ''; weak.stdout.on('data', (d) => { weakLog += d; }); weak.stderr.on('data', (d) => { weakLog += d; });
 const weakExit = await new Promise((r) => { weak.once('exit', r); setTimeout(() => { weak.kill('SIGKILL'); r('timeout'); }, 8000); });
-check('APP_SECRET قصير يمنع الإقلاع', weakExit !== 0 && weakExit !== 'timeout', `exit=${weakExit}`);
+check('APP_SECRET قصير يحذّر ولا يسقط الإقلاع', weakExit === 'timeout' && weakLog.includes('تحذير أمني: APP_SECRET'), `exit=${weakExit}`);
 
 // ---------- HTTP معزول ----------
 const PORT = 3236, BASE = `http://localhost:${PORT}`;
@@ -119,8 +119,8 @@ async function call(path, { method = 'GET', body, cookie, headers = {}, redirect
 try {
   for (let i = 0; i < 80; i++) { try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
   let r = await fetch(BASE + '/api/health');
-  check('health v286 + CSP صارم + ترويسات',
-    r.status === 200 && (await r.json()).version === 286
+  check('health v287 + CSP صارم + ترويسات',
+    r.status === 200 && (await r.json()).version === 287
     && (r.headers.get('content-security-policy') || '').includes("script-src 'self'")
     && r.headers.get('x-content-type-options') === 'nosniff'
     && !!r.headers.get('permissions-policy'));
