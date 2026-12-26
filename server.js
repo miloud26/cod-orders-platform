@@ -2889,7 +2889,12 @@ const server = createServer(async (req, res) => {
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
       const bootKey = `${user.id}|${user.role}|${getDbVersionSafe()}|${totalChanges(db)}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
       const bootHit = bootstrapCache.get(bootKey);
-      if (bootHit && Date.now() - bootHit.at < 20000) return sendJson(res, 200, bootHit.payload);
+      if (bootHit && Date.now() - bootHit.at < 20000) {
+        // الرد المضغوط نفسه من الكاش: لا JSON.stringify ولا gzip من جديد
+        const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...(useGz ? { 'Content-Encoding': 'gzip' } : {}) });
+        return res.end(useGz ? bootHit.gz : bootHit.body);
+      }
       const ordersRaw = visibleOrders(user);
       const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map(({ sheet_data, dedupe_key, ...o }) => stripNulls(o));
       const catalog = listCatalog(db);
@@ -2913,11 +2918,16 @@ const server = createServer(async (req, res) => {
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
         workers: user.role === 'admin' ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' ORDER BY id").all().map(publicPerson) : [],
         notifications: listNotifications(db,user,50), callbacksDue: dueCallbacks(db,user),
-        financeDiscrepancies: user.role==='admin' ? financeDiscrepancies(db) : [],
+        // فروقات المالية حُذفت من الواجهة، فلا تُحسب ولا تُرسل مع كل تحميل
+        financeDiscrepancies: [],
       };
-      bootstrapCache.set(bootKey, { at: Date.now(), payload: bootPayload });
+      const bootBody = JSON.stringify(bootPayload);
+      const bootGz = gzipSync(bootBody, { level: 9 });
+      bootstrapCache.set(bootKey, { at: Date.now(), body: bootBody, gz: bootGz });
       if (bootstrapCache.size > 20) bootstrapCache.delete(bootstrapCache.keys().next().value);
-      return sendJson(res, 200, bootPayload);
+      const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...(useGz ? { 'Content-Encoding': 'gzip' } : {}) });
+      return res.end(useGz ? bootGz : bootBody);
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
