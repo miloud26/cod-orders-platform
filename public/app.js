@@ -896,6 +896,8 @@ function pageHeading() {
 function setPageHeading() {
   const h = pageHeading();
   const title = $('#page-title'); if (title) title.textContent = h.title;
+  const titleIcon = $('#page-title-icon');
+  if (titleIcon) titleIcon.innerHTML = navIcon(state.view === 'product' ? 'stats' : (state.view || 'overview'));
   const subtitle = $('#page-subtitle'); if (subtitle) subtitle.textContent = h.subtitle;
   document.title = h.documentTitle;
   document.documentElement.dataset.route = state.view || 'overview';
@@ -4025,15 +4027,6 @@ function renderProducts() {
   while (campaignRows.length < catalogDraftCampaignCount) campaignRows.push('');
   $('#content').innerHTML = `<div class="grid two${isAdmin() ? ' dorvilo-page dorvilo-products' : ''}" style="align-items:start">
     ${isAdmin() ? `<form class="card" id="catalog-form"><h3>🏷️ ${editing ? 'تعديل منتج' : 'إضافة منتج'}</h3>
-      <p class="muted">اكتب اسم المنتج كما هو في الشيت — هو الاسم الذي يظهر في الإحصائيات —
-      وسعر شرائه العام مرة واحدة إن كان ثابتًا لكل متغير، ثم كل متغير
-      باسمه ومعرفه SKU عند شركة التوصيل وسعر شرائه أمام معرفه إن كان
-      مختلفًا — سعر المتغير يفوز، والفارغ يأخذ العام — فيُحسب الربح
-      بالسعر الفعّال للمعرف المسلّم تلقائيًا. لكل متغير مخزونه
-      الخاص في قسم المخزون، وكل شيء يُحفظ في قاعدة البيانات. وأضف أسماء
-      حملاته في Ads Manager — ليس شرطًا كل حملة، تكفي كلمة واحدة يبحث
-      عنها في أسماء الحملات — فيعرف النظام كل حملة تحتويها لأي منتج ويحسب
-      فقط بياناته، ويجمع كل حملاته التي فيها الكلمة.</p>
       <div class="catalog-product-row">
         <label>اسم المنتج في الشيت<input id="cat-sheet-name" list="cat-sheet-names" value="${esc(editing?.sheet_name || '')}" placeholder="مثال: جيلي رجالي أنيق" required></label>
         <label>سعر الشراء<input id="cat-purchase-price" type="number" min="0" step="0.01" value="${editing?.purchase_price ?? ''}" placeholder="—" title="سعر ثابت لكل متغير يُدخل مرة واحدة"></label>
