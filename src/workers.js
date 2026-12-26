@@ -331,7 +331,8 @@ export function splitConfirmedAttributionByDate(db, { skipDelivered = false } = 
   const deliveredIds = new Set(localShips.filter((s) => s.status_code === 'DTR').map((s) => s.order_id));
   const orderByCode = new Map(localShips.filter((s) => s.code).map((s) => [s.code, s.order_id]));
   let companyDelivered = [];
-  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id
+  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id,
+      delivered_or_returned_date, delivery_date, company_created_at, updated_at
     FROM company_shipments WHERE status_code='DTR'`).all(); } catch { /* لا جدول شركة */ }
   const companyOrderId = (cs) => {
     const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
@@ -412,14 +413,18 @@ export function splitConfirmedAttributionByDate(db, { skipDelivered = false } = 
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
 }
 
-// تصحيح الـ85 حرفيًا: عند أول تشغيل تُثبَّت قائمة 85 طلبية مسلمة
-// باسم CONF-004 في الإعدادات (الأقدم من مؤكدة 2026-12-05 فما بعد،
-// ويُستكمل من باقي المسلمة الأقدم إن نقصت)، وباقي المسلمة كلها
-// باسم ADM-001. بعدها القائمة ثابتة لا تتغير: كل مسلمة ليست فيها —
-// موجودة أو جديدة بعد التصحيح — تُسند إلى ADM-001 مباشرة ولا تُضاف
-// إلى CONF-004 أبدًا. شحنة الشركة المسلمة المرتبطة بطلبية من الـ85
-// تتبعها، وغيرها (ومنها غير المرتبطة) إلى ADM-001. لا تغيير في أي
-// حالة أو مبلغ، وبلا كتابة إن كانت النسبة صحيحة أصلًا.
+// تصحيح الـ85 حرفيًا: تُثبَّت قائمة 85 مسلمة باسم CONF-004 في
+// الإعدادات (الأقدم من مؤكدة 2026-12-05 فما بعد، ويُستكمل من باقي
+// المسلمة الأقدم إن نقصت)، وباقي المسلمة كلها باسم ADM-001. صورة
+// ميلود الحية 2026-12-26 أظهرت مستلمة 0 رغم v250: أغلب المسلمة عند
+// شركة التوصيل شحنات DTR غير مرتبطة بطلبية محلية برقم ORD أو كود
+// تتبع محفوظ، فالقائمة المثبتة عند أول تشغيل نقصت عن 85 ولم تكن
+// تُكمل أبدًا، وكلها بقيت ADM-001. لذلك يُكمل النقص دائمًا حتى 85
+// وحدة مسلمة فعلية: طلبيات محلية مسلمة مرتبطة أولًا، ثم شحنات شركة
+// مسلمة غير مرتبطة بأكوادها المثبتة. بعد بلوغ 85 القائمة ثابتة: كل
+// مسلمة ليست فيها — موجودة أو جديدة — إلى ADM-001 مباشرة ولا تُضاف
+// إلى CONF-004 أبدًا. لا تغيير في أي حالة أو مبلغ، وبلا كتابة إن
+// كانت النسبة صحيحة أصلًا.
 export function fixDeliveredAttribution85(db) {
   ensurePersonCodes(db);
   try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
@@ -433,7 +438,8 @@ export function fixDeliveredAttribution85(db) {
   const deliveredIds = new Set(localShips.filter((x) => x.status_code === 'DTR').map((x) => x.order_id));
   const orderByCode = new Map(localShips.filter((x) => x.code).map((x) => [x.code, x.order_id]));
   let companyDelivered = [];
-  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id
+  try { companyDelivered = db.prepare(`SELECT code, ref_number, attributed_worker_id,
+      delivered_or_returned_date, delivery_date, company_created_at, updated_at
     FROM company_shipments WHERE status_code='DTR'`).all(); } catch { /* لا جدول شركة */ }
   const companyOrderId = (cs) => {
     const refId = String(cs.ref_number || '').startsWith('ORD-') ? Number(String(cs.ref_number).slice(4)) : 0;
@@ -450,24 +456,55 @@ export function fixDeliveredAttribution85(db) {
   };
   let saved = null;
   try { saved = JSON.parse(getSetting(db, DELIVERED_85_KEY) || 'null'); } catch { saved = null; }
-  let frozenIds = Array.isArray(saved?.frozenIds) ? saved.frozenIds.map(Number).filter(Boolean) : null;
-  const firstFix = !frozenIds;
-  if (firstFix) {
+  const deliveredOrderIds = new Set(orders.map((o) => o.id));
+  const unlinkedCompany = companyDelivered.filter((cs) => {
+    const orderId = companyOrderId(cs);
+    return !orderId || !deliveredOrderIds.has(orderId);
+  });
+  const unlinkedCodes = new Set(unlinkedCompany.map((cs) => cs.code));
+  // القائمة المثبتة سابقًا قد تكون ناقصة عن 85 (مسلمة الشركة غير
+  // المرتبطة لم تكن تُحسب فيها) أو تحمل معرفات لم تعد مسلمة؛ نُبقي
+  // الصالح منها ونكمل النقص حتى 85 وحدة مسلمة فعلية، ولا نتجاوزها.
+  let frozenIds = Array.isArray(saved?.frozenIds)
+    ? [...new Set(saved.frozenIds.map(Number).filter((id) => deliveredOrderIds.has(id)))] : [];
+  let frozenCompanyCodes = Array.isArray(saved?.frozenCompanyCodes)
+    ? [...new Set(saved.frozenCompanyCodes.map(String).filter((code) => unlinkedCodes.has(code)))] : [];
+  const firstFix = !saved;
+  if (frozenIds.length + frozenCompanyCodes.length > CONF004_DELIVERED_LIMIT) {
+    frozenIds = frozenIds.slice(0, CONF004_DELIVERED_LIMIT);
+    frozenCompanyCodes = frozenCompanyCodes.slice(0, CONF004_DELIVERED_LIMIT - frozenIds.length);
+  }
+  let toppedUp = 0;
+  if (frozenIds.length + frozenCompanyCodes.length < CONF004_DELIVERED_LIMIT) {
     const byDate = [...orders].sort((a, b) => {
       const da = dateOf(a) || '9999-12-31', db2 = dateOf(b) || '9999-12-31';
       return da < db2 ? -1 : da > db2 ? 1 : a.id - b.id;
     });
     const fromCutoff = byDate.filter((o) => { const d = dateOf(o); return d && d >= CONFIRMED_ATTRIBUTION_CUTOFF; });
     const rest = byDate.filter((o) => !fromCutoff.includes(o));
-    frozenIds = [...fromCutoff, ...rest].slice(0, CONF004_DELIVERED_LIMIT).map((o) => o.id);
+    for (const o of [...fromCutoff, ...rest]) {
+      if (frozenIds.length + frozenCompanyCodes.length >= CONF004_DELIVERED_LIMIT) break;
+      if (!frozenIds.includes(o.id)) { frozenIds.push(o.id); toppedUp++; }
+    }
+    const companyByDate = [...unlinkedCompany].sort((a, b) => {
+      const da = String(a.delivered_or_returned_date || a.delivery_date || a.company_created_at || a.updated_at || '9999-12-31');
+      const db2 = String(b.delivered_or_returned_date || b.delivery_date || b.company_created_at || b.updated_at || '9999-12-31');
+      return da < db2 ? -1 : da > db2 ? 1 : String(a.code).localeCompare(String(b.code));
+    });
+    for (const cs of companyByDate) {
+      if (frozenIds.length + frozenCompanyCodes.length >= CONF004_DELIVERED_LIMIT) break;
+      if (!frozenCompanyCodes.includes(cs.code)) { frozenCompanyCodes.push(cs.code); toppedUp++; }
+    }
   }
   const frozen = new Set(frozenIds);
+  const frozenCodes = new Set(frozenCompanyCodes);
   const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
     assignment_source=?, worked_by_id=?, worked_at=COALESCE(worked_at,?),
     confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
   const updCompany = db.prepare("UPDATE company_shipments SET attributed_worker_id=? WHERE code=? AND status_code='DTR'");
   let deliveredConf004 = 0, deliveredAdm001 = 0, changedOrders = 0;
-  let changedToConf004 = 0, changedToAdm001 = 0, changedCompanyShipments = 0, unlinkedCompanyAdm001 = 0;
+  let changedToConf004 = 0, changedToAdm001 = 0, changedCompanyShipments = 0;
+  let unlinkedCompanyAdm001 = 0, unlinkedCompanyConf004 = 0;
   db.exec('BEGIN');
   try {
     for (const o of orders) {
@@ -485,32 +522,42 @@ export function fixDeliveredAttribution85(db) {
       changedOrders++;
       if (toConf) changedToConf004++; else changedToAdm001++;
     }
-    const deliveredOrderIds = new Set(orders.map((o) => o.id));
     for (const cs of companyDelivered) {
       const orderId = companyOrderId(cs);
       const linked = orderId && deliveredOrderIds.has(orderId);
-      const workerId = linked && frozen.has(orderId) ? conf.id : adm.id;
-      if (!linked) unlinkedCompanyAdm001++;
+      const toConf = linked ? frozen.has(orderId) : frozenCodes.has(cs.code);
+      const workerId = toConf ? conf.id : adm.id;
+      if (!linked && toConf) { unlinkedCompanyConf004++; deliveredConf004++; }
+      if (!linked && !toConf) { unlinkedCompanyAdm001++; deliveredAdm001++; }
       if (Number(cs.attributed_worker_id) === Number(workerId)) continue;
       changedCompanyShipments += updCompany.run(workerId, cs.code).changes;
     }
-    const result = { done: true, found: true, limit: CONF004_DELIVERED_LIMIT, firstFix,
-      frozenCount: frozenIds.length, totalDelivered: orders.length,
-      deliveredConf004, deliveredAdm001, unlinkedCompanyAdm001,
+    const totalDeliveredUnits = orders.length + unlinkedCompany.length;
+    const result = { done: true, found: true, limit: CONF004_DELIVERED_LIMIT, firstFix, toppedUp,
+      frozenCount: frozenIds.length + frozenCompanyCodes.length,
+      frozenOrderCount: frozenIds.length, frozenCompanyCount: frozenCompanyCodes.length,
+      totalDelivered: totalDeliveredUnits, linkedDelivered: orders.length,
+      unlinkedDelivered: unlinkedCompany.length,
+      deliveredConf004, deliveredAdm001, unlinkedCompanyAdm001, unlinkedCompanyConf004,
       changedOrders, changedToConf004, changedToAdm001, changedCompanyShipments };
     if (changedOrders || changedCompanyShipments || firstFix) {
       try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(adm.id, displayName(adm), 'ADM-001', displayName(adm),
         adm.username || '', 'admin', 'تصحيح المسلمة 85 لـCONF-004 والباقي لـADM-001', 'user', String(adm.id),
-        `${deliveredConf004} طلبية مسلمة باسم CONF-004 و${deliveredAdm001} باسم ADM-001 من أصل ${orders.length} مسلمة، ومن الآن كل مسلمة جديدة باسم ADM-001`, nowIso()); } catch { /* التدقيق لا يكسر التصحيح */ }
+        `${deliveredConf004} مسلمة باسم CONF-004 و${deliveredAdm001} باسم ADM-001 من أصل ${totalDeliveredUnits} مسلمة، ومن الآن كل مسلمة جديدة باسم ADM-001`, nowIso()); } catch { /* التدقيق لا يكسر التصحيح */ }
     }
-    const countsChanged = !saved || saved.totalDelivered !== result.totalDelivered
+    const countsChanged = !saved || toppedUp > 0 || saved.totalDelivered !== result.totalDelivered
       || saved.deliveredConf004 !== deliveredConf004 || saved.deliveredAdm001 !== deliveredAdm001
-      || saved.unlinkedCompanyAdm001 !== unlinkedCompanyAdm001;
+      || saved.unlinkedCompanyAdm001 !== unlinkedCompanyAdm001
+      || saved.unlinkedCompanyConf004 !== unlinkedCompanyConf004
+      || JSON.stringify(saved.frozenIds || []) !== JSON.stringify(frozenIds)
+      || JSON.stringify(saved.frozenCompanyCodes || []) !== JSON.stringify(frozenCompanyCodes);
     if (firstFix || countsChanged)
-      setSetting(db, DELIVERED_85_KEY, JSON.stringify({ frozenIds, limit: CONF004_DELIVERED_LIMIT,
+      setSetting(db, DELIVERED_85_KEY, JSON.stringify({ frozenIds, frozenCompanyCodes,
+        limit: CONF004_DELIVERED_LIMIT,
         totalDelivered: result.totalDelivered, deliveredConf004, deliveredAdm001,
-        unlinkedCompanyAdm001, at: saved?.at || nowIso(), updatedAt: nowIso() }));
+        unlinkedCompanyAdm001, unlinkedCompanyConf004,
+        at: saved?.at || nowIso(), updatedAt: nowIso() }));
     db.exec('COMMIT');
     return result;
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ } throw e; }
