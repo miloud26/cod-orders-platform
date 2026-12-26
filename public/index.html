@@ -37,7 +37,7 @@
     var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=270" as="script">
+<link rel="preload" href="/app.js?v=271" as="script">
 <link rel="preload" href="/styles.css?v=104" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/styles.css?v=104"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
@@ -67,7 +67,8 @@ html.boot-dark .boot-block:after{background:linear-gradient(90deg,transparent,rg
 .boot-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.boot-card{min-height:132px}.boot-wide{min-height:260px}
 @media(prefers-reduced-motion:reduce){.boot-spin,.boot-block:after{animation:none}}
 .boot-title{min-width:0}
-html[data-route="login"] .boot-head{display:none}
+/* login صفحة مستقلة: لا رسومات تحميل اللوحة قبلها إطلاقًا */
+html[data-route="login"] #boot{display:none}
 @media(max-width:640px){.boot-cards{grid-template-columns:1fr}.boot-card{min-height:96px}#boot{padding:12px}.boot-head{gap:10px;padding:8px 10px}}
 </style>
 </head>
@@ -84,7 +85,10 @@ html[data-route="login"] .boot-head{display:none}
   document.getElementById('boot-title').textContent=title;
   document.getElementById('boot').setAttribute('aria-label','جارٍ تحميل '+title);
   var skeleton=document.getElementById('boot-skeleton');
-  if(view==='orders'){
+  if(view==='login'){
+    /* لا هيكل ولا رسومات قبل تحميل login؛ تظهر صفحتها المستقلة وحدها */
+    document.getElementById('boot').remove();
+  }else if(view==='orders'){
     skeleton.className='boot-skeleton orders-skeleton';
     skeleton.innerHTML='<div class="boot-block boot-filters"></div><div class="boot-block boot-status"></div><div class="boot-block boot-table"></div>';
   }else{
@@ -146,7 +150,7 @@ html[data-route="login"] .boot-head{display:none}
 <script>try{document.getElementById('page-title').textContent=document.documentElement.dataset.routeTitle||''}catch(e){}</script>
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script>try{var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}catch(e){}</script>
-<script defer src="/app.js?v=270"></script>
+<script>try{if(location.pathname!=='/login'){var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}}catch(e){}</script>
+<script defer src="/app.js?v=271"></script>
 </body>
 </html>

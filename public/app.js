@@ -990,8 +990,15 @@ async function init() {
   // العامل وصاحب البزنس، حتى لو توجد جلسة مسجلة، فلا يدخل مباشرة
   // للوحة ويختفي الدخول. اختيار البطاقة ثم المعلومات يدخل للوحة.
   if (location.pathname === '/login') {
-    try { const me = await apiRetry('/api/me'); state.setupRequired = me.setupRequired; } catch { /* الدخول يظهر على أي حال */ }
-    return showAuth();
+    // صفحة مستقلة تظهر فورًا بلا رسومات تحميل اللوحة ولا انتظار شبكة؛
+    // فحص الإعداد الأول وحده قد يبدّلها لنموذج إنشاء أول مدير.
+    showAuth();
+    try {
+      const me = await apiRetry('/api/me');
+      state.setupRequired = me.setupRequired;
+      if (state.setupRequired) showAuth();
+    } catch { /* الدخول ظاهر على أي حال */ }
+    return;
   }
   applyRoute(); setPageHeading();
   // bootstrap وحده أولًا: يحمل المستخدم والبيانات معًا، فلا رحلة /api/me
@@ -1026,7 +1033,7 @@ function selectAuthRole(role, focusForm = true) {
 document.querySelectorAll('[data-auth-role]').forEach((card) => {
   card.addEventListener('click', () => selectAuthRole(card.dataset.authRole));
 });
-function showAuth() {
+function showAuth(preserveForm = false) {
   hideBoot();
   $('#auth').hidden = false; $('#app').hidden = true;
   $('#auth-title').textContent = state.setupRequired ? 'إعداد أول مدير' : 'تسجيل الدخول';
@@ -1034,6 +1041,14 @@ function showAuth() {
   if (state.setupRequired) {
     $('#auth-subtitle').textContent = 'لا يوجد مستخدمون بعد. أنشئ حساب المدير الأول للمنصة.';
     $('#auth-form').hidden = false;
+  } else if (preserveForm) {
+    // عند خطأ الدخول تبقى النافذة والنموذج مفتوحين كما هما، مع
+    // البطاقة المختارة والبيانات، ليظهر الخطأ ويصحّح المستخدم مكانه.
+    if (state.authRole === 'worker' || state.authRole === 'owner') selectAuthRole(state.authRole, false);
+    else {
+      $('#auth-subtitle').textContent = 'أدخل معلومات حسابك';
+      $('#auth-form').hidden = false;
+    }
   } else {
     let savedRole = '';
     try { savedRole = localStorage.authRoleChoice || ''; } catch { /* بلا اختيار محفوظ */ }
@@ -1065,8 +1080,10 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (location.pathname === '/login') history.replaceState({}, '', state.user?.role === 'confirmation' ? '/orders' : '/overview');
     await loadApp();
   } catch (err) {
-    showAuth();
+    showAuth(true);
     errEl.textContent = err.message; errEl.hidden = false;
+    if (err.status === 401) $('#auth-password').value = '';
+    $('#auth-password').focus({ preventScroll: true });
   } finally {
     btn.disabled = false;
     if (!$('#auth').hidden) btn.textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
