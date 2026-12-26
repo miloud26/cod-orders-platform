@@ -65,7 +65,8 @@ function setUsernameStatus(state,message){
   else usernameInput.removeAttribute('aria-invalid');
   signupBtn.disabled=(state==='checking'||state==='taken'||state==='invalid');
 }
-function checkUsernameNow(){
+function checkUsernameNow(retryCount){
+  retryCount=Number(retryCount)||0;
   var username=usernameInput.value.trim().toLowerCase();
   var seq=++usernameSeq;
   if(usernameAbort) usernameAbort.abort();
@@ -84,9 +85,21 @@ function checkUsernameNow(){
     if(seq!==usernameSeq) return; // كتب بعدها: هذا الرد قديم
     if(!result.ok) throw new Error(result.data.error||'تعذر التحقق');
     if(result.data.status==='available'){
-      setUsernameStatus('available','✓ اسم المستخدم متاح — رابطك الشخصي: /'+username+'/overview');
+      setUsernameStatus('available','✓ اسم المستخدم متاح — رابطك الشخصي: ');
+      var personalLink=document.createElement('bdi');
+      personalLink.dir='ltr';
+      personalLink.textContent='/'+username+'/overview';
+      usernameStatus.appendChild(personalLink);
     }else if(result.data.status==='taken'){
       setUsernameStatus('taken','✕ '+(result.data.message||'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر'));
+    }else if(result.data.status==='unknown'){
+      // الشرطات صيغة صالحة؛ تعذر مزامنة الفحص لحظيًا لا يجعلها
+      // غير صالحة ولا يقفل التسجيل، والخادم يحسم نهائيًا عند الإرسال.
+      setUsernameStatus('unknown','تعذر التحقق الآن، سيتحقق النظام عند التسجيل');
+      if(retryCount<2) setTimeout(function(){
+        if(usernameInput.value.trim().toLowerCase()===username&&usernameState==='unknown')
+          checkUsernameNow(retryCount+1);
+      },800);
     }else{
       setUsernameStatus('invalid','✕ '+(result.data.message||'اسم المستخدم غير صالح'));
     }
@@ -94,10 +107,14 @@ function checkUsernameNow(){
     if(seq!==usernameSeq||error.name==='AbortError') return;
     // تعذر الفحص اللحظي لا يقفل التسجيل: الخادم يتحقق نهائيًا عند الإرسال
     setUsernameStatus('unknown','تعذر التحقق الآن، سيتحقق النظام عند التسجيل');
+    if(retryCount<2) setTimeout(function(){
+      if(usernameInput.value.trim().toLowerCase()===username&&usernameState==='unknown')
+        checkUsernameNow(retryCount+1);
+    },800);
   });
 }
 // بلا أي تأخير: الفحص ينطلق مع كل حرف فورًا، والطلب السابق يُلغى
-usernameInput.addEventListener('input',checkUsernameNow);
+usernameInput.addEventListener('input',function(){checkUsernameNow(0);});
 if(usernameInput.value.trim()) checkUsernameNow();
 // الباقة والمدة القادمتان من صفحة الأسعار لا تضيعان: تظهران هنا
 // وتُرسلان مع التسجيل.
@@ -112,7 +129,7 @@ if(chosenPlan||chosenDuration){
 function showSignupError(message,fieldId){
   // الخطأ يظهر بوضوح داخل النموذج نفسه ولا يُغلق ولا تضيع البيانات
   var err=document.getElementById('signup-error');
-  err.textContent=message; err.hidden=false;
+  err.textContent=message; err.hidden=false; err.dataset.field=fieldId||'';
   err.scrollIntoView({block:'nearest'});
   ['full-name','phone','username','password'].forEach(function(id){
     var el=document.getElementById(id);
@@ -121,6 +138,19 @@ function showSignupError(message,fieldId){
   });
   if(fieldId) document.getElementById(fieldId).focus({preventScroll:true});
 }
+// أي كتابة في الحقل الخاطئ تمسح خطأه القديم وإطاره فورًا، فلا
+// يبقى «أدخل الاسم الكامل» ظاهرًا بعد إدخاله فعلًا.
+['full-name','phone','username','password'].forEach(function(id){
+  document.getElementById(id).addEventListener('input',function(){
+    var el=document.getElementById(id);
+    if(id!=='username'||usernameState!=='taken'&&usernameState!=='invalid'){
+      el.classList.remove('is-invalid');
+      el.removeAttribute('aria-invalid');
+    }
+    var err=document.getElementById('signup-error');
+    if(!err.hidden&&err.dataset.field===id){err.hidden=true;err.textContent='';err.dataset.field='';}
+  });
+});
 document.getElementById('signup-form').addEventListener('submit', async function(e){
   e.preventDefault();
   var btn=signupBtn;
@@ -147,7 +177,10 @@ document.getElementById('signup-form').addEventListener('submit', async function
     // الرابط الفرعي لا يُعرض كرابط عامل: المسار /username/overview
     // هو العامل، والفرعي وحده إن فعّله الخادم صراحة.
     var personalPath='/'+username+'/overview';
-    btn.textContent='تم التسجيل، رابطك الشخصي: '+personalPath;
+    btn.textContent='تم التسجيل، رابطك الشخصي: ';
+    var personalPathEl=document.createElement('bdi');
+    personalPathEl.dir='ltr'; personalPathEl.textContent=personalPath;
+    btn.appendChild(personalPathEl);
     location.href=(data.user&&data.user.personalUrlActive&&data.user.personalUrl)?data.user.personalUrl:personalPath;
   }catch(error){
     var msg=error.message||'تعذر إنشاء الحساب';

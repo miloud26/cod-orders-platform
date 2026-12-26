@@ -1065,7 +1065,12 @@ export function parseExternalOrdersCsv(text) {
 
 export function ordersToCsv(orders) {
   const head = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب', 'عدد الاتصالات', 'ملاحظات'];
-  const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const esc = (v) => {
+    let s = String(v ?? '');
+    // منع Formula Injection عند فتح CSV في Excel/Sheets.
+    if (/^\s*[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
   const lines = orders.map((o) => [o.date_raw, o.product, o.customer_name, o.phone, o.wilaya, o.commune,
     o.quantity, o.variant || '', o.price ?? '', o.delevery ?? '', o.total, o.sheet_status || o.status, o.calls, o.sheet_notes || ''].map(esc).join(','));
   return '\uFEFF' + [head.join(','), ...lines].join('\n');

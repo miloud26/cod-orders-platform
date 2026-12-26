@@ -665,18 +665,38 @@ function routeFor(view, product) {
   const base = view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
   return personalPrefix() + base;
 }
-// بعد معرفة صاحب الجلسة: URL يحمل بادئته هو حصرًا، فمن دخل من
-// /overview ينتقل لرابطه المخصص، ومن كتب بادئة غيره تُصحح لبادئته.
+// بعد معرفة صاحب الجلسة: URL يحمل بادئته هو حصرًا. من دخل من
+// /overview ينتقل لرابطه المخصص، أما رابط بزنس آخر فلا يحوّله
+// صامتًا إلى لوحته؛ تظهر رسالة واضحة ورابطه الصحيح.
 function syncPersonalUrl() {
-  if (!state.user || location.pathname === '/login') return;
+  if (!state.user || location.pathname === '/login') return true;
   const own = ownPersonalPrefix();
   const current = urlTenantPrefix();
+  const normalizePrefix = (prefix) => {
+    try { return decodeURIComponent(prefix).toLowerCase(); } catch { return prefix.toLowerCase(); }
+  };
+  if (own && current && normalizePrefix(own) !== normalizePrefix(current)) {
+    hideBoot();
+    $('#auth').hidden = false; $('#app').hidden = true;
+    $('#auth-title').textContent = 'هذا الرابط لبزنس آخر';
+    $('#auth-subtitle').textContent = 'أنت مسجل الدخول في بزنس آخر، لذلك لم نفتح لوحتك من هذا الرابط.';
+    $('#auth-roles').hidden = true;
+    $('#auth-form').hidden = true;
+    const signupRow = $('#auth-signup-row');
+    if (signupRow) {
+      signupRow.hidden = false;
+      signupRow.innerHTML = `رابطك الشخصي الصحيح: <a href="${esc(own)}/overview" dir="ltr">${esc(own)}/overview</a>`;
+    }
+    document.title = 'هذا الرابط لبزنس آخر — KORVEX';
+    return false;
+  }
   // بلا بادئة معروفة لا نمسح رابطًا مخصصًا مفتوحًا إلى العام أبدًا.
-  if (!own || own === current) return;
+  if (!own || own === current) return true;
   const rest = current ? location.pathname.slice(current.length) : location.pathname;
   // /members العام يصير /<owner>/members نفسه: نفس التبويب، رابط مخصص.
   const target = own + (rest && rest !== '/' ? rest : '/overview') + location.search + location.hash;
   if (target !== location.pathname + location.search + location.hash) history.replaceState({}, '', target);
+  return true;
 }
 function renderRouteChange(changed) {
   // انتقال مقصود لصفحة أخرى: رسم واحد بلا حفظ/استعادة سكرول الصفحة
@@ -736,7 +756,9 @@ function applyRoute() {
   if (typeof pendingAvatar !== 'undefined') pendingAvatar = undefined;
 }
 window.addEventListener('popstate', () => {
-  if (!state.user || $('#app').hidden) return;
+  if (!state.user) return;
+  if (!syncPersonalUrl()) return;
+  if ($('#app').hidden) return;
   const prev = `${state.view}|${state.product || ''}`;
   const peek = parseRoute();
   if (prev !== `${peek.view}|${peek.product || ''}`) renderRouteChange(true);
@@ -952,7 +974,7 @@ async function syncMetaSpend({ silent = false, background = false, connectionId 
     if (button) {
       button.disabled = true; button.classList.add('loading');
       button.dataset.label = button.innerHTML;
-      button.innerHTML = '⏳ جارٍ سحب بيانات هذا التطبيق…';
+      button.innerHTML = 'جارٍ سحب بيانات هذا التطبيق…';
     }
   }
   const period = state.period;
@@ -1095,20 +1117,41 @@ async function init() {
     await loadApp();
   }
 }
+function clearAuthError() {
+  const errEl = $('#auth-error');
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  ['#auth-full-name', '#auth-username', '#auth-password'].forEach((selector) => {
+    const input = $(selector);
+    if (input) input.removeAttribute('aria-invalid');
+  });
+}
 function selectAuthRole(role, focusForm = true) {
-  state.authRole = role === 'owner' ? 'owner' : 'worker';
+  const nextRole = role === 'owner' ? 'owner' : 'worker';
+  const changed = state.authRole && state.authRole !== nextRole;
+  state.authRole = nextRole;
   try { localStorage.authRoleChoice = state.authRole; } catch { /* اختيار العرض فقط */ }
   document.querySelectorAll('[data-auth-role]').forEach((card) => {
     const selected = card.dataset.authRole === state.authRole;
     card.classList.toggle('selected', selected);
     card.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
+  if (changed) {
+    // تبديل نوع الدخول يبدأ نموذجًا نظيفًا: لا خطأ ولا اسم ولا
+    // كلمة مرور من محاولة النوع السابق.
+    $('#auth-username').value = '';
+    $('#auth-password').value = '';
+    clearAuthError();
+  }
   $('#auth-form').hidden = false;
   $('#auth-subtitle').textContent = state.authRole === 'owner'
     ? 'الدخول كصاحب بزنس — أدخل معلومات حسابك'
     : 'الدخول كعامل — أدخل معلومات حسابك';
+  document.title = `${state.authRole === 'owner' ? 'الدخول كصاحب بزنس' : 'الدخول كعامل'} — KORVEX`;
   if (focusForm) $('#auth-username').focus({ preventScroll: true });
 }
+['#auth-full-name', '#auth-username', '#auth-password'].forEach((selector) => {
+  $(selector)?.addEventListener('input', clearAuthError);
+});
 document.querySelectorAll('[data-auth-role]').forEach((card) => {
   card.addEventListener('click', () => selectAuthRole(card.dataset.authRole));
 });
@@ -1140,8 +1183,13 @@ function showAuth(preserveForm = false) {
     }
   }
   $('#auth-submit').textContent = state.setupRequired ? 'إنشاء المدير والدخول' : 'دخول';
+  if (state.setupRequired) document.title = 'إعداد أول مدير — KORVEX';
+  else if ($('#auth-form').hidden) document.title = 'تسجيل الدخول — KORVEX';
   const signupRow = $('#auth-signup-row');
-  if (signupRow) signupRow.hidden = !!state.setupRequired;
+  if (signupRow) {
+    signupRow.hidden = !!state.setupRequired;
+    signupRow.innerHTML = 'ليس عندك حساب؟ <a href="/signup">التسجيل</a>';
+  }
   const fullNameLabel = $('#auth-full-name-label');
   if (fullNameLabel) fullNameLabel.hidden = !state.setupRequired;
   const fullNameInput = $('#auth-full-name');
@@ -1152,7 +1200,18 @@ $('#auth-form').addEventListener('submit', async (e) => {
   const btn = $('#auth-submit');
   if (btn.disabled) return;
   const username = $('#auth-username').value.trim(), password = $('#auth-password').value;
-  const errEl = $('#auth-error'); errEl.hidden = true;
+  const errEl = $('#auth-error'); clearAuthError();
+  const invalidField = state.setupRequired && $('#auth-full-name').value.trim().length < 2
+    ? ['#auth-full-name', 'أدخل الاسم الكامل']
+    : !username ? ['#auth-username', 'أدخل اسم المستخدم']
+      : !password ? ['#auth-password', 'أدخل كلمة المرور'] : null;
+  if (invalidField) {
+    errEl.textContent = invalidField[1]; errEl.hidden = false;
+    const input = $(invalidField[0]);
+    input.setAttribute('aria-invalid', 'true');
+    input.focus({ preventScroll: true });
+    return;
+  }
   btn.disabled = true;
   btn.textContent = state.setupRequired ? 'جارٍ إنشاء المدير…' : 'جارٍ تسجيل الدخول…';
   try {
@@ -1368,7 +1427,7 @@ async function loadApp(prefetchedBootstrap = null) {
   // المناطق تُجلب بعد أول عرض عند خمول المتصفح، لا تنافس التحميل
   const loadZones = () => fetch('/zones.json').then((r) => r.json()).then((d) => { window._zonesCache = d.zones.map((z) => ({ id: z.id, name: z.name + ' ✓', subzones: z.subzones })); }).catch(() => {});
   if ('requestIdleCallback' in window) requestIdleCallback(loadZones, { timeout: 4000 }); else setTimeout(loadZones, 1500);
-  syncPersonalUrl();
+  if (!syncPersonalUrl()) return;
   applyRoute(); setPageHeading();
   // هيكل الصفحة المطلوبة نفسها يظهر فورًا بعنوانها وعدّادات «—»، ثم
   // تملؤه البيانات في مكانه؛ لا نظرة عامة ولا صفر أثناء التحميل.
@@ -4448,7 +4507,7 @@ function renderInventory() {
     } catch (e) { toast(e.message, true); el.value = el.defaultValue; el.disabled = false; }
   }));
   $('#inv-refresh')?.addEventListener('click', async (e) => {
-    await busyButton(e.currentTarget, '⏳ جارٍ التحديث من الشركة…', async () => {
+    await busyButton(e.currentTarget, 'جارٍ التحديث من الشركة…', async () => {
       await api('/api/shipments/refresh', { method: 'POST' }); await refresh(); toast('حُدّث المخزون من شركة التوصيل');
     });
   });
@@ -4594,7 +4653,7 @@ function renderShipments() {
   document.querySelectorAll('#ship-period-bar [data-period]').forEach((el) => el.addEventListener('click', () => {
     state.shipPeriod = el.dataset.period; localStorage.setItem('shipPeriod', state.shipPeriod); preserveUi(renderShipments);
   }));
-  const doRefresh = async (e) => busyButton(e.currentTarget, '⏳ جارٍ جلب بيانات الشركة…', async () => {
+  const doRefresh = async (e) => busyButton(e.currentTarget, 'جارٍ جلب بيانات الشركة…', async () => {
     const r = await api('/api/shipments/refresh', { method: 'POST', body: {} });
     if (r.skipped && r.reason === 'not-configured') throw new Error('شركة التوصيل غير مربوطة بعد');
     toast(r.skipped ? 'جارٍ تحديث شركة التوصيل الآن، حدّث بعد لحظات'
@@ -4608,7 +4667,7 @@ function renderShipments() {
       if (!progress || !run) return;
       progress.textContent = `سحب شركة التوصيل: ${run.percent || 0}% — عولج ${run.processed || 0} من ${run.total || 0} شحنة، تفاصيل محفوظة ${run.done || 0}، هيستوري ${run.history_entries || 0} سجل، أخطاء ${run.errors || 0}`;
     };
-    await busyButton(btn, '⏳ جارٍ سحب كل بيانات شركة التوصيل…', async () => {
+    await busyButton(btn, 'جارٍ سحب كل بيانات شركة التوصيل…', async () => {
       let restart = true;
       let run = null;
       for (let guard = 0; guard < 10000; guard++) {
@@ -5420,7 +5479,7 @@ function renderChannels() {
     });
   });
   document.querySelectorAll('[data-sync-channel]').forEach((el) => el.addEventListener('click', async () => {
-    await busyButton(el, '⏳ جارٍ السحب…', async () => {
+    await busyButton(el, 'جارٍ السحب…', async () => {
       const r = await api(`/api/channels/${el.dataset.syncChannel}/sync`, { method: 'POST' }); toast(r.message); await refresh();
     });
   }));
@@ -5442,7 +5501,7 @@ function renderChannels() {
     catch (err) { toast(err.message, true); if (el.isConnected) el.disabled = false; }
   }));
   $('#channels-sync-all')?.addEventListener('click', async (e) => {
-    await busyButton(e.currentTarget, '⏳ جارٍ سحب كل القنوات…', async () => {
+    await busyButton(e.currentTarget, 'جارٍ سحب كل القنوات…', async () => {
       const r = await api('/api/channels/sync-all', { method: 'POST' });
       const added = r.results.reduce((a, x) => a + (x.inserted || 0), 0);
       toast(`سحب القنوات: ${added} طلب جديد`); await refresh();
@@ -6039,7 +6098,9 @@ function renderSettings() {
 
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
-  if (!btn || btn.disabled) return;
+  // بطاقات نوع الدخول وأزرار الإرسال لا تأخذ مؤشر تحميل قبل أن
+  // يبدأ عمل فعلي؛ التحقق الفارغ يجب ألا يبدو كأنه جارٍ الإرسال.
+  if (!btn || btn.disabled || btn.matches('[data-auth-role], button[type="submit"]')) return;
   btn.classList.add('loading');
   setTimeout(() => btn.classList.remove('loading'), 1200);
 });

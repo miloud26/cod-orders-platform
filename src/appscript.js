@@ -1,9 +1,11 @@
+import { safeFetch } from './url-safety.js';
+
 // جلب/دفع بيانات الشيت عبر Google Apps Script Web App (بديل Service Account)
 // الكود الذي يُلصق في الشيت موجود في google-apps-script/Code.gs
 
 async function callAppsScript(url, options = {}) {
   let res;
-  try { res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30000), ...options }); }
+  try { res = await safeFetch(url, { signal: AbortSignal.timeout(30000), ...options }, { label: 'رابط Apps Script', maxBytes: 20 * 1024 * 1024 }); }
   catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'Apps Script لم يرد خلال 30 ثانية' : 'تعذر الاتصال بـ Apps Script: ' + e.message), { status: 502 }); }
   const text = await res.text();
   let data;
@@ -33,12 +35,12 @@ export async function fetchRowsViaAppsScript(url, token, sheetName = 'Sheet1') {
     + Object.keys(data || {}).join(', ')), { status: 502 });
 }
 
-// دفع تحديث حالة ما قبل الشحن إلى صف الطلب في الشيت (K حالة، L اتصالات، M ملاحظات)
-export async function pushUpdateViaAppsScript(url, token, sheetName, row, { status, calls, notes }) {
+// دفع تحديث حالة ما قبل الشحن إلى صف الطلب في الشيت (L حالة، M اتصالات، N ملاحظات)
+export async function pushUpdateViaAppsScript(url, token, sheetName, row, { status, calls, notes, phone = '', product = '', orderId = null }) {
   return callAppsScript(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'update', token: token || '', sheet: sheetName, row, status, calls, notes }),
+    body: JSON.stringify({ action: 'update', token: token || '', sheet: sheetName, row, status, calls, notes, phone, product, orderId }),
   });
 }
 
@@ -85,6 +87,10 @@ export async function sendOrderToSheet(url, token, sheetName, order, zones = [])
   };
   const form = new URLSearchParams();
   Object.entries(data).forEach(([k, v]) => form.set(k, v === null || v === undefined ? '' : String(v)));
+  form.set('action', 'appendOrder');
+  form.set('token', token || '');
+  form.set('sheet', sheetName || 'Sheet1');
+  form.set('idempotencyKey', `order-${order.id || ''}-${data.phone}-${data.product}`);
   return callAppsScript(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

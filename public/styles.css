@@ -325,8 +325,9 @@ button{transition:transform .08s,opacity .15s,filter .15s}
 button:active{transform:scale(.96);filter:brightness(1.15)}
 button:disabled{opacity:.55;cursor:wait}
 button.loading{opacity:.65;pointer-events:none}
-button.loading::after{content:' ⏳';animation:pulse 1s infinite}
+button.loading::after{content:'';display:inline-block;width:12px;height:12px;margin-inline-start:7px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;vertical-align:-2px;animation:bootspin .8s linear infinite}
 @keyframes pulse{50%{opacity:.3}}
+@keyframes bootspin{to{transform:rotate(360deg)}}
 
 .grid.kpi{gap:10px;align-items:start;align-content:start}.grid.kpi .card{padding:12px 14px}.grid.kpi .kpi-num{font-size:24px}
 

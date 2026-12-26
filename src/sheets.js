@@ -73,9 +73,9 @@ export async function readSheetRows(sa, spreadsheetId, sheetName = 'Sheet1') {
   return data.values || [];
 }
 
-// كتابة راجعة: K حالة الطلب، L عدد الاتصالات، M ملاحظات
+// كتابة راجعة: L حالة الطلب، M عدد الاتصالات، N ملاحظات؛ K مجموع لا يُمس
 export async function writeOrderBack(sa, spreadsheetId, sheetName, sheetRow, { status, calls, notes }) {
-  const range = encodeURIComponent(`${sheetName}!K${sheetRow}:M${sheetRow}`);
+  const range = encodeURIComponent(`${sheetName}!L${sheetRow}:N${sheetRow}`);
   await sheetsFetch(sa,
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueInputOption=RAW`,
     { method: 'PUT', body: JSON.stringify({ values: [[status ?? '', calls ?? '', notes ?? '']] }) });

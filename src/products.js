@@ -260,23 +260,28 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
     }
     return null;
   };
+  const orderProduct = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product))
+    || (catalog || []).find((p) => Object.entries(COMPANY_PRODUCT_ALIASES)
+      .some(([sheet, aliases]) => normName(p.sheet_name) === normName(sheet)
+        && [sheet, ...aliases].map(normName).includes(normName(order?.product))));
+  const explicitHit = (hit) => (!hit || !orderProduct || hit.product.id === orderProduct.id ? hit : null);
   const chosenVariantId = String(order?.notes || '').trim().match(/^variant:(\d+)$/i)?.[1];
   if (chosenVariantId) {
-    const hit = findVariant((v) => Number(v.id) === Number(chosenVariantId));
+    const hit = explicitHit(findVariant((v) => Number(v.id) === Number(chosenVariantId)));
     if (hit) return hit;
   }
   if (params.variantId) {
-    const hit = findVariant((v) => Number(v.id) === Number(params.variantId));
+    const hit = explicitHit(findVariant((v) => Number(v.id) === Number(params.variantId)));
     if (hit) return hit;
   }
   if (params.sku) {
-    const hit = findVariant((v) => String(v.sku) === String(params.sku));
+    const hit = explicitHit(findVariant((v) => String(v.sku) === String(params.sku)));
     if (hit) return hit;
   }
   const chosen = baseDescription(order?.notes);
   const chosenSku = chosen.match(/^(?:sku\s*)?(\d+)$/)?.[1];
   if (chosenSku) {
-    const hit = findVariant((v) => String(v.sku) === chosenSku);
+    const hit = explicitHit(findVariant((v) => String(v.sku) === chosenSku));
     if (hit) return hit;
   }
   const product = (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));

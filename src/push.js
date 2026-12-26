@@ -4,6 +4,7 @@ import {
   createCipheriv, createECDH, createPrivateKey,
   generateKeyPairSync, hkdfSync, randomBytes, sign,
 } from 'node:crypto';
+import { isAllowedPushEndpoint, safeFetch } from './url-safety.js';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const fromB64url = (v) => Buffer.from(String(v || ''), 'base64url');
@@ -55,11 +56,14 @@ export function encryptPushPayload(subscription, payloadText) {
   return Buffer.concat([header, ciphertext]);
 }
 
-export async function sendWebPush(subscription, payload, vapid, fetchImpl = fetch) {
+export async function sendWebPush(subscription, payload, vapid, fetchImpl = null) {
+  if (!isAllowedPushEndpoint(subscription.endpoint)) {
+    throw Object.assign(new Error('نقطة Push غير مسموحة'), { status: 400 });
+  }
   const body = encryptPushPayload(subscription, JSON.stringify(payload));
   const jwt = vapidJwt(subscription.endpoint, vapid.privateJwk,
     vapid.subject || 'mailto:admin@dorvilo.local');
-  const res = await fetchImpl(subscription.endpoint, {
+  const res = await (fetchImpl || ((url, options) => safeFetch(url, options, { label: 'نقطة Push', maxBytes: 1024 * 1024 })))(subscription.endpoint, {
     method: 'POST',
     headers: {
       Authorization: `vapid t=${jwt}, k=${vapid.publicKey}`,

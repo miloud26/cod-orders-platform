@@ -1,3 +1,5 @@
+import { safeFetch } from './url-safety.js';
+
 // عميل Accuratess GraphQL لشركة التوصيل
 // الوثائق: https://accuratess.github.io/lg-api/
 
@@ -22,7 +24,7 @@ export class Accuratess {
     const headers = { 'Content-Type': 'application/json', 'Content-Language': 'ar' };
     if (withAuth && this.token) headers.Authorization = `Bearer ${this.token}`;
     let res;
-    try { res = await fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }); }
+    try { res = await safeFetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }, { label: 'رابط شركة التوصيل', maxBytes: 20 * 1024 * 1024 }); }
     catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message), { status: 502 }); }
     const data = await res.json().catch(() => ({}));
     if (data.errors?.length) {
@@ -46,12 +48,13 @@ export class Accuratess {
     return true;
   }
 
-  async gql(query, variables = {}) {
+  async gql(query, variables = {}, { mutation = false } = {}) {
     if (!this.token) await this.login();
     try {
       return await this.raw(query, variables);
     } catch (e) {
-      if (/unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
+      // لا إعادة تنفيذ mutation بعد غموض مصادقة: قد تكون الشركة نفذتها.
+      if (!mutation && /unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
       throw e;
     }
   }
@@ -105,7 +108,7 @@ export class Accuratess {
     const d = await this.gql(
       `mutation CreateShipment($input: ShipmentInput!) {
          saveShipment(input: $input) { id code trackingUrl status { code name } } }`,
-      { input });
+      { input }, { mutation: true });
     return d.saveShipment;
   }
   async shipmentDetail(code) {

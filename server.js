@@ -196,6 +196,38 @@ function personalPathForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
   return owner ? `/${encodeURIComponent(owner)}` : '';
 }
+function workspaceIdForOwner(username) {
+  const wanted = String(username || '').trim().toLowerCase();
+  if (!wanted) return 0;
+  ensureWorkspaceRegistry();
+  const row = mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username)=?').get(wanted);
+  if (row) return Number(row.id);
+  // مساحة المنصة الأصلية قد يكون سجلها قديمًا فارغًا؛ صاحبها أول مدير.
+  return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
+}
+function sendStatusPage(res, status, title, message) {
+  const body = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">`
+    + `<meta name="viewport" content="width=device-width, initial-scale=1">`
+    + `<title>${title} — KORVEX</title><style>`
+    + `body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#F3F5F7;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;text-align:center}`
+    + `main{width:min(520px,100%);background:#fff;border:1px solid #E2E8F0;border-radius:18px;padding:36px 28px;box-shadow:0 24px 56px rgba(16,36,62,.13)}`
+    + `h1{margin:0 0 12px;font-size:30px}p{margin:0 0 24px;color:#5B6B7F;font-weight:650;line-height:1.8}`
+    + `a{display:inline-block;margin:4px;padding:11px 22px;border-radius:9px;background:#F04E02;color:#fff;text-decoration:none;font-weight:900}`
+    + `a.secondary{background:#fff;color:#10243E;border:1.5px solid #D7DEE5}</style></head><body><main>`
+    + `<h1>${title}</h1><p>${message}</p><a href="/login">تسجيل الدخول</a>`
+    + `<a class="secondary" href="/">الصفحة الرئيسية</a></main></body></html>`;
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  return res.end(body);
+}
+function tenantPageAccess(req, username) {
+  const workspaceId = workspaceIdForOwner(username);
+  if (!workspaceId) return { status: 404, title: 'الرابط غير موجود', message: 'هذا الرابط المخصص غير موجود. تأكد من اسم المستخدم أو ادخل من رابطك الشخصي الصحيح.' };
+  const sessionUser = userFromSession(mainDb, cookieToken(req), APP_SECRET);
+  if (sessionUser && Number(sessionUser.workspaceId || 1) !== workspaceId) {
+    return { status: 403, title: 'هذا الرابط لبزنس آخر', message: 'أنت مسجل الدخول في بزنس آخر، لذلك لم نفتح لوحتك من هذا الرابط. ادخل من رابطك الشخصي الصحيح.' };
+  }
+  return { status: 200, workspaceId };
+}
 function personalUrlForWorkspace(workspaceId) {
   const owner = workspaceOwnerUsername(workspaceId);
   if (!owner) return `https://${PUBLIC_BASE_DOMAIN}/overview`;
@@ -2453,20 +2485,37 @@ const server = createServer(async (req, res) => {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
       const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','settings'];
-      const segs = path.replace(/^\//, '').split('/');
-      const seg = segs[0];
-      // رابط مخصص بمسار: /<username>/overview و/<username>/orders…
-      // يخدم هيكل المنصة نفسه، والواجهة تتحقق أن البادئة لصاحب
-      // الجلسة فعلًا وتصححها إن كُتبت لغيره.
-      const tenantPath = !!seg && !SPA_ROUTES.includes(seg) && seg !== 'product' && !seg.includes('.')
-        && (segs.length === 1 || SPA_ROUTES.includes(segs[1]) || segs[1] === 'product');
-      const isSpa = SPA_ROUTES.includes(seg) || seg === 'product' || tenantPath;
-      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : path.slice(1);
+      const rawSegs = path.replace(/^\//, '').split('/');
+      const segs = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '' ? rawSegs.slice(0, -1) : rawSegs;
+      let decodedSegs;
+      try { decodedSegs = segs.map((seg) => decodeURIComponent(seg)); }
+      catch { return sendStatusPage(res, 404, 'الرابط غير موجود', 'هذا الرابط غير صالح أو غير موجود.'); }
+      const seg = decodedSegs[0] || '';
       const publicDir = join(ROOT, 'public');
+      const staticFile = path.slice(1);
+      const staticFull = resolve(join(publicDir, staticFile));
+      const isStaticFile = !!staticFile && !staticFile.includes('/')
+        && staticFull.startsWith(publicDir + sep) && existsSync(staticFull) && statSync(staticFull).isFile();
+      // رابط مخصص بمسار: /<username>/overview و/<username>/orders…
+      // لا يُفتح إلا إن كانت مساحة العمل موجودة فعلًا، ولا يحوّل
+      // صاحب جلسة أخرى صامتًا إلى لوحته من رابط غيره أو رابط وهمي.
+      const tenantRoute = !!seg && !SPA_ROUTES.includes(seg) && seg !== 'product'
+        && !['pricing', 'signup'].includes(seg) && !isStaticFile
+        && (decodedSegs.length === 1
+          || (decodedSegs.length === 2 && SPA_ROUTES.includes(decodedSegs[1]))
+          || (decodedSegs.length === 3 && decodedSegs[1] === 'product' && !!decodedSegs[2]));
+      if (tenantRoute) {
+        const access = tenantPageAccess(req, seg);
+        if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message);
+      }
+      const isSpa = (decodedSegs.length === 1 && SPA_ROUTES.includes(seg))
+        || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1])
+        || tenantRoute;
+      const file = path === '/' ? 'landing.html' : path === '/pricing' ? 'pricing.html' : path === '/signup' ? 'signup.html' : isSpa ? 'index.html' : staticFile;
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
-        res.writeHead(404); return res.end('Not found');
+        return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
@@ -2482,6 +2531,29 @@ const server = createServer(async (req, res) => {
       }
       headers['Content-Length'] = entry.buf.length;
       res.writeHead(200, headers); return res.end(entry.buf);
+    }
+
+    // على Vercel تصل الروابط المخصصة والمجهولة إلى هنا عبر rewrites،
+    // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
+    // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
+    if (path === '/api/not-found') {
+      return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+    }
+    if (path === '/api/tenant-page') {
+      const tenant = String(url.searchParams.get('tenant') || '').trim();
+      let access = tenantPageAccess(req, tenant);
+      if (access.status === 404 && tursoConfigured()) {
+        const releaseTenantLock = await acquireDbLock();
+        try {
+          await syncDbFromTurso();
+          activateMainDb();
+          access = tenantPageAccess(req, tenant);
+        } finally { releaseTenantLock(); }
+      }
+      if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message);
+      const indexHtml = readFileSync(join(ROOT, 'public', 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(indexHtml);
     }
 
     // فحص اسم المستخدم لحظي (هدف ميلود: 0.1 ثانية كحد أقصى): إن كان

@@ -39,10 +39,10 @@
     var bd=document.createElement('link');bd.rel='stylesheet';bd.href='/brand-dark.css?v=1';document.head.appendChild(bd);}
 }catch(e){document.documentElement.dataset.route='overview';}})();
 </script>
-<link rel="preload" href="/app.js?v=280" as="script">
-<link rel="preload" href="/styles.css?v=105" as="style" onload="this.onload=null;this.rel='stylesheet'">
+<link rel="preload" href="/app.js?v=281" as="script">
+<link rel="preload" href="/styles.css?v=106" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="preload" href="/brand.css?v=3" as="style" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link rel="stylesheet" href="/styles.css?v=105"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
+<noscript><link rel="stylesheet" href="/styles.css?v=106"><link rel="stylesheet" href="/brand.css?v=3"></noscript>
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
@@ -147,7 +147,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
         <span>لوحة البزنس كاملة: الطلبيات والحسابات والإدارة</span>
       </button>
     </div>
-    <form id="auth-form" class="auth-card" hidden>
+    <form id="auth-form" class="auth-card" novalidate hidden>
       <label id="auth-full-name-label" hidden>الاسم الكامل<input id="auth-full-name" name="full-name" autocomplete="name" maxlength="80"></label>
       <label>اسم المستخدم للدخول<input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label>كلمة المرور<input id="auth-password" name="password" type="password" autocomplete="current-password" required></label>
@@ -166,15 +166,32 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   var auth=document.getElementById('auth'),form=document.getElementById('auth-form');
   if(!auth||!form)return;
   auth.hidden=false;
+  function clearAuthError(){
+    var err=document.getElementById('auth-error');
+    err.textContent='';err.hidden=true;
+    ['auth-full-name','auth-username','auth-password'].forEach(function(id){
+      document.getElementById(id).removeAttribute('aria-invalid');
+    });
+  }
+  ['auth-full-name','auth-username','auth-password'].forEach(function(id){
+    document.getElementById(id).addEventListener('input',clearAuthError);
+  });
   function pick(role){
+    var changed=window.__korvexAuthRole&&window.__korvexAuthRole!==role;
     window.__korvexAuthRole=role;
     try{localStorage.authRoleChoice=role}catch(e){}
     document.querySelectorAll('[data-auth-role]').forEach(function(c){
       var on=c.dataset.authRole===role;
       c.classList.toggle('selected',on);c.setAttribute('aria-pressed',on?'true':'false');
     });
+    if(changed){
+      document.getElementById('auth-username').value='';
+      document.getElementById('auth-password').value='';
+      clearAuthError();
+    }
     document.getElementById('auth-subtitle').textContent=role==='owner'
       ?'الدخول كصاحب بزنس — أدخل معلومات حسابك':'الدخول كعامل — أدخل معلومات حسابك';
+    document.title=(role==='owner'?'الدخول كصاحب بزنس':'الدخول كعامل')+' — KORVEX';
     form.hidden=false;
     document.getElementById('auth-username').focus({preventScroll:true});
   }
@@ -186,6 +203,17 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
     e.preventDefault();e.stopImmediatePropagation();
     var btn=document.getElementById('auth-submit'),err=document.getElementById('auth-error');
     if(btn.disabled)return;
+    clearAuthError();
+    var usernameInput=document.getElementById('auth-username');
+    var passwordInput=document.getElementById('auth-password');
+    var invalid=!usernameInput.value.trim()?[usernameInput,'أدخل اسم المستخدم']
+      :!passwordInput.value?[passwordInput,'أدخل كلمة المرور']:null;
+    if(invalid){
+      err.textContent=invalid[1];err.hidden=false;
+      invalid[0].setAttribute('aria-invalid','true');
+      invalid[0].focus({preventScroll:true});
+      return;
+    }
     btn.disabled=true;btn.textContent='جارٍ تسجيل الدخول…';err.hidden=true;
     fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:document.getElementById('auth-username').value.trim(),
@@ -233,6 +261,6 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 <script>try{if(location.pathname!=='/login'){var __t=localStorage.sessionToken||'';window.__dorviloBootstrap=fetch('/api/bootstrap',{credentials:'same-origin',headers:__t?{Authorization:'Bearer '+__t}:{}}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Object.assign(new Error(d.error||'تعذر التحميل'),{status:r.status});return d})})}}catch(e){}</script>
-<script defer src="/app.js?v=280"></script>
+<script defer src="/app.js?v=281"></script>
 </body>
 </html>

@@ -14,17 +14,23 @@ export const PERMISSIONS = {
 };
 export const can = (user, perm) => !!user && user.active && (PERMISSIONS[perm] || []).includes(user.role);
 
-const SCRYPT_N = 8192; // أسرع على الخوادم الصغيرة مع بقاء الحماية جيدة
+const SCRYPT_N = 32768; // تكلفة حديثة؛ التحقق يقبل القيم القديمة ضمن حدود آمنة
+// حد Node الافتراضي لذاكرة scrypt هو 32MB، بينما N=32768 يحتاج
+// أكثر منه فيفشل إنشاء أي حساب؛ نرفع الحد بما يناسب N فقط.
+const scryptMaxmem = (n) => Math.max(64 * 1024 * 1024, 128 * n * 8 * 2);
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
-  const hash = scryptSync(String(password), salt, 64, { N: SCRYPT_N }).toString('hex');
+  const hash = scryptSync(String(password), salt, 64, { N: SCRYPT_N, maxmem: scryptMaxmem(SCRYPT_N) }).toString('hex');
   return `scrypt:${SCRYPT_N}:${salt}:${hash}`;
 }
 export function verifyPassword(password, stored) {
   try {
     const parts = String(stored).split(':');
     const [n, salt, hash] = parts.length === 4 ? [Number(parts[1]), parts[2], parts[3]] : [16384, parts[1], parts[2]];
-    const candidate = scryptSync(String(password), salt, 64, { N: n });
+    if (!Number.isInteger(n) || n < 1024 || n > 131072 || (n & (n - 1)) !== 0
+      || !/^[0-9a-f]{16,128}$/i.test(String(salt)) || !/^[0-9a-f]{128}$/i.test(String(hash))
+      || String(password).length > 256) return false;
+    const candidate = scryptSync(String(password), salt, 64, { N: n, maxmem: scryptMaxmem(n) });
     return timingSafeEqual(candidate, Buffer.from(hash, 'hex'));
   } catch { return false; }
 }
@@ -101,22 +107,7 @@ function userFromSignedToken(db, token, secret) {
     if ((Number(data.w) || 1) !== (Number(existing.workspace_id) || 1)) return null;
     return existing.active ? { id: existing.id, username: existing.username, role: existing.role, active: true, workspaceId: Number(existing.workspace_id) || 1 } : null;
   }
-  // قاعدة مصفّرة تمامًا (لا مستخدمين): أعد إنشاء حساب صاحب الجلسة الموقّعة
-  // بهويته نفسها (id/created_at/epoch) حتى تعمل المنصة دون إعداد أول
-  // مدير من جديد. كلمة المرور غير معروفة هنا، فيُعاد ضبطها من صفحة
-  // الأعضاء أو عبر ADMIN_USERNAME/ADMIN_PASSWORD.
-  if (db.prepare('SELECT id FROM users LIMIT 1').get()) return null;
-  try {
-    db.prepare(`INSERT INTO users(id, username, password_hash, role, active, created_at, session_epoch, workspace_id)
-      VALUES(?,?,?,?,?,?,?,?)`)
-      .run(data.uid, data.u, 'session-restored', data.r, 1, data.c || nowIso(),
-        Number(data.e) || 0, Number(data.w) || 1);
-  } catch {
-    const info = db.prepare('INSERT INTO users(username, password_hash, role, active, created_at, session_epoch) VALUES(?,?,?,?,?,?)')
-      .run(data.u, 'session-restored', data.r, 1, data.c || nowIso(), Number(data.e) || 0);
-    if (Number(info.lastInsertRowid) !== Number(data.uid)) return null;
-  }
-  return { id: Number(data.uid), username: data.u, role: data.r, active: true, workspaceId: Number(data.w) || 1 };
+  return null;
 }
 export function userFromSession(db, token, secret = '') {
   if (!token) return null;
@@ -187,4 +178,9 @@ export function decryptSecret(secret, stored) {
     decipher.setAuthTag(Buffer.from(tag, 'base64'));
     return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
   } catch { return ''; }
+}
+
+export function decryptSecretStrict(secret, stored) {
+  if (!stored || !String(stored).startsWith('enc:')) return '';
+  return decryptSecret(secret, stored);
 }

@@ -221,6 +221,8 @@ const server = spawn('node', ['server.js'], {
   env: { ...process.env, PORT: String(PORT), DB_PATH: join(tmp, 'test.db'), APP_SECRET: 'test-secret-for-smoke-only', ACCURATESS_PASSWORD: '',
     MetaToken: '', META_ACCESS_TOKEN: '', META_GRAPH_BASE_URL: 'http://localhost:3218',
     APPS_SCRIPT_URL: 'http://localhost:3220/exec', APPS_SCRIPT_PUSH_URL: 'http://localhost:3220/exec',
+    // محاكيات localhost في الاختبار فقط؛ الإنتاج يبقى HTTPS وحده
+    ALLOW_PRIVATE_INTEGRATION_URLS: '1',
     // فاصل قصير في الاختبار فقط لإثبات أن مؤقّت الخادم يسحب ويحفظ وحده
     META_ADS_AUTO_SYNC_INTERVAL_MS: '1000' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -2788,7 +2790,7 @@ try {
     const payload = q.includes('login') ? { data: { login: { token: 't' } } }
       : q.includes('history') ? { errors: [{ message: 'This action is unauthorized.' }] }
       : { data: { shipment: { code: 'RET-X', notes: 'ملاحظة أساسية' } } };
-    return { ok: true, json: async () => payload };
+    return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   try {
     const client = new Accuratess({ username: 'u', password: 'p' });
@@ -4031,14 +4033,14 @@ try {
       && String(landingPricing.data).includes('تسجيل الدخول') && String(landingPricing.data).includes('>التسجيل</a>')
       && !String(landingPricing.data).includes('CodPilot') && !String(landingPricing.data).includes('CODPILOT')
       && String(landingRoot.data).includes('id="how"') && !String(landingRoot.data).includes('E-COM DELIVERY')
-      && String(landingRoot.data).includes('طلبياتك، من الزبون الى التأكيد الى التوصيل إلى <span class="accent">بزنس واضح يعمل بالأرقام</span>')
-      && String(landingRoot.data).includes('منصة تسيير الطلبيات متخصصة في مساعدتك على تسيير عملية التأكيد والتوصيل والحسابات بأكبر دقة، من دخول الطلب إلى شحنه وتسليمه ، في بيئة سهلة وواضحة للإدارة و العمال.')
+      && String(landingRoot.data).includes('طلبياتك، من الزبون الى التأكيد الى التوصيل إلى&nbsp;<span class="accent">بزنس واضح يعمل بالأرقام</span>')
+      && String(landingRoot.data).includes('منصة تسيير الطلبيات متخصصة في مساعدتك على تسيير عملية التأكيد والتوصيل والحسابات بأكبر دقة، من دخول الطلب إلى شحنه وتسليمه، في بيئة سهلة وواضحة للإدارة والعمال.')
       && (String(landingRoot.data).match(/class="eyebrow eyebrow-lg"/g) || []).length === 4
       && String(landingRoot.data).includes('.eyebrow-lg{font-size:17px;letter-spacing:0}')
-      && String(landingRoot.data).includes('من دخول الطلب التسليم الكامل، كورفاكس يجمع التأكيد والتوصيل والحسابات في مكان واحد.')
+      && String(landingRoot.data).includes('من دخول الطلب إلى التسليم الكامل، كورفاكس يجمع التأكيد والتوصيل والحسابات في مكان واحد.')
       && !String(landingRoot.data).includes('<b>معاملات مالية</b><p>كل سحب بطروده المسلمة والمرتجعة وتفاصيله كاملة.</p>')
-      && String(landingRoot.data).includes('أدر مشروعك من دخول الطلب<br>إلى <span class="accent">تسليمه للزبون</span>')
-      && String(landingRoot.data).includes('للتواصل عبر الواتساب فقط عبر الرقم <bdi dir="ltr">+213777651022</bdi> المقر الجزائر')
+      && String(landingRoot.data).includes('أدر مشروعك من دخول الطلب<br>إلى&nbsp;<span class="accent">تسليمه للزبون</span>')
+      && String(landingRoot.data).includes('للتواصل عبر الواتساب فقط عبر الرقم <bdi dir="ltr">+213777651022</bdi>، المقر: الجزائر')
       && String(landingRoot.data).includes('href="https://wa.me/213777651022"')
       && String(landingRoot.data).includes('class="contact-ic"') && String(landingRoot.data).includes('.contact-card{position:relative;overflow:hidden')
       && !String(landingRoot.data).includes('MILOUD 26 44 · AÏN DEFLA — KHEMIS MILIANA')
@@ -4104,7 +4106,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members');
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=280')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=281')).text();
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4119,11 +4121,11 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=280')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=281')
       && mainMembersPage.status === 200
       && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
-      && appJsPersonal.includes('if (!own || own === current) return;')
+      && appJsPersonal.includes('if (!own || own === current) return true;')
       && wrongHost.status === 403,
     `boot0=${tenantBoot0.data.orders.length} import=${tenantImport.data.inserted} boot1=${tenantBoot1.data.orders.length} boot2=${tenant2Boot.data.orders.length} worker=${tenantWorkerLogin.status} host=${wrongHost.status} main=${mainBootAfterTenants.status}`);
   const subscriptionAdmin = await call('/api/subscription', { cookie: signupRes.cookie });
@@ -4146,6 +4148,47 @@ try {
       && appJsFinal.includes('showAuth(true);')
       && appJsFinal.includes('errEl.textContent = err.message; errEl.hidden = false;')
       && !appJsFinal.includes('  } catch (err) {\n    showAuth();\n    errEl.textContent = err.message;'));
+  const unknownTenantPage = await fetch(BASE + '/testuserxyz123/overview', { headers: { cookie: adminW } });
+  const unknownTenantHtml = await unknownTenantPage.text();
+  const unknownSinglePage = await fetch(BASE + '/this-page-does-not-exist-xyz123', { headers: { cookie: adminW } });
+  const unknownSingleHtml = await unknownSinglePage.text();
+  const wrongTenantPage = await fetch(BASE + '/kara21/overview', { headers: { cookie: signupRes.cookie } });
+  const wrongTenantHtml = await wrongTenantPage.text();
+  const tenantWorkerPage = await fetch(BASE + '/signup-owner-1/orders', { headers: { cookie: tenantWorkerLogin.cookie } });
+  const tenantApiPage = await fetch(BASE + '/api/tenant-page?tenant=signup-owner-1', { headers: { cookie: tenantWorkerLogin.cookie } });
+  const tenantApiUnknown = await fetch(BASE + '/api/tenant-page?tenant=testuserxyz123', { headers: { cookie: adminW } });
+  const apiNotFoundPage = await fetch(BASE + '/api/not-found');
+  const vercelConfig = readFileSync(join(ROOT, 'vercel.json'), 'utf8');
+  const signupSource = String(signupPage.data);
+  const indexSource = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+  check('رابط مخصص وهمي أو مسار مجهول 404 ورابط بزنس آخر 403 بلا تحويل صامت للوحة الجلسة',
+    unknownTenantPage.status === 404 && unknownTenantHtml.includes('الرابط غير موجود')
+      && unknownSinglePage.status === 404 && unknownSingleHtml.includes('الرابط غير موجود')
+      && wrongTenantPage.status === 403 && wrongTenantHtml.includes('هذا الرابط لبزنس آخر')
+      && tenantWorkerPage.status === 200 && tenantApiPage.status === 200
+      && tenantApiUnknown.status === 404 && apiNotFoundPage.status === 404
+      && vercelConfig.includes('/api/tenant-page?tenant=:tenant')
+      && vercelConfig.includes('/api/not-found')
+      && appJsPersonal.includes('هذا الرابط لبزنس آخر')
+      && appJsPersonal.includes('if (!syncPersonalUrl()) return;'),
+    `unknown=${unknownTenantPage.status} single=${unknownSinglePage.status} wrong=${wrongTenantPage.status} worker=${tenantWorkerPage.status}`);
+  check('اسم مستخدم بشرطات لا يُقفل عند تعذر الفحص اللحظي ومعاينة الرابط باتجاه LTR',
+    usernameCheckFree.data.status === 'available'
+      && signupSource.includes("result.data.status==='unknown'")
+      && signupSource.includes("setUsernameStatus('unknown','تعذر التحقق الآن، سيتحقق النظام عند التسجيل')")
+      && signupSource.includes("personalLink.dir='ltr'")
+      && signupSource.includes("personalPathEl.dir='ltr'")
+      && signupSource.includes("err.dataset.field===id"));
+  check('دخول عربي بلا تحقق متصفح إنجليزي وتبديل البطاقة يمسح الخطأ والبيانات والعنوان يتغير',
+    indexSource.includes('id="auth-form" class="auth-card" novalidate')
+      && indexSource.includes("'أدخل اسم المستخدم'") && indexSource.includes("'أدخل كلمة المرور'")
+      && indexSource.includes('clearAuthError()')
+      && indexSource.includes("document.title=(role==='owner'?'الدخول كصاحب بزنس':'الدخول كعامل')+' — KORVEX'")
+      && appJsPersonal.includes('function clearAuthError()')
+      && appJsPersonal.includes("$('#auth-username').value = '';")
+      && appJsPersonal.includes("document.title = `${state.authRole === 'owner' ? 'الدخول كصاحب بزنس' : 'الدخول كعامل'} — KORVEX`;")
+      && !appJsPersonal.includes('⏳') && !droviaStylesCss.includes('⏳')
+      && appJsPersonal.includes("btn.matches('[data-auth-role], button[type=\"submit\"]')"));
   const crmAudit = await call('/api/crm/audit', { cookie: adminW });
   const crmAuto = await call('/api/crm/automation', { cookie: adminW });
   const crmFin = await call('/api/crm/finance-discrepancies', { cookie: adminW });
