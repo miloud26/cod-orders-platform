@@ -1428,3 +1428,8 @@ body.dark .work-icon-btn{background:rgba(217,72,15,.14);border-color:#8A4A2B;col
 .work-order-card .work-qty-line{width:100%;text-align:center}
 .work-card-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .work-card-foot .work-row-actions{display:flex;align-items:center;justify-content:center;align-content:center;margin-inline-start:auto;text-align:center}
+
+/* شكل تاب الطلبيات نفسه داخل إحصائيات كل منتج، بمسافة ثابتة تحت
+   بطاقات النسب فلا يلتصق ولا يقفز عند فتح المنتج. */
+.drovia-product .dorvilo-work-orders,.dorvilo-work-orders{margin-top:12px}
+.dorvilo-page>.dorvilo-work-orders{margin-top:0}

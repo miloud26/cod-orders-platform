@@ -519,13 +519,22 @@ const ORDER_FILTER_STATUSES = ['مؤكدة','خارج التغطية','مؤجل�
 function routeFor(view, product) {
   return view === 'product' && product ? `/product/${encodeURIComponent(product)}` : `/${view}`;
 }
+function renderRouteChange(changed) {
+  // انتقال مقصود لصفحة أخرى: رسم واحد بلا حفظ/استعادة سكرول الصفحة
+  // القديمة وبلا rAF يعيدها، ثم الأعلى فورًا؛ فلا قفز ولا وميض.
+  if (!changed) { renderNav(); render(); return; }
+  uiPreserveSuspended++;
+  try { applyRoute(); renderNav(); render(); }
+  finally { uiPreserveSuspended--; }
+  window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+}
 function navigate(view, product) {
   const url = routeFor(view, product);
   const changed = location.pathname !== url;
   if (changed) history.pushState({}, '', url);
   if (state.user && !$('#app').hidden) {
-    applyRoute(); renderNav(); render();
-    if (changed) window.scrollTo(0, 0);
+    if (changed) renderRouteChange(true);
+    else { applyRoute(); renderNav(); render(); }
   }
 }
 function parseRoute() {
@@ -551,14 +560,20 @@ function applyRoute() {
   else { state.view = r.view; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
     state.filters = { status: '', from: '', to: '', hourFrom: '', hourTo: '', search: state.filters.search };
+    // صفحة جديدة لا ترث تحديدًا أو فلترة من صفحة سابقة فتظهر فارغة
+    // أو شريط حالات مفعّلًا بطلبات غير ظاهرة.
+    state.selected = new Set();
+    state.workRegion = ''; state.workSearch = ''; state.workStatus = '';
+    if (state.view === 'product') state.workProduct = state.product || '';
   }
   if (typeof pendingAvatar !== 'undefined') pendingAvatar = undefined;
 }
 window.addEventListener('popstate', () => {
   if (!state.user || $('#app').hidden) return;
   const prev = `${state.view}|${state.product || ''}`;
-  applyRoute(); renderNav(); render();
-  if (prev !== `${state.view}|${state.product || ''}`) window.scrollTo(0, 0);
+  const peek = parseRoute();
+  if (prev !== `${peek.view}|${peek.product || ''}`) renderRouteChange(true);
+  else { applyRoute(); renderNav(); render(); }
 });
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href^="/"]');
@@ -569,8 +584,8 @@ document.addEventListener('click', (e) => {
   const changed = location.pathname !== a.getAttribute('href');
   if (changed) history.pushState({}, '', a.getAttribute('href'));
   if (state.user && !$('#app').hidden) {
-    applyRoute(); renderNav(); render();
-    if (changed) window.scrollTo(0, 0);
+    if (changed) renderRouteChange(true);
+    else { applyRoute(); renderNav(); render(); }
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true;
   }
 });
@@ -1244,8 +1259,16 @@ function renderNav() {
     html += navItem({ view: 'fees', icon: 'fees', label: 'أسعار الشحن' });
     html += navItem({ view: 'inventory', icon: 'inventory', label: 'المخزون' });
   }
-  const navSnap = $('#content')?.children.length ? captureUiState() : null;
-  $('#nav').innerHTML = html;
+  // إعادة رسم الجانب وحده: نحفظ سكرول الجانب فقط، ولا نلمس سكرول
+  // الصفحة ولا تركيزها؛ استعادة حالة الواجهة هنا كانت تعيد سكرول
+  // الصفحة القديمة بعد الانتقال لمنتج فتربك الواجهة وتقفز.
+  const navEl = $('#nav');
+  const navScrollTop = navEl?.scrollTop || 0;
+  const sidebarScrollTop = $('#sidebar')?.scrollTop || 0;
+  navEl.innerHTML = html;
+  navEl.scrollTop = navScrollTop;
+  const sidebarEl = $('#sidebar');
+  if (sidebarEl) sidebarEl.scrollTop = sidebarScrollTop;
   const dropdown = document.querySelector('.nav-dropdown');
   dropdown?.addEventListener('toggle', () => {
     state.navStatsOpen = dropdown.open;
@@ -1255,7 +1278,6 @@ function renderNav() {
   document.querySelectorAll('.nav-item').forEach((el) => el.addEventListener('click', () => {
     $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; syncAdminSidebarToggle();
   }));
-  if (navSnap) restoreUiState(navSnap);
 }
 function navItem({ view, product = '', icon, label, count }) {
   const active = state.view === view && (view !== 'product' || state.product === product);
@@ -1833,6 +1855,8 @@ function renderDashboard() {
   const adminHome = isAdmin() && state.view === 'overview';
   const adminProduct = isAdmin() && state.view === 'product';
   const adminDash = adminHome || adminProduct;
+  const productView = state.view === 'product' && !!state.product;
+  const productWork = productView ? buildWorkOrders(state.product, adminEn) : null;
   const adminEn = adminDash && state.adminLang === 'en';
   const t = (ar, en) => adminEn ? en : ar;
   const scopedAll = scopedOrders();
@@ -2526,8 +2550,7 @@ function renderDashboard() {
     </div>
     ${confirmationView || adminProduct ? '' : bestProductsPanel}
     </div>
-    ${adminHome ? '' : adminProduct ? `<div class="card dorvilo-strip-card"><div class="dorvilo-strip-head"><h3>حالات ما قبل الشحن</h3></div>
-      <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`
+    ${adminHome || productView ? ''
     : `<div class="card" style="margin-bottom:16px"><h3>حالات ما قبل الشحن — كل الوقت، بلا المرفوعة والمخفية — انقر للفلترة</h3>
       <div class="pill-strip">${statusStrip || '<span class="muted">لا بيانات</span>'}</div></div>`}
     <div class="grid two">
@@ -2544,7 +2567,7 @@ function renderDashboard() {
           ${adminDash ? '' : `<div class="muted">الكوست النهائي = الإنفاق الكلي في الفترة ÷ الطلبات المسلّمة (${cDelivered.length})</div>`}`}
         </div></div></div>
     </div>
-    ${adminHome ? adminFooter + '</div>' : adminProduct ? ordersTable(orders, fst, adminEn) + adminFooter + '</div>' : ordersTable(orders, fst, adminEn)}`;
+    ${adminHome ? adminFooter + '</div>' : productView ? productWork.html + (adminDash ? adminFooter + '</div>' : '') : ordersTable(orders, fst, adminEn)}`;
 
   bindMetaSyncBtns();
   if (!confirmationView && state.settings.metaConfigured && state.metaPeriod !== metaPeriodKey() && !state.metaLoading) {
@@ -2553,7 +2576,7 @@ function renderDashboard() {
   $('#payout-banner')?.addEventListener('click', () => openPayoutDetails(todayPayouts.map((x) => x.id)));
   document.querySelectorAll('[data-kpi]').forEach((el) => {
     const open = () => {
-      if (adminDash && el.dataset.kpi === 'inTransit') { navigate('shipments'); window.scrollTo(0, 0); return; }
+      if (adminDash && el.dataset.kpi === 'inTransit') { navigate('shipments'); return; }
       openKpiDetails(el.dataset.kpi);
     };
     el.addEventListener('click', open);
@@ -2606,7 +2629,6 @@ function renderDashboard() {
     });
     document.querySelectorAll('[data-best-product]').forEach((el) => el.addEventListener('click', () => {
       navigate('product', el.dataset.bestProduct);
-      window.scrollTo(0, 0);
     }));
     // فيديوهات تعليمية في فوتر الاستقبال/المنتج تفتح لوحة الشريط نفسها
     document.querySelectorAll('#content [data-admin-panel]').forEach((el) =>
@@ -2626,7 +2648,8 @@ function renderDashboard() {
       : document.querySelectorAll(selector)[Number(index) || 0];
     target?.focus({ preventScroll: true });
   }
-  if (!adminHome) bindTable(orders); // جدول الطلبات محذوف من استقبال المدير فقط، ووظيفته باقية لباقي الصفحات
+  if (productView) bindWorkOrders(state.product, adminEn);
+  else if (!adminHome) bindTable(orders); // جدول الطلبات محذوف من استقبال المدير فقط، ووظيفته باقية لباقي الصفحات
 }
 // خانات KPI متراصة بأسلوب masonry: كل خانة على قدر محتواها، والتالية
 // تلتصق تحتها في عمودها دون فراغ أبيض بجانب الخانة الطويلة. التوزيع
@@ -2878,11 +2901,15 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-function renderWorkOrders() {
-  // كل الطلبيات المتاحة للعمل بلا فيلتر وقت، ما عدا الملغاة والمرفوعة
-  // والمخفية؛ state.orders نفسها مقيدة خادميًا بإسناد العامل أو كلها للمدير.
-  const base = state.orders.filter((o) => !o.hidden_from_table);
-  const products = [...new Set(base.map((o) => o.product).filter(Boolean))].sort();
+// شكل تاب الطلبيات نفسه حرفيًا لكل منتج في إحصائيات المنتجات:
+// فلاتر منتج/منطقة/بحث، فقاعات حالات بعدّادات، شريط حالات فيه
+// تصدير الطلبيات للمحددة بدل حذف المحددة، ونفس الجدول. scopedProduct
+// يقصر كل شيء على ذلك المنتج، واختيار منتج آخر ينقل لصفحته.
+function buildWorkOrders(scopedProduct = '', en = false) {
+  const L = (ar, enText) => en ? enText : ar;
+  const baseAll = state.orders.filter((o) => !o.hidden_from_table);
+  const base = scopedProduct ? baseAll.filter((o) => o.product === scopedProduct) : baseAll;
+  const products = [...new Set([...(state.products || []), ...baseAll.map((o) => o.product)].filter(Boolean))].sort();
   const regions = [...new Set(base.map((o) => o.wilaya || o.commune).filter(Boolean))].sort();
   const statusCounts = new Map();
   for (const o of base) {
@@ -2898,7 +2925,7 @@ function renderWorkOrders() {
     if (isConfirmedStatus(st)) return 3;
     return 4;
   };
-  const queue = base.filter((o) => (!state.workProduct || o.product === state.workProduct)
+  const queue = base.filter((o) => (scopedProduct || !state.workProduct || o.product === state.workProduct)
     && (!state.workRegion || (o.wilaya || o.commune) === state.workRegion)
     && (!state.workStatus || (canonicalStatus(o.status) || 'بدون حالة') === state.workStatus)
     && (!q || `${o.customer_name} ${o.phone} ${o.product} ${o.commune} ${o.wilaya}`.toLowerCase().includes(q)))
@@ -2907,32 +2934,68 @@ function renderWorkOrders() {
       || a.id - b.id);
   const bubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-work-bubble ${state.workStatus === value ? 'active' : 'dim'}"
     data-work-status="${esc(value)}" aria-pressed="${state.workStatus === value}" style="--pill:${color}">${esc(label)} <span class="n">${count}</span></button>`;
-  $('#content').innerHTML = `<div class="dorvilo-page dorvilo-work-orders">
+  const html = `<div class="dorvilo-work-orders" id="work-orders-section">
     <div class="card dorvilo-work-filters">
       <div class="dorvilo-work-filter-grid">
-        <label>المنتج<select id="work-product"><option value="">كل المنتجات</option>
-          ${products.map((x) => `<option ${state.workProduct===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-        <label>المنطقة<select id="work-region"><option value="">كل المناطق</option>
-          ${regions.map((x) => `<option ${state.workRegion===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-        <label>بحث هاتف/اسم<input id="work-search" value="${esc(state.workSearch)}" placeholder="ابحث برقم الهاتف أو اسم الزبون"></label>
+        <label>${L('المنتج', 'Product')}<select id="work-product">${scopedProduct ? '' : `<option value="">${L('كل المنتجات', 'All products')}</option>`}
+          ${products.map((x) => `<option value="${esc(x)}" ${(scopedProduct || state.workProduct)===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+        <label>${L('المنطقة', 'Region')}<select id="work-region"><option value="">${L('كل المناطق', 'All regions')}</option>
+          ${regions.map((x) => `<option value="${esc(x)}" ${state.workRegion===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+        <label>${L('بحث هاتف/اسم', 'Search phone/name')}<input id="work-search" value="${esc(state.workSearch)}" placeholder="${L('ابحث برقم الهاتف أو اسم الزبون', 'Search by phone number or customer name')}"></label>
       </div>
       <div class="pill-strip dorvilo-work-bubbles">
-        ${bubble('', 'الكل', base.length, '#10243E')}
+        ${bubble('', L('الكل', 'All'), base.length, '#10243E')}
         ${ORDER_FILTER_STATUSES.map((st) => bubble(st, st, statusCounts.get(st)||0, statusColorAdmin(st))).join('')}
       </div>
     </div>
-    ${ordersTable(queue, statsOf(queue), false, { workQueue: true })}
+    ${ordersTable(queue, statsOf(queue), en, { workQueue: true })}
   </div>`;
+  return { html, queue };
+}
+function bindWorkOrders(scopedProduct = '', en = false) {
+  // الفلترة والبحث يحدّثان قسم الطلبيات وحده في مكانه: لا إعادة رسم
+  // للصفحة كلها، ولا قفز، ويبقى التركيز والمؤشر وسكرول الجدول.
+  const refreshSection = () => {
+    const section = $('#work-orders-section');
+    if (!section) { render(); return; }
+    const active = document.activeElement;
+    const focusId = active && section.contains(active) ? active.id : '';
+    const caret = focusId === 'work-search' ? active.selectionStart : null;
+    const tableScrollLeft = section.querySelector('.orders-scroll')?.scrollLeft || 0;
+    const y = window.scrollY;
+    const built = buildWorkOrders(scopedProduct, en);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = built.html;
+    section.replaceWith(tmp.firstElementChild);
+    bindWorkOrders(scopedProduct, en);
+    const scroller = $('#work-orders-section .orders-scroll');
+    if (scroller) scroller.scrollLeft = tableScrollLeft;
+    if (window.scrollY !== y) window.scrollTo(window.scrollX, y);
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      el?.focus({ preventScroll: true });
+      if (caret !== null && el?.setSelectionRange) {
+        try { el.setSelectionRange(caret, caret); } catch { /* خانة بلا مؤشر */ }
+      }
+    }
+  };
   document.querySelectorAll('[data-work-status]').forEach((el) => el.addEventListener('click', () => {
-    state.workStatus = state.workStatus === el.dataset.workStatus ? '' : el.dataset.workStatus; preserveUi(renderWorkOrders);
+    state.workStatus = state.workStatus === el.dataset.workStatus ? '' : el.dataset.workStatus; refreshSection();
   }));
-  $('#work-product')?.addEventListener('change', (e) => { state.workProduct = e.target.value; preserveUi(renderWorkOrders); });
-  $('#work-region')?.addEventListener('change', (e) => { state.workRegion = e.target.value; preserveUi(renderWorkOrders); });
-  $('#work-search')?.addEventListener('input', (e) => {
-    state.workSearch = e.target.value; const v = e.target.value; preserveUi(renderWorkOrders);
-    const el = $('#work-search'); el.focus({ preventScroll: true }); el.setSelectionRange(v.length, v.length);
+  $('#work-product')?.addEventListener('change', (e) => {
+    if (scopedProduct) { if (e.target.value && e.target.value !== scopedProduct) navigate('product', e.target.value); return; }
+    state.workProduct = e.target.value; refreshSection();
   });
-  bindTable(queue);
+  $('#work-region')?.addEventListener('change', (e) => { state.workRegion = e.target.value; refreshSection(); });
+  $('#work-search')?.addEventListener('input', (e) => {
+    state.workSearch = e.target.value; refreshSection();
+  });
+  bindTable();
+}
+function renderWorkOrders() {
+  const built = buildWorkOrders();
+  $('#content').innerHTML = `<div class="dorvilo-page">${built.html}</div>`;
+  bindWorkOrders();
 }
 
 function ordersTable(orders, fst, en = false, opts = {}) {
