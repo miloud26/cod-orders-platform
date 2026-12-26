@@ -281,6 +281,14 @@
       "destination": "/api/app-page?view=product"
     },
     {
+      "source": "/delivery-companies",
+      "destination": "/api/app-page?view=delivery-companies"
+    },
+    {
+      "source": "/delivery-companies/",
+      "destination": "/api/app-page?view=delivery-companies"
+    },
+    {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login",
       "destination": "/api/tenant-page?tenant=:tenant&view=login"
     },
@@ -415,14 +423,6 @@
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/",
       "destination": "/api/tenant-page?tenant=:tenant&view=overview"
-    },
-    {
-      "source": "/delivery-companies",
-      "destination": "/api/app-page?view=delivery-companies"
-    },
-    {
-      "source": "/delivery-companies/",
-      "destination": "/api/app-page?view=delivery-companies"
     },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/delivery-companies",
