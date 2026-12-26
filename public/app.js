@@ -610,12 +610,12 @@ function parseRoute() {
 }
 // عامل التأكيد يرى فقط: نظرة عامة، إحصائيات المنتجات، التتبع والشحن،
 // أسعار الشحن. أي قسم آخر يُعاد لنظرة عامة ولو كُتب رابطه يدويًا.
-const CONFIRMATION_VIEWS = ['overview', 'orders', 'search', 'earnings', 'product', 'shipments', 'fees'];
+const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settings'];
 function applyRoute() {
   const prevView = state.view, prevProduct = state.product;
   const r = parseRoute();
-  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'overview'; state.product = null; }
-  else if (((r.view === 'members' || r.view === 'settings' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
+  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(r.view)) { state.view = 'orders'; state.product = null; }
+  else if (((r.view === 'members' || r.view === 'channels' || r.view === 'apps') && !isAdmin()) || (r.view === 'orders' && !['admin','confirmation'].includes(state.user?.role))) { state.view = 'overview'; state.product = null; }
   else if (r.view === 'fees' && isAdmin()) { state.view = 'overview'; state.product = null; }
   else { state.view = r.view; state.product = r.product; }
   if (prevView !== state.view || prevProduct !== state.product) {
@@ -882,8 +882,8 @@ const bindMetaSyncBtns = () => document.querySelectorAll('[data-meta-sync-app]')
 // «الطلبيات» من أول لحظة، لا نظرة عامة ولا عدّادات محذوفة.
 let bootstrapDataReady = false;
 function pageHeading() {
-  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'التتبع والشحن' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: 'الإعدادات', search: 'البحث' };
-  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: 'Settings', search: 'Search' };
+  const titles = { overview: 'نظرة عامة', orders: 'الطلبيات', earnings: 'أرباحك', product: state.product || 'منتج', products: 'المنتجات', shipments: isConfirmation() ? 'الطلبات والتتبع' : (isAdmin() ? 'الطلبات والتتبع' : 'الشحنات والتتبع'), fees: 'أسعار الشحن', inventory: 'المخزون', payouts: 'معاملات مالية', channels: 'قنوات البيع', apps: isAdmin() ? 'الإعلانات' : 'التطبيقات', members: 'الأعضاء والعمال', settings: isAdmin() ? 'الإعدادات' : 'حسابي', search: 'البحث' };
+  const titlesEn = { overview: 'Overview', orders: 'Orders work queue', earnings: 'Your earnings', product: state.product || 'Product', products: 'Products', shipments: isAdmin() ? 'Orders & tracking' : 'Shipments & tracking', fees: 'Shipping fees', inventory: 'Inventory', payouts: 'Financial transactions', channels: 'Sales channels', apps: isAdmin() ? 'Ads' : 'Apps', members: 'Members & workers', settings: isAdmin() ? 'Settings' : 'My account', search: 'Search' };
   const en = state.adminLang === 'en';
   const adminHome = isAdmin() && state.view === 'overview';
   return {
@@ -1386,17 +1386,17 @@ function renderNav() {
       count: state.orders.filter((o) => o.product === p).length,
     })).join('') || '<div class="nav-section">لا منتجات بعد</div>'}</div></div>
   </details>`;
-  let html = navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
+  let html = '';
   if (isConfirmation()) {
-    // الجانب لعامل التأكيد حرفيًا: نظرة عامة، إحصائيات المنتجات،
-    // التتبع والشحن، أسعار الشحن — أي شيء آخر لا يراه.
+    // الجانب لعامل التأكيد حرفيًا: الطلبيات، البحث، الطلبات والتتبع،
+    // أرباحك، حسابي — أي شيء آخر لا يراه.
     html += navItem({ view: 'orders', icon: 'orders', label: 'الطلبيات', count: state.orders.filter((o) => !isUploadedOrder(o) && !o.hidden_from_table).length });
     html += navItem({ view: 'search', icon: 'search', label: 'البحث' });
+    html += navItem({ view: 'shipments', icon: 'shipments', label: 'الطلبات والتتبع', count: state.shipments.length });
     html += navItem({ view: 'earnings', icon: 'earnings', label: 'أرباحك' });
-    html += productStatsNav;
-    html += navItem({ view: 'shipments', icon: 'shipments', label: 'التتبع والشحن', count: state.shipments.length });
-    html += navItem({ view: 'fees', icon: 'fees', label: 'أسعار الشحن' });
+    html += navItem({ view: 'settings', icon: 'settings', label: 'حسابي' });
   } else if (isAdmin()) {
+    html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
     // للمدير فقط: «المنتجات» ثم «إحصائيات المنتجات» تحتها مباشرة،
     // و«أسعار الشحن» محذوفة للمدير وحده من الجانب والرابط المباشر،
     // وباقي الأدوار يبقى تابها وصفحتها كما كانا.
@@ -1413,6 +1413,7 @@ function renderNav() {
     html += navItem({ view: 'members', icon: 'members', label: 'الأعضاء والعمال' });
     html += navItem({ view: 'settings', icon: 'settings', label: 'الإعدادات' });
   } else {
+    html += navItem({ view: 'overview', icon: 'overview', label: 'نظرة عامة', count: state.orders.length });
     html += productStatsNav;
     html += navItem({ view: 'products', icon: 'products', label: 'المنتجات', count: (state.catalog || []).length });
     html += '<div class="nav-section">التوصيل والإدارة</div>';
@@ -1826,12 +1827,12 @@ function render(opts = {}) {
   return preserveUi(() => renderNow(), opts);
 }
 function renderNow() {
-  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'overview'; state.product = null; }
+  if (isConfirmation() && !CONFIRMATION_VIEWS.includes(state.view)) { state.view = 'orders'; state.product = null; }
   const dorviloAdminHome = isAdmin() && state.view === 'overview';
   document.body.classList.toggle('drovia-admin-home', dorviloAdminHome);
   // قالب KORVEX لبقية واجهات المدير وحده؛ الشريط الجديد وحده لكل
   // الأدوار. غير المدير لا يرى أي تعديل آخر من هذه الحزمة.
-  document.body.classList.toggle('dorvilo-admin', isAdmin());
+  document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation());
   document.body.classList.toggle('dorvilo-admin-product', isAdmin() && state.view === 'product');
   // favicon علامة اللوغو نفسها برابطين media في index.html:
   // القديمة الداكنة لتبويب Chrome الفاتح والجديدة الفاتحة
@@ -3154,7 +3155,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
   const orderStatusBar = workQueue ? `<div class="order-status-bar${selectedIds.length ? ' is-active' : ''}${selectedIds.length === 1 ? ' is-single' : ''}" id="order-status-bar" role="group" aria-label="${L('تغيير حالة الطلبات المحددة', 'Change selected orders status')}">
       <div class="order-status-actions">
         ${statusValues.map((v) => `<button type="button" class="order-status-chip quick-status${v === selectedStatus ? ' active' : ''}" data-status="${esc(v)}" aria-pressed="${v === selectedStatus}" title="${esc(statusLabel(v))}" style="--status-color:${statusColorAdmin(v || 'بدون حالة')}" ${selectedIds.length && canConfirm() ? '' : 'disabled'}>${esc(statusLabel(v))}</button>`).join('')}
-        <button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>
+        ${isAdmin() ? `<button type="button" class="order-status-chip virtual-delete-chip hide-btn" data-id="${oneSelected?.id ?? ''}" data-hidden="${oneSelected?.hidden_from_table ? 1 : 0}" title="${L('حذف افتراضي من الجدول فقط (دون حذف فعلي)', 'Virtual delete from the table only (not actual deletion)')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف افتراضي', 'Virtual delete')}</button>` : ''}
         ${isAdmin() ? `<button type="button" class="order-status-chip final-delete-chip bulk-inline-btn bulk-delete-btn" tabindex="${selectedIds.length ? 0 : -1}" title="${L('حذف نهائي من قاعدة البيانات للمحددة فقط، للمدير فقط', 'Permanent delete from the database, selected only, admin only')}" style="--status-color:#C92A2A" ${selectedIds.length ? '' : 'disabled'}>${L('حذف نهائي', 'Permanent delete')}</button>` : ''}
         ${canUploadOrders() ? `<button type="button" class="order-status-chip bulk-inline-btn bulk-ship-btn" tabindex="${selectedIds.length ? 0 : -1}" ${selectedIds.length ? '' : 'disabled'}>${L('رفع المحددة', 'Upload selected')} <b class="bulk-selected-count">${selectedIds.length}</b></button>` : ''}
         <button type="button" class="order-status-chip bulk-inline-btn export-selected-btn" tabindex="${selectedIds.length ? 0 : -1}" title="${L('تنزيل الطلبيات المحددة فقط', 'Download selected orders only')}" ${selectedIds.length ? '' : 'disabled'}>${L('تصدير الطلبيات', 'Export orders')} <b class="bulk-selected-count">${selectedIds.length}</b></button>
@@ -3179,7 +3180,7 @@ function ordersTable(orders, fst, en = false, opts = {}) {
       <td>${zoneCell(o, 'zone', o.wilaya || o.commune, '—')}</td>
       <td>${zoneCell(o, 'subzone', o.subzone_name || (o.wilaya ? o.commune : ''), L('غير محددة', 'Not set'))}</td>
       <td style="white-space:nowrap"><div class="cell-main">${esc(o.day || '')}</div><div class="cell-sub">${o.hour !== null && o.hour !== undefined ? String(o.hour).padStart(2,'0') + ':00' : ''}</div></td>
-      <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm()
+      <td>${(() => { const pp = orderPriceParts(o); return `${canConfirm() && !isConfirmation()
         ? `<input type="number" inputmode="decimal" class="price-inp" data-id="${o.id}" data-shipping="${pp.shipping ?? ''}" min="0" step="0.01" value="${pp.product ?? o.total}" title="${L('سعر المنتج وحده', 'Product price only')}" aria-label="${L('سعر المنتج وحده', 'Product price only')}" style="width:${workQueue ? 52 : 84}px">`
         : `<div class="cell-main" title="${L('سعر المنتج وحده', 'Product price only')}">${pp.product === null ? '—' : fmt(pp.product)}</div>`}
         <div class="cell-sub">${L('شحن', 'Shipping')}: ${pp.shipping === null ? '—' : fmt(pp.shipping)}</div>`; })()}</td>
@@ -4366,7 +4367,7 @@ function renderShipments() {
       <div class="ship-card-pay">${x.paid_to_customer ? '<span class="chip">مدفوع لك</span>' : '<span class="muted">غير مدفوع بعد</span>'}</div>`}
       <div class="ship-card-foot"><span class="muted">${esc(fmtDateTime(x.company_created_at))}${x.ref_number ? ' · ' + esc(x.ref_number) : ''}</span>${x.tracking_url ? `<a class="ship-card-track" href="${esc(x.tracking_url)}" target="_blank" rel="noopener" aria-label="تتبع الشحنة ${esc(x.code)} عند شركة التوصيل (يفتح في نافذة جديدة)">تتبع</a>` : ''}</div>
     </article>`;
-  $('#content').innerHTML = `${admin ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
+  $('#content').innerHTML = `${admin || confirmationView ? '<div class="dorvilo-page dorvilo-shipments">' : ''}
     ${periodBar(state.shipPeriod, 'ship-period-bar')}
     <div class="grid kpi">
       ${kpi('🏢', admin ? 'rgba(16,36,62,.08)' : 'rgba(124,58,237,.12)', uploadedCalc.uploadedCount, 'المرفوعة إلى الشركة في الفترة',
@@ -4390,7 +4391,7 @@ function renderShipments() {
     <div class="card table-card"><div class="toolbar"><h3>شحنات شركة التوصيل — ${cFilter === 'all' ? 'قيد التوصيل' : esc(allTowardStatuses.find(([c]) => c === cFilter)?.[1] || cFilter)} <span class="count">(${csShown.length} من أصل ${cs.length} قيد التوصيل)</span></h3>
       <div class="spacer"></div>
       <input id="company-search" type="search" name="company-search" autocomplete="off" aria-label="بحث الشحنات: كود، اسم، هاتف، مدينة، منتج" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
-      <button type="button" class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button></div>
+      ${confirmationView ? '' : '<button type="button" class="btn primary" id="refresh-company">↻ جلب كل البيانات من الشركة</button>'}</div>
       <div class="ship-status-chips">
         <button type="button" class="ship-status-chip ${cFilter === 'all' ? 'active' : ''}" data-ship-status="all" aria-pressed="${cFilter === 'all'}">كل قيد التوصيل <span class="n">${cs.length}</span></button>
         ${allTowardStatuses.map(([c, n]) => `<button type="button" class="ship-status-chip ${cFilter === c ? 'active' : ''}" data-ship-status="${c}" aria-pressed="${cFilter === c}">${esc(n)} <span class="n">${csCounts.get(c) || 0}</span></button>`).join('')}
@@ -5372,10 +5373,10 @@ function renderAccountSettings() {
       ${avatarHtml}
       <div class="account-head-text">
         <h3>حسابي</h3>
-        <p class="account-head-name">${esc(displayName)} <span class="chip">مدير</span>${personCode(u) ? ` <span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</p>
+        <p class="account-head-name">${esc(displayName)} <span class="chip">${esc(ROLE_AR[u.role] || u.role || '')}</span>${personCode(u) ? ` <span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</p>
         <p class="muted" dir="ltr" style="text-align:right">${esc(u.email || '—')}</p>
       </div>
-      <span class="chip grey">هذه الصفحة للمدير فقط</span>
+      ${isAdmin() ? '<span class="chip grey">إعدادات المدير والأتمتة للمدير فقط</span>' : '<span class="chip grey">بيانات حسابك فقط</span>'}
     </section>
     <div class="account-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:14px;align-items:start">
       <form class="card account-card" id="account-profile-form">
@@ -5402,8 +5403,8 @@ function renderAccountSettings() {
         <p class="muted">بعد الحفظ تُبطل كل الجلسات القديمة ويبقى هذا الجهاز وحده داخلًا.</p>
         <button class="btn primary full" type="submit">تغيير كلمة المرور</button>
       </form>
-      <div class="card account-card" id="admin-automation-card" style="grid-column:1/-1"><h3>قواعد الأتمتة بلا كود</h3>
-        <div id="admin-automation-body"><p class="muted">جارٍ التحميل…</p></div></div>
+      ${isAdmin() ? `<div class="card account-card" id="admin-automation-card" style="grid-column:1/-1"><h3>قواعد الأتمتة بلا كود</h3>
+        <div id="admin-automation-body"><p class="muted">جارٍ التحميل…</p></div></div>` : ''}
     </div>
   </div>`;
   const applyUser = (r) => {
@@ -5475,7 +5476,7 @@ function renderAccountSettings() {
     });
   };
   bindPasswordForm('#account-password-form', 'account-pw', 'account');
-  loadAdminAutomation();
+  if (isAdmin()) loadAdminAutomation();
 }
 // ضغط الصورة الشخصية في المتصفح: قصّ مربع من الوسط وتصغير إلى
 // 256px بصيغة WebP (أو JPEG)، فلا تُحفظ صورة خام كبيرة في القاعدة.
@@ -5504,7 +5505,7 @@ async function compressAvatar(file) {
 
 let editingAccIndex = -1;
 function renderSettings() {
-  if (isAdmin()) return preserveUi(renderAccountSettings);
+  if (isAdmin() || isConfirmation()) return preserveUi(renderAccountSettings);
 
   const s = state.settings;
   const channels = state.channels || [];

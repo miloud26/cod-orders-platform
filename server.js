@@ -524,14 +524,13 @@ const confirmationStats = (stats) => pickFields(stats, [
 const confirmationCatalogStats = (stats) => pickFields(stats || {}, [
   'uploaded', 'delivered', 'returned', 'inTransit', 'deliveryRate',
 ]);
+// كتالوج عامل التأكيد لاختيار المنتج المحلي ومنتج الشركة فقط:
+// أسماء ومتغيرات وSKU، بلا إحصائيات منتجات ولا مخزون ولا مال.
 const confirmationCatalog = (catalog) => (catalog || []).map((pr) => ({
   id: pr.id, sheet_name: pr.sheet_name,
   variants: (pr.variants || []).map((v) => ({
     id: v.id, product_id: v.product_id, variant_name: v.variant_name, sku: v.sku,
-    stats: confirmationCatalogStats(v.stats),
   })),
-  unassigned: confirmationCatalogStats(pr.unassigned),
-  stats: confirmationCatalogStats(pr.stats),
 }));
 function confirmationSettings() {
   const full = publicSettings();
@@ -540,9 +539,7 @@ function confirmationSettings() {
     deliveryConfigured: full.deliveryConfigured,
     // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
     // بلا جملة ولا مخزون ولا كلمات إعلانات.
-    studies: (full.studies || []).map((st) => pickFields(st, [
-      'name', 'sheetKeywords', 'deliveryKeywords', 'colors', 'sizes',
-    ])),
+    studies: [],
     productWeights: {}, adAccounts: [], legacyAdAccounts: [], metaApps: [],
     metaConfigured: false,
   };
@@ -2389,11 +2386,11 @@ const server = createServer(async (req, res) => {
     // المدير حتى لا تظهر تعديلات الحزمة لأي دور آخر. كل عملية على
     // حساب الجلسة نفسه حصرًا: لا معرف في المسار أو الجسم يُقبل.
     if (path === '/api/account' && req.method === 'GET') {
-      if (!need('admin')) return;
+      if (!need('read')) return;
       return sendJson(res, 200, { user: ownAccount(user), superAdminSeparate: false });
     }
     if (path === '/api/account' && req.method === 'PATCH') {
-      if (!need('admin')) return;
+      if (!need('read')) return;
       const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
       if (!row) return fail(res, 404, 'الحساب غير موجود');
       for (const field of ['username', 'fullName', 'email']) {
@@ -2447,6 +2444,7 @@ const server = createServer(async (req, res) => {
       if (body.scope !== undefined && !['account', 'super'].includes(body.scope)) {
         return fail(res, 400, 'نطاق كلمة المرور غير معروف');
       }
+      if (body.scope === 'super' && user.role !== 'admin') return fail(res, 403, 'كلمة مرور المدير للمدير فقط');
       const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
       if (!row) return fail(res, 404, 'الحساب غير موجود');
       if (!verifyPassword(body.currentPassword || '', row.password_hash)) {
@@ -2599,12 +2597,15 @@ const server = createServer(async (req, res) => {
       const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(phoneProfileMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
       if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
-      const profile = refreshPhoneProfiles(db).get(normalizePhone(order.phone)) || null;
+      let profile = refreshPhoneProfiles(db).get(normalizePhone(order.phone)) || null;
+      if (profile && isConfirmation(user)) {
+        const ownIds = new Set(visibleOrders(user).map((o) => o.id));
+        profile = { ...profile, orders: (profile.orders || []).filter((o) => ownIds.has(o.id)) };
+      }
       return sendJson(res, 200, { profile });
     }
     if (path === '/api/crm/customers' && req.method === 'GET') {
-      if (!need('read')) return;
-      if (!['admin', 'confirmation'].includes(user.role)) return fail(res, 403, 'الزبائن للمدير وعامل التأكيد');
+      if (!need('admin')) return;
       const profiles = refreshPhoneProfiles(db);
       let customers = [...profiles.values()];
       if (isConfirmation(user)) {
@@ -2615,8 +2616,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { customers });
     }
     if (path === '/api/crm/tasks' && req.method === 'GET') {
-      if (!need('read')) return;
-      if (!['admin', 'confirmation'].includes(user.role)) return fail(res, 403, 'المهام للمدير وعامل التأكيد');
+      if (!need('admin')) return;
       const tasks = user.role === 'admin'
         ? db.prepare('SELECT * FROM crm_tasks ORDER BY (status = ?) ASC, due_at ASC, id DESC LIMIT 500').all('منجزة')
         : db.prepare('SELECT * FROM crm_tasks WHERE assignee_id = ? OR created_by_id = ? OR created_by = ? ORDER BY (status = ?) ASC, due_at ASC, id DESC LIMIT 500').all(user.id, user.id, user.username, 'منجزة');
@@ -2624,7 +2624,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { tasks, workers });
     }
     if (path === '/api/crm/tasks' && req.method === 'POST') {
-      if (!need('confirm')) return;
+      if (!need('admin')) return;
       if (typeof body.title !== 'string' || !body.title.trim()) return fail(res, 400, 'أدخل عنوان المهمة');
       const title = body.title.trim().slice(0, 200);
       for (const field of ['assigneeId', 'orderId']) {
@@ -2659,7 +2659,7 @@ const server = createServer(async (req, res) => {
     }
     const taskMatch = path.match(/^\/api\/crm\/tasks\/(\d+)$/);
     if (taskMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
-      if (!need('confirm')) return;
+      if (!need('admin')) return;
       const task = db.prepare('SELECT * FROM crm_tasks WHERE id = ?').get(Number(taskMatch[1]));
       if (!task) return fail(res, 404, 'المهمة غير موجودة');
       if (user.role !== 'admin' && task.assignee_id !== user.id && task.created_by_id !== user.id && task.created_by !== user.username)
@@ -2820,12 +2820,17 @@ const server = createServer(async (req, res) => {
       const q=(url.searchParams.get('q')||'').slice(0,200);
       const scope=isConfirmation(user)?new Set(visibleOrders(user).map(o=>o.id)):null;
       const found=searchCrm(db,q,{orderIds:scope});
-      return sendJson(res,200,{q,orders:attachOrderRisk(db,attachPhoneProfiles(found.orders)),companyShipments:found.companyShipments});
+      const searchOrders = attachOrderRisk(db,attachPhoneProfiles(found.orders)).map((o) => {
+        if (!isConfirmation(user)) return o;
+        const { assigned_to_id, assigned_at, assignment_source, worked_by_id, worked_at, confirmed_by_id, confirmed_at, sheet_data, dedupe_key, ...own } = o;
+        return own;
+      });
+      return sendJson(res,200,{q,orders:searchOrders,companyShipments:found.companyShipments});
     }
     if (path === '/api/crm/notifications' && req.method === 'GET') {
       if (!need('read')) return; runCrmAutomations();
       return sendJson(res,200,{notifications:listNotifications(db,user,100),callbacksDue:dueCallbacks(db,user),
-        telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
+        telegramConfigured:user.role==='admin'&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
     }
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
@@ -2896,7 +2901,11 @@ const server = createServer(async (req, res) => {
         return res.end(useGz ? bootHit.gz : bootHit.body);
       }
       const ordersRaw = visibleOrders(user);
-      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map(({ sheet_data, dedupe_key, ...o }) => stripNulls(o));
+      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw)).map((row) => {
+        const { sheet_data, dedupe_key, ...o } = row;
+        if (isConfirmation(user)) for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id','confirmed_at']) delete o[f];
+        return stripNulls(o);
+      });
       const catalog = listCatalog(db);
       const linkedOrders = ordersForLink();
       const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
@@ -2911,7 +2920,7 @@ const server = createServer(async (req, res) => {
         settings: settingsForUser(user),
         productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments, { catalog, linkedOrders, enrichedCompanyShipments: companyShipments })),
         products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
-        stats: isConfirmation(user) ? confirmationStats(stats) : stats,
+        stats: isConfirmation(user) ? {} : stats,
         statuses: PRE_SHIPMENT_STATUSES,
         channels: isConfirmation(user) ? [] : publicChannels(),
         payouts: user.role === 'admin' ? allPayouts(true) : [],
@@ -2931,7 +2940,7 @@ const server = createServer(async (req, res) => {
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
-      if (!need('read')) return;
+      if (!need('admin')) return;
       const own = visibleOrders(user); const ownShips = visibleShipments(user, allShipments(), own);
       const ownCompany = visibleCompanyShipments(user, db.prepare('SELECT * FROM company_shipments').all(), own, ownShips);
       return sendJson(res, 200, { productCatalog: catalogForUser(user, catalogWithStats(own, ownCompany)) });
@@ -3095,7 +3104,7 @@ const server = createServer(async (req, res) => {
       return fail(res, 403, 'حذف أو تعديل السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُحذف');
     }
     if (path === '/api/stats' && req.method === 'GET') {
-      if (!need('read')) return;
+      if (!need('admin')) return;
       const product = url.searchParams.get('product') || '';
       const orders = visibleOrders(user).filter((o) => !product || o.product === product);
       const stats = computeStats(orders, visibleShipments(user, allShipments(), visibleOrders(user)));
@@ -3205,7 +3214,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, count: ids.length });
     }
     if (path === '/api/orders/bulk-hide' && req.method === 'POST') {
-      if (!need('confirm')) return;
+      if (!need('admin')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
       if (body.orderIds.length > 1000) return fail(res, 400, 'طلبات محددة كثيرة جدًا (1000 كحد أقصى)');
       if (body.hidden !== undefined && typeof body.hidden !== 'boolean') return fail(res, 400, 'hidden يجب أن تكون true أو false');
@@ -3256,6 +3265,9 @@ const server = createServer(async (req, res) => {
       // والمشاهد لا يعدّل شيئًا.
       if (!can(user, 'confirm')) return fail(res, 403, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
       if (isConfirmation(user) && !orderBelongsToWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
+      if (isConfirmation(user) && ['price', 'delevery', 'total'].some((f) => body[f] !== undefined)) {
+        return fail(res, 403, 'تعديل السعر أو الشحن أو الإجمالي للمدير فقط');
+      }
       for (const field of ['status', 'calls', 'notes', 'order_notes', 'variant', 'wilaya', 'commune', 'subzone_name']) {
         if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
           return fail(res, 400, `حقل ${field} يجب أن يكون نصًا`);
@@ -3356,9 +3368,8 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 201, { channel: publicChannel(db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id)), sync });
     }
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
-      // زر تحديث الشيت الفوري لكل الأدوار، عامل التأكيد والمشاهد أيضًا؛
-      // الرد لعامل التأكيد بلا قنوات ولا روابط كما في bootstrap.
       if (!need('read')) return;
+      if (isConfirmation(user) && !body.dueOnly) return fail(res, 403, 'مزامنة قنوات البيع يدويًا للمدير فقط');
       return sendJson(res, 200, { results: await syncAllChannels(user, { dueOnly: !!body.dueOnly }),
         channels: isConfirmation(user) ? [] : publicChannels() });
     }
@@ -3409,7 +3420,8 @@ const server = createServer(async (req, res) => {
 
     // --- مزامنة واستيراد/تصدير ---
     if (path === '/api/sync/sheet' && req.method === 'POST') {
-      if (!need('read')) return; // تحديث الشيت الفوري لكل الأدوار
+      if (!need('read')) return;
+      if (isConfirmation(user) && !body.dueOnly) return fail(res, 403, 'مزامنة الشيت يدويًا للمدير فقط');
       // مسار سحب واحد حرفيًا: إن وُجدت قنوات بيع نشطة تُسحب هي وحدها،
       // ولا يُسحب الشيت المباشر معها في نفس الضغطة أبدًا (ذلك ما كرّر
       // كل الطلبيات). بلا قنوات نشطة يكون الشيت المباشر هو المسار.
@@ -3524,7 +3536,7 @@ const server = createServer(async (req, res) => {
       // وزر تحديث الشركة الفوري لكل الأدوار؛ خدمات/قوائم الشركة
       // لعامل الشحن وحده، ورد التحديث منقّى لعامل التأكيد بلا مال.
       const confirmationDeliveryRead = isConfirmation(user)
-        && (path === '/api/delivery/shipment' || path === '/api/delivery/fees');
+        && path === '/api/delivery/shipment';
       const confirmationShip = isConfirmation(user) && req.method === 'POST'
         && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk');
       if (path === '/api/delivery/products' || confirmationDeliveryRead || confirmationShip) { if (!need('read')) return; }
@@ -3581,6 +3593,7 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
       }
       if (path === '/api/delivery/fees' && req.method === 'POST') {
+        if (isConfirmation(user)) return fail(res, 403, 'أسعار الشحن للمدير فقط');
         for (const field of ['recipientZoneId', 'recipientSubzoneId', 'serviceId', 'senderZoneId', 'senderSubzoneId']) {
           if (body[field] !== undefined && body[field] !== null && body[field] !== ''
             && (!Number.isInteger(Number(body[field])) || Number(body[field]) <= 0)) {
@@ -3659,6 +3672,7 @@ const server = createServer(async (req, res) => {
         // والجلب المستحق مرة كل 5 دقائق من دورة الواجهة الصامتة.
         const dueOnly = !!body.dueOnly;
         if (!need('read')) return;
+        if (isConfirmation(user) && !dueOnly) return fail(res, 403, 'جلب بيانات شركة التوصيل يدويًا للمدير فقط');
         const result = await syncCompanyShipments(user, { dueOnly });
         refreshPhoneProfiles(db);
         // السحب المكتشف أثناء التحديث مالٌ: يخرج للمدير وحده، لا لعامل التأكيد
@@ -3914,7 +3928,7 @@ const server = createServer(async (req, res) => {
       const force = url.searchParams.get('force') === '1';
       // عامل التأكيد: زر التحديث الفوري فقط (force) يسحب ويحفظ اللقطة،
       // والرد تأكيد تحديث وحده بلا إنفاق ولا حملات؛ القراءة محجوبة.
-      if (isConfirmation(user) && !force) return fail(res, 403, 'إنفاق الإعلانات غير متاح لعامل التأكيد');
+      if (isConfirmation(user)) return fail(res, 403, 'إنفاق الإعلانات غير متاح لعامل التأكيد');
       const sources = collectMetaSources();
       if (!sources.length) {
         return fail(res, 400, 'Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات');

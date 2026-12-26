@@ -9,7 +9,7 @@ export const PERMISSIONS = {
   read: ['admin', 'confirmation'],
   confirm: ['admin', 'confirmation'],          // حالات ما قبل الشحن والملاحظات
   ship: ['admin', 'confirmation'],                  // الرفع والأسعار والتتبع
-  sync: ['admin', 'confirmation'],  // مزامنة/استيراد الطلبات
+  sync: ['admin'],  // مزامنة/استيراد الطلبات يدويًا للمدير فقط
   admin: ['admin'],                             // الأعضاء والإعدادات
 };
 export const can = (user, perm) => !!user && user.active && (PERMISSIONS[perm] || []).includes(user.role);

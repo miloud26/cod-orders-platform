@@ -339,8 +339,7 @@ try {
     !!workerForceRefresh?.id && workerForceRefresh.id === adminForceRefresh?.id
       && workerForceRefresh.issuedAt === adminForceRefresh.issuedAt
       && bootWorker.status === 200 && bootIds(bootWorker) === bootIds(boot1)
-      && bootWorker.data.stats.total === boot1.data.stats.total
-      && bootWorker.data.stats.confirmed === boot1.data.stats.confirmed
+      && Object.keys(bootWorker.data.stats || {}).length === 0
       && appJsAuto.includes('handleForceRefresh(r.forceRefresh)')
       && appJsAuto.includes('`forceRefresh:${state.user.id}`')
       && appJsAuto.includes('if (await autoRefreshData()) localStorage.setItem(key, signal.id)'),
@@ -2786,9 +2785,9 @@ try {
       && r.data.settings.metaConfigured === false
       && (r.data.settings.metaApps || []).length === 0
       && (r.data.settings.adAccounts || []).length === 0
-      && (r.data.settings.studies || []).every((st) => !('wholesale' in st) && !('stock' in st) && !('adsKeywords' in st))
-      && typeof r.data.stats.confirmationRate === 'number'
-      && typeof r.data.stats.deliveryRate === 'number'
+      && (r.data.settings.studies || []).length === 0
+      && Object.keys(r.data.stats || {}).length === 0
+      && r.data.orders.every((o) => !('assigned_to_id' in o) && !('worked_by_id' in o))
       && !('confirmedValue' in r.data.stats) && !('totalValue' in r.data.stats)
       && !('collected' in r.data.stats) && !('paidToCustomer' in r.data.stats)
       && !workerMoneyJson.includes('customer_due')
@@ -2803,8 +2802,8 @@ try {
     JSON.stringify({ payouts: r.data.payouts?.length, channels: r.data.channels?.length,
       meta: r.data.settings.metaConfigured }));
   const workerBlocked = [];
-  for (const path of ['/api/payouts', '/api/payouts/1', '/api/channels',
-    '/api/meta/spend?preset=last_30d', '/api/export/csv', '/api/users', '/api/apps']) {
+  for (const path of ['/api/payouts', '/api/payouts/1', '/api/channels', '/api/products', '/api/stats', '/api/crm/customers', '/api/crm/tasks',
+    '/api/meta/spend?preset=last_30d', '/api/meta/spend?preset=last_30d&force=1', '/api/export/csv', '/api/users', '/api/apps']) {
     const blocked = await call(path, { cookie: confirmWorker });
     workerBlocked.push(`${path}:${blocked.status}`);
   }
@@ -2812,29 +2811,35 @@ try {
     name: 'Meta Ads مؤقت', token: 'fake-token-for-test-only', adAccounts: ['111'] } });
   const tempMetaAppId = r.data.app.id;
   r = await call('/api/meta/spend?preset=last_30d&force=1', { cookie: confirmWorker });
-  check('عامل التأكيد: تحديث Ads Manager الفوري بلا إنفاق في الرد',
-    r.status === 200 && r.data.refreshedOnly === true
-      && !('campaigns' in r.data) && !('grossSpend' in r.data) && !('totalSpend' in r.data),
+  check('عامل التأكيد: Ads Manager محجوب قراءة وتحديثًا',
+    r.status === 403 && !('campaigns' in r.data) && !('grossSpend' in r.data),
     JSON.stringify(r.data));
   await call(`/api/apps/meta-ads/${tempMetaAppId}`, { method: 'DELETE', cookie: admin });
   r = await call('/api/products', { cookie: confirmWorker });
-  check('عامل التأكيد: الأقسام المحجوبة مرفوضة من الخادم والمنتجات بلا سعر شراء',
-    workerBlocked.every((x) => x.endsWith(':403'))
-      && r.status === 200
-      && !JSON.stringify(r.data).includes('purchase_price')
-      && !JSON.stringify(r.data).includes('campaign_names')
-      && serverJs.includes('confirmationDeliveryRead')
-      && serverJs.includes("path === '/api/delivery/shipment' || path === '/api/delivery/fees'"),
-    workerBlocked.join(' '));
+  const workerAccount = await call('/api/account', { cookie: confirmWorker });
+  const workerEarningsOwn = await call('/api/workers/me/earnings', { cookie: confirmWorker });
+  const workerManualSync = await call('/api/sync/sheet', { method: 'POST', cookie: confirmWorker, body: {} });
+  const workerImport = await call('/api/import/csv', { method: 'POST', cookie: confirmWorker, body: { csv: 'x' } });
+  const workerFees = await call('/api/delivery/fees', { method: 'POST', cookie: confirmWorker, body: { recipientZoneId: 1, recipientSubzoneId: 1 } });
+  const workerHide = await call('/api/orders/bulk-hide', { method: 'POST', cookie: confirmWorker, body: { orderIds: [1] } });
+  const workerDelete = await call('/api/orders/bulk-delete', { method: 'POST', cookie: confirmWorker, body: { orderIds: [1] } });
+  const workerOwnOrderId = (await call('/api/bootstrap', { cookie: confirmWorker })).data.orders[0]?.id;
+  const workerNotePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { order_notes: 'ملاحظة عامل التأكيد' } });
+  const workerPricePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { price: 1 } });
+  const workerAccountPatch = await call('/api/account', { method: 'PATCH', cookie: confirmWorker, body: { fullName: 'عامل التأكيد الأول' } });
+  check('عامل التأكيد فعليًا: حسابه وأرباحه فقط، وكل المحجوب 403 من الخادم',
+    workerBlocked.every((x) => x.endsWith(':403')) && r.status === 403
+      && workerAccount.status === 200 && workerAccount.data.user.role === 'confirmation'
+      && workerEarningsOwn.status === 200
+      && workerManualSync.status === 403 && workerImport.status === 403
+      && workerFees.status === 403 && workerHide.status === 403 && workerDelete.status === 403
+      && workerNotePatch.status === 200 && workerPricePatch.status === 403 && workerAccountPatch.status === 200,
+    workerBlocked.join(' ') + ` account=${workerAccount.status} earn=${workerEarningsOwn.status} sync=${workerManualSync.status} import=${workerImport.status} fees=${workerFees.status} hide=${workerHide.status} del=${workerDelete.status}`);
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
-    appJs.includes("const CONFIRMATION_VIEWS = ['overview', 'orders', 'search', 'earnings', 'product', 'shipments', 'fees']")
-      && appJs.includes("label: 'التتبع والشحن'")
-      && appJs.includes("label: 'أسعار الشحن'")
-      && appJs.includes('confirmationKpis')
-      && appJs.includes("'الطلبات المرفوعة إلى شركة التوصيل', '', 'uploaded'")
-      && appJs.includes("'الطلبات الواردة', '', 'incoming'")
-      && appJs.includes('`الطلبات المستلمة (${deliveryRate}%)`')
-      && appJs.includes("['uploaded', 'incoming', 'confirmed', 'delivered', 'inTransit', 'returned']")
+    appJs.includes("const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settings']")
+      && appJs.includes("label: 'الطلبات والتتبع'")
+      && appJs.includes("label: 'أرباحك'") && appJs.includes("label: 'حسابي'")
+      && appJs.includes("document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation())")
       && appJs.includes("const canUploadOrders = () => ['admin', 'confirmation']")
       && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
       && appJs.includes('bulk-ship-btn')
@@ -3024,7 +3029,7 @@ try {
       && !appJs.includes('rgba(12,133,153') && appJs.includes("donut(adminDeliveryRate, '#1E7A46'")
       && appJs.includes('adminCustomDraftFrom') && appJs.includes('adminFocusKey')
       && appJs.includes('dorvilo-admin-modal') && droviaStylesCss.includes('.dorvilo-admin-modal .info-banner')
-      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=242') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
+      && indexHtml.includes('/brand.css?v=3') && indexHtml.includes('/styles.css?v=92') && indexHtml.includes('/app.js?v=243') && indexHtml.includes('href="/favicon-light.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: light)"') && indexHtml.includes('href="/favicon-dark.svg?v=2"') && indexHtml.includes('media="(prefers-color-scheme: dark)"') && indexHtml.includes('/brand-dark.css?v=1') && indexHtml.includes("'search'") && indexHtml.includes("search:'البحث'") && droviaStylesCss.includes('#sidebar .nav-dropdown summary .ic{color:#FF8A5C;width:22px;height:22px') && droviaStylesCss.includes('navDropIn') && appJs.includes('navStatsOpen') && droviaStylesCss.includes('navDropIn') && appJs.includes('pwa-btn') && appJs.includes('pwa-label') && droviaStylesCss.includes('#sidebar.collapsed .dorvilo-pwa-actions .pwa-label') && !appJs.includes('تثبيت المنصة على الجهاز</button>') && appJs.includes('member-add-grid') && appJs.includes('member-cards') && droviaStylesCss.includes('.member-card{width:100%') && !droviaStylesCss.includes('.dorvilo-members table{min-width:620px}') && indexHtml.includes('id="dorvilo-bar"') && !indexHtml.includes('global-search') && !indexHtml.includes('id="topbar"') && appJs.includes('apply.disabled = !') && appJs.includes("const to = $('#admin-custom-to')?.value || localDateStr()") && droviaStylesCss.includes('.drovia-date-apply:disabled') && indexHtml.includes('class="boot-logo dorvilo-logo-img"') && appJs.includes('viewBox="0 0 128 128"') && droviaStylesCss.includes('.donut-center{position:absolute;inset:0;width:100%;height:100%') && !droviaStylesCss.includes('.drovia-home .donut-center{font-variant-numeric:tabular-nums;max-width') && appJs.includes('routeSkeletonHtml') && appJs.includes('orders-skeleton') && indexHtml.includes('orders-skeleton'));
   // ===== حزمة KORVEX: استيراد خارجي/تصدير محدد/أدوار/فقاعات/مدفوعات =====
   const bootBefore = await call('/api/bootstrap', { cookie: admin });
   const existingOrder = bootBefore.data.orders[0];
@@ -3197,8 +3202,8 @@ try {
   const bootAdminMain = await call('/api/bootstrap', { cookie: adminMain });
   const membersList = await call('/api/users', { cookie: adminMain });
   const bootViewerOwn = await call('/api/bootstrap', { cookie: viewer });
-  check('حسابي للمدير فقط: بريد واسم وصورة تُحفظ وتظهر لصاحبها، والجلسة القديمة تُبطل عند تغيير الاسم',
-    accountViewer.status === 403 && accountConfirm.status === 403
+  check('حسابي لصاحبه مديرًا أو عامل تأكيد: بريد واسم وصورة تُحفظ وتظهر لصاحبها، والجلسة القديمة تُبطل عند تغيير الاسم',
+    accountViewer.status === 403 && accountConfirm.status === 200 && accountConfirm.data.user.role === 'confirmation'
       && profileNoCurrent.status === 403 && profileSaved.status === 200
       && profileSaved.data.user.username === 'admin-main' && profileSaved.data.user.fullName === 'ميلود المدير' && profileSaved.data.user.displayName === 'ميلود المدير' && /^ADM-\d{3}$/.test(profileSaved.data.user.personCode)
       && profileSaved.data.user.email === 'admin@example.com'
@@ -3275,13 +3280,14 @@ try {
   const adminFresh = (await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'admin-pass-1' } })).cookie;
   const weakUser = await call('/api/users', { method: 'POST', cookie: adminFresh, body: { username: 'weak1', password: 'weak', role: 'viewer' } });
   check('سياسة كلمة مرور قوية عند الإنشاء', weakUser.status === 400);
-  const customersRes = await call('/api/crm/customers', { cookie: worker2 });
+  const customersRes = await call('/api/crm/customers', { cookie: adminFresh });
+  const customersWorker = await call('/api/crm/customers', { cookie: worker2 });
   const customersViewer = await call('/api/crm/customers', { cookie: (await call('/api/login', { method: 'POST', body: { username: 'viewer1', password: 'viewer-pass-1' } })).cookie });
-  check('CRM زبائن بالهاتف للمدير/التأكيد وممنوع المشاهد وبلا مال',
-    customersRes.status === 200 && Array.isArray(customersRes.data.customers) && customersViewer.status === 403
+  check('CRM زبائن بالهاتف للمدير فقط وممنوع التأكيد والمشاهد وبلا مال',
+    customersRes.status === 200 && Array.isArray(customersRes.data.customers) && customersWorker.status === 403 && customersViewer.status === 403
       && !JSON.stringify(customersRes.data).includes('purchase'));
-  const taskRes = await call('/api/crm/tasks', { method: 'POST', cookie: worker2, body: { title: 'اتصال متابعة اختبار', type: 'اتصال', dueAt: '2026-12-26T10:00', phone: '0910000000' } });
-  const taskDone = taskRes.data.task ? await call(`/api/crm/tasks/${taskRes.data.task.id}`, { method: 'PATCH', cookie: worker2, body: { status: 'منجزة' } }) : { status: 0 };
+  const taskRes = await call('/api/crm/tasks', { method: 'POST', cookie: adminFresh, body: { title: 'اتصال متابعة اختبار', type: 'اتصال', dueAt: '2026-12-26T10:00', phone: '0910000000' } });
+  const taskDone = taskRes.data.task ? await call(`/api/crm/tasks/${taskRes.data.task.id}`, { method: 'PATCH', cookie: adminFresh, body: { status: 'منجزة' } }) : { status: 0 };
   check('CRM مهام إنشاء وإنجاز', taskRes.status === 201 && taskDone.status === 200 && taskDone.data.task.status === 'منجزة');
   const auditRes = await call('/api/crm/audit', { cookie: adminFresh });
   const auditWorker = await call('/api/crm/audit', { cookie: worker2 });
