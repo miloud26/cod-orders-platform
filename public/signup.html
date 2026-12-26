@@ -18,9 +18,9 @@ label{display:block;font-weight:850;font-size:14px;margin-bottom:16px}
 input{display:block;width:100%;margin-top:7px;min-height:48px;padding:11px 14px;border:1.5px solid #D7DEE5;border-radius:10px;background:#fff;color:#10243E;font:inherit;font-weight:700;transition:border-color .15s ease,box-shadow .15s ease}
 input:focus{outline:none;border-color:#F04E02;box-shadow:0 0 0 4px rgba(240,78,2,.14)}
 input.is-available{border-color:#1E7A46}input.is-available:focus{box-shadow:0 0 0 4px rgba(30,122,70,.15)}
-input.is-taken,input.is-invalid{border-color:#C92A2A}input.is-taken:focus,input.is-invalid:focus{box-shadow:0 0 0 4px rgba(201,42,42,.14)}
+input.is-taken,input.is-invalid{border-color:#C92A2A}input.is-unknown{border-color:#D7DEE5}input.is-unknown:focus{box-shadow:0 0 0 4px rgba(91,107,127,.14)}input.is-taken:focus,input.is-invalid:focus{box-shadow:0 0 0 4px rgba(201,42,42,.14)}
 .username-status{display:block;min-height:22px;margin-top:6px;font-size:13px;font-weight:800;color:#5B6B7F}
-.username-status.is-available{color:#1E7A46}.username-status.is-taken,.username-status.is-invalid{color:#C92A2A}
+.username-status.is-available{color:#1E7A46}.username-status.is-taken,.username-status.is-invalid{color:#C92A2A}.username-status.is-unknown{color:#5B6B7F}
 button{width:100%;min-height:50px;border:1.5px solid #FE5905;border-radius:10px;background:linear-gradient(180deg,#FE6A1F,#F04E02);color:#fff;font:inherit;font-weight:950;cursor:pointer;box-shadow:0 12px 26px rgba(254,89,5,.28);transition:transform .15s ease,box-shadow .15s ease,opacity .15s ease}
 button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 16px 32px rgba(254,89,5,.34)}button:disabled{opacity:.65;cursor:wait}
 button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
@@ -57,10 +57,11 @@ var RESERVED_USERNAMES=['www','api','admin','login','signup','pricing','overview
 function setUsernameStatus(state,message){
   usernameState=state;
   usernameStatus.textContent=message||'';
-  usernameStatus.className='username-status'+(state==='available'?' is-available':state==='taken'?' is-taken':state==='invalid'?' is-invalid':'');
+  usernameStatus.className='username-status'+(state==='available'?' is-available':state==='taken'?' is-taken':state==='invalid'?' is-invalid':state==='unknown'?' is-unknown':'');
   usernameInput.classList.toggle('is-available',state==='available');
   usernameInput.classList.toggle('is-taken',state==='taken');
   usernameInput.classList.toggle('is-invalid',state==='invalid');
+  usernameInput.classList.toggle('is-unknown',state==='unknown');
   if(state==='taken'||state==='invalid') usernameInput.setAttribute('aria-invalid','true');
   else usernameInput.removeAttribute('aria-invalid');
   signupBtn.disabled=(state==='checking'||state==='taken'||state==='invalid');

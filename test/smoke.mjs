@@ -4106,7 +4106,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview');
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members');
-  const appJsPersonal = await (await fetch(BASE + '/app.js?v=282')).text();
+  const appJsPersonal = await (await fetch(BASE + '/app.js?v=283')).text();
   const indexHtmlPersonal = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
   check('كل مستخدم جديد قاعدة فارغة مستقلة ورابطه بيوزرنايمه وعماله على رابطه ولا يرى بيانات غيره',
     tenantBoot0.data.orders.length === 0 && tenantBoot0.data.productCatalog.length === 0 && tenantBoot0.data.channels.length === 0
@@ -4121,7 +4121,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=282')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=283')
       && mainMembersPage.status === 200
       && indexHtmlPersonal.includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
@@ -4169,7 +4169,7 @@ try {
       && tenantApiUnknown.status === 404 && apiNotFoundPage.status === 404
       && vercelConfig.includes('/api/tenant-page?tenant=:tenant')
       && vercelConfig.includes('/api/not-found')
-      && !vercelConfig.includes('(?!') && !vercelConfig.includes('/?') && !vercelConfig.includes('|')
+      && vercelConfig.includes('"source": "/:path((?!api/).*)"') && (vercelConfig.match(/\(\?!/g)||[]).length===1 && !vercelConfig.includes('/?') && !vercelConfig.includes('|')
       && appJsPersonal.includes('هذا الرابط لبزنس آخر')
       && appJsPersonal.includes('if (!syncPersonalUrl()) return;'),
     `unknown=${unknownTenantPage.status} single=${unknownSinglePage.status} wrong=${wrongTenantPage.status} worker=${tenantWorkerPage.status}`);
@@ -4179,7 +4179,9 @@ try {
       && signupSource.includes("setUsernameStatus('unknown','تعذر التحقق الآن، سيتحقق النظام عند التسجيل')")
       && signupSource.includes("personalLink.dir='ltr'")
       && signupSource.includes("personalPathEl.dir='ltr'")
-      && signupSource.includes("err.dataset.field===id"));
+      && signupSource.includes("err.dataset.field===id")
+      && signupSource.includes('input.is-unknown{border-color:#D7DEE5}')
+      && signupSource.includes("usernameInput.classList.toggle('is-unknown',state==='unknown')"));
   check('دخول عربي بلا تحقق متصفح إنجليزي وتبديل البطاقة يمسح الخطأ والبيانات والعنوان يتغير',
     indexSource.includes('id="auth-form" class="auth-card" novalidate')
       && indexSource.includes("'أدخل اسم المستخدم'") && indexSource.includes("'أدخل كلمة المرور'")

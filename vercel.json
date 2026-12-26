@@ -380,7 +380,7 @@
       "destination": "/api/tenant-page?tenant=:tenant"
     },
     {
-      "source": "/:path*",
+      "source": "/:path((?!api/).*)",
       "destination": "/api/not-found"
     }
   ]
