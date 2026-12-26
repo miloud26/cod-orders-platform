@@ -1374,9 +1374,36 @@ function renderNav() {
   // الصفحة ولا تركيزها؛ استعادة حالة الواجهة هنا كانت تعيد سكرول
   // الصفحة القديمة بعد الانتقال لمنتج فتربك الواجهة وتقفز.
   const navEl = $('#nav');
+  // نفس بنية القائمة (الدور والمنتجات): حدّث النشط والعدّادات في
+  // مكانها فقط، بلا إعادة بناء القائمة ولا وميض، فيبقى السايد بار
+  // وموضع سكروله وتركيزه ثابتين ويتغير المحتوى وحده عند التنقل
+  // بين المنتجات. إعادة البناء عند تغيّر البنية فقط.
+  const navSig = [state.user?.role || '', ...state.products].join('|');
+  if (navEl?.children.length && navEl.dataset.sig === navSig) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const freshCounts = new Map([...tpl.content.querySelectorAll('.nav-item')].map((a) => [a.getAttribute('href'), a.querySelector('.nav-count')?.textContent]));
+    navEl.querySelectorAll('.nav-item').forEach((a) => {
+      const href = a.getAttribute('href');
+      const active = href === location.pathname;
+      a.classList.toggle('active', active);
+      if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      const countEl = a.querySelector('.nav-count');
+      if (countEl && freshCounts.has(href)) countEl.textContent = freshCounts.get(href) ?? '';
+    });
+    const dropdownNow = navEl.querySelector('.nav-dropdown');
+    if (dropdownNow) {
+      const summaryCount = dropdownNow.querySelector('summary .nav-count');
+      if (summaryCount) summaryCount.textContent = state.products.length;
+      if (state.view === 'product' && !dropdownNow.open) dropdownNow.open = true;
+      state.navStatsOpen = dropdownNow.open;
+    }
+    return;
+  }
   const navScrollTop = navEl?.scrollTop || 0;
   const sidebarScrollTop = $('#sidebar')?.scrollTop || 0;
   navEl.innerHTML = html;
+  navEl.dataset.sig = navSig;
   navEl.scrollTop = navScrollTop;
   const sidebarEl = $('#sidebar');
   if (sidebarEl) sidebarEl.scrollTop = sidebarScrollTop;
