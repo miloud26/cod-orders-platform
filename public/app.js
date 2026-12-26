@@ -64,6 +64,16 @@ const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u03
   .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
   .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+// بحث واحد في الطلبيات والتتبع والبحث: الهاتف بـ09 أو 9 أو +218،
+// والعربية بلا همزات/تاء مربوطة، وكود التتبع بأي حالة أحرف.
+const searchHit = (query, ...vals) => {
+  const q = normStatus(query);
+  if (!q) return true;
+  if (normStatus(vals.filter(Boolean).join(' ')).includes(q)) return true;
+  const core = String(query).replace(/\D/g, '').replace(/^218/, '').replace(/^0+/, '');
+  return core.length >= 3 && vals.some((v) => String(v ?? '').replace(/\D/g, '')
+    .replace(/^218/, '').replace(/^0+/, '').includes(core));
+};
 function isConfirmedStatus(status) {
   const st = normStatus(status);
   if (!st) return false;
@@ -1920,11 +1930,16 @@ async function renderSearch(){
     <div id="crm-search-results" aria-live="polite">${r?searchResultsHtml(r):'<div class="card empty">اكتب أي بيانات وابحث؛ النتيجة تعرض الطلبية وتاريخها كله مرحلة مرحلة.</div>'}</div>
   </div>`;
   bindSearchResults();
+  let searchTypingTimer=null;
+  $('#crm-search-q').addEventListener('input',()=>{
+    clearTimeout(searchTypingTimer);
+    searchTypingTimer=setTimeout(()=>$('#crm-search-form')?.requestSubmit(),350);
+  });
   $('#crm-search-form').addEventListener('submit',async(e)=>{
     e.preventDefault();state.searchQuery=$('#crm-search-q').value.trim();
     if(!state.searchQuery){state.searchResults=null;
-      $('#crm-search-results').innerHTML='<div class="card empty">اكتب رقم تتبع أو هاتفًا أو اسمًا أولًا، ثم اضغط بحث.</div>';
-      $('#crm-search-q').focus({preventScroll:true});return;}
+      $('#crm-search-results').innerHTML='<div class="card empty">اكتب أي بيانات وابحث؛ النتيجة تعرض الطلبية وتاريخها كله مرحلة مرحلة.</div>';
+      return;}
     const btn=e.target.querySelector('button[type=submit]');
     const seq=++searchRequestSeq;
     if(btn){btn.disabled=true;btn.textContent='جارٍ البحث…';}
@@ -3005,7 +3020,7 @@ function buildWorkOrders(scopedProduct = '', en = false) {
   const queue = base.filter((o) => (scopedProduct || !state.workProduct || o.product === state.workProduct)
     && (!state.workRegion || (o.wilaya || o.commune) === state.workRegion)
     && (!state.workStatus || (canonicalStatus(o.status) || 'بدون حالة') === state.workStatus)
-    && (!q || `${o.customer_name} ${o.phone} ${o.product} ${o.commune} ${o.wilaya}`.toLowerCase().includes(q)))
+    && searchHit(state.workSearch, o.id, o.customer_name, o.phone, o.product, o.commune, o.wilaya, o.subzone_name, o.status))
     .sort((a, b) => priority(a) - priority(b)
       || String(a.day || a.created_at || '').localeCompare(String(b.day || b.created_at || ''))
       || a.id - b.id);
@@ -4282,7 +4297,7 @@ function renderShipments() {
   const csCounts = new Map();
   for (const x of cs) csCounts.set(x.status_code, (csCounts.get(x.status_code) || 0) + 1);
   const allTowardStatuses = TOWARD_CUSTOMER_SHIP_STATUSES;
-  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && (!cSearch || [x.code, x.recipient_name, x.recipient_mobile, x.recipient_zone, sheetProductNameOf(x)].join(' ').includes(cSearch)));
+  const csShown = cs.filter((x) => (cFilter === 'all' || x.status_code === cFilter) && searchHit(cSearch, x.code, x.ref_number, x.recipient_name, x.recipient_mobile, x.recipient_zone, x.recipient_subzone, sheetProductNameOf(x), x.description, x.status_name, x.status_code));
   const cRows = isPhoneViewport() ? '' : csShown.map((x) => `<tr>
       <td><div class="cell-main"><a href="#" class="company-detail" data-code="${esc(x.code)}" aria-label="تفاصيل الشحنة ${esc(x.code)}">${esc(x.code)}</a></div><div class="cell-sub">${esc(x.ref_number || '')} ${esc(fmtDateTime(x.company_created_at))}</div></td>
       <td><div class="cell-main">${esc(x.recipient_name || '')}</div><div class="cell-sub">${esc(sheetProductNameOf(x) || '—')}</div><div class="cell-sub">${esc(x.recipient_mobile || '')} · ${esc(x.recipient_zone || '')} / ${esc(x.recipient_subzone || '')}</div></td>
@@ -4297,8 +4312,8 @@ function renderShipments() {
   // خارج هذا التاب، والفقاعات بعدّادات حقيقية والفلترة بها.
   const aFilterRaw = state.adminShipFilter || 'in-transit';
   const aFilter = aFilterRaw === 'in-transit' || towardCodes.has(aFilterRaw) ? aFilterRaw : 'in-transit';
-  const aShownAll = !admin ? [] : aFilter === 'in-transit' ? cs
-    : cs.filter((x) => x.status_code === aFilter);
+  const aShownAll = !admin ? [] : cs.filter((x) => (aFilter === 'in-transit' || x.status_code === aFilter)
+    && searchHit(cSearch, x.code, x.ref_number, x.recipient_name, x.recipient_mobile, x.recipient_zone, x.recipient_subzone, sheetProductNameOf(x), x.description, x.status_name, x.status_code));
   const aLimit = state.adminShipLimit || 200;
   const aShown = aShownAll.slice(0, aLimit);
   const aBubble = (value, label, count, color) => `<button type="button" class="status-pill dorvilo-ship-bubble ${aFilter === value ? 'active' : 'dim'}"
@@ -4348,6 +4363,7 @@ function renderShipments() {
     ${admin ? `<div class="card table-card dorvilo-ship-card"><div class="toolbar">
       <h3>الطلبات والتتبع — ${aFilter === 'in-transit' ? 'قيد التوصيل' : esc(allCompany.find((x) => x.status_code === aFilter)?.status_name || allTowardStatuses.find(([c]) => c === aFilter)?.[1] || aFilter)} <span class="count">(${aShownAll.length} من أصل ${cs.length} قيد التوصيل)</span></h3>
       <div class="spacer"></div>
+      <input id="company-search" type="search" name="company-search" autocomplete="off" aria-label="بحث الشحنات: كود، اسم، هاتف، مدينة، منتج" placeholder="بحث: كود، اسم، هاتف، مدينة، منتج" value="${esc(cSearch)}">
       <button type="button" class="btn primary" id="company-full-sync">سحب كل بيانات شركة التوصيل الآن</button></div>
       <div id="company-full-sync-progress" class="muted" role="status" aria-live="polite"></div>
       ${aBubbles}

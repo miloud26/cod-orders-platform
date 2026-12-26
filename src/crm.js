@@ -152,17 +152,36 @@ export function financeDiscrepancies(db){
 }
 
 export function searchCrm(db,q,{orderIds=null}={}){
-  const query=String(q||'').trim(); if(!query)return[];
-  const like=`%${query}%`, digits=query.replace(/\D/g,'');
-  let orders=db.prepare(`SELECT * FROM orders WHERE CAST(id AS TEXT)=? OR customer_name LIKE ? OR phone LIKE ?
-    OR product LIKE ? OR status LIKE ? OR wilaya LIKE ? OR commune LIKE ? OR notes LIKE ? OR order_notes LIKE ?
-    ORDER BY id DESC LIMIT 100`).all(query.replace(/^#/,''),like,digits?`%${digits}%`:like,like,like,like,like,like,like);
+  const query=String(q||'').trim(); if(!query)return{orders:[],companyShipments:[]};
+  // بحث واحد يطابق كما يكتب الإنسان: الهاتف بـ09 أو 9 أو +218،
+  // والعربية بلا همزات/تاء مربوطة، وكود التتبع بأي حالة أحرف.
+  // LIKE وحده كان يفشل في كل ذلك فبدا البحث لا يعمل.
+  const norm=(v)=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[\u064b-\u065f\u0670\u0640]/g,'')
+    .replace(/[إأآٱ]/g,'ا').replace(/ؤ/g,'و').replace(/ئ/g,'ي')
+    .replace(/ة/g,'ه').replace(/ى/g,'ي')
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');
+  const digitsOf=(v)=>String(v??'').replace(/\D/g,'');
+  const phoneCore=(v)=>digitsOf(v).replace(/^218/,'').replace(/^0+/,'');
+  const nq=norm(query), dq=digitsOf(query), core=phoneCore(query);
+  const hit=(...vals)=>{
+    const text=norm(vals.filter(Boolean).join(' '));
+    if(nq&&text.includes(nq))return true;
+    if(core.length>=3&&vals.some((v)=>phoneCore(v).includes(core)))return true;
+    if(dq&&vals.some((v)=>digitsOf(v).includes(dq)))return true;
+    return false;
+  };
+  let orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all()
+    .filter((o)=>String(o.id)===query.replace(/^#/,'')
+      ||hit(o.customer_name,o.phone,o.product,o.status,o.wilaya,o.commune,o.subzone_name,o.notes,o.order_notes,o.variant))
+    .slice(0,100);
   let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
-    FROM company_shipments WHERE code LIKE ? OR ref_number LIKE ? OR recipient_name LIKE ? OR recipient_mobile LIKE ?
-    OR sheet_product_name LIKE ? OR description LIKE ? ORDER BY updated_at DESC LIMIT 100`).all(like,like,like,digits?`%${digits}%`:like,like,like);}catch{}
+    FROM company_shipments ORDER BY updated_at DESC`).all()
+    .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
+    .slice(0,100);}catch{}
   const byId=new Map(orders.map(o=>[o.id,o]));
   for(const s of company){const id=Number(String(s.ref_number||'').replace(/^ORD-/,''));if(id&&!byId.has(id)){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
-  let result=[...byId.values()];
+  let result=[...byId.values()].slice(0,100);
   if(orderIds)result=result.filter(o=>orderIds.has(o.id));
   const allowedCodes=new Set(result.map(o=>`ORD-${o.id}`));
   return {orders:result,companyShipments:orderIds?company.filter(s=>allowedCodes.has(s.ref_number)):company};
