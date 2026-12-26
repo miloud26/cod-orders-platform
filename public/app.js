@@ -2917,20 +2917,25 @@ async function renderEarnings() {
   catch (err) { $('#content').innerHTML = `<div class="card"><p class="error">${esc(err.message)}</p></div>`; return; }
   if (state.view !== 'earnings') return;
   const c = e.compensation, st = e.stats;
-  $('#content').innerHTML = `<div class="dorvilo-page">
-    <div class="card dorvilo-work-filters"><h3>أرباحي · ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h3>
+  const salaryMode = c.type === 'salary';
+  $('#content').innerHTML = `<div class="dorvilo-page ${salaryMode ? 'salary-earnings-page' : ''}">
+    ${salaryMode ? `<section class="salary-earnings-card" aria-label="راتبك الشهري">
+      <div class="salary-earnings-head"><span class="salary-earnings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
+      <div><div class="salary-earnings-kicker">أرباحي · ${esc(personDisplayName(e.user))} <span dir="ltr">${esc(personCode(e.user))}</span></div>
+      <h3>راتبك الشهري الثابت</h3></div></div>
+      <div class="salary-earnings-amount">${fmt(e.due)} <span>${esc(c.currency)}</span></div>
+      <p>راتب شهري ثابت يُعرض كاملًا، ولا يتغير بعدد الطلبيات المستلمة أو المؤكدة.</p>
+    </section>` : `<div class="card dorvilo-work-filters"><h3>أرباحي · ${esc(personDisplayName(e.user))} <span class="chip" dir="ltr">${esc(personCode(e.user))}</span></h3>
       <div class="dorvilo-work-filter-grid">
         <label>من تاريخ<input type="date" id="earn-from" name="earn-from" value="${esc(from)}"></label>
         <label>إلى تاريخ<input type="date" id="earn-to" name="earn-to" value="${esc(to)}"></label>
         <button type="button" class="btn primary" id="earn-apply">تطبيق الفترة</button>
       </div></div>
-    <div class="card" style="text-align:center;padding:28px">
-      ${e.resetAt ? `<div class="muted">حسابك من جديد منذ ${esc(String(e.resetAt).replace('T', ' ').slice(0, 16))}</div>` : ''}
-      <div class="muted">${c.type === 'salary' ? 'راتبك الشهري' : 'أرباحي المستحقة في الفترة'}</div>
-      <div style="font-size:42px;font-weight:900;color:#D9480F">${c.type === 'commission' && !c.amount ? '—' : fmt(e.due) + ' ' + esc(c.currency)}</div>
-      <div class="muted">${c.type === 'salary' ? 'مفاهمتك راتب شهري ثابت'
-        : c.amount ? `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}` : `مبلغ العمولة غير مضبوط بعد من المدير · المحسوبة ${e.basisCount}`}</div>
-    </div>
+    <div class="card commission-earnings-card">
+      <div class="muted">أرباحي المستحقة في الفترة</div>
+      <div class="commission-earnings-amount">${!c.amount ? '—' : fmt(e.due) + ' ' + esc(c.currency)}</div>
+      <div class="muted">${c.amount ? `عمولة ${fmt(c.amount)} ${esc(c.currency)} على كل طلبية ${c.basis === 'confirmed' ? 'مؤكدة' : 'مستلمة'} · المحسوبة ${e.basisCount}` : `مبلغ العمولة غير مضبوط بعد من المدير · المحسوبة ${e.basisCount}`}</div>
+    </div>`}
     <div class="work-counters">
       <div class="work-counter"><b>${st.assigned}</b><span>طلبياتك</span></div>
       <div class="work-counter"><b>${st.confirmed}</b><span>مؤكدة</span></div>
@@ -2940,7 +2945,7 @@ async function renderEarnings() {
       <div class="work-counter"><b>${st.deliveryRate === null ? '—' : st.deliveryRate + '%'}</b><span>نسبة توصيلك</span></div>
     </div>
   </div>`;
-  $('#earn-apply').addEventListener('click', (e) => {
+  $('#earn-apply')?.addEventListener('click', (e) => {
     e.currentTarget.disabled = true; e.currentTarget.textContent = 'جارٍ التحميل…';
     state.earnFrom = $('#earn-from').value; state.earnTo = $('#earn-to').value; preserveUi(renderEarnings);
   });
@@ -4861,11 +4866,11 @@ async function renderMembers() {
       <button class="btn green member-add-btn" type="submit">إضافة العضو</button></div></form>
     <div class="member-list-head"><h3>الأعضاء <span class="count">(${users.length})</span></h3>
       <span class="chip" id="online-count">🟢 نشط الآن: ${onlineCount}</span></div>
-    <div class="member-cards">${users.map((u) => { const isSelf = Number(u.id) === Number(state.user?.id); return `<article class="card member-card">
+    <div class="member-cards">${users.map((u) => { const isSelf = Number(u.id) === Number(state.user?.id); let chosenProducts=[]; try { chosenProducts=JSON.parse(u.assigned_products||'[]'); } catch {} if (u.assigned_product && !chosenProducts.includes(u.assigned_product)) chosenProducts.push(u.assigned_product); const salaryMode = u.earnings?.compensation.type === 'salary'; return `<article class="card member-card">
       <div class="member-card-head">
         <div class="member-identity"><span data-presence="${u.id}">${presenceCell(u)}</span>
           <div><div class="cell-main">${esc(personDisplayName(u))} ${isSelf ? '<span class="chip">أنت</span>' : ''} ${personCode(u) ? `<span class="chip" dir="ltr">${esc(personCode(u))}</span>` : ''}</div>
-          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}${u.full_name || u.fullName ? '' : ' · أدخل الاسم الكامل'}${u.earnings?.resetAt ? ' · الحساب من جديد منذ ' + esc(String(u.earnings.resetAt).replace('T', ' ').slice(0, 16)) : ''}</div></div></div>
+          <div class="cell-sub">منذ ${esc(String(u.created_at).slice(0, 10))}${u.full_name || u.fullName ? '' : ' · أدخل الاسم الكامل'}</div></div></div>
         <div class="member-head-controls">
           <label class="member-field"><span>الدور</span><select class="role-sel" data-id="${u.id}" ${isSelf ? 'disabled title="لا يمكنك تغيير دور نفسك"' : ''}>
             ${!['admin','confirmation'].includes(u.role) ? `<option value="${u.role}" selected disabled>${esc(ROLE_AR[u.role] || u.role)} (قديم — اختر مدير أو عامل تأكيد)</option>` : ''}
@@ -4874,21 +4879,29 @@ async function renderMembers() {
           ${u.active ? '<span class="chip">مفعّل</span>' : '<span class="chip red">موقوف</span>'}
         </div>
       </div>
-      ${u.role === 'confirmation' ? `<div class="member-work-grid">
+      ${u.role === 'confirmation' ? `<div class="member-work-grid ${salaryMode ? 'salary-mode' : ''}" data-worker-grid="${u.id}">
         <label class="member-toggle"><input type="checkbox" class="prod-toggle" data-id="${u.id}" ${u.product_assignment_enabled ? 'checked' : ''}> عامل متخصص في منتجات محددة</label>
-        <label class="member-field"><span>المنتجات (اختيار متعدد)</span><select class="prod-sel" data-id="${u.id}" multiple size="4" ${u.product_assignment_enabled ? '' : 'disabled'}>
-          ${(state.usersProducts || []).map((pr) => {let chosen=[];try{chosen=JSON.parse(u.assigned_products||'[]')}catch{} if(u.assigned_product&&!chosen.includes(u.assigned_product))chosen.push(u.assigned_product);return `<option ${chosen.includes(pr) ? 'selected' : ''}>${esc(pr)}</option>`}).join('')}
-        </select></label>
-        <label class="member-field"><span>سقف يومي (فارغ = بلا سقف)</span><input class="daily-cap" data-id="${u.id}" type="number" min="0" step="1" value="${u.daily_cap ?? ''}"></label>
+        <div class="member-field member-products-field"><span>المنتجات (اختيار متعدد)</span>
+          <details class="prod-dropdown ${u.product_assignment_enabled ? '' : 'is-disabled'}" data-id="${u.id}">
+            <summary class="prod-dropdown-btn" aria-label="اختيار المنتجات" ${u.product_assignment_enabled ? '' : 'aria-disabled="true"'}>
+              <span class="prod-dropdown-text">${chosenProducts.length ? esc(chosenProducts.join('، ')) : 'اختر المنتجات'}</span>
+              ${chosenProducts.length ? `<span class="prod-dropdown-count">${chosenProducts.length}</span>` : ''}
+              <svg class="prod-dropdown-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div class="prod-dropdown-menu" role="listbox" aria-multiselectable="true" aria-label="المنتجات">
+              ${(state.usersProducts || []).map((pr) => `<label class="prod-option"><input type="checkbox" class="prod-check" data-id="${u.id}" value="${esc(pr)}" ${chosenProducts.includes(pr) ? 'checked' : ''} ${u.product_assignment_enabled ? '' : 'disabled'}><span>${esc(pr)}</span></label>`).join('') || '<div class="prod-dropdown-empty">لا منتجات بعد</div>'}
+            </div>
+          </details></div>
+        <label class="member-field member-cap-field"><span>سقف يومي (فارغ = بلا سقف)</span><input class="daily-cap" data-id="${u.id}" type="number" min="0" step="1" value="${u.daily_cap ?? ''}"></label>
         <button type="button" class="btn small outline assignment-save" data-id="${u.id}">حفظ التخصص والسقف</button>
-        <label class="member-field"><span>المفاهمة</span><select class="comp-type" data-id="${u.id}">
-          <option value="commission" ${u.earnings?.compensation.type === 'commission' ? 'selected' : ''}>عمولة</option>
-          <option value="salary" ${u.earnings?.compensation.type === 'salary' ? 'selected' : ''}>راتب شهري</option></select></label>
-        <label class="member-field"><span>على</span><select class="comp-basis" data-id="${u.id}">
+        <label class="member-field comp-type-field"><span>المفاهمة</span><select class="comp-type" data-id="${u.id}">
+          <option value="commission" ${!salaryMode ? 'selected' : ''}>عمولة</option>
+          <option value="salary" ${salaryMode ? 'selected' : ''}>راتب شهري</option></select></label>
+        <label class="member-field comp-basis-field" ${salaryMode ? 'hidden' : ''}><span>على</span><select class="comp-basis" data-id="${u.id}">
           <option value="delivered" ${u.earnings?.compensation.basis === 'delivered' ? 'selected' : ''}>على المستلمة</option>
           <option value="confirmed" ${u.earnings?.compensation.basis === 'confirmed' ? 'selected' : ''}>على المؤكدة</option></select></label>
-        <label class="member-field"><span>المبلغ</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
-        <label class="member-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
+        <label class="member-field comp-amount-field"><span class="comp-amount-label">${salaryMode ? 'الراتب الشهري' : 'المبلغ'}</span><input class="comp-amount" data-id="${u.id}" type="number" min="0" step="0.01" value="${u.earnings?.compensation.amount ?? 0}"></label>
+        <label class="member-field comp-currency-field"><span>العملة</span><input class="comp-currency" data-id="${u.id}" value="${esc(u.earnings?.compensation.currency || 'LYD')}"></label>
         <button type="button" class="btn small primary comp-save" data-id="${u.id}">حفظ</button>
       </div>` : ''}
       <div class="member-name-row">
@@ -4897,7 +4910,7 @@ async function renderMembers() {
       </div>
       <div class="row-actions member-actions">
         ${u.role === 'confirmation' ? `<button type="button" class="btn primary worker-details" data-id="${u.id}">تفاصيل</button>
-        <button type="button" class="btn outline worker-reset" data-id="${u.id}" data-name="${esc(personDisplayName(u))}">إعادة تعيين الحساب</button>` : ''}
+` : ''}
         ${isSelf ? '<span class="chip grey self-lock-pill" title="تعطيل أو حذف نفسك ممنوع">تعطيل/حذف نفسك ممنوع</span>' : `<button type="button" class="btn outline toggle-user" data-id="${u.id}" data-active="${u.active}" data-role="${u.role}" data-name="${esc(personDisplayName(u))}">${u.role === 'confirmation' ? (u.active ? 'تعطيل العامل' : 'تفعيل العامل') : (u.active ? 'إيقاف' : 'تفعيل')}</button>`}
         <button type="button" class="btn outline pass-user" data-id="${u.id}">كلمة مرور</button>
         ${isSelf ? '' : `<button type="button" class="btn danger del-user" data-id="${u.id}">حذف</button>`}
@@ -4977,16 +4990,46 @@ async function renderMembers() {
     });
   }));
   document.querySelectorAll('.prod-toggle').forEach((el) => el.addEventListener('change', () => {
-    const sel = document.querySelector(`.prod-sel[data-id="${el.dataset.id}"]`);
-    if (sel) sel.disabled = !el.checked;
+    const dropdown = document.querySelector(`.prod-dropdown[data-id="${el.dataset.id}"]`);
+    if (!dropdown) return;
+    dropdown.classList.toggle('is-disabled', !el.checked);
+    dropdown.querySelector('.prod-dropdown-btn')?.setAttribute('aria-disabled', String(!el.checked));
+    dropdown.querySelectorAll('.prod-check').forEach((check) => { check.disabled = !el.checked; });
+    if (!el.checked) dropdown.removeAttribute('open');
+  }));
+  document.querySelectorAll('.prod-dropdown-btn').forEach((el) => el.addEventListener('click', (e) => {
+    const dropdown = el.closest('.prod-dropdown');
+    if (dropdown?.classList.contains('is-disabled')) { e.preventDefault(); return; }
+    document.querySelectorAll('.prod-dropdown[open]').forEach((other) => { if (other !== dropdown) other.removeAttribute('open'); });
+  }));
+  document.querySelectorAll('.prod-check').forEach((el) => el.addEventListener('change', () => {
+    const dropdown = document.querySelector(`.prod-dropdown[data-id="${el.dataset.id}"]`);
+    if (!dropdown) return;
+    const chosen = [...dropdown.querySelectorAll('.prod-check:checked')].map((check) => check.value);
+    const text = dropdown.querySelector('.prod-dropdown-text');
+    if (text) text.textContent = chosen.length ? chosen.join('، ') : 'اختر المنتجات';
+    let count = dropdown.querySelector('.prod-dropdown-count');
+    if (chosen.length && !count) {
+      count = document.createElement('span'); count.className = 'prod-dropdown-count';
+      dropdown.querySelector('.prod-dropdown-btn')?.insertBefore(count, dropdown.querySelector('.prod-dropdown-chevron'));
+    }
+    if (count) { count.textContent = chosen.length; count.hidden = !chosen.length; }
   }));
   document.querySelectorAll('.assignment-save').forEach((el) => el.addEventListener('click', () => {
     const id=el.dataset.id, toggle=document.querySelector(`.prod-toggle[data-id="${id}"]`);
-    const sel=document.querySelector(`.prod-sel[data-id="${id}"]`);
     const cap=document.querySelector(`.daily-cap[data-id="${id}"]`)?.value;
     patchUser(id,{productAssignmentEnabled:!!toggle?.checked,
-      assignedProducts:[...(sel?.selectedOptions||[])].map(o=>o.value),
+      assignedProducts:[...document.querySelectorAll(`.prod-check[data-id="${id}"]:checked`)].map(check=>check.value),
       dailyCap:cap===''?null:Number(cap)},'',el);
+  }));
+  document.querySelectorAll('.comp-type').forEach((el) => el.addEventListener('change', () => {
+    const grid = el.closest('.member-work-grid');
+    const salary = el.value === 'salary';
+    grid?.classList.toggle('salary-mode', salary);
+    const basis = grid?.querySelector('.comp-basis-field');
+    if (basis) basis.hidden = salary;
+    const amountLabel = grid?.querySelector('.comp-amount-label');
+    if (amountLabel) amountLabel.textContent = salary ? 'الراتب الشهري' : 'المبلغ';
   }));
   document.querySelectorAll('.comp-save').forEach((el) => el.addEventListener('click', () => {
     const id = el.dataset.id;
@@ -4996,15 +5039,6 @@ async function renderMembers() {
       amount: Number(document.querySelector(`.comp-amount[data-id="${id}"]`).value),
       currency: document.querySelector(`.comp-currency[data-id="${id}"]`).value,
     } }, '', el);
-  }));
-  document.querySelectorAll('.worker-reset').forEach((el) => el.addEventListener('click', async () => {
-    if (!await confirmPopup(`إعادة تعيين حساب ${el.dataset.name}؟ يبدأ حساب أرباحه وإحصائياته من جديد من هذه اللحظة، دون حذف أي طلبية أو عملية أو مفاهمة.`)) return;
-    el.disabled = true;
-    try {
-      await api(`/api/workers/${el.dataset.id}/reset-account`, { method: 'POST', body: {} });
-      toast('أُعيد تعيين الحساب — الحساب من جديد من الآن');
-      state.usersCache = null; preserveUi(renderMembers);
-    } catch (e) { toast(e.message, true); el.disabled = false; }
   }));
   document.querySelectorAll('.worker-details').forEach((el) => el.addEventListener('click', async () => {
     openModal('<h2>تفاصيل العامل</h2><div class="empty">جارٍ تحميل التفاصيل…</div><div class="modal-foot"><button type="button" class="btn" data-close-modal>إغلاق</button></div>');
