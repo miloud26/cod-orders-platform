@@ -20,7 +20,7 @@ check('الواجهة تعرف إصدارها المحمّل ويختمه الب
   app.includes("const LOADED_UI_VERSION = Number('__KORVEX_VERSION__') || 0;")
   && build.includes(".replaceAll('__KORVEX_VERSION__', VERSION)"));
 check('إعادة تحميل مرة واحدة فقط عند إصدار أحدث',
-  app.includes('if (!v || !LOADED_UI_VERSION || v <= LOADED_UI_VERSION) return;')
+  app.includes('if (!v || !LOADED_UI_VERSION || v <= LOADED_UI_VERSION || uiReloadPurging) return;')
   && app.includes("sessionStorage.getItem(key)") && app.includes('location.reload();'));
 check('لا مقاطعة بوب أب ولا كتابة جارية',
   app.includes("$('#modal-root')?.children.length")
