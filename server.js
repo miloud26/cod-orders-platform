@@ -1205,7 +1205,14 @@ function publicSettings() {
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
     // v368: الشركات المربوطة فعلًا لاختيارها في بوب أب الرفع؛ تاجر
     // يتعامل مع أكثر من شركة يختار أي واحدة تُرفع لها الطلبية.
-    linkedDeliveryCompanies: (() => { if (marketOfWorkspace(activeWorkspaceId) === 'DZ') return []; const c = deliveryCredentials();
+    ecomConfigured: !!(decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc'))
+      && decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc'))),
+    linkedDeliveryCompanies: (() => {
+      if (marketOfWorkspace(activeWorkspaceId) === 'DZ')
+        return (decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc'))
+          && decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')))
+          ? [{ id: 'ecom', name: 'E-com Delivery' }] : [];
+      const c = deliveryCredentials();
       return (c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []; })(),
     deliveryUsernameSet: !!deliveryCredentials().username,
     deliveryPasswordSet: !!deliveryCredentials().password,
@@ -3753,7 +3760,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 395 });
+      return sendJson(res, 200, { ok: true, version: 396 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5971,7 +5978,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 395,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 396,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
@@ -6304,6 +6311,12 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'رابط Apps Script يجب أن يبدأ بـ https://');
         }
       }
+      for (const key of ['ecomApiKey', 'ecomApiToken']) {
+        if (body[key] !== undefined
+          && (typeof body[key] !== 'string' || body[key].length > 500)) {
+          return fail(res, 400, 'بيانات ربط E-com Delivery غير صالحة');
+        }
+      }
       if (body.accuratessPassword !== undefined
         && (typeof body.accuratessPassword !== 'string' || body.accuratessPassword.length > 500)) {
         return fail(res, 400, 'كلمة مرور شركة التوصيل غير صالحة');
@@ -6375,7 +6388,26 @@ const server = createServer(async (req, res) => {
         const testClient = new Accuratess({ endpoint, username, password });
         await testClient.login();
       }
+      // v396 ميلود: أول شركة جزائرية E-com Delivery — KEY وToken من
+      // صفحة Développement، يُختبر الاتصال بـ API v2 قبل الحفظ المشفر.
+      if (body.ecomApiKey || body.ecomApiToken) {
+        const apiKey = String(body.ecomApiKey || decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc')) || '').trim();
+        const apiToken = String(body.ecomApiToken || decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')) || '').trim();
+        if (!apiKey || !apiToken) return fail(res, 400, 'أدخل KEY وToken من صفحة Développement في E-com Delivery');
+        let testRes;
+        try {
+          testRes = await fetch('https://www.ecom-dz.com/api_v2/colis', {
+            headers: { 'X-API-Key': apiKey, 'X-API-Token': apiToken, Accept: 'application/json' },
+            signal: AbortSignal.timeout(15000), redirect: 'error',
+          });
+        } catch { return fail(res, 502, 'تعذر الوصول إلى E-com Delivery، حاول مجددًا'); }
+        if (testRes.status === 401 || testRes.status === 403)
+          return fail(res, 400, 'KEY أو Token غير صحيح عند E-com Delivery');
+        if (!testRes.ok) return fail(res, 502, `E-com Delivery ردت بخطأ ${testRes.status}`);
+      }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
+      if (body.ecomApiKey) setSetting(db, 'ecomApiKeyEnc', encryptSecret(APP_SECRET, body.ecomApiKey.trim()));
+      if (body.ecomApiToken) setSetting(db, 'ecomApiTokenEnc', encryptSecret(APP_SECRET, body.ecomApiToken.trim()));
       if (workMonitorCfg) saveWorkMonitorConfig(db, workMonitorCfg);
       if (trackingCfg) saveTrackingConfig(db, trackingCfg);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
@@ -6393,7 +6425,7 @@ const server = createServer(async (req, res) => {
       }
       const changedSettingKeys = Object.keys(body).filter((k) => [
         ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
-        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
+        'accuratessPassword', 'ecomApiKey', 'ecomApiToken', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
       ].includes(k));
       if (changedSettingKeys.length) {
         logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));

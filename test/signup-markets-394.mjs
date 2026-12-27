@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
-ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 395'), 'health v394');
+ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 396'), 'health v394');
 const signupHtml = readFileSync(join(ROOT, 'frontend-src/signup.html'), 'utf8');
 ok(signupHtml.includes('value="DZ"') && signupHtml.includes('value="LY"')
   && signupHtml.includes('value="BOTH"') && signupHtml.includes('السوق الجزائري')
