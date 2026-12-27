@@ -202,3 +202,35 @@ export function publicTelegramStatus(mainDb, workspaceId, env = process.env) {
     featureKeys: TELEGRAM_FEATURES,
   };
 }
+
+// ── قوالب رسائل تيليغرام (ميلود 2026-12-27) ─────────────────────
+// شكل واحد فاخر لكل ما يصل: أيقونة النوع + عنوان عريض، فاصل،
+// ملخص بعدد عريض، بطاقة لكل طلبية/شحنة، وخطوة تالية واضحة.
+// HTML تيليغرام: الهاتف وكود التتبع داخل <code> فيُنسخان بضغطة
+// واحدة ويبقيان باتجاههما الصحيح وسط النص العربي. كل محتوى من
+// الزبون/الشركة يُهرَّب قبل الإدراج، وإن رفض تيليغرام التنسيق
+// لأي سبب يُعاد الإرسال نصًا عاديًا (sendTelegramNotification).
+export const escTelegram = (v) => String(v ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const tgBold = (v) => `<b>${escTelegram(v)}</b>`;
+export const tgCode = (v) => `<code>${escTelegram(v)}</code>`;
+export const TELEGRAM_DIVIDER = '━━━━━━━━━━━━━━';
+// title/summary/hint نصوص جاهزة للعرض (summary/hint قد تحمل <b>
+// حول الأعداد من مواقع البناء الثابتة)، lines بطاقات جاهزة.
+export function formatTelegramMessage({ icon = '🔔', title = '', summary = '', lines = [], hint = '' } = {}) {
+  const parts = [`${icon} ${tgBold(title)}\n${TELEGRAM_DIVIDER}${summary ? `\n${summary}` : ''}`];
+  const body = (Array.isArray(lines) ? lines : [lines]).filter(Boolean);
+  if (body.length) parts.push(body.join('\n\n'));
+  if (hint) parts.push(`👉 ${hint}`);
+  return parts.join('\n\n');
+}
+// بطاقة مرجع طلبية/شحنة: المعرف والهاتف دائمًا، وكود التتبع لو
+// متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر أبدًا.
+export function telegramRefCard({ id = null, phone = '', trackingCode = '', extra = '' } = {}) {
+  const rows = [];
+  if (id) rows.push(`🧾 ${tgBold(`طلبية #${id}`)}`);
+  rows.push(`📞 الهاتف: ${phone ? tgCode(phone) : '—'}`);
+  if (trackingCode) rows.push(`🚚 كود التتبع: ${tgCode(trackingCode)}`);
+  if (extra) rows.push(extra);
+  return rows.join('\n');
+}

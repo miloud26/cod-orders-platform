@@ -15,7 +15,7 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 const version = Number(server.match(/ok: true, version: (\d+)/)?.[1]);
 check('health >= v365', version >= 365, String(version));
 check('نبضة الحضور تحمل إصدار الخادم نفسه',
-  server.includes(`version: ${version}, forceRefresh: forceRefreshSignal()`));
+  new RegExp(`version: ${version},\\s+forceRefresh: forceRefreshSignal\\(\\)`).test(server));
 check('الواجهة تعرف إصدارها المحمّل ويختمه البناء',
   app.includes("const LOADED_UI_VERSION = Number('__KORVEX_VERSION__') || 0;")
   && build.includes(".replaceAll('__KORVEX_VERSION__', VERSION)"));

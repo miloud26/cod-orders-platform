@@ -43,9 +43,9 @@ ok(ev && ev.items.length === 55 && ev.groupKey === 'shipment_stuck',
   '55 شحنة عالقة في حدث جماعي واحد بمفتاح ثابت');
 let plan = planWorkMonitorTelegram(db, ev, t0);
 ok(plan.send && plan.first, 'أول مرة: ملخص واحد يُرسل');
-ok(plan.text.includes('55 شحنة') && plan.text.includes('و45 أخرى في المنصة')
-  && plan.text.split('\n').length <= 13,
-  'الملخص بسقف 10 أسطر لا قائمة 55 سطرًا');
+ok(plan.text.includes('<b>55</b> شحنة') && plan.text.includes('و<b>50</b> أخرى في المنصة')
+  && (plan.text.match(/كود التتبع/g) || []).length === 5,
+  'الملخص بسقف 5 بطاقات مفصلة لا قائمة 55 شحنة');
 recordWorkMonitorTelegramSent(db, ev, plan.text, t0);
 
 // بعد 3 دقائق: محاولات شحنة زادت وواحدة سُلّمت — لا رسالة ثانية.
@@ -69,8 +69,8 @@ const t2h = new Date(t0.getTime() + 2 * 3600000 + 60000);
 ev = stuckEvent(t2h);
 plan = planWorkMonitorTelegram(db, ev, t2h);
 ok(plan.send && plan.added === 1 && plan.text.includes('N7000099')
-  && plan.text.includes('جديد منذ آخر تنبيه: 1')
-  && plan.text.includes('المجموع الآن 55') && plan.text.includes('خرج 1'),
+  && plan.text.includes('جديد منذ آخر تنبيه: <b>1</b>')
+  && plan.text.includes('المجموع الآن: <b>55</b>') && plan.text.includes('خرج: <b>1</b>'),
   'بعد ساعتين: الجديد فقط مع المجموع ومن خرج');
 ok(!plan.text.includes('N7000003') && !plan.text.includes('N7000055'),
   'القائمة القديمة لا تُعاد في رسالة التغيير');

@@ -149,10 +149,21 @@ export async function sendTelegramNotification(text,env=process.env,chatIdOverri
   const token=env.TELEGRAM_BOT_TOKEN||'', chatId=String(chatIdOverride||env.TELEGRAM_CHAT_ID||'');
   if(!token)return {configured:false,sent:false,reason:'TELEGRAM_BOT_TOKEN غير مضبوط في بيئة الخادم'};
   if(!chatId)return {configured:true,sent:false,reason:'حساب تيليغرام غير مربوط بعد'};
-  try{
-    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,text:String(text).slice(0,3900)}),signal:AbortSignal.timeout(10000),redirect:'error'});
+  // القوالب HTML (عنوان عريض، هاتف/كود داخل <code> يُنسخ بضغطة).
+  // إن رفض تيليغرام التنسيق (وسم مقطوع عند حد الطول مثلًا) يُعاد
+  // الإرسال نصًا عاديًا بلا وسوم فلا يضيع التنبيه أبدًا بسبب شكل.
+  const plain=(s)=>String(s).replace(/<\/?(?:b|i|u|s|code|pre|blockquote)>/g,'')
+    .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+  const send=async(body)=>{
+    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error'});
     let payload=null; try{payload=await r.json();}catch{/* رد غير JSON */}
-    const description=String(payload?.description||'').split(token).join('[redacted]').slice(0,300);
+    return {r,payload,description:String(payload?.description||'').split(token).join('[redacted]').slice(0,300)};
+  };
+  try{
+    const html=String(text).slice(0,3900);
+    let {r,payload,description}=await send({chat_id:chatId,text:html,parse_mode:'HTML',link_preview_options:{is_disabled:true}});
+    if(!r.ok&&r.status===400&&/parse|entit/i.test(description))
+      ({r,payload,description}=await send({chat_id:chatId,text:plain(html).slice(0,3900),link_preview_options:{is_disabled:true}}));
     return {configured:true,sent:r.ok&&payload?.ok!==false,status:r.status,chatId,
       blocked:r.status===403||/blocked|deactivated|chat not found/i.test(description),
       reason:r.ok?'':(description||`Telegram HTTP ${r.status}`)};

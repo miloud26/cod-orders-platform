@@ -19,7 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
-import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
+import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
@@ -912,7 +912,7 @@ async function notifyAllChannels(event){
     const chatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
       || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
     if (chatId) {
-      const r = await sendTelegramNotification(`${event.title}\n${event.body || ''}`, process.env, chatId);
+      const r = await sendTelegramNotification(formatTelegramMessage({ icon: '🔔', title: event.title, summary: escTelegram(event.body || '') }), process.env, chatId);
       if (r.blocked) markTelegramChatInactive(mainDb, chatId);
     }
   }
@@ -994,8 +994,16 @@ function notifyEvent(event) {
       if (chatId) {
         // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
-        const refLines = refs.map((r) => `${r.id ? `#${r.id} · ` : ''}هاتف: ${r.phone || '—'}${r.tracking_code ? ` · كود التتبع: ${r.tracking_code}` : ''}`);
-        const text = `${event.title}\n${event.body || ''}${refLines.length ? `\n${refLines.join('\n')}` : ''}`;
+        const refLines = refs.map((r) => telegramRefCard({ id: r.id || null, phone: r.phone || '', trackingCode: r.tracking_code || '' }));
+        const icon = { new_orders: '🆕', shipment_delivered: '✅', shipment_returned: '↩️',
+          shipment_failed: '❌', shipment_out_for_delivery: '🚚', shipment_progress: '📦',
+          status_changes: '🔄', payouts: '💰', deferred_confirmed: '⏰' }[telegramFeature] || '🔔';
+        const hint = { shipment_failed: 'اتصل بالزبون أو صحّح العنوان ثم اطلب إعادة التوصيل.',
+          shipment_returned: 'تابع رجوعها للمخزن وحدّث المخزون عند وصولها.',
+          new_orders: 'أكّدها مع الزبون في أقرب وقت.',
+          deferred_confirmed: 'ارفعها لشركة التوصيل الآن.' }[telegramFeature] || '';
+        const text = formatTelegramMessage({ icon, title: event.title,
+          summary: escTelegram(event.body || ''), lines: refLines, hint });
         void sendTelegramNotification(text, process.env, chatId)
           .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
       }
@@ -3654,7 +3662,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 385 });
+      return sendJson(res, 200, { ok: true, version: 386 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4148,27 +4156,45 @@ const server = createServer(async (req, res) => {
           telegramUsername: String(message.from?.username || ''),
         });
         await reply(link
-          ? `تم الربط وتفعيل الخصائص بنجاح ✅\nصاحب البزنس: ${link.owner_username || ''}\nإشعارات تيليغرام تصلك هنا حسب اختياراتك المحفوظة في المنصة.`
-          : 'الكود منتهٍ أو مستعمل أو غير صحيح. ارجع إلى منصة KORVEX واضغط «ربط تيليغرام» ثم «حفظ وربط» لتوليد كود جديد.');
+          ? formatTelegramMessage({ icon: '✅', title: 'تم الربط وتفعيل الخصائص بنجاح',
+              summary: `صاحب البزنس: ${tgBold(link.owner_username || '')}`,
+              lines: ['إشعارات تيليغرام تصلك هنا حسب اختياراتك المحفوظة في المنصة.',
+                `لإلغاء الربط في أي وقت: ${tgCode('/unlink')}`] })
+          : formatTelegramMessage({ icon: '⚠️', title: 'الكود غير صالح',
+              summary: 'الكود منتهٍ أو مستعمل أو غير صحيح.',
+              lines: ['ارجع إلى منصة KORVEX ← الإعدادات ← «ربط تيليغرام» ← «حفظ وربط» لتوليد كود جديد ثم الصقه هنا.'] }));
         return sendJson(res, 200, { ok: true });
       }
       if (/^\/start(?:@[A-Za-z0-9_]+)?$/.test(text)) {
         const link = telegramLinkForChat(mainDb, String(chatId));
         await reply(link
-          ? `حسابك مربوط بـ KORVEX ✅\nصاحب البزنس: ${link.owner_username || ''}`
-          : 'مرحبًا بك في KORVEX 🚀\nلربط حسابك: ادخل منصة KORVEX، الإعدادات، اضغط «ربط تيليغرام»، اختر الخصائص ثم «حفظ وربط»، والصق الكود الوحيد هنا.');
+          ? formatTelegramMessage({ icon: '✅', title: 'حسابك مربوط بـ KORVEX',
+              summary: `صاحب البزنس: ${tgBold(link.owner_username || '')}`,
+              lines: ['إشعاراتك تصلك هنا تلقائيًا حسب خصائصك المفعّلة.',
+                `لإلغاء الربط: ${tgCode('/unlink')}`] })
+          : formatTelegramMessage({ icon: '🚀', title: 'مرحبًا بك في KORVEX',
+              summary: 'لربط حسابك والحصول على الإشعارات هنا:',
+              lines: ['1️⃣ ادخل منصة KORVEX ← الإعدادات\n2️⃣ اضغط «ربط تيليغرام» واختر الخصائص\n3️⃣ اضغط «حفظ وربط» والصق الكود الوحيد هنا'] }));
         return sendJson(res, 200, { ok: true });
       }
       if (/^\/(unlink|stop)(?:@[A-Za-z0-9_]+)?$/.test(text)) {
         const removed = unlinkTelegramChat(mainDb, String(chatId));
-        await reply(removed ? 'أُلغي ربط تيليغرام بـ KORVEX.' : 'حسابك غير مربوط بـ KORVEX.');
+        await reply(formatTelegramMessage(removed
+          ? { icon: '🔌', title: 'أُلغي ربط تيليغرام بـ KORVEX',
+              summary: 'لن تصلك إشعارات بعد الآن. لإعادة الربط ولّد كودًا جديدًا من إعدادات المنصة.' }
+          : { icon: 'ℹ️', title: 'حسابك غير مربوط بـ KORVEX',
+              summary: 'ادخل إعدادات المنصة واضغط «ربط تيليغرام» ثم الصق الكود هنا.' }));
         return sendJson(res, 200, { ok: true });
       }
       if (/^\/(help|orders|status|account)(?:@[A-Za-z0-9_]+)?(?:\s+.*)?$/.test(text)) {
         const link = telegramLinkForChat(mainDb, String(chatId));
         await reply(link
-          ? 'حسابك مربوط بـ KORVEX ✅\nإشعارات الأتمتة ومراقبة العمل تصلك هنا تلقائيًا.\n/unlink لإلغاء الربط.'
-          : 'حسابك غير مربوط بعد. ادخل منصة KORVEX واضغط «ربط تيليغرام» في الإعدادات، ثم الصق الكود الوحيد هنا.');
+          ? formatTelegramMessage({ icon: '✅', title: 'حسابك مربوط بـ KORVEX',
+              summary: 'إشعارات مراقبة العمل والتوصيل تصلك هنا تلقائيًا حسب خصائصك المفعّلة.',
+              lines: [`لإلغاء الربط: ${tgCode('/unlink')}`,
+                'لتعديل الخصائص: منصة KORVEX ← الإعدادات ← «تعديل تيليغرام».'] })
+          : formatTelegramMessage({ icon: 'ℹ️', title: 'حسابك غير مربوط بعد',
+              summary: 'ادخل منصة KORVEX ← الإعدادات ← «ربط تيليغرام»، اختر الخصائص ثم «حفظ وربط» والصق الكود الوحيد هنا.' }));
         return sendJson(res, 200, { ok: true });
       }
       return sendJson(res, 200, { ok: true });
@@ -4299,7 +4325,9 @@ const server = createServer(async (req, res) => {
         const courierNote = notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder});
         if (courierNote?.created && telegramFeatureEnabled(mainDb, activeWorkspaceId, 'courier_notes')) {
           const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
-          if (chatId) void sendTelegramNotification(`ملاحظة ساعي جديدة\n${linkedOrder?.id ? `#${linkedOrder.id} · هاتف: ${linkedOrder.phone || '—'} · ` : ''}كود التتبع: ${whCode}: ${String(body.notes).slice(0, 300)}`, process.env, chatId)
+          if (chatId) void sendTelegramNotification(formatTelegramMessage({ icon: '📝', title: 'ملاحظة ساعي جديدة',
+            summary: `<blockquote>${escTelegram(String(body.notes).slice(0, 300))}</blockquote>`,
+            lines: [telegramRefCard({ id: linkedOrder?.id || null, phone: linkedOrder?.phone || '', trackingCode: whCode })] }), process.env, chatId)
             .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
         }
       }
@@ -4688,7 +4716,8 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
       if (!chatId) return fail(res, 400, 'اربط تيليغرام أولًا من زر «ربط تيليغرام»');
-      const result = await sendTelegramNotification('KORVEX: تنبيهات تيليغرام تعمل ✅', process.env, chatId);
+      const result = await sendTelegramNotification(formatTelegramMessage({ icon: '✅',
+        title: 'تنبيهات تيليغرام تعمل', summary: 'هذا اختبار من منصة KORVEX — الربط سليم والإشعارات ستصلك بهذا الشكل.' }), process.env, chatId);
       if (result.blocked) markTelegramChatInactive(mainDb, chatId);
       logAudit(user,'اختبار تنبيه تلغرام','telegram',activeWorkspaceId,result.sent?'أُرسل':(result.reason||'لم يُرسل'));
       return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام'),
@@ -5827,7 +5856,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 385,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 386,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

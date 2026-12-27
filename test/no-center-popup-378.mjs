@@ -37,7 +37,7 @@ ok(st.active && !('popups' in st), 'الحالة بلا أي بوب أب وسط 
 ok(st.priorityOrderIds[0] === 1 && st.animatedOrderIds.includes(1)
   && st.bubbleAlerts['لم يتم الرد'], 'الأولوية والأنيميشن باقية كما هي');
 ok(st.telegramEvents.some((x) => x.body.includes('#1'))
-  && st.telegramEvents.some((x) => x.title.includes('6 ساعات')),
+  && st.telegramEvents.some((x) => x.body.includes('<b>6</b> ساعات')),
   'إشعارات تيليغرام باقية للجديدة وللحالات الأخرى');
 const titles = db.prepare("SELECT title FROM notifications WHERE type LIKE 'work_monitor%'").all().map((r) => r.title);
 ok(titles.includes('يرجى العمل على هذه الطلبية'),
@@ -52,5 +52,5 @@ ok(!app.includes('showWorkMonitorPopups') && !app.includes('workMonitorPopup')
   && !app.includes('العمل عليها الآن'), 'الواجهة بلا دالة بوب أب مراقبة العمل ولا زرها');
 ok(!wm.includes('popups') && !server.includes('popups:'),
   'الخادم لا يولّد ولا يرسل أي بوب أب مراقبة عمل');
-ok(server.includes('version: 385'), 'الإصدار 378');
+ok(server.includes('version: 386'), 'الإصدار 378');
 console.log(`\n${n} فحصًا ناجحًا`);

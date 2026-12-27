@@ -1,5 +1,6 @@
 import { getSetting, setSetting } from './db.js';
 import { canonicalOrderStatus, createNotification, ensureCrmTables } from './crm.js';
+import { escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './telegram.js';
 
 export const WORK_MONITOR_DEFAULTS = Object.freeze({
   start: '09:00', end: '19:00', timezone: 'Africa/Algiers',
@@ -183,7 +184,7 @@ const orderLabel = (o) => `طلبية #${o.id}${o.customer_name ? ` — ${o.cust
 // مرجع الطلبية في كل رسالة: معرفها في قاعدة البيانات ورقم هاتفها
 // دائمًا، وكود تتبع شركة التوصيل لو متوفر — يتوفر فقط في الشحنات
 // بعد الشحن، قبل الشحن غير متوفر فلا يُذكر أبدًا.
-export const orderRefLine = (o) => `#${o.id} · هاتف: ${o.phone || '—'}${o.tracking_code ? ` · كود التتبع: ${o.tracking_code}` : ''}`;
+export const orderRefLine = (o) => telegramRefCard({ id: o.id, phone: o.phone || '', trackingCode: o.tracking_code || '' });
 export const orderRefs = (rows) => rows.map((o) => ({
   id: o.id, phone: o.phone || '', trackingCode: o.tracking_code || '',
 }));
@@ -193,17 +194,18 @@ export const orderRefs = (rows) => rows.map((o) => ({
 // 3 دقائق. الآن كل مجموعة لها مفتاح ثابت وعناصر بهويات ثابتة،
 // والإرسال بالتغييرات الجديدة فقط (planWorkMonitorTelegram أدناه)
 // وبسقف أسطر، فلا قوائم طويلة متكررة ولا متداخلة.
-export const TELEGRAM_GROUP_MAX_LINES = 10;
+export const TELEGRAM_GROUP_MAX_LINES = 5; // بطاقات مفصلة: 5 تكفي للعين، والباقي «أخرى في المنصة»
 export const TELEGRAM_GROUP_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const cappedLines = (lines) => lines.length <= TELEGRAM_GROUP_MAX_LINES
-  ? lines.join('\n')
+  ? lines.join('\n\n')
   : [...lines.slice(0, TELEGRAM_GROUP_MAX_LINES),
-     `… و${lines.length - TELEGRAM_GROUP_MAX_LINES} أخرى في المنصة`].join('\n');
+     `… و${tgBold(lines.length - TELEGRAM_GROUP_MAX_LINES)} أخرى في المنصة`].join('\n\n');
 const refsText = (rows) => cappedLines(rows.map(orderRefLine));
-function telegramGroupEvent({ feature, groupKey, legacyPrefix, title, intro, items, refs }) {
-  return { feature, groupKey, legacyPrefix, title, intro, items,
+function telegramGroupEvent({ feature, groupKey, legacyPrefix, icon, title, intro, hint, items, refs }) {
+  return { feature, groupKey, legacyPrefix, icon: icon || '⚠️', title, intro, hint: hint || '', items,
     refs: refs || [], key: `work-monitor:telegram:group:${groupKey}`,
-    body: `${intro}\n${cappedLines(items.map((i) => i.line))}` };
+    body: formatTelegramMessage({ icon: icon || '⚠️', title, summary: intro,
+      lines: [cappedLines(items.map((i) => i.line))], hint: hint || '' }) };
 }
 
 export function evaluateWorkMonitor(db, {
@@ -343,7 +345,7 @@ export function evaluateWorkMonitor(db, {
       dedupeKey: `work-monitor:new${trackMinutes}:${o.id}:${iso(o.created_at)}` });
     if (age >= idleMinutes && !busyOnNewer) {
       idleTelegramItems.push({ id: `${o.id}@${iso(o.created_at)}`,
-        line: `${orderLabel(o)} · ${orderRefLine(o)} · العامل: ${workerName(wid)} · ${Math.floor(age)} دقيقة بلا عمل` });
+        line: `${orderRefLine(o)}${o.customer_name ? `\n👤 الزبون: ${escTelegram(o.customer_name)}` : ''}${o.product ? `\n📦 المنتج: ${escTelegram(o.product)}` : ''}\n🧑‍💼 العامل: ${escTelegram(workerName(wid))} · ⏱ ${tgBold(Math.floor(age))} دقيقة بلا عمل` });
       idleTelegramRefs.push(...orderRefs([o]));
     }
     // لا بوب أب وسط الشاشة (ميلود 2026-12-27): عند ضعف العتبة
@@ -356,8 +358,9 @@ export function evaluateWorkMonitor(db, {
   if (idleTelegramItems.length) result.telegramEvents.push(telegramGroupEvent({
     feature: 'new_idle', groupKey: 'new_idle',
     legacyPrefix: 'work-monitor:telegram:new',
-    title: '⚠️ عامل لا يعمل الآن على طلبيات جديدة',
-    intro: `يوجد ${idleTelegramItems.length} طلبية جديدة العامل لا يعمل الآن عليها، عمرها أكثر من ${idleMinutes} دقيقة في وقت العمل ولم يتم التعامل معها.`,
+    icon: '😴', title: 'عامل لا يعمل الآن على طلبيات جديدة',
+    intro: `يوجد ${tgBold(idleTelegramItems.length)} طلبية جديدة بلا عمل منذ أكثر من ${tgBold(idleMinutes)} دقيقة في وقت العمل.`,
+    hint: 'راجع العامل المسندة إليه وابدأ بالأقدم.',
     items: idleTelegramItems, refs: idleTelegramRefs }));
   result.counts.newUntouchedOverHour = visibleCount(newUntouched);
 
@@ -375,8 +378,9 @@ export function evaluateWorkMonitor(db, {
     result.telegramEvents.push(telegramGroupEvent({
       feature: 'confirmed_unuploaded', groupKey: 'confirmed_unuploaded',
       legacyPrefix: 'work-monitor:telegram:confirmed',
-      title: '⚠️ طلبيات مؤكدة لم تُرفع بعد',
-      intro: `يوجد ${confirmed60.length} طلبية مؤكدة لم يتم رفعها بعد، وعمر أقدمها أكثر من ${confirmedMinutes} دقيقة في وقت العمل.`,
+      icon: '📤', title: 'طلبيات مؤكدة لم تُرفع بعد',
+      intro: `يوجد ${tgBold(confirmed60.length)} طلبية مؤكدة لم تُرفع لشركة التوصيل منذ أكثر من ${tgBold(confirmedMinutes)} دقيقة في وقت العمل.`,
+      hint: 'ارفعها من صفحة الطلبيات حتى لا يتأخر الشحن.',
       items: confirmed60.map((o) => ({ id: `${o.id}@${statusSince(o)}`, line: orderRefLine(o) })),
       refs: orderRefs(confirmed60) }));
     platformGroup({ type: 'work_monitor_confirmed', rows: confirmed60,
@@ -408,8 +412,11 @@ export function evaluateWorkMonitor(db, {
       result.telegramEvents.push(telegramGroupEvent({
         feature: group.feature, groupKey: group.feature,
         legacyPrefix: `work-monitor:telegram:${group.status}:`,
-        title: `⚠️ طلبيات ${group.label} لم يتم التعامل معها`,
-        intro: `يوجد ${over60.length} طلبية ${group.label} مرّ على موعدها أكثر من ${groupMinutes} دقيقة في وقت العمل.`,
+        icon: group.feature === 'deferred_confirmed' ? '⏰' : '📞',
+        title: `طلبيات ${group.label} لم يتم التعامل معها`,
+        intro: `يوجد ${tgBold(over60.length)} طلبية ${group.label} مرّ على موعدها أكثر من ${tgBold(groupMinutes)} دقيقة في وقت العمل.`,
+        hint: group.feature === 'deferred_confirmed'
+          ? 'حان وقت رفعها لشركة التوصيل.' : 'اتصل بالزبائن في الموعد المتفق عليه.',
         items: over60.map((o) => ({ id: `${o.id}@${group.at(o)}`, line: orderRefLine(o) })),
         refs: orderRefs(over60) }));
       platformGroup({ type: 'work_monitor_deferred', rows: over60,
@@ -442,8 +449,9 @@ export function evaluateWorkMonitor(db, {
       result.telegramEvents.push(telegramGroupEvent({
         feature: 'other_statuses', groupKey: `other_statuses:${status}`,
         legacyPrefix: `work-monitor:telegram:${status}:`,
-        title: `⚠️ طلبيات «${status}» بلا انتباه منذ ${otherMinutes / 60} ساعات`,
-        intro: `يوجد ${over6.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من ${otherMinutes / 60} ساعات في وقت العمل ولم ينتبه لها العامل.`,
+        icon: '🔕', title: `طلبيات «${status}» بلا انتباه`,
+        intro: `يوجد ${tgBold(over6.length)} طلبية «${status}» بلا انتباه منذ أكثر من ${tgBold(otherMinutes / 60)} ساعات في وقت العمل.`,
+        hint: 'أعد الاتصال بها أو غيّر حالتها حسب نتيجة المحاولة.',
         items: over6.map(({ o }) => ({ id: `${o.id}@${statusSince(o)}`, line: orderRefLine(o) })),
         refs: orderRefs(over6.map(({ o }) => o)) }));
       platformGroup({ type: 'work_monitor_other', rows: over6,
@@ -476,7 +484,7 @@ export function evaluateWorkMonitor(db, {
   } catch { companyRows = []; }
   const shipRef = (s) => ({ id: s.order_id || null,
     phone: s.order_phone || s.recipient_mobile || '', tracking_code: s.code });
-  const shipLine = (s) => `${s.order_id ? `#${s.order_id} · ` : ''}هاتف: ${s.order_phone || s.recipient_mobile || '—'} · كود التتبع: ${s.code}`;
+  const shipLine = (s) => telegramRefCard({ id: s.order_id || null, phone: s.order_phone || s.recipient_mobile || '', trackingCode: s.code });
   const stuckHours = cond('shipment_stuck', 'hours', 48);
   const stuckAttempts = cond('shipment_stuck', 'attempts', 3);
   const stuckAny = cond('shipment_stuck', 'modeAny', 1) >= 1;
@@ -494,10 +502,11 @@ export function evaluateWorkMonitor(db, {
     result.telegramEvents.push(telegramGroupEvent({
       feature: 'shipment_stuck', groupKey: 'shipment_stuck',
       legacyPrefix: 'work-monitor:telegram:stuck:',
-      title: '⚠️ شحنات عالقة لم يتم تسليمها',
-      intro: `يوجد ${stuck.length} شحنة لم يتم تسليمها (أكثر من ${stuckHours} ساعة ${stuckAny ? 'أو' : 'و'} ${stuckAttempts} محاولات اتصال فأكثر).`,
+      icon: '🚚', title: 'شحنات عالقة لم يتم تسليمها',
+      intro: `يوجد ${tgBold(stuck.length)} شحنة عالقة (أكثر من ${tgBold(stuckHours)} ساعة ${stuckAny ? 'أو' : 'و'} ${tgBold(stuckAttempts)} محاولات اتصال فأكثر).`,
+      hint: 'اتصل بالزبائن أو صعّدها لشركة التوصيل قبل أن ترجع.',
       items: stuck.map((s) => ({ id: s.code,
-        line: `${shipLine(s)} · ${s.status_name || s.status_code} · محاولات: ${s.attempts || 0}` })),
+        line: `${shipLine(s)}\n📍 الحالة: ${escTelegram(s.status_name || s.status_code)} · 🔁 محاولات الاتصال: ${tgBold(s.attempts || 0)}` })),
       refs: orderRefs(stuck.map(shipRef)) }));
   }
   // إشعار المنصة للعالقة بعتبات بطاقة خصائص التتبع وحدها.
@@ -520,10 +529,11 @@ export function evaluateWorkMonitor(db, {
     result.telegramEvents.push(telegramGroupEvent({
       feature: 'shipment_no_update', groupKey: 'shipment_no_update',
       legacyPrefix: 'work-monitor:telegram:no-update:',
-      title: '⚠️ شحنات بلا تحديث من شركة التوصيل',
-      intro: `يوجد ${noUpdate.length} شحنة بلا أي تحديث منذ أكثر من ${noUpdateHours} ساعة.`,
+      icon: '📡', title: 'شحنات بلا تحديث من شركة التوصيل',
+      intro: `يوجد ${tgBold(noUpdate.length)} شحنة بلا أي تحديث منذ أكثر من ${tgBold(noUpdateHours)} ساعة.`,
+      hint: 'راجع شركة التوصيل بهذه الأكواد.',
       items: noUpdate.map((s) => ({ id: s.code,
-        line: `${shipLine(s)} · ${s.status_name || s.status_code}` })),
+        line: `${shipLine(s)}\n📍 آخر حالة: ${escTelegram(s.status_name || s.status_code)}` })),
       refs: orderRefs(noUpdate.map(shipRef)) }));
   }
 
@@ -584,10 +594,11 @@ export function evaluateWorkMonitor(db, {
     result.telegramEvents.push(telegramGroupEvent({
       feature: 'low_stock', groupKey: 'low_stock',
       legacyPrefix: 'work-monitor:telegram:low-stock:',
-      title: '⚠️ مخزون قليل',
-      intro: `يوجد ${lowStock.length} متغير مخزونه المدخل ${lowStockMax} أو أقل.`,
+      icon: '📦', title: 'مخزون قليل',
+      intro: `يوجد ${tgBold(lowStock.length)} متغير مخزونه المدخل ${tgBold(lowStockMax)} أو أقل.`,
+      hint: 'زوّد المخزون أو أوقف الإعلان عنها قبل نفادها.',
       items: lowStock.map((v) => ({ id: v.sku || `${v.sheet_name}:${v.variant_name || ''}`,
-        line: `${v.sheet_name}${v.variant_name ? ' — ' + v.variant_name : ''}${v.sku ? ` · SKU: ${v.sku}` : ''} · الكمية: ${v.stock_initial}` })),
+        line: `📦 ${tgBold(`${v.sheet_name}${v.variant_name ? ' — ' + v.variant_name : ''}`)}${v.sku ? `\n🏷 SKU: ${tgCode(v.sku)}` : ''}\n🔢 الكمية: ${tgBold(v.stock_initial)}` })),
       refs: [] }));
   }
   result.counts.lowStock = user && user.role !== 'admin' ? 0 : lowStock.length;
@@ -630,7 +641,7 @@ function readTelegramSnapshot(db, groupKey) {
 export function planWorkMonitorTelegram(db, event, now = new Date()) {
   if (!event?.groupKey || !Array.isArray(event.items))
     return { send: !workMonitorTelegramSent(db, event.key),
-      text: `${event.title}\n${event.body}` };
+      text: event.body };
   const currentIds = event.items.map((i) => String(i.id));
   const snap = readTelegramSnapshot(db, event.groupKey);
   if (!snap) {
@@ -644,7 +655,7 @@ export function planWorkMonitorTelegram(db, event, now = new Date()) {
       return { send: false, reason: 'baseline', added: 0 };
     }
     return { send: true, first: true, added: currentIds.length,
-      text: `${event.title}\n${event.body}` };
+      text: event.body };
   }
   const prev = new Set(snap.ids.map(String));
   const added = event.items.filter((i) => !prev.has(String(i.id)));
@@ -656,10 +667,10 @@ export function planWorkMonitorTelegram(db, event, now = new Date()) {
   const current = new Set(currentIds);
   const removed = snap.ids.filter((id) => !current.has(String(id))).length;
   return { send: true, added: added.length,
-    text: `${event.title}\nجديد منذ آخر تنبيه: ${added.length}`
-      + ` (المجموع الآن ${event.items.length}`
-      + `${removed ? `، خرج ${removed}` : ''})\n`
-      + cappedLines(added.map((i) => i.line)) };
+    text: formatTelegramMessage({ icon: event.icon || '⚠️', title: event.title,
+      summary: `🆕 جديد منذ آخر تنبيه: ${tgBold(added.length)} · المجموع الآن: ${tgBold(event.items.length)}`
+        + `${removed ? ` · خرج: ${tgBold(removed)}` : ''}`,
+      lines: [cappedLines(added.map((i) => i.line))], hint: event.hint || '' }) };
 }
 export function recordWorkMonitorTelegramSent(db, event, text, now = new Date()) {
   if (event?.groupKey && Array.isArray(event.items)) {

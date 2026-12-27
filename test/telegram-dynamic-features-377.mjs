@@ -59,7 +59,7 @@ const conditions = normalizeTelegramFeatures({
 const st = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map(), conditions });
 const stuck = st.telegramEvents.find((x) => x.feature === 'shipment_stuck');
 ok(stuck && stuck.body.includes('#10') && stuck.body.includes('0912345678')
-  && stuck.body.includes('كود التتبع: N7049999') && !stuck.body.includes('N7048888'),
+  && stuck.body.includes('كود التتبع: <code>N7049999</code>') && !stuck.body.includes('N7048888'),
   'العالقة >48 ساعة أو 3 محاولات بمعرف الطلبية والهاتف وكود التتبع، والمسلمة خارجها');
 ok(stuck.refs[0].id === 10 && stuck.refs[0].trackingCode === 'N7049999',
   'مرجع الشحنة يحمل المعرف والهاتف وكود التتبع');
@@ -71,7 +71,7 @@ const idle = st.telegramEvents.find((x) => x.feature === 'new_idle');
 ok(idle && idle.body.includes('#11') && idle.body.includes('0987654321')
   && !idle.body.includes('كود التتبع'),
   'قبل الشحن: المعرف والهاتف فقط، كود التتبع غير متوفر فلا يُذكر');
-ok(idle.body.includes('30 دقيقة'), 'عتبة الجديدة ديناميكية كما ضبطها صاحب البزنس لا ثابتة');
+ok(idle.body.includes('<b>30</b> دقيقة'), 'عتبة الجديدة ديناميكية كما ضبطها صاحب البزنس لا ثابتة');
 
 // شرط أشدّ يغيّر النتيجة فعلًا: عالقة 100 ساعة و5 محاولات معًا = لا حدث
 const strict = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map(),
@@ -94,5 +94,5 @@ ok(server.includes('conditions: telegramFeaturesForWorkspace')
 ok(app.includes('data-telegram-param') && app.includes('shipment_stuck')
   && app.includes('تعذّر تسليم شحنة') && app.includes('شحنة تم تسليمها'),
   'بوب أب تيليغرام فيه كل الخصائص وحقول شروطها');
-ok(server.includes('version: 385'), 'health v377');
+ok(server.includes('version: 386'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);
