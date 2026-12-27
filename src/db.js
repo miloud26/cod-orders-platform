@@ -604,6 +604,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS phone_outcome_history (
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_phone ON phone_outcome_history(phone)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_order ON phone_outcome_history(order_id)');
+// تجربة ميلود 2026-12-27: الرقم 0945736470 يُعرض له ✓12 مسلّمة
+// و×5 مرتجعة لاختبار شارة الموثوقية؛ تُستكمل النتائج الناقصة فقط
+// في سجل الرقم الدائم، بلا حذف أو تغيير أي نتيجة حقيقية موجودة.
+try { seedPhoneReliabilityTest20261227(db); } catch { /* التجربة لا تكسر الإقلاع */ }
 db.exec(`CREATE TABLE IF NOT EXISTS worker_account_resets (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
   user_code TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '',
@@ -836,6 +840,87 @@ export function repairUploadedDate20261227(db) {
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
   if (result.changed) db.__uploadedDateRepair20261227Changed = result.changed;
+  return result;
+}
+
+// تجربة ميلود 2026-12-27 لشارة موثوقية الرقم: 0945736470 يظهر
+// ✓12 مسلّمة و×5 مرتجعة (71%). تُحسب نتائجه الحقيقية الموجودة أولًا
+// من السجل والشحنات المحلية وشحنات الشركة بلا تكرار، ثم تُستكمل
+// الناقصة فقط بصفوف تجريبية مفتاحها test: في سجل الرقم الدائم، في
+// قاعدة ميلود وحده. مفتاح إعدادات يمنع إعادة الإضافة أو إحياءها إن
+// حُذفت الصفوف التجريبية لاحقًا، ولا تُحذف أي نتيجة حقيقية أبدًا.
+export const PHONE_RELIABILITY_TEST_20261227_KEY = 'phoneReliabilityTestSeed20261227';
+export function seedPhoneReliabilityTest20261227(db) {
+  const result = { inserted: 0, delivered: 0, returned: 0, skipped: false };
+  const phone = '0945736470';
+  const variants = [phone, '945736470', '+218945736470', '218945736470', '00218945736470'];
+  const marks = variants.map(() => '?').join(',');
+  try {
+    const owner = db.prepare("SELECT id FROM users WHERE username = 'miloud26' LIMIT 1").get();
+    if (!owner) { result.skipped = true; return result; }
+  } catch { result.skipped = true; return result; }
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_outcome_history (
+    outcome_key TEXT PRIMARY KEY, phone TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL, status_code TEXT NOT NULL DEFAULT '',
+    shipment_code TEXT NOT NULL DEFAULT '', order_id INTEGER,
+    attributed_worker_id INTEGER, event_at TEXT,
+    recorded_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  const done = db.prepare('SELECT value FROM settings WHERE key = ?')
+    .get(PHONE_RELIABILITY_TEST_20261227_KEY);
+  if (done) { result.skipped = true; return result; }
+  const returnedCodes = ['RTS', 'OTR', 'RCV', 'RTRN', 'RJCT'];
+  const outcomeOf = (code) => code === 'DTR' ? 'delivered'
+    : returnedCodes.includes(code || '') ? 'returned' : '';
+  const seen = new Set();
+  const count = (key, outcome) => {
+    if (!outcome || seen.has(key)) return;
+    seen.add(key);
+    if (outcome === 'delivered') result.delivered++; else result.returned++;
+  };
+  try {
+    for (const r of db.prepare(
+      `SELECT outcome_key, outcome FROM phone_outcome_history WHERE phone IN (${marks})`).all(...variants))
+      count(r.outcome_key, r.outcome);
+  } catch { /* لا سجل بعد */ }
+  try {
+    for (const s of db.prepare(`SELECT s.code, s.order_id, s.status_code FROM shipments s
+      JOIN orders o ON o.id = s.order_id WHERE o.phone IN (${marks})`).all(...variants))
+      count(s.code ? `ship:${s.code}` : `order:${s.order_id}`, outcomeOf(s.status_code));
+  } catch { /* لا شحنات محلية بعد */ }
+  try {
+    for (const s of db.prepare(`SELECT code, status_code FROM company_shipments
+      WHERE recipient_mobile IN (${marks})`).all(...variants))
+      if (s.code) count(`ship:${s.code}`, outcomeOf(s.status_code));
+  } catch { /* لا شحنات شركة بعد */ }
+  let workerId = null;
+  try {
+    const row = db.prepare(`SELECT COALESCE(assigned_to_id, worked_by_id, confirmed_by_id) wid
+      FROM orders WHERE phone IN (${marks})
+        AND COALESCE(assigned_to_id, worked_by_id, confirmed_by_id) IS NOT NULL
+      ORDER BY id DESC LIMIT 1`).get(...variants);
+    workerId = row?.wid || null;
+  } catch { /* لا طلبيات لهذا الرقم بعد */ }
+  const now = new Date().toISOString();
+  const ins = db.prepare(`INSERT OR IGNORE INTO phone_outcome_history
+    (outcome_key,phone,outcome,status_code,shipment_code,order_id,attributed_worker_id,event_at,recorded_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`);
+  db.exec('BEGIN');
+  try {
+    for (let i = 1; result.delivered < 12; i++, result.delivered++)
+      result.inserted += ins.run(`test:${phone}:delivered:${i}`, phone, 'delivered', 'DTR',
+        '', null, workerId, now, now, now).changes;
+    for (let i = 1; result.returned < 5; i++, result.returned++)
+      result.inserted += ins.run(`test:${phone}:returned:${i}`, phone, 'returned', 'RTRN',
+        '', null, workerId, now, now, now).changes;
+    db.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(PHONE_RELIABILITY_TEST_20261227_KEY, JSON.stringify({
+        phone, delivered: result.delivered, returned: result.returned,
+        inserted: result.inserted, at: now }));
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
+  if (result.inserted) db.__phoneReliabilityTest20261227Changed = result.inserted;
   return result;
 }
 
