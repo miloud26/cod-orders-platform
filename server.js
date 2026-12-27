@@ -202,15 +202,15 @@ function syncRegistryUsersFromTenant() {
   if (activeWorkspaceId <= 1 || !tenantDb) return;
   ensureWorkspaceRegistry();
   try { tenantDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
-  const rows = tenantDb.prepare('SELECT username, full_name, phone, password_hash, role, active, session_epoch, password_must_change, password_prompt_seen, created_at FROM users ORDER BY id').all();
+  const rows = tenantDb.prepare('SELECT username, full_name, phone, password_hash, role, original_role, active, session_epoch, password_must_change, password_prompt_seen, created_at FROM users ORDER BY id').all();
   const names = new Set(rows.map((r) => String(r.username).toLowerCase()));
   for (const r of rows) {
     const existing = mainDb.prepare('SELECT id, workspace_id FROM users WHERE lower(username)=lower(?)').get(r.username);
     if (existing && Number(existing.workspace_id || 1) !== activeWorkspaceId) continue;
     if (existing) mainDb.prepare('UPDATE users SET full_name=?, phone=?, password_hash=?, role=?, active=?, session_epoch=?, password_must_change=?, password_prompt_seen=? WHERE id=?')
       .run(r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, Number(r.session_epoch) || 0, r.password_must_change?1:0, r.password_prompt_seen?1:0, existing.id);
-    else mainDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, active, created_at, workspace_id, session_epoch, password_must_change, password_prompt_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-      .run(r.username, r.full_name || '', r.phone || '', r.password_hash, r.role, r.active, r.created_at || nowIso(), activeWorkspaceId, Number(r.session_epoch) || 0, r.password_must_change?1:0, r.password_prompt_seen?1:0);
+    else mainDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, original_role, active, created_at, workspace_id, session_epoch, password_must_change, password_prompt_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(r.username, r.full_name || '', r.phone || '', r.password_hash, r.role, r.original_role || r.role, r.active, r.created_at || nowIso(), activeWorkspaceId, Number(r.session_epoch) || 0, r.password_must_change?1:0, r.password_prompt_seen?1:0);
   }
   for (const r of mainDb.prepare('SELECT id, username FROM users WHERE workspace_id=?').all(activeWorkspaceId)) {
     if (!names.has(String(r.username).toLowerCase())) mainDb.prepare('DELETE FROM users WHERE id=?').run(r.id);
@@ -280,8 +280,8 @@ function createWorkspaceDatabaseInner({ fullName, phone, username, password, wor
   for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
   tenantDb = openDb(tenantDbPath);
   ensureCrmTables(tenantDb);
-  const userInfo = tenantDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, active, created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(username, fullName, phone, hashPassword(password), 'admin', 1, nowIso());
+  const userInfo = tenantDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(username, fullName, phone, hashPassword(password), 'admin', 'admin', 1, nowIso());
   ensurePersonCodes(tenantDb);
   setSetting(tenantDb, 'workspaceId', String(workspaceId));
   ensureDbVersion(tenantDb, 0);
@@ -727,8 +727,8 @@ try {
 // أول مدير من env
 if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
     !db.prepare('SELECT id FROM users LIMIT 1').get()) {
-  db.prepare('INSERT INTO users(username, full_name, password_hash, role, active, created_at) VALUES(?,?,?,?,?,?)')
-    .run(process.env.ADMIN_USERNAME, String(process.env.ADMIN_FULL_NAME || '').trim(), hashPassword(process.env.ADMIN_PASSWORD), 'admin', 1, nowIso());
+  db.prepare('INSERT INTO users(username, full_name, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(process.env.ADMIN_USERNAME, String(process.env.ADMIN_FULL_NAME || '').trim(), hashPassword(process.env.ADMIN_PASSWORD), 'admin', 'admin', 1, nowIso());
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
 ensurePersonCodes(db); ensureCrmTables(db);
@@ -1235,9 +1235,28 @@ const visibleOrders = (user) => { assignUnassignedOrders(db); const rows = allOr
   return isConfirmation(user) ? rows.filter((o) => orderBelongsToWorker(o, user.id)) : rows; };
 const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) return rows;
   const ids = new Set(orders.map((o) => o.id)); return (rows || []).filter((x) => ids.has(x.order_id)); };
+// ربط شحنة الشركة بطلبيتها لإعادة الإسناد في تاب shipments حتى
+// لو غاب مرجع ORD (رفع يدوي عند الشركة): كود الشحنة المحلية أولًا،
+// ثم المرجع، ثم هاتف+منتج وحيد لا لبس فيه. بلا ربط مؤكد لا إسناد.
+const attachShipmentOrderLink = (rows, orders, localShipments) => {
+  const byCode = new Map((localShipments || []).filter((x) => x.code && x.order_id).map((x) => [x.code, x.order_id]));
+  const byId = new Map((orders || []).map((o) => [o.id, o]));
+  return (rows || []).map((x) => {
+    let orderId = byCode.get(x.code) || Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number || ''))?.[1] || 0) || null;
+    if (!orderId && x.recipient_mobile) {
+      const phone = normalizePhone(x.recipient_mobile);
+      const cands = (orders || []).filter((o) => normalizePhone(o.phone) === phone
+        && (!x.sheet_product_name || o.product === x.sheet_product_name));
+      if (cands.length === 1) orderId = cands[0].id;
+    }
+    const order = orderId ? byId.get(orderId) : null;
+    return order ? { ...x, order_id: order.id, assigned_to_id: order.assigned_to_id ?? null } : x;
+  });
+};
 const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConfirmation(user)) return rows;
+  const ids = new Set(orders.map((o) => o.id));
   const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
-  return (rows || []).filter((x) => refs.has(x.ref_number) || codes.has(x.code)); };
+  return (rows || []).filter((x) => ids.has(x.order_id) || refs.has(x.ref_number) || codes.has(x.code)); };
 const attachPhoneProfiles = (orders, user = null) => { const profiles = refreshPhoneProfiles(db, { workerId: isConfirmation(user) ? user.id : null });
   // bootstrap يحمل ملخص الشارة فقط؛ تاريخ الهاتف الكامل يُجلب عند الضغط،
   // فلا يتكرر تاريخ كل هاتف داخل كل طلبية عند كل تحميل.
@@ -3231,7 +3250,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 326 });
+      return sendJson(res, 200, { ok: true, version: 329 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3423,8 +3442,8 @@ const server = createServer(async (req, res) => {
       if (setupNameError) return fail(res, 400, setupNameError);
       const setupPwError = passwordPolicyError(password, username);
       if (setupPwError) return fail(res, 400, setupPwError);
-      const info = db.prepare('INSERT INTO users(username, full_name, password_hash, role, active, created_at) VALUES(?,?,?,?,?,?)')
-        .run(String(username).trim(), cleanFullName(body.fullName), hashPassword(password), 'admin', 1, nowIso());
+      const info = db.prepare('INSERT INTO users(username, full_name, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(String(username).trim(), cleanFullName(body.fullName), hashPassword(password), 'admin', 'admin', 1, nowIso());
       ensurePersonCodes(db);
       const s = createSession(db, { id: Number(info.lastInsertRowid), username: String(username).trim(), role: 'admin' }, APP_SECRET);
       setSessionCookie(req, res, s.token, s.expires);
@@ -4218,7 +4237,7 @@ const server = createServer(async (req, res) => {
       const ordersRaw = visibleOrders(user);
       const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw, user), user).map((row) => {
         const { sheet_data, dedupe_key, ...o } = row;
-        if (isConfirmation(user)) for (const f of ['assigned_to_id','assigned_at','assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
+        if (isConfirmation(user)) for (const f of ['assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
         return stripNulls(o);
       });
       const catalog = listCatalog(db);
@@ -4226,7 +4245,7 @@ const server = createServer(async (req, res) => {
       const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
       const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
       const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
-      const companyShipments = visibleCompanyShipments(user, companyAll, ordersRaw, shipments);
+      const companyShipments = visibleCompanyShipments(user, attachShipmentOrderLink(companyAll, linkedOrders, shipmentsAll), ordersRaw, shipments);
       const stats = computeStats(ordersRaw, shipments);
       const bootPayload = {
         user: ownAccount(user), orders,
@@ -4240,7 +4259,7 @@ const server = createServer(async (req, res) => {
         channels: isConfirmation(user) ? [] : publicChannels(),
         payouts: user.role === 'admin' ? allPayouts(true) : [],
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
-        workers: user.role === 'admin' ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id").all().map(publicPerson) : [],
+        workers: ['admin','confirmation'].includes(user.role) ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id").all().map((w) => isConfirmation(user) ? publicPerson({ id: w.id, username: w.username, full_name: w.full_name, person_code: w.person_code, worker_code: w.worker_code, active: w.active }) : publicPerson(w)) : [],
         notifications: listNotifications(db,user,50), callbacksDue: dueCallbacks(db,user),
         // فروقات المالية حُذفت من الواجهة، فلا تُحسب ولا تُرسل مع كل تحميل
         financeDiscrepancies: [],
@@ -4953,7 +4972,8 @@ const server = createServer(async (req, res) => {
       const confirmationDeliveryRead = isConfirmation(user)
         && path === '/api/delivery/shipment';
       const confirmationShip = isConfirmation(user) && req.method === 'POST'
-        && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk');
+        && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk'
+          || path === '/api/delivery/shipment/delete');
       if (path === '/api/delivery/products' || confirmationDeliveryRead || confirmationShip) { if (!need('read')) return; }
       else if (path !== '/api/shipments/refresh' && path !== '/api/company/full-sync' && !need('ship')) return;
       const client = deliveryClient();
@@ -4991,9 +5011,16 @@ const server = createServer(async (req, res) => {
       // وتظهر حالتها، وإن حذفت تُنظَّف نسخنا المحلية وترجع الطلبية
       // المرتبطة «مؤكدة» بانتظار الرفع. لقطات الدفع لا تُمس أبدًا.
       if (path === '/api/delivery/shipment/delete' && req.method === 'POST') {
-        if (!need('admin')) return;
+        if (!need('read')) return;
         const code = String(body.code || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
+        if (isConfirmation(user)) {
+          const ownIds = new Set(visibleOrders(user).map((o) => o.id));
+          const linked0 = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
+          const comp0 = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
+          const ref0 = Number(/^ORD-([1-9]\d*)$/.exec(String(comp0?.ref_number || ''))?.[1] || 0);
+          if (!ownIds.has(linked0?.order_id) && !ownIds.has(ref0)) return fail(res, 403, 'هذه الشحنة ليست من عملك');
+        }
         const detail = await client.shipmentDetail(code);
         if (!detail) return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
         if (detail.deletable === false) {
@@ -5216,9 +5243,11 @@ const server = createServer(async (req, res) => {
     }
     const assignMatch = path.match(/^\/api\/orders\/(\d+)\/assign$/);
     if (assignMatch && req.method === 'POST') {
-      if (!need('admin')) return;
+      if (!need('read')) return;
       const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(assignMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
+      if (isConfirmation(user) && !orderWritableByWorker(order, user.id))
+        return fail(res, 403, 'هذه الطلبية ليست مسندة إليك');
       if (body.workerId !== undefined && body.workerId !== null && body.workerId !== ''
         && (!Number.isInteger(Number(body.workerId)) || Number(body.workerId) <= 0)) {
         return fail(res, 400, 'معرف عامل التأكيد غير صالح');
@@ -5248,7 +5277,7 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const now = Date.now();
       ensurePersonCodes(db); assignUnassignedOrders(db);
-      const users = db.prepare('SELECT id, username, full_name, person_code, role, active, created_at, last_seen_at, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap FROM users WHERE workspace_id IS NULL OR workspace_id=1 ORDER BY id').all()
+      const users = db.prepare('SELECT id, username, full_name, person_code, role, original_role, active, created_at, last_seen_at, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap FROM users WHERE workspace_id IS NULL OR workspace_id=1 ORDER BY id').all()
         .map((u) => {
           const lastMs = Math.max(presenceSeen.get(`${activeWorkspaceId}:${u.id}`) || 0,
             u.last_seen_at ? Date.parse(u.last_seen_at) || 0 : 0);
@@ -5277,8 +5306,8 @@ const server = createServer(async (req, res) => {
       if (mainDb.prepare('SELECT id FROM users WHERE lower(username)=lower(?)').get(String(username).trim()))
         return fail(res, 409, 'اسم المستخدم موجود مسبقًا');
       try {
-        const info = db.prepare('INSERT INTO users(username, full_name, password_hash, role, active, created_at, password_must_change) VALUES(?,?,?,?,?,?,1)')
-          .run(String(username).trim(), cleanFullName(body.fullName), hashPassword(password), role, 1, nowIso());
+        const info = db.prepare('INSERT INTO users(username, full_name, password_hash, role, original_role, active, created_at, password_must_change) VALUES(?,?,?,?,?,?,?,1)')
+          .run(String(username).trim(), cleanFullName(body.fullName), hashPassword(password), role, role, 1, nowIso());
         const newId = Number(info.lastInsertRowid); ensurePersonCodes(db); assignUnassignedOrders(db);
         logAudit(user, 'إضافة عضو', 'user', newId, `${cleanFullName(body.fullName)} · ${role}`);
         return sendJson(res, 201, { user: publicPerson(db.prepare('SELECT id,username,full_name,person_code,role,active,worker_code FROM users WHERE id=?').get(newId)) });
@@ -5290,8 +5319,10 @@ const server = createServer(async (req, res) => {
       const target = db.prepare('SELECT * FROM users WHERE id = ? AND (workspace_id IS NULL OR workspace_id=1)').get(Number(userMatch[1]));
       if (!target) return fail(res, 404, 'العضو غير موجود');
       const adminCount = db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin' AND active=1 AND (workspace_id IS NULL OR workspace_id=1)").get().c;
+      const targetOriginalAdmin = (target.original_role || target.role) === 'admin';
       if (req.method === 'DELETE') {
         if (target.id === user.id) return fail(res, 400, 'لا يمكنك حذف نفسك');
+        if (targetOriginalAdmin) return fail(res, 403, 'لا يمكن إزالة مدير أصلي');
         if (target.role === 'admin' && adminCount <= 1) return fail(res, 400, 'لا يمكن حذف آخر مدير');
         revokeUserSessions(db, target.id);
         if (activeWorkspaceId > 1) {
@@ -5307,6 +5338,10 @@ const server = createServer(async (req, res) => {
       // حتى لو وُجد مدير آخر — لا يقفل المدير على نفسه من الواجهة أو API
       if (target.id === user.id && body.active === false) return fail(res, 400, 'لا يمكنك تعطيل نفسك');
       if (target.id === user.id && body.role !== undefined && role !== target.role) return fail(res, 400, 'لا يمكنك تغيير دور نفسك');
+      // المدير الأصلي (وُظّف مديرًا من الأصل) لا يُغيَّر دوره ولا يُوقَف؛
+      // العامل المصعّد مديرًا يمكن إعادته غير مدير.
+      if (targetOriginalAdmin && body.role !== undefined && role !== target.role) return fail(res, 403, 'لا يمكن تغيير دور مدير أصلي');
+      if (targetOriginalAdmin && body.active === false) return fail(res, 403, 'لا يمكن إيقاف مدير أصلي');
       const active = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
       if (target.role === 'admin' && adminCount <= 1 && (role !== 'admin' || !active)) {
         return fail(res, 400, 'لا يمكن إيقاف أو تخفيض آخر مدير');

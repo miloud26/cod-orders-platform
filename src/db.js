@@ -436,6 +436,10 @@ try { db.exec('ALTER TABLE users ADD COLUMN workspace_id INTEGER NOT NULL DEFAUL
 // سقف يومي: NULL وحده بلا سقف و0 سقف فعلي صفر؛ تخصص منتجات من الكتالوج فقط
 try { db.exec('ALTER TABLE users ADD COLUMN daily_cap INTEGER'); } catch { /* موجود */ }
 try { db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'"); } catch { /* موجود */ }
+// الدور الأصلي عند إنشاء الحساب: المدير الأصلي لا يُغيَّر دوره ولا يُزال،
+// والعامل المصعّد مديرًا يمكن إعادته. القديم يُختم بدوره الحالي مرة واحدة.
+try { db.exec("ALTER TABLE users ADD COLUMN original_role TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+try { db.exec("UPDATE users SET original_role=role WHERE original_role='' OR original_role IS NULL"); } catch { /* */ }
 // ربط صف الجلسة بهوية الحساب بعينه + جيل جلسته: حذف حساب وإعادة إنشائه
 // بنفس الاسم/المعرف لا يورّثه جلسات سلفه. الجلسات الحالية تُربط مرة
 // واحدة بصاحبها الحالي عند الترحيل.
