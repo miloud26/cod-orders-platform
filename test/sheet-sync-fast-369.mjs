@@ -9,8 +9,8 @@ ok(server.includes('Promise.allSettled(channels.map((ch) => fetchChannelRows(ch)
 ok(server.includes('lockHooks: { release: releaseDbLockTemporarily'), 'endpoint releases DB lock during Google fetch');
 ok(server.includes('const metadataOnly = totalChanges(db) === changesBefore'), 'no-change pull detected');
 ok(server.includes('!metadataOnlyChange && (totalChanges(db)'), 'no whole-DB Turso backup when nothing new');
-ok(server.includes("path === '/api/sync/sheet') await syncDbFromTurso(30000)"), 'no forced Turso roundtrip before sheet pull');
+ok(server.includes("path === '/api/sync/sheet' || path === '/api/shipments/refresh') await syncDbFromTurso(30000)"), 'no forced Turso roundtrip before sheet pull');
 ok(server.includes('حُذفت أثناء السحب'), 'channel deleted mid-fetch inserts nothing');
 ok(app.includes('const renderSoon = () => { void refresh(); };'), 'renders on each source, sheet not waiting carrier');
-ok(/version: (369|[4-9]\d\d)/.test(server), 'health >= v369');
+ok(/version: (3[7-9][0-9]|[4-9][0-9][0-9])+/.test(server), 'health >= v369');
 console.log(`sheet-sync-fast-369: ${n}/${n}`);

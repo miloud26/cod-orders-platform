@@ -2249,7 +2249,7 @@ function applyCompanyWebhookNotes() {
   }
   return applied;
 }
-async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false, yieldLock = null } = {}) {
+async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false, yieldLock = null, lockHooks = null } = {}) {
   if (companySyncRunning) return { skipped: true, reason: 'running' };
   if (dueOnly && !companySyncDue()) {
     return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
@@ -2263,15 +2263,58 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
   const catalog = listCatalog(db);
   const ordersForLinkRows = ordersForLink();
   try {
-    // كل الصفحات حرفيًا بلا سقف 50: نتبع hasMorePages/lastPage حتى
-    // آخر شحنة، بكل الحالات مسلمة ومرتجعة وقيد توصيل ومرفوضة.
-    for (let page = 1; ; page++) {
-      if (page > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
-      await yieldLock?.();
-      const remote = await client.listShipments(page, 100);
-      if (!remote || !Array.isArray(remote.data)) {
+    // v370: الجلب الخارجي كله بلا قفل قاعدة البيانات (lockHooks)،
+    // فلا يقف تحديث الشيت ولا الواجهة خلف شركة التوصيل، والكتابة
+    // وحدها تحت القفل. الصفحات تُجلب بالتوازي بعد معرفة آخر صفحة
+    // من الصفحة الأولى، والتفاصيل بالتوازي كذلك، فزمن التحديث زمن
+    // أبطأ طلب لا مجموع كل الطلبات متتابعة كما كان.
+    const externalPhase = async (fn) => {
+      if (!lockHooks) { await yieldLock?.(); return fn(); }
+      lockHooks.release();
+      try { return await fn(); } finally { await lockHooks.reacquire(); }
+    };
+    const mapParallel = async (items, limit, fn) => {
+      const out = new Array(items.length); let next = 0;
+      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+      }));
+      return out;
+    };
+    const fetchedPages = await externalPhase(async () => {
+      const first = await client.listShipments(1, 100);
+      if (!first || !Array.isArray(first.data)) {
         throw httpError(502, 'رد شركة التوصيل بلا قائمة شحنات صالحة');
       }
+      const pages = [first];
+      const lastPage = Number(first?.paginatorInfo?.lastPage) || 0;
+      if (lastPage > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
+      if (lastPage > 1) {
+        const rest = await mapParallel(
+          Array.from({ length: lastPage - 1 }, (_, i) => i + 2), 4,
+          async (page) => {
+            const remote = await client.listShipments(page, 100);
+            if (!remote || !Array.isArray(remote.data)) {
+              throw httpError(502, 'رد شركة التوصيل بلا قائمة شحنات صالحة');
+            }
+            return remote;
+          });
+        pages.push(...rest);
+      } else if (!first?.paginatorInfo && first.data.length >= 100) {
+        for (let page = 2; ; page++) {
+          if (page > 10000) throw httpError(502, 'عدد صفحات شركة التوصيل غير معقول، أُوقف السحب حمايةً');
+          const remote = await client.listShipments(page, 100);
+          if (!remote || !Array.isArray(remote.data)) {
+            throw httpError(502, 'رد شركة التوصيل بلا قائمة شحنات صالحة');
+          }
+          pages.push(remote);
+          if (remote.data.length < 100) break;
+        }
+      }
+      return pages;
+    });
+    // كل الصفحات حرفيًا بلا سقف 50: نتبع hasMorePages/lastPage حتى
+    // آخر شحنة، بكل الحالات مسلمة ومرتجعة وقيد توصيل ومرفوضة.
+    for (const remote of fetchedPages) {
       pagesFetched++;
       const seenBeforePage = seenCodes.size;
       remoteTotal = Number(remote?.paginatorInfo?.total) || remoteTotal;
@@ -2469,10 +2512,14 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           OR company_notes_checked_status <> status_code
           OR company_notes_checked_at < datetime('now','-1 day'))
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
-    for (const row of needNotes) {
+    const fetchedNotes = await externalPhase(() => mapParallel(needNotes, 5, async (row) => {
+      try { return { notes: courierNotesOf(await client.shipmentNotes(row.code)) }; }
+      catch (e) { return { error: e }; }
+    }));
+    for (const [rowIndex, row] of needNotes.entries()) {
       try {
-        await yieldLock?.();
-        const notes = courierNotesOf(await client.shipmentNotes(row.code));
+        if (fetchedNotes[rowIndex].error) throw fetchedNotes[rowIndex].error;
+        const notes = fetchedNotes[rowIndex].notes;
         if (notes.courier || notes.admin) notesFetched++;
         for (const table of ['company_shipments', 'shipments']) {
           db.prepare(`UPDATE ${table} SET
@@ -2499,10 +2546,23 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           OR company_fees_checked_status <> status_code
           OR company_fees_checked_at < datetime('now','-1 day'))
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
+    const needSkuEarly = db.prepare(`SELECT code FROM company_shipments
+      WHERE status_code IN ('RTS','OTR','RCV','RTRN','DEX')
+        AND TRIM(COALESCE(sku,'')) = ''
+        AND (company_sku_checked_at IS NULL
+          OR company_sku_checked_status <> status_code
+          OR company_sku_checked_at < datetime('now','-1 day'))
+      ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
+    const detailCodes = [...new Set([...needFees.map((r) => r.code), ...needSkuEarly.map((r) => r.code)])];
+    const fetchedDetails = new Map(await externalPhase(() => mapParallel(detailCodes, 5, async (code) => {
+      try { return [code, { detail: await client.shipmentDetail(code) }]; }
+      catch (e) { return [code, { error: e }]; }
+    })));
     for (const row of needFees) {
       try {
-        await yieldLock?.();
-        const detail = await client.shipmentDetail(row.code);
+        const got = fetchedDetails.get(row.code);
+        if (got?.error) throw got.error;
+        const detail = got?.detail;
         if (detail && saveCompanyShipmentFees(row.code, detail)) feesFetched++;
         else db.prepare(`UPDATE company_shipments SET company_fees_checked_at=?, company_fees_checked_status=? WHERE code=?`)
           .run(nowIso(), row.status_code, row.code);
@@ -2529,8 +2589,13 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       ORDER BY delivered_or_returned_date DESC LIMIT 25`).all();
     for (const row of needSku) {
       try {
-        await yieldLock?.();
-        const detail = await client.shipmentDetail(row.code);
+        const got = fetchedDetails.get(row.code)
+          || await externalPhase(async () => {
+            try { return { detail: await client.shipmentDetail(row.code) }; }
+            catch (e) { return { error: e }; }
+          });
+        if (got?.error) throw got.error;
+        const detail = got?.detail;
         const companySku = extractShipmentSkus(detail).find((v) => catalogSkus.has(v)) || '';
         if (companySku) {
           skuFetched++;
@@ -3438,7 +3503,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 369 });
+      return sendJson(res, 200, { ok: true, version: 370 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3572,7 +3637,7 @@ const server = createServer(async (req, res) => {
     // v369: سحب الشيت مصدره خارجي وإدخاله أول مرة فقط، فبناءه على
     // فحص Turso عمره ثوانٍ آمن (أي أحدث يُستعاد عند النسخ والسحب
     // التالي يعيد الإدخال)؛ الفحص القسري كان رحلة شبكة قبل كل ضغطة.
-    else if (path === '/api/sync/sheet') await syncDbFromTurso(30000);
+    else if (path === '/api/sync/sheet' || path === '/api/shipments/refresh') await syncDbFromTurso(30000);
     else await syncDbFromTurso();
     activateMainDb(); ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
@@ -5496,7 +5561,9 @@ const server = createServer(async (req, res) => {
         const dueOnly = !!body.dueOnly && !body.instant;
         if (!need('read')) return;
         if (isConfirmation(user) && !dueOnly && !body.instant) return fail(res, 403, 'جلب بيانات شركة التوصيل يدويًا للمدير فقط');
-        const result = await syncCompanyShipments(user, { dueOnly });
+        const result = await syncCompanyShipments(user, { dueOnly,
+          lockHooks: { release: releaseDbLockTemporarily, reacquire: () => reacquireDbLock(30000) } });
+        if (!result.changed && !result.imported) metadataOnlyChange = true;
         refreshPhoneProfiles(db);
         // السحب المكتشف أثناء التحديث مالٌ: يخرج للمدير وحده، لا لعامل التأكيد
         const { detectedPayout, ...safeResult } = result;
@@ -5512,7 +5579,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 369, forceRefresh: forceRefreshSignal() });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 370, forceRefresh: forceRefreshSignal() });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

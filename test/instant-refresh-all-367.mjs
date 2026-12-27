@@ -9,5 +9,5 @@ ok(!app.includes('سحب كل بيانات شركة التوصيل الآن'), '
 ok(app.includes('body: { instant: true }'), 'instant forced fetch');
 ok(app.includes('renderSoon'), 'renders on first source, no waiting slowest');
 ok(server.includes('!body.dueOnly && !body.instant'), 'worker instant allowed server-side');
-ok(/version: (36[7-9]|[4-9]\d\d)/.test(server), 'health >= v367');
+ok(/version: (3[7-9][0-9]|[4-9][0-9][0-9])/.test(server), 'health >= v367');
 console.log(`instant-refresh-all-367: ${n}/${n}`);

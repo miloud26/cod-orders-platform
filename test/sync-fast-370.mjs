@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+let n=0; const ok=(c,m)=>{assert.ok(c,m);n++;};
+ok(server.includes('const externalPhase'), 'carrier fetch outside DB lock');
+ok(server.includes('mapParallel(\n          Array.from({ length: lastPage - 1 }'), 'carrier pages parallel');
+ok(server.includes('mapParallel(needNotes, 5'), 'notes parallel');
+ok(server.includes('detailCodes'), 'fees+sku detail deduped');
+ok(server.includes('mapParallel(detailCodes, 5'), 'details parallel');
+ok(server.includes("lockHooks: { release: releaseDbLockTemporarily, reacquire: () => reacquireDbLock(30000) } });\n        if (!result.changed"), 'refresh endpoint lock hooks + metadataOnly');
+ok(server.includes("path === '/api/shipments/refresh') await syncDbFromTurso(30000)"), 'no forced Turso before carrier refresh');
+ok(server.includes('Promise.allSettled(channels.map((ch) => fetchChannelRows(ch)))'), 'sheet channels parallel');
+ok(/version: (3[7-9][0-9]|[4-9][0-9][0-9])/.test(server), 'health >= v370');
+console.log(`sync-fast-370: ${n}/${n}`);
