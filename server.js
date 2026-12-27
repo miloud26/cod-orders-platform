@@ -847,6 +847,28 @@ async function notifyAllChannels(event){
   if(event.telegram && activeWorkspaceId===1) await sendTelegramNotification(`${event.title}
 ${event.body||''}`);
 }
+// خبر جديد داخل المنصة (طلب جديد/معلومة شركة/تغيّر حالة): إشعار
+// داخلي يراه المدير وعمال التأكيد (عدا صاحب الإجراء) فيرنّ صوته
+// ويظهر بانرًا علويًا وشارة غير مقروء، زائد Push للجهاز.
+function notifyEvent(event) {
+  try {
+    const base = event.dedupeKey || `${event.type || 'event'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const roles = event.roles || ['admin', 'confirmation'];
+    if (roles.includes('admin')) createNotification(db, { role: 'admin', type: event.type || 'info',
+      title: event.title, body: event.body || '', url: event.url || '/orders',
+      entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` });
+    if (roles.includes('confirmation')) {
+      for (const w of db.prepare("SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").all()) {
+        if (event.actorId && Number(w.id) === Number(event.actorId)) continue;
+        createNotification(db, { userId: w.id, type: event.type || 'info',
+          title: event.title, body: event.body || '', url: event.url || '/orders',
+          entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:u${w.id}` });
+      }
+    }
+    notifyPushLater({ title: event.title, body: event.body || '', url: event.url || '/orders',
+      tag: event.tag || event.type || 'korvex-event', roles });
+  } catch (e) { console.warn('تعذّر إشعار الحدث:', e.message); }
+}
 function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
@@ -2162,14 +2184,17 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET ref_number=CASE WHEN excluded.ref_number <> '' THEN excluded.ref_number ELSE company_shipments.ref_number END, status_code=CASE WHEN excluded.status_code <> '' THEN excluded.status_code ELSE company_shipments.status_code END, status_name=CASE WHEN excluded.status_name <> '' THEN excluded.status_name ELSE company_shipments.status_name END, price=COALESCE(excluded.price, company_shipments.price), total_amount=COALESCE(excluded.total_amount, company_shipments.total_amount), delivery_fees=COALESCE(excluded.delivery_fees, company_shipments.delivery_fees), delivered_amount=COALESCE(excluded.delivered_amount, company_shipments.delivered_amount), collected_amount=COALESCE(excluded.collected_amount, company_shipments.collected_amount), collected=excluded.collected, paid_to_customer=excluded.paid_to_customer, delivered_or_returned_date=COALESCE(excluded.delivered_or_returned_date, company_shipments.delivered_or_returned_date), tracking_url=CASE WHEN excluded.tracking_url <> '' THEN excluded.tracking_url ELSE company_shipments.tracking_url END, company_created_at=COALESCE(excluded.company_created_at, company_shipments.company_created_at), recipient_name=CASE WHEN excluded.recipient_name <> '' THEN excluded.recipient_name ELSE company_shipments.recipient_name END, recipient_mobile=CASE WHEN excluded.recipient_mobile <> '' THEN excluded.recipient_mobile ELSE company_shipments.recipient_mobile END, recipient_address=CASE WHEN excluded.recipient_address <> '' THEN excluded.recipient_address ELSE company_shipments.recipient_address END, recipient_zone=CASE WHEN excluded.recipient_zone <> '' THEN excluded.recipient_zone ELSE company_shipments.recipient_zone END, recipient_subzone=CASE WHEN excluded.recipient_subzone <> '' THEN excluded.recipient_subzone ELSE company_shipments.recipient_subzone END, service_name=CASE WHEN excluded.service_name <> '' THEN excluded.service_name ELSE company_shipments.service_name END, customer_due=COALESCE(excluded.customer_due, company_shipments.customer_due), pending_collection_amount=COALESCE(excluded.pending_collection_amount, company_shipments.pending_collection_amount), return_fees=COALESCE(excluded.return_fees, company_shipments.return_fees), all_due_fees=COALESCE(excluded.all_due_fees, company_shipments.all_due_fees), collected_fees=COALESCE(excluded.collected_fees, company_shipments.collected_fees), attempts=COALESCE(excluded.attempts, company_shipments.attempts), description=CASE WHEN excluded.description <> '' THEN excluded.description ELSE company_shipments.description END, amount=COALESCE(excluded.amount, company_shipments.amount), extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees), collection_fees=COALESCE(excluded.collection_fees, company_shipments.collection_fees), returning_due_fees=COALESCE(excluded.returning_due_fees, company_shipments.returning_due_fees), returned_value=COALESCE(excluded.returned_value, company_shipments.returned_value), post_fees=COALESCE(excluded.post_fees, company_shipments.post_fees), tax=COALESCE(excluded.tax, company_shipments.tax), delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission), price_type_code=CASE WHEN excluded.price_type_code <> '' THEN excluded.price_type_code ELSE company_shipments.price_type_code END, company_notes=CASE WHEN excluded.company_notes <> '' THEN excluded.company_notes ELSE company_shipments.company_notes END, company_updated_at=COALESCE(excluded.company_updated_at, company_shipments.company_updated_at), delivery_date=COALESCE(excluded.delivery_date, company_shipments.delivery_date), sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END, sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END, raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
             .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, safeTrackingUrl(r.trackingUrl), r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
         }
-        if (existingCompany && existingCompany.status_code !== r.status?.code
-            && ['DEX', 'RTS', 'OTR', 'RCV', 'RTRN'].includes(r.status?.code)) {
+        if (existingCompany && r.status?.code && existingCompany.status_code !== r.status.code) {
           const failed = r.status.code === 'DEX';
-          notifyPushLater({
-            title: failed ? 'فشل توصيل' : 'مرتجع جديد',
+          const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(r.status.code);
+          notifyEvent({
+            type: 'carrier_update',
+            title: failed ? 'فشل توصيل' : returned ? 'مرتجع جديد' : 'معلومة جديدة من شركة التوصيل',
             body: `${r.code}: ${r.status?.name || r.status.code}${r.recipientName ? ' — ' + r.recipientName : ''}`,
             url: '/shipments', tag: `shipment-${r.code}-${r.status.code}`,
-            roles: ['admin', 'confirmation', 'shipping'],
+            entity: 'shipment', entityId: r.code,
+            dedupeKey: `carrier:${r.code}:${r.status.code}:${r.updatedAt || ''}`,
+            roles: ['admin', 'confirmation'],
           });
         }
         if (existingCompany?.raw_json === rawJson
@@ -2689,7 +2714,10 @@ async function syncChannel(channel, actor = 'auto', yieldLock = null) {
     + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
-  if (result.inserted > 0) notifyPushLater({ title: 'طلبات جديدة', body: `دخلت ${result.inserted} طلبية جديدة من ${channel.name}`, url: '/orders', tag: 'new-orders', roles: ['admin', 'confirmation'] });
+  if (result.inserted > 0) notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
+    body: `دخلت ${result.inserted} طلبية جديدة من ${channel.name}`, url: '/orders', tag: 'new-orders' });
+  if (result.statusChanged > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
+    body: `${result.statusChanged} طلبية صارت مؤكدة من الشيت`, url: '/orders', tag: 'sheet-confirmed' });
   return { ...result, message: `قناة ${channel.name}: ${msg}` };
 }
 async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = null } = {}) {
@@ -3212,7 +3240,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 317 });
+      return sendJson(res, 200, { ok: true, version: 319 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3791,12 +3819,16 @@ const server = createServer(async (req, res) => {
           if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
         }
       }
-      if (whCode && ['DEX', 'RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode)) {
-        notifyPushLater({
-          title: body.shipmentStatusCode === 'DEX' ? 'فشل توصيل' : 'مرتجع جديد',
-          body: `${whCode}${body.notes ? ': ' + String(body.notes).slice(0, 120) : ''}`,
+      if (whCode && body.shipmentStatusCode) {
+        const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode);
+        notifyEvent({
+          type: 'carrier_update',
+          title: body.shipmentStatusCode === 'DEX' ? 'فشل توصيل' : returned ? 'مرتجع جديد' : 'معلومة جديدة من شركة التوصيل',
+          body: `${whCode}: ${body.shipmentStatusCode}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
           url: '/shipments', tag: `shipment-${whCode}-${body.shipmentStatusCode}`,
-          roles: ['admin', 'confirmation', 'shipping'],
+          entity: 'shipment', entityId: whCode,
+          dedupeKey: `carrier-wh:${whCode}:${body.shipmentStatusCode}:${Math.floor(Date.now() / 600000)}`,
+          roles: ['admin', 'confirmation'],
         });
       }
       invalidateBootstrapCache();
@@ -4524,6 +4556,9 @@ const server = createServer(async (req, res) => {
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
+      if (count > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
+        body: `${count} طلبية صارت «${status || 'بدون حالة'}»`, url: '/orders',
+        tag: 'order-status', actorId: user.id });
       // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
       pushOrdersToSheet(changed);
       return sendJson(res, 200, { ok: true, count, skipped });
@@ -4699,6 +4734,10 @@ const server = createServer(async (req, res) => {
       markWorked(db, order.id, user, status, confirmTransition); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status);
       db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      if (status !== order.status) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
+        body: `طلبية #${order.id}: «${order.status || 'بدون حالة'}» ← «${status || 'بدون حالة'}»`,
+        url: '/orders', tag: `order-status-${order.id}`, entity: 'order', entityId: order.id,
+        actorId: user.id });
       runCrmAutomations(true);
       refreshPhoneProfiles(db);
       const sheetWarning = pushOrdersToSheet([{ ...order, status, calls, notes }]);
@@ -4830,6 +4869,10 @@ const server = createServer(async (req, res) => {
       }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
+      if (result.inserted > 0) notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
+        body: `دخلت ${result.inserted} طلبية جديدة من الشيت`, url: '/orders', tag: 'new-orders' });
+      if (result.statusChanged > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
+        body: `${result.statusChanged} طلبية صارت مؤكدة من الشيت`, url: '/orders', tag: 'sheet-confirmed' });
       setSetting(db, 'directSheetLastSyncAt', nowIso());
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
       return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد`
