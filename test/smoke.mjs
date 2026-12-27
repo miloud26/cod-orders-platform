@@ -401,11 +401,11 @@ try {
       && appJs.includes('class="notes-inp order-variant-note"')
       && appJs.includes("<option value=\"\">${L('اختر المتغير', 'Choose variant')}</option>")
       && appJs.includes('لا متغيرات لهذا المنتج')
-      && appJs.includes('يُكتب في ملاحظات الشحنة عند الرفع مكان SKU')
+      && appJs.includes('يُضاف إلى وصف الشحنة عند الرفع مكان SKU')
       && !appJs.includes('placeholder="اختر المنتج أولًا"')
       && !appJs.includes('class="order-notes-inp"')
       && !appJs.includes('class="variant-inp"')
-      && serverJs.includes('variantName: resolvedVariant.variant.variant_name')
+      && serverJs.includes('variantName: shipmentVariantName')
       && appJs.includes('id="st-colors"') && appJs.includes('id="st-sizes"'));
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المتغير بمعرف SKU في خانة «المنتج» أولًا')
@@ -603,7 +603,7 @@ try {
       && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
       && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
-    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=338')
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=340')
       && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
       && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('orders-skeleton')
       && readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('boot-filters')
@@ -1563,7 +1563,7 @@ try {
   const shipmentShapes = buildShipmentInputs({
     serviceId: 1, recipientZoneId: 1, recipientSubzoneId: 1,
     recipientMobile: '0900000000', recipientAddress: 'طرابلس',
-    price: 999, weight: 9, piecesCount: 9, notes: 'شحن مجاني',
+    price: 999, weight: 9, piecesCount: 9, description: 'طقم ليبي ملكي × 2', notes: 'شحن مجاني',
   }, { sku: '103', variantName: 'عباية أسود - 3', productPrice: 200, quantity: 2, weight: 1 });
   check('SKU يُرسل أولًا بالشكل الصحيح وحده والرجوع الناجح محفوظ',
     resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
@@ -1579,8 +1579,10 @@ try {
       && shipmentShapes.fallback.price === 200
       && shipmentShapes.fallback.weight === 1
       && shipmentShapes.fallback.piecesCount === 2
-      && shipmentShapes.withSku.notes === 'شحن مجاني — عباية أسود - 3'
-      && shipmentShapes.fallback.notes === 'شحن مجاني — عباية أسود - 3'
+      && shipmentShapes.withSku.description === 'طقم ليبي ملكي × 2 — عباية أسود - 3'
+      && shipmentShapes.fallback.description === 'طقم ليبي ملكي × 2 — عباية أسود - 3'
+      && shipmentShapes.withSku.notes === 'شحن مجاني'
+      && shipmentShapes.fallback.notes === 'شحن مجاني'
       && !shipmentShapes.withSku.notes.includes('SKU')
       && !shipmentShapes.fallback.notes.includes('SKU')
       && isShipmentProductRejection({ graphqlErrors: [{ extensions: { validation: {
@@ -4126,7 +4128,7 @@ try {
   const landingOverviewRes = await fetch(BASE + '/overview', { redirect: 'manual' });
   const landingOverview = { status: landingOverviewRes.status, data: await landingOverviewRes.text() };
   check('رابط root صفحة هبوط KORVEX وتسجيل الدخول يدخل المنصة أو يطلب معلومات الدخول',
-    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=338') && String(landingLogin.data).includes('/login-early.js?v=338') && !String(landingRoot.data).includes('href="/overview"')
+    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=340') && String(landingLogin.data).includes('/login-early.js?v=340') && !String(landingRoot.data).includes('href="/overview"')
       && landingLogin.status === 200 && String(landingLogin.data).includes('الدخول كعامل') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && appJsFinal.includes("location.pathname === '/login'")
       && String(landingRoot.data).includes('تسجيل الدخول') && String(landingRoot.data).includes('class="site-strip"')
@@ -4151,7 +4153,7 @@ try {
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 302 && landingOverviewRes.headers.get('location') === '/login'
       && String(landingLogin.data).includes('id="auth-form"')
-      && String(landingLogin.data).includes('/login-early.js?v=338') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && String(landingLogin.data).includes('/login-early.js?v=340') && String(landingLogin.data).includes('.auth-roles{display:grid')
       && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingLogin.data).includes('data-auth-role="worker"') && String(landingLogin.data).includes('الدخول كعامل')
       && String(landingLogin.data).includes('data-auth-role="owner"') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
@@ -4169,7 +4171,7 @@ try {
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
-      && String(signupPage.data).includes('/signup.js?v=338')
+      && String(signupPage.data).includes('/signup.js?v=340')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('اسم المستخدم متاح')
@@ -4212,7 +4214,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview', { headers: { Cookie: signupRes.cookie } });
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members', { headers: { Cookie: adminW } });
-  const appJsServed = await (await fetch(BASE + '/app.js?v=338')).text();
+  const appJsServed = await (await fetch(BASE + '/app.js?v=340')).text();
   const appJsPersonal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('app.js المخدوم مصغّر مشوّش بلا مصدر أصلي ولا تعليقات',
     appJsServed.length < appJsPersonal.length && !appJsServed.includes('function syncPersonalUrl()')
@@ -4232,7 +4234,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=338')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=340')
       && mainMembersPage.status === 200
       && readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')

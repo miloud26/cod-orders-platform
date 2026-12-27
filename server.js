@@ -1528,9 +1528,9 @@ async function shipOrder(order, params, actor) {
   // خادم الشركة الحي: shipmentProducts وحده بلا weight/piecesCount/price
   // في الأعلى وبلا typeCode داخل المنتج. إن رفضته الشركة صراحة لأن
   // المعرف غير مسجل في منتجات الحساب عندها أو مخزونها غير كافٍ، نرجع
-  // لشكل الرفع الناجح الحالي حتى لا ينكسر الرفع. ملاحظات الشحنة عند
-  // الشركة تحمل اسم المتغير التفصيلي مكان «SKU …»، والمعرف محفوظ عندنا
-  // على الشحنة مع كود التتبع.
+  // لشكل الرفع الناجح الحالي حتى لا ينكسر الرفع. اسم المتغير التفصيلي
+  // يُضاف إلى وصف الشحنة description (v340)، وnotes محجوزة للملاحظات
+  // الفعلية وحدها، والمعرف محفوظ عندنا على الشحنة مع كود التتبع.
   const catalog = listCatalog(db);
   const resolvedVariant = resolveShipmentVariant(catalog, order, params);
   // لا رفع بلا اختيار صريح للمتغير التفصيلي في خانة «المنتج» (أو
@@ -1561,7 +1561,14 @@ async function shipOrder(order, params, actor) {
   // لا يقول الرفع «المخزون 0» والعرض يقول غير ذلك (v302).
   assertShipmentStockAvailable(catalog,
     allCompanyShipmentsLight(), ordersForLink(), order, resolvedVariant);
-  const shipmentDescription = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
+  const shipmentVariantName = String(resolvedVariant.variant.variant_name || '').trim();
+  const shipmentDescriptionBase = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
+  const shipmentDescription = shipmentVariantName && !shipmentDescriptionBase.includes(shipmentVariantName)
+    ? `${shipmentDescriptionBase} — ${shipmentVariantName}` : shipmentDescriptionBase;
+  // notes عند الشركة للملاحظات الفعلية فقط: ملاحظة الطلبية المكتوبة
+  // عندنا، و«شحن مجاني» إن طُلب؛ اسم المتغير لم يعد يدخلها (v340).
+  const shipmentNotes = [String(order.order_notes || '').trim(),
+    params.freeShipping ? 'شحن مجاني' : ''].filter(Boolean).join(' — ') || undefined;
   const weights = publicSettings().productWeights;
   const weightRaw = Number(params.weight || weights[order.product] || 1);
   const weight = Number.isFinite(weightRaw) && weightRaw > 0 ? weightRaw : 1;
@@ -1645,12 +1652,11 @@ async function shipOrder(order, params, actor) {
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: /^\+?[\d\s-]{7,20}$/.test(String(deliveryCredentials().username || '')) ? deliveryCredentials().username : undefined,
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
-    notes: params.freeShipping ? 'شحن مجاني' : undefined,
+    notes: shipmentNotes,
     size: { length: 30, width: 20, height: 10 },
   }, {
     sku: resolvedVariant.variant.sku,
-    variantName: resolvedVariant.variant.variant_name
-      || resolvedVariant.product.sheet_name || order.product,
+    variantName: shipmentVariantName,
     productPrice,
     quantity: order.quantity,
     weight,
@@ -3319,7 +3325,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 338 });
+      return sendJson(res, 200, { ok: true, version: 340 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

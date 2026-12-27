@@ -10,7 +10,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v338', server.includes('version: 338'));
+check('health v340', server.includes('version: 340'));
 const searchFn = app.slice(app.indexOf('function searchResultsHtml'), app.indexOf('function renderDashboard'));
 check('سطر طلب واحد', searchFn.includes('search-order-line'));
 check('زر عرض التفاصيل في الأخير', searchFn.includes('search-detail-btn') && searchFn.includes('عرض التفاصيل'));

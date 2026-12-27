@@ -320,9 +320,10 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
 // إلزامية داخل ShipmentProductInput، وtypeCode اختياريًا. إن كان المعرف
 // غير مسجل في منتجات حساب العميل عند الشركة أو مخزونها غير كافٍ، يرفض
 // الخادم المحاولة كلها؛ عندها فقط نرجع لشكل الرفع الناجح الحالي حتى لا
-// ينكسر الرفع. ملاحظات الشحنة عند الشركة تحمل اسم المتغير التفصيلي
-// (عباية أسود - 3…) مكان «SKU …» في المحاولتين، والمعرف نفسه يُرسل في
-// shipmentProducts بالشكل الصحيح ويبقى محفوظًا عندنا مع كود التتبع.
+// ينكسر الرفع. اسم المتغير التفصيلي (عباية أسود - 3…) يُضاف إلى وصف
+// الشحنة description في المحاولتين (v340)، وحقل notes يبقى محجوزًا
+// للملاحظات الفعلية وحدها. المعرف نفسه يُرسل في shipmentProducts
+// بالشكل الصحيح ويبقى محفوظًا عندنا مع كود التتبع.
 export function buildShipmentInputs(base, { sku, variantName, productPrice, quantity, weight }) {
   const {
     weight: _ignoredWeight,
@@ -333,12 +334,17 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
     ...common
   } = base || {};
   const cleanSku = String(sku || '').trim();
-  const shipmentNote = [common.notes, String(variantName || '').trim()]
+  const cleanVariantName = String(variantName || '').trim();
+  const baseDescription = String(common.description || '').trim();
+  const description = [baseDescription,
+    cleanVariantName && !baseDescription.includes(cleanVariantName) ? cleanVariantName : '']
     .filter(Boolean).join(' — ') || undefined;
+  const notes = String(common.notes || '').trim() || undefined;
   return {
     withSku: {
       ...common,
-      notes: shipmentNote,
+      description,
+      notes,
       shipmentProducts: [{
         productId: Number(cleanSku),
         price: Number(productPrice),
@@ -351,7 +357,8 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
       price: Number(productPrice),
       weight: Number(weight),
       piecesCount: Number(quantity),
-      notes: shipmentNote,
+      description,
+      notes,
     },
   };
 }
