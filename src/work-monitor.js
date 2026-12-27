@@ -214,7 +214,7 @@ export function evaluateWorkMonitor(db, {
       body: `${orderLabel(o)} · العامل: ${workerName(wid)} · عمرها في وقت العمل ${Math.floor(age)} دقيقة ولم يتم العمل عليها`,
       dedupeKey: `work-monitor:new60:${o.id}:${iso(o.created_at)}` });
     if (!busyOnNewer) {
-      result.telegramEvents.push({ key: `work-monitor:telegram:new60:${o.id}:${iso(o.created_at)}`,
+      result.telegramEvents.push({ feature: 'new_idle', key: `work-monitor:telegram:new60:${o.id}:${iso(o.created_at)}`,
         title: '⚠️ عامل لا يعمل الآن على طلبية جديدة',
         body: `العامل الموكلة إليه الطلبية لا يعمل الآن.\n${orderLabel(o)}\nالعامل: ${workerName(wid)}\nالسبب: عمر الطلبية أكثر من ساعة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم التعامل معها.` });
     }
@@ -233,7 +233,7 @@ export function evaluateWorkMonitor(db, {
     body: `يوجد ${confirmed30.length} طلبية مؤكدة عمر أقدمها أكثر من نصف ساعة ولم تُرفع بعد`,
     dedupeKey: `work-monitor:confirmed30:${confirmed30.map((o) => o.id).join(',')}` });
   if (confirmed60.length) {
-    result.telegramEvents.push({ key: `work-monitor:telegram:confirmed60:${confirmed60.map((o) => o.id).join(',')}`,
+    result.telegramEvents.push({ feature: 'confirmed_unuploaded', key: `work-monitor:telegram:confirmed60:${confirmed60.map((o) => o.id).join(',')}`,
       title: '⚠️ طلبيات مؤكدة لم تُرفع بعد',
       body: `يوجد ${confirmed60.length} طلبية مؤكدة لم يتم رفعها بعد، وعمر أقدمها أكثر من ساعة في وقت العمل.\nالأرقام: ${confirmed60.map((o) => `#${o.id}`).join('، ')}` });
     platform({ type: 'work_monitor_confirmed', orderId: confirmed60[0].id,
@@ -247,9 +247,9 @@ export function evaluateWorkMonitor(db, {
   // 3) مؤكدة مؤجلة من تاريخ رفعها، والمؤجلة غير المؤكدة من تاريخ
   // إعادة الاتصال المتفق عليه: نصف ساعة أنيميشن، ساعة تيليغرام.
   const deferredGroups = [
-    { status: 'مؤكدة مؤجلة', label: 'مؤكدة مؤجلة', at: (o) => o.deferred_upload_at,
+    { status: 'مؤكدة مؤجلة', feature: 'deferred_confirmed', label: 'مؤكدة مؤجلة', at: (o) => o.deferred_upload_at,
       rows: orders.filter((o) => statusOf(o) === 'مؤكدة مؤجلة' && !uploaded(o)) },
-    { status: 'مؤجلة', label: 'مؤجلة لإعادة الاتصال', at: (o) => o.callback_at,
+    { status: 'مؤجلة', feature: 'callback_due', label: 'مؤجلة لإعادة الاتصال', at: (o) => o.callback_at,
       rows: orders.filter((o) => statusOf(o) === 'مؤجلة' && !uploaded(o)) },
   ];
   for (const group of deferredGroups) {
@@ -261,7 +261,7 @@ export function evaluateWorkMonitor(db, {
       body: `يوجد ${over30.length} طلبية ${group.label} مرّ على موعدها أكثر من نصف ساعة في وقت العمل`,
       dedupeKey: `work-monitor:${group.status}:30:${over30.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
     if (over60.length) {
-      result.telegramEvents.push({ key: `work-monitor:telegram:${group.status}:60:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}`,
+      result.telegramEvents.push({ feature: group.feature, key: `work-monitor:telegram:${group.status}:60:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}`,
         title: `⚠️ طلبيات ${group.label} لم يتم التعامل معها`,
         body: `يوجد ${over60.length} طلبية ${group.label} مرّ على موعدها أكثر من ساعة في وقت العمل.\nالأرقام: ${over60.map((o) => `#${o.id}`).join('، ')}` });
       platform({ type: 'work_monitor_deferred', orderId: over60[0].id,
@@ -288,7 +288,7 @@ export function evaluateWorkMonitor(db, {
       `طلبية «${status}» تحتاج عملًا الآن`,
       `${orderLabel(o)} · حالتها «${status}» منذ أكثر من 4 ساعات في وقت العمل (${Math.floor(age)} دقيقة). يرجى العمل عليها.`, age));
     if (over6.length) {
-      result.telegramEvents.push({ key: `work-monitor:telegram:${status}:360:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}`,
+      result.telegramEvents.push({ feature: 'other_statuses', key: `work-monitor:telegram:${status}:360:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}`,
         title: `⚠️ طلبيات «${status}» بلا انتباه منذ 6 ساعات`,
         body: `يوجد ${over6.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 6 ساعات في وقت العمل ولم ينتبه لها العامل.\nالأرقام: ${over6.map(({ o }) => `#${o.id}`).join('، ')}` });
       platform({ type: 'work_monitor_other', orderId: over6[0].o.id,

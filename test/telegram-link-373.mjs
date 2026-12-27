@@ -12,7 +12,7 @@ const db = new DatabaseSync(':memory:');
 const now = new Date('2026-12-27T12:00:00Z');
 
 const a = createTelegramLinkCode(db, { workspaceId: 2, ownerUsername: 'shop-a', now });
-ok(a.code.length >= 30 && !JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all()).includes(a.code),
+ok(a.code.length >= 20 && !JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all()).includes(a.code),
   'كود الربط عشوائي ولا يُخزن صريحًا');
 const linkA = consumeTelegramLinkCode(db, a.code,
   { chatId: '111', telegramUserId: '111', telegramUsername: 'owner_a', now });
@@ -36,13 +36,13 @@ ok(unlinkTelegramWorkspace(db, 2) && !telegramLinkForWorkspace(db, 2), 'إلغا
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
-ok(server.includes("path === '/api/telegram/link'") && server.includes('?start=${encodeURIComponent(code)}'),
-  'زر الربط يولد رابط بوت بكود مخفي');
+ok(server.includes("path === '/api/telegram/link'") && server.includes('code, expiresAt'),
+  'حفظ وربط يولد كودًا وحيدًا يُنسخ للبوت');
 ok(server.includes("path === '/api/telegram/webhook'") && server.includes('x-telegram-bot-api-secret-token'),
   'الويبهوك محمي بسر تيليغرام');
 ok(server.includes('linkedTelegramWorkspaceIds(mainDb)') && server.includes('telegramChatIdForWorkspace(activeWorkspaceId)'),
   'الأتمتة ترسل لكل صاحب بزنس مربوط في محادثته');
-ok(app.includes('id="telegram-link-btn"') && app.includes('اضغط Start فقط'),
-  'بطاقة ربط تيليغرام في الإعدادات');
-ok(server.includes('version: 375'), 'الإصدار v373');
+ok(app.includes('id="telegram-link-btn"') && app.includes('حفظ وربط'),
+  'زر ربط تيليغرام وبوب أب الخصائص في الإعدادات');
+ok(server.includes('version: 376'), 'الإصدار v373');
 console.log(`\n${n} فحصًا ناجحًا`);

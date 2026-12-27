@@ -1,7 +1,38 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 export const TELEGRAM_BOT_USERNAME = 'korvex_platform_bot';
-const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
+// خصائص تيليغرام التي يفعّلها/يعطّلها صاحب البزنس من بوب أب الربط؛
+// تُحفظ اختياراته في قاعدة البيانات ولا تُرسل إلا المفعّلة منها.
+export const TELEGRAM_FEATURES = [
+  'new_idle', 'confirmed_unuploaded', 'deferred_confirmed', 'callback_due',
+  'other_statuses', 'new_orders', 'carrier_updates', 'status_changes',
+  'courier_notes', 'payouts',
+];
+export const TELEGRAM_DEFAULT_FEATURES = Object.freeze({
+  new_idle: true, confirmed_unuploaded: true, deferred_confirmed: true,
+  callback_due: true, other_statuses: true, new_orders: false,
+  carrier_updates: false, status_changes: false, courier_notes: false,
+  payouts: false,
+});
+export function normalizeTelegramFeatures(input) {
+  const out = { ...TELEGRAM_DEFAULT_FEATURES };
+  if (input && typeof input === 'object') {
+    for (const key of TELEGRAM_FEATURES) {
+      if (key in input) out[key] = !!input[key];
+    }
+  }
+  return out;
+}
+const parseFeatures = (json) => {
+  try { return normalizeTelegramFeatures(JSON.parse(json || '{}')); }
+  catch { return { ...TELEGRAM_DEFAULT_FEATURES }; }
+};
+// الكود الوحيد لكل عملية ربط/تعديل: يُنسخ كما هو ويُلصق في البوت.
+// التطبيع يجعل اللصق بلا شرطات أو بحروف صغيرة يعمل أيضًا، ولا
+// يُخزن الكود صريحًا أبدًا بل بصمته فقط.
+export const normalizeTelegramCode = (code) => String(code || '')
+  .trim().toUpperCase().replace(/^KORVEX[-_\s]?/, '').replace(/[-_\s]/g, '');
+const hashCode = (code) => createHash('sha256').update(normalizeTelegramCode(code)).digest('hex');
 
 export function ensureTelegramTables(mainDb) {
   mainDb.exec(`CREATE TABLE IF NOT EXISTS telegram_links(
@@ -11,15 +42,21 @@ export function ensureTelegramTables(mainDb) {
     telegram_user_id TEXT NOT NULL DEFAULT '',
     telegram_username TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
+    features_json TEXT NOT NULL DEFAULT '{}',
     linked_at TEXT NOT NULL,
     updated_at TEXT NOT NULL)`);
+  try { mainDb.exec("ALTER TABLE telegram_links ADD COLUMN features_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* موجود */ }
   mainDb.exec(`CREATE TABLE IF NOT EXISTS telegram_link_codes(
     code_hash TEXT PRIMARY KEY,
     workspace_id INTEGER NOT NULL,
     owner_username TEXT NOT NULL DEFAULT '',
     expires_at TEXT NOT NULL,
     used_at TEXT,
+    features_json TEXT NOT NULL DEFAULT '{}',
+    operation TEXT NOT NULL DEFAULT 'link',
     created_at TEXT NOT NULL)`);
+  try { mainDb.exec("ALTER TABLE telegram_link_codes ADD COLUMN features_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* موجود */ }
+  try { mainDb.exec("ALTER TABLE telegram_link_codes ADD COLUMN operation TEXT NOT NULL DEFAULT 'link'"); } catch { /* موجود */ }
   mainDb.exec('CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_workspace ON telegram_link_codes(workspace_id, expires_at)');
 }
 
@@ -28,16 +65,31 @@ export function telegramBotUsername(env = process.env) {
   return /^[A-Za-z0-9_]{5,32}$/.test(raw) ? raw : TELEGRAM_BOT_USERNAME;
 }
 
-export function createTelegramLinkCode(mainDb, { workspaceId, ownerUsername = '', now = new Date(), ttlMs = 15 * 60 * 1000 } = {}) {
+export function createTelegramLinkCode(mainDb, { workspaceId, ownerUsername = '', features = null, operation = 'link', now = new Date(), ttlMs = 15 * 60 * 1000 } = {}) {
   ensureTelegramTables(mainDb);
-  const code = randomBytes(24).toString('base64url');
+  // كود وحيد فريد لكل عملية حفظ وربط/تعديل، لشخص واحد فقط.
+  const raw = randomBytes(9).toString('hex').toUpperCase();
+  const code = `KORVEX-${raw.slice(0, 6)}-${raw.slice(6, 12)}-${raw.slice(12, 18)}`;
   const expiresAt = new Date(now.getTime() + ttlMs);
-  // رابط واحد حي لكل صاحب بزنس: طلب رابط جديد يلغي السابق غير المستعمل.
+  const chosen = normalizeTelegramFeatures(features);
+  // كود واحد حي لكل صاحب بزنس: عملية جديدة تلغي السابق غير المستعمل.
   mainDb.prepare('DELETE FROM telegram_link_codes WHERE workspace_id=? AND used_at IS NULL').run(Number(workspaceId));
-  mainDb.prepare(`INSERT INTO telegram_link_codes(code_hash,workspace_id,owner_username,expires_at,used_at,created_at)
-    VALUES(?,?,?,?,NULL,?)`).run(hashCode(code), Number(workspaceId), String(ownerUsername || ''),
-      expiresAt.toISOString(), now.toISOString());
-  return { code, expiresAt: expiresAt.toISOString() };
+  mainDb.prepare(`INSERT INTO telegram_link_codes(code_hash,workspace_id,owner_username,expires_at,used_at,features_json,operation,created_at)
+    VALUES(?,?,?,?,NULL,?,?,?)`).run(hashCode(code), Number(workspaceId), String(ownerUsername || ''),
+      expiresAt.toISOString(), JSON.stringify(chosen),
+      operation === 'edit' ? 'edit' : 'link', now.toISOString());
+  return { code, expiresAt: expiresAt.toISOString(), features: chosen };
+}
+
+export function telegramFeaturesForWorkspace(mainDb, workspaceId) {
+  const link = telegramLinkForWorkspace(mainDb, workspaceId);
+  return link ? parseFeatures(link.features_json) : { ...TELEGRAM_DEFAULT_FEATURES };
+}
+export function telegramFeatureEnabled(mainDb, workspaceId, feature) {
+  if (!TELEGRAM_FEATURES.includes(feature)) return false;
+  // مساحة المنصة الرئيسية بلا ربط بوت لكن بمحادثة بيئة قديمة:
+  // تبقى خصائص مراقبة العمل الافتراضية كما كانت قبل الخصائص.
+  return !!telegramFeaturesForWorkspace(mainDb, workspaceId)[feature];
 }
 
 export function telegramLinkForWorkspace(mainDb, workspaceId) {
@@ -63,15 +115,17 @@ export function consumeTelegramLinkCode(mainDb, code, { chatId, telegramUserId =
     // محادثة تيليغرام واحدة لا تخدم صاحبَي بزنس في الوقت نفسه.
     mainDb.prepare('DELETE FROM telegram_links WHERE chat_id=? AND workspace_id<>?')
       .run(String(chatId), Number(row.workspace_id));
+    const featuresJson = JSON.stringify(parseFeatures(row.features_json));
     mainDb.prepare(`INSERT INTO telegram_links(
-      workspace_id,owner_username,chat_id,telegram_user_id,telegram_username,active,linked_at,updated_at)
-      VALUES(?,?,?,?,?,1,?,?)
+      workspace_id,owner_username,chat_id,telegram_user_id,telegram_username,active,features_json,linked_at,updated_at)
+      VALUES(?,?,?,?,?,1,?,?,?)
       ON CONFLICT(workspace_id) DO UPDATE SET owner_username=excluded.owner_username,
         chat_id=excluded.chat_id, telegram_user_id=excluded.telegram_user_id,
-        telegram_username=excluded.telegram_username, active=1, linked_at=excluded.linked_at,
+        telegram_username=excluded.telegram_username, active=1,
+        features_json=excluded.features_json, linked_at=excluded.linked_at,
         updated_at=excluded.updated_at`)
       .run(Number(row.workspace_id), row.owner_username || '', String(chatId), String(telegramUserId || ''),
-        String(telegramUsername || ''), at, at);
+        String(telegramUsername || ''), featuresJson, at, at);
     mainDb.exec('COMMIT');
   } catch (e) {
     try { mainDb.exec('ROLLBACK'); } catch { /* لا معاملة */ }
@@ -112,5 +166,7 @@ export function publicTelegramStatus(mainDb, workspaceId, env = process.env) {
     linkedViaBot: !!link,
     telegramUsername: link?.telegram_username || '',
     linkedAt: link?.linked_at || null,
+    features: link ? parseFeatures(link.features_json) : { ...TELEGRAM_DEFAULT_FEATURES },
+    featureKeys: TELEGRAM_FEATURES,
   };
 }
