@@ -2931,3 +2931,13 @@ body.dark .app-footer{--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-bo
 @media (prefers-reduced-motion: reduce) {
   .work-monitor-pulse,.work-monitor-row-pulse { animation: none; outline: 2px solid rgba(254,89,5,.7); outline-offset: 1px; }
 }
+
+.event-banner-order{display:grid;gap:4px;margin-top:8px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16)}
+.event-banner-order-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px;line-height:1.5}
+.event-banner-order-row small{flex:none;color:rgba(255,255,255,.62);font-weight:700}
+.event-banner-order-row b{color:#fff;font-weight:800;text-align:end;overflow-wrap:anywhere}
+.event-banner-order .copy-text{cursor:pointer;text-decoration:underline dotted rgba(255,255,255,.5);text-underline-offset:3px}
+.notif-panel .event-banner-order{background:var(--surface-muted,#F3F5F7);border-color:var(--border,#E2E8F0)}
+.notif-panel .event-banner-order-row small{color:var(--muted,#64748B)}
+.notif-panel .event-banner-order-row b{color:inherit}
+.notif-panel .event-banner-order .copy-text{text-decoration-color:rgba(100,116,139,.55)}

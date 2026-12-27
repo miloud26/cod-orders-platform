@@ -42,6 +42,6 @@ ok(app.includes('workTimezoneOptionsHtml(state.settings.workMonitor?.timezone'),
   'بطاقة وقت العمل تستعمل القائمة المجمّعة والمنطقة المحفوظة مختارة');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(server.includes('workMonitorTimezones: WORK_MONITOR_TIMEZONES')
-  && server.includes('version: 372'),
-  'الخادم يرسل القائمة الكاملة في v372');
+  && server.includes('version: 373'),
+  'الخادم يرسل القائمة الكاملة في v373');
 console.log(`\n${n} فحصًا ناجحًا`);
