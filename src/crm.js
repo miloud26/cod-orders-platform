@@ -145,14 +145,18 @@ export function markNotificationsRead(db,user,ids=null){
   return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}${hiddenSql}`)
     .run(nowIso(),...scope.args,...hidden).changes;
 }
-export async function sendTelegramNotification(text,env=process.env){
-  const token=env.TELEGRAM_BOT_TOKEN||'', chatId=env.TELEGRAM_CHAT_ID||'';
-  if(!token||!chatId)return {configured:false,sent:false,reason:'TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID غير مضبوطين في بيئة الخادم'};
+export async function sendTelegramNotification(text,env=process.env,chatIdOverride=''){
+  const token=env.TELEGRAM_BOT_TOKEN||'', chatId=String(chatIdOverride||env.TELEGRAM_CHAT_ID||'');
+  if(!token)return {configured:false,sent:false,reason:'TELEGRAM_BOT_TOKEN غير مضبوط في بيئة الخادم'};
+  if(!chatId)return {configured:true,sent:false,reason:'حساب تيليغرام غير مربوط بعد'};
   try{
     const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,text:String(text).slice(0,3900)}),signal:AbortSignal.timeout(10000),redirect:'error'});
-    try { await r.body?.cancel(); } catch { /* لا نحتاج جسم الرد */ }
-    return {configured:true,sent:r.ok,status:r.status};
-  }catch(e){return {configured:true,sent:false,reason:String(e.message||e).split(token).join('[redacted]').slice(0,300)};}
+    let payload=null; try{payload=await r.json();}catch{/* رد غير JSON */}
+    const description=String(payload?.description||'').split(token).join('[redacted]').slice(0,300);
+    return {configured:true,sent:r.ok&&payload?.ok!==false,status:r.status,chatId,
+      blocked:r.status===403||/blocked|deactivated|chat not found/i.test(description),
+      reason:r.ok?'':(description||`Telegram HTTP ${r.status}`)};
+  }catch(e){return {configured:true,sent:false,chatId,reason:String(e.message||e).split(token).join('[redacted]').slice(0,300)};}
 }
 
 export function scheduleCallback(db,order,status,now=new Date()){
@@ -415,11 +419,9 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
 }
 export function notifyCourierNote(db,{code,note,order=null}){
   if(!note)return{created:false};
-  // مفتاح القاعدة يحكم التنبيه فعلًا: إيقافها يوقف تنبيه المنصة،
-  // والمستدعي لا يرسل Push/تلغرام إلا إن created=true.
+  // ملاحظة الساعي معلومة من شركة التوصيل تظهر إشعارًا وبوب أب
+  // جانبيًا بمعلومات الطلب، لا قاعدة أتمتة بمفتاح.
   ensureCrmTables(db);
-  const rule=db.prepare("SELECT enabled FROM automation_rules WHERE key='courier_note'").get();
-  if(rule&&!rule.enabled)return{created:false,disabled:true};
   const key=`courier-note:${code}:${Buffer.from(String(note)).toString('base64url').slice(0,80)}`;
   return createNotification(db,{userId:order?.assigned_to_id||order?.worked_by_id||null,
     role:order?.assigned_to_id||order?.worked_by_id?'':'admin',type:'courier_note',title:'ملاحظة ساعي جديدة',

@@ -7,7 +7,7 @@ const src = readFileSync(join(ROOT, 'frontend-src', 'styles.css'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let fails = 0;
 const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
-check('health v365', server.includes('version: 373'));
+check('health v365', server.includes('version: 374'));
 check('لا نسخة ثانية من كتلة الاسترجاع المعلّمة', !src.includes('طبقات مسترجعة من v326'));
 check('نسخة الاسترجاع الأولى باقية مرة واحدة', src.split('v335: استعادة كتلة الستايل').length - 1 === 1);
 check('حجم المصدر نقص ~63KB', Buffer.byteLength(src) < 230000);

@@ -16,7 +16,7 @@ import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
+import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus } from './src/telegram.js';
@@ -821,20 +821,6 @@ async function notifyPush({ title, body, url = '/overview', tag = 'dorvilo', rol
   } catch { return { sent: 0 }; }
 }
 const notifyPushLater = (event) => { void notifyPush(event); };
-let lastAutomationAt=0;
-function runCrmAutomations(force=false){
-  if(!force && Date.now()-lastAutomationAt<60000) return null;
-  lastAutomationAt=Date.now();
-  try{
-    const catalog=listCatalog(db); const enriched=enrichCompanyShipments(catalog,allCompanyShipmentsLight(),ordersForLink());
-    const inventory=computeCatalogInventory(catalog,enriched,ordersForLink(),{enriched:true});
-    const result=runAutomations(db,{inventory});
-    for(const a of result.actions||[]){
-      // تنبيه إعادة الاتصال إشعار داخل المنصة أصلًا (crm.js)؛ لا Push للحاسوب.
-    }
-    return result;
-  }catch(e){console.warn('تعذرت أتمتة CRM:',e.message);return null;}
-}
 // مراقبة العمل لحظة بلحظة (ميلود 2026-12-27): تُقيَّم كل دقيقة
 // بمؤقت الأتمتة ومع نبضة الحضور/bootstrap. إشعارات المنصة تُنشأ
 // بمفاتيح ثابتة، وتيليغرام لا يُختم مرسلًا إلا بعد نجاح إرساله فعلًا
@@ -1279,7 +1265,7 @@ function validateMutationRequest(req, res, path) {
 }
 function bodyLimitFor(path) {
   if (['/api/login','/api/signup','/api/setup','/api/logout'].includes(path)) return 32 * 1024;
-  if (path === '/api/webhooks/accuratess') return 128 * 1024;
+  if (path === '/api/webhooks/accuratess' || path === '/api/telegram/webhook') return 128 * 1024;
   if (path === '/api/import/csv') return 10 * 1024 * 1024;
   if (path === '/api/account') return 1024 * 1024;
   if (path.startsWith('/api/orders/bulk') || path === '/api/orders/ship-bulk') return 2 * 1024 * 1024;
@@ -3135,11 +3121,23 @@ async function runAutomaticCrmAutomations() {
   try {
     release = await acquireDbLock(120000, -1);
     await syncDbFromTurso(30000);
-    const before = totalChanges(db);
-    runCrmAutomations();
+    activateMainDb(); ensureWorkspaceRegistry();
+    const before = totalChanges(mainDb);
     workMonitorState(null);
-    if (totalChanges(db) !== before) {
-      bumpDbVersion(db);
+    // كل صاحب بزنس مربوط بتيليغرام تُقيَّم مراقبة عمله ولو لم يفتح
+    // المنصة، فتصله رسائل الأتمتة في محادثته هو لا محادثة غيره.
+    for (const workspaceId of linkedTelegramWorkspaceIds(mainDb)) {
+      if (workspaceId <= 1) continue;
+      try {
+        activateWorkspace(workspaceId);
+        autoHideCancelledOrders(db);
+        workMonitorState(null);
+        persistActiveWorkspace();
+      } catch (e) { console.warn(`تعذرت أتمتة مساحة ${workspaceId}:`, e.message); }
+    }
+    activateMainDb();
+    if (totalChanges(mainDb) !== before) {
+      bumpDbVersion(mainDb);
       await backupDb();
     }
   } catch (e) { console.warn('تعذرت أتمتة CRM التلقائية:', e.message); }
@@ -3584,7 +3582,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 373 });
+      return sendJson(res, 200, { ok: true, version: 374 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4049,6 +4047,58 @@ const server = createServer(async (req, res) => {
       }
       return sendJson(res, 200, { ok: true });
     }
+    // --- Webhook بوت تيليغرام المركزي ---
+    // الزبون يضغط زر الربط في المنصة ثم Start في البوت؛ الكود المخفي
+    // في الرابط يصل هنا مع معرف محادثته فيُربط بصاحب البزنس وحده.
+    if (path === '/api/telegram/webhook' && req.method === 'POST') {
+      if (!enforceRate(res, `telegram-webhook:${clientIp(req)}`, 120, 60 * 1000)) return;
+      const secret = telegramWebhookSecret(false);
+      const given = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+      const secretOk = !!secret && timingSafeEqual(
+        createHash('sha256').update(given).digest(),
+        createHash('sha256').update(secret).digest());
+      if (!secretOk) return fail(res, 401, 'سر ويبهوك تيليغرام غير صحيح');
+      const message = body.message && typeof body.message === 'object' ? body.message : null;
+      const chatId = message?.chat?.id;
+      const text = String(message?.text || '').trim().slice(0, 500);
+      if (!chatId || message?.chat?.type !== 'private') return sendJson(res, 200, { ok: true });
+      const reply = async (replyText) => {
+        const r = await sendTelegramNotification(replyText, process.env, String(chatId));
+        if (r.blocked) markTelegramChatInactive(mainDb, String(chatId));
+      };
+      const startMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+([A-Za-z0-9_-]{20,80}))?$/);
+      if (startMatch?.[1]) {
+        const link = consumeTelegramLinkCode(mainDb, startMatch[1], {
+          chatId: String(chatId),
+          telegramUserId: String(message.from?.id || ''),
+          telegramUsername: String(message.from?.username || ''),
+        });
+        await reply(link
+          ? `تم ربط حسابك في KORVEX بنجاح ✅\nصاحب البزنس: ${link.owner_username || ''}\nستصلك إشعارات الأتمتة ومراقبة العمل هنا.`
+          : 'رابط الربط منتهٍ أو مستعمل. ارجع إلى منصة KORVEX واضغط «ربط تيليغرام» من جديد.');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (/^\/start(?:@[A-Za-z0-9_]+)?$/.test(text)) {
+        const link = telegramLinkForChat(mainDb, String(chatId));
+        await reply(link
+          ? `حسابك مربوط بـ KORVEX ✅\nصاحب البزنس: ${link.owner_username || ''}`
+          : 'مرحبًا بك في KORVEX 🚀\nلربط حسابك: ادخل منصة KORVEX، الإعدادات، ثم اضغط «ربط تيليغرام».');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (/^\/(unlink|stop)(?:@[A-Za-z0-9_]+)?$/.test(text)) {
+        const removed = unlinkTelegramChat(mainDb, String(chatId));
+        await reply(removed ? 'أُلغي ربط تيليغرام بـ KORVEX.' : 'حسابك غير مربوط بـ KORVEX.');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (/^\/(help|orders|status|account)(?:@[A-Za-z0-9_]+)?(?:\s+.*)?$/.test(text)) {
+        const link = telegramLinkForChat(mainDb, String(chatId));
+        await reply(link
+          ? 'حسابك مربوط بـ KORVEX ✅\nإشعارات الأتمتة ومراقبة العمل تصلك هنا تلقائيًا.\n/unlink لإلغاء الربط.'
+          : 'حسابك غير مربوط بعد. ادخل منصة KORVEX واضغط «ربط تيليغرام» في الإعدادات.');
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 200, { ok: true });
+    }
     // --- Webhook شركة التوصيل (بدون جلسة، بسر إلزامي) ---
     // بلا سر مضبوط لا يُقبل أي webhook: وإلا استطاع أي شخص تزوير حالة
     // شحنة ومبلغها وملاحظة ساعيها بتخمين كود التتبع.
@@ -4499,9 +4549,9 @@ const server = createServer(async (req, res) => {
       return sendJson(res,200,{q,orders:searchOrders,companyShipments:found.companyShipments});
     }
     if (path === '/api/crm/notifications' && req.method === 'GET') {
-      if (!need('read')) return; runCrmAutomations();
+      if (!need('read')) return;
       return sendJson(res,200,{notifications:listNotifications(db,user,100),callbacksDue:dueCallbacks(db,user),
-        telegramConfigured:activeWorkspaceId===1&&user.role==='admin'&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
+        telegramConfigured:user.role==='admin'&&publicTelegramStatus(mainDb,activeWorkspaceId).botConfigured&&publicTelegramStatus(mainDb,activeWorkspaceId).linked,telegram:publicTelegramStatus(mainDb,activeWorkspaceId)});
     }
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
@@ -4511,45 +4561,49 @@ const server = createServer(async (req, res) => {
       if (ids && ids.length > 500) return fail(res, 400, 'معرفات إشعارات كثيرة جدًا');
       return sendJson(res,200,{ok:true,read:markNotificationsRead(db,user,ids)});
     }
-    if (path === '/api/crm/automation' && req.method === 'GET') {
-      if (!need('admin')) return;
-      return sendJson(res,200,{rules:automationRules(db),runs:db.prepare('SELECT * FROM automation_runs ORDER BY id DESC LIMIT 200').all(),
-        telegramConfigured:activeWorkspaceId===1&&!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)});
-    }
-    const automationMatch=path.match(/^\/api\/crm\/automation\/([a-z_]+)$/);
-    if (automationMatch && req.method === 'PATCH') {
-      if (!need('admin')) return;
-      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
-        return fail(res, 400, 'enabled يجب أن تكون true أو false');
-      }
-      if (body.config !== undefined && !isPlainObject(body.config)) {
-        return fail(res, 400, 'config يجب أن تكون كائنًا');
-      }
-      for (const [k, v] of Object.entries(body.config || {})) {
-        if (!Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > 100000) {
-          return fail(res, 400, `قيمة إعداد الأتمتة ${k} غير صالحة`);
-        }
-      }
-      const rule=updateAutomationRule(db,automationMatch[1],body);
-      if(!rule)return fail(res,404,'قاعدة الأتمتة غير موجودة');
-      logAudit(user,'تعديل قاعدة أتمتة','automation',rule.key,`${rule.name} · ${rule.enabled?'مفعلة':'موقوفة'} · ${JSON.stringify(rule.config)}`);
-      return sendJson(res,200,{rule});
-    }
-    if (path === '/api/crm/automation/run' && req.method === 'POST') {
-      if (!need('admin')) return; const result=runCrmAutomations(true);
-      logAudit(user,'تشغيل الأتمتة يدويًا','automation','',`${result?.count||0} إجراء`);
-      return sendJson(res,200,{result});
-    }
     if (path === '/api/crm/finance-discrepancies' && req.method === 'GET') {
       if (!need('admin')) return;
       return sendJson(res,200,{discrepancies:financeDiscrepancies(db)});
     }
+    if (path === '/api/telegram/status' && req.method === 'GET') {
+      if (!need('admin')) return;
+      return sendJson(res, 200, { telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+    }
+    if (path === '/api/telegram/link' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const owner = workspaceOwnerUsername(activeWorkspaceId) || user.username;
+      const { code, expiresAt } = createTelegramLinkCode(mainDb,
+        { workspaceId: activeWorkspaceId, ownerUsername: owner });
+      const botUsername = telegramBotUsername();
+      logAudit(user, 'إنشاء رابط ربط تيليغرام', 'telegram', activeWorkspaceId, owner);
+      return sendJson(res, 200, { ok: true, expiresAt,
+        url: `https://t.me/${botUsername}?start=${encodeURIComponent(code)}`,
+        telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+    }
+    if (path === '/api/telegram/link' && req.method === 'DELETE') {
+      if (!need('admin')) return;
+      const removed = unlinkTelegramWorkspace(mainDb, activeWorkspaceId);
+      logAudit(user, 'إلغاء ربط تيليغرام', 'telegram', activeWorkspaceId, removed ? 'أُلغي' : 'لم يكن مربوطًا');
+      return sendJson(res, 200, { ok: true, removed,
+        telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+    }
+    if (path === '/api/telegram/webhook/setup' && req.method === 'POST') {
+      if (!need('admin')) return;
+      if (activeWorkspaceId !== 1) return fail(res, 403, 'إعداد ويبهوك البوت المركزي لصاحب المنصة فقط');
+      const result = await setupTelegramWebhook();
+      logAudit(user, 'إعداد ويبهوك تيليغرام', 'telegram', '', result.ok ? 'تم' : (result.reason || 'فشل'));
+      return sendJson(res, result.ok ? 200 : 400,
+        { result, error: result.ok ? '' : (result.reason || 'تعذر إعداد الويبهوك') });
+    }
     if (path === '/api/crm/telegram/test' && req.method === 'POST') {
       if (!need('admin')) return;
-      if (activeWorkspaceId !== 1) return fail(res, 403, 'تلغرام المنصة لصاحب المنصة فقط');
-      const result=await sendTelegramNotification('KORVEX: تنبيهات تلغرام تعمل');
-      logAudit(user,'اختبار تنبيه تلغرام','telegram','',result.sent?'أُرسل':(result.reason||'لم يُرسل'));
-      return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام')});
+      const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
+      if (!chatId) return fail(res, 400, 'اربط تيليغرام أولًا من زر «ربط تيليغرام»');
+      const result = await sendTelegramNotification('KORVEX: تنبيهات تيليغرام تعمل ✅', process.env, chatId);
+      if (result.blocked) markTelegramChatInactive(mainDb, chatId);
+      logAudit(user,'اختبار تنبيه تلغرام','telegram',activeWorkspaceId,result.sent?'أُرسل':(result.reason||'لم يُرسل'));
+      return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام'),
+        telegram: publicTelegramStatus(mainDb, activeWorkspaceId)});
     }
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
@@ -4576,8 +4630,7 @@ const server = createServer(async (req, res) => {
         backfillPayoutShipmentDetails();
       }
       detectStoredCompanyPayoutOnce();
-      runCrmAutomations();
-      const ordersRaw = visibleOrders(user);
+        const ordersRaw = visibleOrders(user);
       const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw, user), user).map((row) => {
         const { sheet_data, dedupe_key, ...o } = row;
         if (isConfirmation(user)) for (const f of ['assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
@@ -5166,7 +5219,6 @@ const server = createServer(async (req, res) => {
         url: '/orders', tag: `order-status-${order.id}`, entity: 'order', entityId: order.id,
         dedupeKey: `order-status:${order.id}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE order_id=? AND type='status'").get(order.id).m}`,
         actorId: user.id });
-      runCrmAutomations(true);
       refreshPhoneProfiles(db);
       const sheetWarning = pushOrdersToSheet([{ ...order, status, calls, notes }]);
       return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)], user)[0], sheetWarning });
@@ -5677,7 +5729,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 373, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 374, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

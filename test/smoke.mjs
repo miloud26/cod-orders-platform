@@ -604,7 +604,7 @@ try {
       && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
       && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
-    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=373')
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=374')
       && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
       && !readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('boot-filters') && !indexHtmlBoot.includes('boot-spin')
       && !indexHtmlBoot.includes('boot-counter')
@@ -4059,7 +4059,7 @@ try {
       .every((st) => appJsFinal.includes(st))
       && appJsFinal.includes("label: 'البحث'") && !appJsFinal.includes("label: 'سجل التدقيق'")
       && appJsFinal.includes('renderSearch') && !appJsFinal.includes('renderCrmAudit')
-      && !appJsFinal.includes('نسخ قاعدة البيانات والاسترجاع') && appJsFinal.includes('automation-switch')
+      && !appJsFinal.includes('نسخ قاعدة البيانات والاسترجاع') && !appJsFinal.includes('automation-switch') && !appJsFinal.includes('قواعد الأتمتة بلا كود')
       && appJsFinal.includes('اختيار متعدد') && appJsFinal.includes('سقف يومي')
       && appJsFinal.includes('--phone-hue')
       && appJsFinal.includes('syncWorkerProductsFromCatalog') && appJsFinal.includes('workerProducts.map'));
@@ -4129,7 +4129,7 @@ try {
   const landingOverviewRes = await fetch(BASE + '/overview', { redirect: 'manual' });
   const landingOverview = { status: landingOverviewRes.status, data: await landingOverviewRes.text() };
   check('رابط root صفحة هبوط KORVEX وتسجيل الدخول يدخل المنصة أو يطلب معلومات الدخول',
-    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=373') && String(landingLogin.data).includes('/login-early.js?v=373') && !String(landingRoot.data).includes('href="/overview"')
+    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=374') && String(landingLogin.data).includes('/login-early.js?v=374') && !String(landingRoot.data).includes('href="/overview"')
       && landingLogin.status === 200 && String(landingLogin.data).includes('الدخول كعامل') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && appJsFinal.includes("location.pathname === '/login'")
       && String(landingRoot.data).includes('تسجيل الدخول') && String(landingRoot.data).includes('class="site-strip"')
@@ -4154,7 +4154,7 @@ try {
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 302 && landingOverviewRes.headers.get('location') === '/login'
       && String(landingLogin.data).includes('id="auth-form"')
-      && String(landingLogin.data).includes('/login-early.js?v=373') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && String(landingLogin.data).includes('/login-early.js?v=374') && String(landingLogin.data).includes('.auth-roles{display:grid')
       && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingLogin.data).includes('data-auth-role="worker"') && String(landingLogin.data).includes('الدخول كعامل')
       && String(landingLogin.data).includes('data-auth-role="owner"') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
@@ -4173,7 +4173,7 @@ try {
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
-      && String(signupPage.data).includes('/signup.js?v=373')
+      && String(signupPage.data).includes('/signup.js?v=374')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('اسم المستخدم متاح')
@@ -4216,7 +4216,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview', { headers: { Cookie: signupRes.cookie } });
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members', { headers: { Cookie: adminW } });
-  const appJsServed = await (await fetch(BASE + '/app.js?v=373')).text();
+  const appJsServed = await (await fetch(BASE + '/app.js?v=374')).text();
   const appJsPersonal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('app.js المخدوم مصغّر مشوّش بلا مصدر أصلي ولا تعليقات',
     appJsServed.length < appJsPersonal.length && !appJsServed.includes('function syncPersonalUrl()')
@@ -4236,7 +4236,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=373')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=374')
       && mainMembersPage.status === 200
       && readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
@@ -4363,11 +4363,9 @@ try {
   const crmAudit = await call('/api/crm/audit', { cookie: adminW });
   const crmAuto = await call('/api/crm/automation', { cookie: adminW });
   const crmFin = await call('/api/crm/finance-discrepancies', { cookie: adminW });
-  check('بيانات تدقيق باقية في القاعدة وأتمتة قابلة للضبط وفروقات مالية للمدير فقط',
+  check('بيانات تدقيق باقية في القاعدة وفروقات مالية للمدير فقط وقواعد الأتمتة بلا كود محذوفة',
     crmAudit.status === 200 && Array.isArray(crmAudit.data.audit)
-      && crmAuto.status === 200 && crmAuto.data.rules.length >= 7
-      && crmAuto.data.rules.some((r) => r.key === 'no_answer_postpone')
-      && crmAuto.data.rules.some((r) => r.key === 'stuck_shipment_task')
+      && crmAuto.status === 404
       && crmFin.status === 200 && Array.isArray(crmFin.data.discrepancies));
   const dbBackupsAdmin = await call('/api/admin/db-backups', { cookie: adminW });
   const dbBackupsWorkerCookie = (await call('/api/login', { method: 'POST', body: { username: 'worker1', password: 'worker-pass-1' } })).cookie;
@@ -4378,7 +4376,7 @@ try {
       && [401, 403].includes(dbBackupsWorker.status) && [400, 502].includes(dbRestoreNoConfirm.status),
     `admin=${dbBackupsAdmin.status} worker=${dbBackupsWorker.status} restore=${dbRestoreNoConfirm.status} ${JSON.stringify(dbBackupsAdmin.data).slice(0,200)}`);
   const crmRun = await call('/api/crm/automation/run', { method: 'POST', cookie: adminW, body: {} });
-  check('تشغيل الأتمتة يدويًا يعمل ويُسجل', crmRun.status === 200 && crmRun.data.result && typeof crmRun.data.result.count === 'number');
+  check('تشغيل قواعد الأتمتة بلا كود محذوف نهائيًا', crmRun.status === 404);
   const crmNotif = await call('/api/crm/notifications', { cookie: adminW });
   check('تنبيهات المنصة وحالة تلغرام بلا أسرار',
     crmNotif.status === 200 && Array.isArray(crmNotif.data.notifications)
