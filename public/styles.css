@@ -1387,7 +1387,10 @@ body.dark .work-customer-cell .work-qty-line{color:#FFB59D}
 .dorvilo-work-table td.work-company-cell{padding-inline-start:14px}
 .dorvilo-work-table .work-local-cell select,.dorvilo-work-table .work-company-cell select{min-height:30px;height:30px;font-size:11.5px;cursor:pointer;padding:2px 4px}
 .dorvilo-work-table .work-notes-cell input{min-height:30px;height:30px;font-size:11.5px;padding:2px 6px}
-.dorvilo-work-table .price-inp{padding:4px}
+.price-edit-btn{appearance:none;border:0;background:transparent;color:inherit;font:inherit;font-weight:850;padding:2px 4px;margin:-2px -4px;border-radius:7px;cursor:pointer;font-variant-numeric:tabular-nums}
+.price-edit-btn:hover{background:rgba(234,88,12,.1);color:#C2410C}
+.price-edit-btn:focus-visible{outline:2px solid #EA580C;outline-offset:1px}
+body.dark .price-edit-btn:hover{color:#FFB59D}
 .dorvilo-work-table .qty-inp{width:36px;height:36px;min-height:36px;padding:0;aspect-ratio:1}
 .work-row-actions{justify-content:center}
 .work-icon-btn{width:36px;height:36px;min-height:36px;font-size:19px;border-color:#F3B28F;color:#C2410C;background:#FFF7F2}
@@ -2248,33 +2251,6 @@ body.dark .track-btn:hover{background:#fff;border-color:#fff;color:#10243E}
 .ship-card-foot .track-btn{min-height:40px;padding:8px 16px}
 @media(prefers-reduced-motion:reduce){.track-btn,.track-btn-arrow{transition:none}.track-btn:hover,.track-btn:active{transform:none}}
 
-body.worker-view #main{background:repeating-linear-gradient(135deg,#fff 0 170px,#F7F9FB 170px 340px)}
-body.worker-view #dorvilo-bar{background:rgba(255,255,255,.94);border-bottom:2px solid #FE5905;box-shadow:0 8px 24px rgba(16,36,62,.06)}
-body.worker-view .drovia-current-page{padding-top:26px}
-body.worker-view .drovia-current-page h1{font-size:30px;font-weight:950;letter-spacing:-.3px}
-body.worker-view .page-title-icon{background:#FDECE4;color:#C2410C;border-radius:13px}
-body.worker-view .card,body.worker-view .table-card,body.worker-view .order-card,body.worker-view .ship-card{border:1px solid #EEF2F6;border-radius:18px;box-shadow:0 18px 42px rgba(16,36,62,.08)}
-body.worker-view .order-card,body.worker-view .ship-card{transition:transform .16s ease,box-shadow .16s ease}
-body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:translateY(-3px);box-shadow:0 24px 50px rgba(16,36,62,.12)}
-body.worker-view table thead th{background:#F8FAFC;color:#33475F;font-weight:900;border-bottom:2px solid #FDECE4}
-body.worker-view table tbody tr{transition:background .13s ease}
-body.worker-view table tbody tr:hover{background:#FFF8F4}
-body.worker-view .btn.primary,body.worker-view .btn-primary{background:linear-gradient(180deg,#FE6A1F,#F04E02);border-color:#FE5905;color:#fff;border-radius:9px;box-shadow:0 10px 24px rgba(254,89,5,.26)}
-body.worker-view .btn.primary:hover,body.worker-view .btn-primary:hover{box-shadow:0 14px 30px rgba(254,89,5,.34)}
-body.worker-view input,body.worker-view select,body.worker-view textarea{border-radius:10px}
-body.worker-view input:focus,body.worker-view select:focus,body.worker-view textarea:focus{border-color:#FE5905;box-shadow:0 0 0 3px rgba(254,89,5,.15);outline:none}
-body.worker-view #sidebar #nav a.active,body.worker-view #sidebar #nav button.active{background:linear-gradient(90deg,rgba(254,89,5,.28),rgba(254,89,5,.10));color:#FFC4A3}
-body.worker-view .status-pill,body.worker-view .order-status-chip{border-radius:999px;font-weight:900}
-body.worker-view .earnings-coming-soon{border:1px solid #EEF2F6;border-radius:20px;box-shadow:0 28px 64px rgba(16,36,62,.12);background:repeating-linear-gradient(135deg,#fff 0 150px,#F7F9FB 150px 300px)}
-body.dark.worker-view #main{background:#0E1B2C}
-body.dark.worker-view #dorvilo-bar{background:rgba(14,27,44,.94)}
-body.dark.worker-view .card,body.dark.worker-view .table-card,body.dark.worker-view .order-card,body.dark.worker-view .ship-card{border-color:#2A3D57;box-shadow:0 18px 42px rgba(0,0,0,.28)}
-body.dark.worker-view table thead th{background:#13263F;color:#DCE8F5;border-bottom-color:#2A3D57}
-body.dark.worker-view table tbody tr:hover{background:rgba(254,89,5,.08)}
-body.dark.worker-view .earnings-coming-soon{background:#13263F;border-color:#2A3D57}
-@media(max-width:640px){body.worker-view .drovia-current-page h1{font-size:24px}}
-@media(prefers-reduced-motion:reduce){body.worker-view .order-card,body.worker-view .ship-card{transition:none}body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:none}}
-
 .subs-current{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .subs-eyebrow{font-size:13px;font-weight:850;color:var(--dorvilo-primary,#D9480F)}
 .subs-plan-name{font-size:26px;font-weight:950;line-height:1.3}
@@ -2386,7 +2362,8 @@ body.dark .catalog-list .catalog-card{box-shadow:0 10px 28px rgba(0,0,0,.28)}
 .delivery-popup-head .delivery-company-badge{margin-inline-start:auto}
 .delivery-coming-soon{text-align:center;font-size:26px;font-weight:800;letter-spacing:1px;color:var(--muted);padding:34px 0 26px}
 @media(max-width:560px){.delivery-companies-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.delivery-company-logo{height:80px}}
-@media(prefers-reduced-motion:reduce){.delivery-company-card{transition:none}.delivery-company-card:hover{transform:none}}
+@media(prefers-reduced-motion:reduce){.catalog-list .catalog-card:hover,.delivery-company-card:hover{transform:none}
+.delivery-company-card{transition:none}.delivery-company-card:hover{transform:none}}
 
 .dorvilo-members{gap:16px}
 .member-notebook-index{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;border:1px solid var(--border,#E2E8F0);border-radius:16px;background:var(--card,#fff)}
@@ -2652,7 +2629,6 @@ th{font-size:var(--text-xs,12px)}
 
 .catalog-list{gap:22px}
 .catalog-list .catalog-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius,14px);padding:20px;box-shadow:var(--shadow-sm);margin:0}
-.catalog-list .catalog-card:hover,.delivery-company-card:hover,body.worker-view .order-card:hover,body.worker-view .ship-card:hover{transform:none}
 .delivery-company-card{transition:border-color .15s ease,box-shadow .15s ease}
 .delivery-company-card:hover{border-color:#F5B08C;box-shadow:var(--shadow-sm)}
 @media(max-width:640px){.catalog-list{gap:18px}.catalog-list .catalog-card{padding:16px 14px}}
@@ -2681,15 +2657,6 @@ th{font-size:var(--text-xs,12px)}
 .presence.on .presence-dot{animation:none;box-shadow:0 0 0 3px rgba(34,197,94,.18)}
 button:active,.followup-item:active,.kpi-clickable:active,.payout-banner:active,.payout-date-btn:active,.delete-ship-btn:active{transform:none;filter:none}
 .order-status-chip:hover:not(:disabled),.work-icon-btn:hover,.work-action-chip:hover,.track-btn:hover,.delete-ship-btn:hover{transform:none}
-
-body.worker-view #main{background:var(--bg)}
-body.worker-view #dorvilo-bar{background:var(--card);border-bottom:1px solid var(--border);box-shadow:none}
-body.worker-view .card,body.worker-view .table-card,body.worker-view .order-card,body.worker-view .ship-card{border:1px solid var(--border);box-shadow:var(--shadow-sm)}
-body.worker-view .btn.primary,body.worker-view .btn-primary{background:#C2410C;border-color:#C2410C;box-shadow:none}
-body.worker-view .btn.primary:hover,body.worker-view .btn-primary:hover{background:#9A3412;box-shadow:none}
-body.worker-view input:focus,body.worker-view select:focus,body.worker-view textarea:focus{border-color:#D9480F;box-shadow:0 0 0 3px rgba(217,72,15,.15)}
-body.worker-view #sidebar #nav a.active,body.worker-view #sidebar #nav button.active{background:rgba(254,89,5,.16);color:#FFC4A3}
-body.worker-view .earnings-coming-soon{background:var(--card);border:1px solid var(--border);box-shadow:var(--shadow-sm)}
 .annonces-hero{background:#10243E;box-shadow:var(--shadow-sm)}
 .salary-earnings-card{background:#10243E;box-shadow:var(--shadow-sm)}
 .support-popup{background:var(--card,#fff)}
@@ -2862,3 +2829,37 @@ html{scrollbar-gutter:auto}
 @keyframes prodDropIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .nav-dropdown-items{will-change:height,opacity}
 @media(prefers-reduced-motion:reduce){.prod-dropdown[open] .prod-dropdown-menu{animation:none}}
+
+body.dorvilo-admin{background:#F3F5F7}
+body.dark.dorvilo-admin{background:#0E1B2C}
+body.dorvilo-admin #main{background:transparent}
+body.dorvilo-admin .card,body.dorvilo-admin .table-card,body.dorvilo-admin .order-card,body.dorvilo-admin .ship-card{background:#fff;border:1px solid #E2E8F0;border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+body.dark.dorvilo-admin .card,body.dark.dorvilo-admin .table-card,body.dark.dorvilo-admin .order-card,body.dark.dorvilo-admin .ship-card{background:#16283F;border-color:#2A3D57}
+body.dorvilo-admin table thead th{background:#F3F5F7;color:#5B6B7F}
+body.dark.dorvilo-admin table thead th{background:#10243E;color:#B8C4D4}
+body.dorvilo-admin table tbody tr:hover td{background:rgba(217,72,15,.04)}
+body.dorvilo-admin input,body.dorvilo-admin select,body.dorvilo-admin textarea{border-radius:10px}
+body.dorvilo-admin input:focus,body.dorvilo-admin select:focus,body.dorvilo-admin textarea:focus{border-color:#D9480F;box-shadow:0 0 0 3px rgba(217,72,15,.15);outline:none}
+body.dorvilo-admin .btn.primary,body.dorvilo-admin .btn-primary{background:#C2410C;border-color:#C2410C;color:#fff;box-shadow:none}
+body.dorvilo-admin .btn.primary:hover,body.dorvilo-admin .btn-primary:hover{background:#9A3412;border-color:#9A3412;box-shadow:none}
+body.dorvilo-admin .earnings-coming-soon{background:#fff;border:1px solid #E2E8F0;border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+body.dark.dorvilo-admin .earnings-coming-soon{background:#16283F;border-color:#2A3D57}
+
+.ship-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap}
+.ship-actions .assign-box{flex:0 0 auto;flex-basis:auto;margin-top:0;text-align:initial}
+.ship-actions .delete-ship-btn,.ship-actions .track-btn,.ship-actions .assign-name,.ship-card-foot .delete-ship-btn,.ship-card-foot .track-btn,.ship-card .assign-name{min-width:0;min-height:26px;padding:3px 10px;gap:4px;border-radius:999px;font-size:11.5px;font-weight:800;line-height:1.2;box-shadow:none;white-space:nowrap}
+.ship-actions .delete-ship-btn,.ship-card-foot .delete-ship-btn{background:#FEF2F2;border-color:#FECACA;color:#B91C1C}
+.ship-actions .delete-ship-btn:hover,.ship-card-foot .delete-ship-btn:hover{background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;transform:none}
+.ship-actions .track-btn,.ship-card-foot .track-btn{background:#EEF2F7;border-color:#D7E0EC;color:#10243E}
+.ship-actions .track-btn:hover,.ship-card-foot .track-btn:hover{background:#E2EAF3;border-color:#B9C9DE;color:#10243E;box-shadow:none;transform:none}
+.ship-actions .track-btn-arrow{font-size:11px}
+.ship-actions .assign-name,.ship-card .assign-name{background:#FFF4EC;border-color:#FBD9BE;color:#C2410C}
+.ship-actions .assign-name:hover,.ship-card .assign-name:hover{background:#FFE8D6;border-color:#F5BE8F;color:#9A3412;box-shadow:none;transform:none}
+.ship-actions .assign-box.is-open .assign-name,.ship-card .assign-box.is-open .assign-name{background:#FFE8D6;border-color:#EA580C;color:#9A3412}
+.ship-actions .assign-name.is-empty,.ship-card .assign-name.is-empty{background:#F1F5F9;border-color:#E2E8F0;color:#64748B;box-shadow:none}
+.ship-actions .assign-name.is-empty:hover,.ship-card .assign-name.is-empty:hover{background:#E8EEF4;border-color:#CBD5E1;color:#475569}
+.ship-card .assign-box{display:inline-block;margin-top:8px}
+body.dark .ship-actions .delete-ship-btn,body.dark .ship-card-foot .delete-ship-btn{background:rgba(220,38,38,.14);border-color:rgba(248,113,113,.4);color:#FCA5A5}
+body.dark .ship-actions .track-btn,body.dark .ship-card-foot .track-btn{background:rgba(227,242,255,.1);border-color:rgba(227,242,255,.25);color:#E3F2FF}
+body.dark .ship-actions .assign-name,body.dark .ship-card .assign-name{background:rgba(234,88,12,.16);border-color:rgba(251,146,60,.45);color:#FDBA74}
+body.dark .ship-actions .assign-name.is-empty,body.dark .ship-card .assign-name.is-empty{background:rgba(100,116,139,.18);border-color:rgba(148,163,184,.35);color:#94A3B8}

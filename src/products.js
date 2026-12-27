@@ -324,7 +324,12 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
 // الشحنة description في المحاولتين (v340)، وحقل notes يبقى محجوزًا
 // للملاحظات الفعلية وحدها. المعرف نفسه يُرسل في shipmentProducts
 // بالشكل الصحيح ويبقى محفوظًا عندنا مع كود التتبع.
-export function buildShipmentInputs(base, { sku, variantName, productPrice, quantity, weight }) {
+// v348: السعر المرسل للشركة هو النهائي شامل مصاريف شحن المنطقة
+// (shipmentPrice) مع priceTypeCode=INCLD في base، فيدخل هو نفسه في
+// shipmentProducts.price وفي price الرجوع، حتى لا تضيف الشركة الشحن
+// مرة ثانية ولا تحصّل سعر المنتج وحده. وينتهي الوصف دائمًا
+// بـ«- كمية x<كمية الجدول>» مرة واحدة.
+export function buildShipmentInputs(base, { sku, variantName, productPrice, shipmentPrice, quantity, weight }) {
   const {
     weight: _ignoredWeight,
     piecesCount: _ignoredPiecesCount,
@@ -336,10 +341,14 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
   const cleanSku = String(sku || '').trim();
   const cleanVariantName = String(variantName || '').trim();
   const baseDescription = String(common.description || '').trim();
+  const qty = Number(quantity);
+  const quantitySuffix = Number.isInteger(qty) && qty > 0 ? `- كمية x${qty}` : '';
   const description = [baseDescription,
-    cleanVariantName && !baseDescription.includes(cleanVariantName) ? cleanVariantName : '']
-    .filter(Boolean).join(' — ') || undefined;
+    cleanVariantName && !baseDescription.includes(cleanVariantName) ? cleanVariantName : '',
+    quantitySuffix && !baseDescription.includes(quantitySuffix) ? quantitySuffix : '']
+    .filter(Boolean).join(' — ').replace(` — ${quantitySuffix}`, ` ${quantitySuffix}`) || undefined;
   const notes = String(common.notes || '').trim() || undefined;
+  const carrierPrice = Number(shipmentPrice ?? productPrice);
   return {
     withSku: {
       ...common,
@@ -347,14 +356,14 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
       notes,
       shipmentProducts: [{
         productId: Number(cleanSku),
-        price: Number(productPrice),
+        price: carrierPrice,
         quantity: Number(quantity),
       }],
     },
     fallback: {
       ...common,
       ...(_baseTypeCode ? { typeCode: _baseTypeCode } : {}),
-      price: Number(productPrice),
+      price: carrierPrice,
       weight: Number(weight),
       piecesCount: Number(quantity),
       description,

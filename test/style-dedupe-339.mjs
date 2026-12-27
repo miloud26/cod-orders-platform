@@ -7,12 +7,12 @@ const src = readFileSync(join(ROOT, 'frontend-src', 'styles.css'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let fails = 0;
 const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
-check('health v346', server.includes('version: 346'));
+check('health v349', server.includes('version: 349'));
 check('لا نسخة ثانية من كتلة الاسترجاع المعلّمة', !src.includes('طبقات مسترجعة من v326'));
 check('نسخة الاسترجاع الأولى باقية مرة واحدة', src.split('v335: استعادة كتلة الستايل').length - 1 === 1);
 check('حجم المصدر نقص ~63KB', Buffer.byteLength(src) < 230000);
 check('حجم المنشور نقص ~62KB', Buffer.byteLength(css) < 220000);
-for (const sel of ['.dorvilo-work-table{', 'body.worker-view', '.catalog-list', '.order-status-chip']) {
+for (const sel of ['.dorvilo-work-table{', 'body.dorvilo-admin', '.catalog-list', '.order-status-chip']) {
   check(`باقٍ في المنشور: ${sel}`, css.includes(sel));
 }
 check('الحسم قبل التوحيد وكلاهما بعد الاسترجاع',

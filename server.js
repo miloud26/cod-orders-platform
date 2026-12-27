@@ -1514,7 +1514,9 @@ async function shipOrder(order, params, actor) {
     order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
   }
   // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
-  // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
+  // v348 لشركة التوصيل: السعر النهائي = سعر المنتج + تكلفة شحن منطقة
+  // المستلم، ويُرسل بنوع سعر INCLD (شامل مصاريف الشحن) مباشرة،
+  // فلا تضيف الشركة الشحن فوقه مرة ثانية.
   const deliveryFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
     ? Number(order.delevery)
     : (subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null);
@@ -1562,9 +1564,13 @@ async function shipOrder(order, params, actor) {
   assertShipmentStockAvailable(catalog,
     allCompanyShipmentsLight(), ordersForLink(), order, resolvedVariant);
   const shipmentVariantName = String(resolvedVariant.variant.variant_name || '').trim();
-  const shipmentDescriptionBase = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
-  const shipmentDescription = shipmentVariantName && !shipmentDescriptionBase.includes(shipmentVariantName)
-    ? `${shipmentDescriptionBase} — ${shipmentVariantName}` : shipmentDescriptionBase;
+  // الوصف: المنتج — المتغير - كمية x<كمية الجدول> (اللاحقة والمتغير
+  // يضيفهما buildShipmentInputs مرة واحدة في المحاولتين).
+  const shipmentDescriptionBase = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))}`;
+  const shipmentDescription = [shipmentDescriptionBase,
+    shipmentVariantName && !shipmentDescriptionBase.includes(shipmentVariantName) ? shipmentVariantName : '',
+    `- كمية x${order.quantity}`].filter(Boolean).join(' — ')
+    .replace(` — - كمية x${order.quantity}`, ` - كمية x${order.quantity}`);
   // notes عند الشركة للملاحظات الفعلية فقط: ملاحظة الطلبية المكتوبة
   // عندنا، و«شحن مجاني» إن طُلب؛ اسم المتغير لم يعد يدخلها (v340).
   const shipmentNotes = [String(order.order_notes || '').trim(),
@@ -1595,6 +1601,21 @@ async function shipOrder(order, params, actor) {
     }
   }
   const recipientCandidates = recipientZoneCandidates(order, params, resolvedZone);
+  // تكلفة شحن المنطقة لكل زوج مرشح: رسم الفرعية في قائمة أسعار العميل،
+  // والشحن المجاني (delevery=0 أو freeShipping) يبقى صفرًا كما هو.
+  const shippingCostFor = (cand) => {
+    if (params.freeShipping || deliveryFee === 0) return 0;
+    const fee = Number(cand?.subzone?.fee);
+    return Number.isFinite(fee) && fee >= 0 ? fee : deliveryFee;
+  };
+  const finalPriceFor = (cand) => {
+    const cost = shippingCostFor(cand);
+    return cost === null || cost === undefined || !Number.isFinite(Number(cost))
+      ? null : Math.round((productPrice + Number(cost)) * 100) / 100;
+  };
+  if (finalPriceFor(resolvedZone) === null) {
+    throw httpError(400, `الطلب ${order.id}: تكلفة شحن المنطقة غير معروفة — حدّد المنطقة الفرعية من قائمة أسعار العميل أولًا`);
+  }
   // v309: قائمة أسعار العميل مربوطة بالخدمة؛ خدمة 1 المفروضة قد لا
   // تكون خدمة الحساب النشطة فترفض الشركة كل منطقة. خدمات الحساب
   // النشطة مرشحة عند رفض منطقة صريح (قبل الإنشاء، لا تكرار).
@@ -1612,7 +1633,8 @@ async function shipOrder(order, params, actor) {
   for (const senderCand of senderCandidates) {
     for (const cand of recipientCandidates) {
       try {
-        const fees = await client.fees({ serviceId: svcId, weight, price: productPrice,
+        const fees = await client.fees({ serviceId: svcId, weight,
+          price: finalPriceFor(cand) ?? productPrice, priceTypeCode: 'INCLD',
           recipientZoneId: Number(cand.zone.id),
           recipientSubzoneId: Number(cand.subzone.id),
           senderZoneId: Number(senderCand.zone.id),
@@ -1648,22 +1670,25 @@ async function shipOrder(order, params, actor) {
     recipientName: order.customer_name,
     recipientAddress: params.address || `${cand.subzone.name} - ${cand.zone.name}`,
     refNumber: `ORD-${order.id}`,
-    priceTypeCode: 'EXCLD',
+    priceTypeCode: 'INCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: /^\+?[\d\s-]{7,20}$/.test(String(deliveryCredentials().username || '')) ? deliveryCredentials().username : undefined,
-    description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
+    description: `${shipmentDescriptionBase}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: shipmentNotes,
     size: { length: 30, width: 20, height: 10 },
   }, {
     sku: resolvedVariant.variant.sku,
     variantName: shipmentVariantName,
     productPrice,
+    shipmentPrice: finalPriceFor(cand),
     quantity: order.quantity,
     weight,
   });
   db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
     VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
   let created = null; let lastErr = null; let createdServiceId = Number(serviceId);
+  let chosenShippingCost = shippingCostFor(resolvedZone);
+  let chosenFinalPrice = finalPriceFor(resolvedZone);
   const triedPairs = []; let zoneRejection = null;
   for (const { svcId, senderCand, cand } of pairAttempts) {
     const shipmentInputs = buildInputsFor(svcId, senderCand, cand);
@@ -1699,6 +1724,8 @@ async function shipOrder(order, params, actor) {
     }
     if (created) {
       createdServiceId = svcId;
+      chosenShippingCost = shippingCostFor(cand);
+      chosenFinalPrice = finalPriceFor(cand);
       senderZone = senderCand;
       zoneObj = cand.zone; subzoneObj = cand.subzone;
       zoneId = Number(cand.zone.id); subzoneId = Number(cand.subzone.id);
@@ -1726,18 +1753,10 @@ async function shipOrder(order, params, actor) {
       .run(nowIso(), order.id);
     throw httpError(502, 'شركة التوصيل ردّت بلا كود تتبع — لم تُعلَّم الطلبية مرفوعة ولا تعيد الرفع، زامِن الشركة لحسم المحاولة بمرجعها');
   }
-  let shippingFee = deliveryFee;
-  try {
-    const fees = await client.fees({
-      serviceId: createdServiceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
-      senderZoneId: senderZone.zone.id, senderSubzoneId: senderZone.subzone.id,
-    });
-    if (fees) {
-      const feeSum = (Number(fees.delivery) || 0) + (Number(fees.weight) || 0) + (Number(fees.collection) || 0);
-      if (Number.isFinite(feeSum)) shippingFee = feeSum;
-    }
-  } catch { /* الرسوم اختيارية عند الرفع */ }
-  if (!Number.isFinite(Number(shippingFee))) shippingFee = null;
+  // الحفظ المحلي يطابق ما أُرسل فعلًا: price النهائي شامل الشحن
+  // (INCLD) ورسم الشحن تكلفة منطقة الزوج الذي نجح إنشاؤه.
+  const shippingFee = Number.isFinite(Number(chosenShippingCost)) ? Number(chosenShippingCost) : null;
+  const shipmentPrice = Number.isFinite(Number(chosenFinalPrice)) ? Number(chosenFinalPrice) : productPrice;
   const statusCode = created?.status?.code || 'PKR';
   db.exec('BEGIN');
   try {
@@ -1745,7 +1764,7 @@ async function shipOrder(order, params, actor) {
     subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
     Number(createdServiceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
-    created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
+    created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, shipmentPrice, shippingFee,
     safeTrackingUrl(created?.trackingUrl), resolvedVariant?.variant?.sku || '',
     resolvedVariant?.product?.sheet_name || order.product || '', JSON.stringify(created || {}), nowIso(), nowIso());
   if (created?.code) db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
@@ -1755,7 +1774,7 @@ async function shipOrder(order, params, actor) {
       sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END,
       sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
     .run(created.code, `ORD-${order.id}`, statusCode,
-      created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
+      created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, shipmentPrice, shippingFee,
       safeTrackingUrl(created?.trackingUrl), nowIso(), order.customer_name || '', phoneFormats[0], zoneName, subzoneName,
       shipmentDescription, resolvedVariant?.variant?.sku || '',
       resolvedVariant?.product?.sheet_name || order.product || '',
@@ -3325,7 +3344,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 346 });
+      return sendJson(res, 200, { ok: true, version: 349 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4711,8 +4730,14 @@ const server = createServer(async (req, res) => {
       // والمشاهد لا يعدّل شيئًا.
       if (!can(user, 'confirm')) return fail(res, 403, 'الأدوار حاليًا مدير وعامل تأكيد فقط');
       if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
-      if (isConfirmation(user) && ['price', 'delevery', 'total'].some((f) => body[f] !== undefined)) {
-        return fail(res, 403, 'تعديل السعر أو الشحن أو الإجمالي للمدير فقط');
+      // v348: سعر المنتج متاح للمدير وعامل التأكيد (على طلبياته) من
+      // بوب أب الضغط على السعر؛ الشحن والإجمالي لا يعدّلهما العامل
+      // مباشرة، الإجمالي يُحسب هنا من السعر + الشحن المحفوظ.
+      if (isConfirmation(user) && ['delevery', 'total'].some((f) => body[f] !== undefined)) {
+        return fail(res, 403, 'تعديل الشحن أو الإجمالي للمدير فقط');
+      }
+      if ((body.price !== undefined || body.quantity !== undefined) && orderCarrierShipment(order.id)) {
+        return fail(res, 409, 'هذه الطلبية مرفوعة فعليًا لشركة التوصيل — سعرها وكميتها لا يتغيران');
       }
       for (const field of ['status', 'calls', 'notes', 'order_notes', 'variant', 'wilaya', 'commune', 'subzone_name']) {
         if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
@@ -4753,10 +4778,27 @@ const server = createServer(async (req, res) => {
       }
       const quantity = body.quantity !== undefined ? Number(body.quantity) : order.quantity;
       const variant = body.variant !== undefined ? String(body.variant ?? '').slice(0, 500) : (order.variant || '');
-      const price = body.price !== undefined ? (body.price === null ? null : Math.max(0, Number(body.price))) : (order.price ?? null);
       const delevery = body.delevery !== undefined ? (body.delevery === null ? null : Math.max(0, Number(body.delevery))) : (order.delevery ?? null);
+      // الشحن الفعلي المحفوظ: delevery إن وُجد، وإلا ما يفصل total عن
+      // سعر المنتج القديم، حتى لا يضيع عند تعديل السعر وحده.
+      const oldProductPrice = order.price !== null && order.price !== undefined
+        ? Number(order.price)
+        : (delevery !== null ? Math.max(0, (Number(order.total) || 0) - delevery) : null);
+      const savedShipping = delevery !== null ? delevery
+        : (oldProductPrice !== null ? Math.max(0, (Number(order.total) || 0) - oldProductPrice) : 0);
+      let price = body.price !== undefined
+        ? (body.price === null ? null : Math.round(Math.max(0, Number(body.price)) * 100) / 100)
+        : (order.price ?? null);
+      // تغيير الكمية وحده: سعر المنتج الجديد يُحسب فورًا بنفس سعر
+      // القطعة الحالي (السعر القديم ÷ الكمية القديمة × الجديدة)
+      // ويُحفظ مباشرة مع الإجمالي، بلا خطوة ثانية.
+      if (body.price === undefined && body.quantity !== undefined
+        && quantity !== Number(order.quantity) && Number(order.quantity) > 0
+        && oldProductPrice !== null && Number.isFinite(oldProductPrice)) {
+        price = Math.round((oldProductPrice / Number(order.quantity)) * quantity * 100) / 100;
+      }
       const total = body.total !== undefined ? Math.max(0, Number(body.total))
-        : (price !== null && delevery !== null ? price + delevery : order.total);
+        : (price !== null ? Math.round((price + savedShipping) * 100) / 100 : order.total);
       const wilaya = body.wilaya !== undefined ? String(body.wilaya ?? '').slice(0, 200) : order.wilaya;
       const commune = body.commune !== undefined ? String(body.commune ?? '').slice(0, 200) : order.commune;
       const subzoneName = body.subzone_name !== undefined ? String(body.subzone_name ?? '').slice(0, 200) : (order.subzone_name || '');

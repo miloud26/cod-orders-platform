@@ -383,7 +383,7 @@ try {
     /function filteredOrders\(\) \{[\s\S]*?if \(isUploadedOrder\(o\)\) return false;/.test(appJs)
       && appJs.includes("rows: adminIncoming.map((o) => orderRow(o, fmt(o.total || 0)))")
       && appJs.includes("const confirmedOrders = adminConfirmed;"));
-  // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة يُرسل سعر المنتج فقط (EXCLD)
+  // السعر في الجدول: المنتج فوق والشحن تحته؛ وللشركة النهائي شامل الشحن (INCLD)
   const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
   check('الجدول بالتصميم القديم: الزبون/المنتج، الهاتف، المنطقة والفرعية، التاريخ، السعر، الحالة',
     appJs.includes("<th scope=\"col\">${L('الزبون / المنتج', 'Customer / Product')}</th>") && appJs.includes("<th scope=\"col\">${L('حالة الطلب', 'Order status')}</th>")
@@ -410,7 +410,7 @@ try {
   check('خانة المنتج فارغة حتى تُملأ، والرفع يرسل المنتج المختار للشركة',
     serverJs.includes('اختر المتغير بمعرف SKU في خانة «المنتج» أولًا')
       && serverJs.includes('const shipmentDescription =')
-      && serverJs.includes('description: `${shipmentDescription}')
+      && serverJs.includes('description: `${shipmentDescriptionBase}')
       && appJs.includes('const noProduct = orders.filter'));
   const stylesCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
   check('جدول الطلبات بالشكل القديم وأعرض بنصف المسافة للحافة والأعمدة والأكشن باقية',
@@ -509,10 +509,10 @@ try {
       && serverJs.includes('const explicitChoice =')
       && appJs.includes("المنتج المختار: <b>${esc(chosenProductOf(o)) || '—'}</b>")
       && !appJs.includes('skuOf(o)'));
-  check('الرفع للشركة يرسل سعر المنتج فقط والشحن يُضاف افتراضيًا',
-    serverJs.includes('price: productPrice')
-      && serverJs.includes("priceTypeCode: 'EXCLD'")
-      && !serverJs.includes("priceTypeCode: 'INCLD'")
+  check('الرفع للشركة يرسل النهائي شامل شحن المنطقة INCLD',
+    serverJs.includes('shipmentPrice: finalPriceFor(cand)')
+      && serverJs.includes("priceTypeCode: 'INCLD'")
+      && !serverJs.includes("priceTypeCode: 'EXCLD'")
       && serverJs.includes('Math.max(0, Number(order.price))'));
   // المؤكدة من أصل الواردة تشمل من رُفعت للشركة بعد تأكيدها
   const { computeStats } = await import('../src/orders.js');
@@ -603,7 +603,7 @@ try {
       && appJsHide.includes("href=\"${routeFor('channels')}\"") && appJsHide.includes("href=\"${routeFor('apps')}\"")
       && appJsHide.includes("href=\"${routeFor('members')}\""));
   check('الواجهة: هيكل تحميل فوري للمسار نفسه ولا صفحة بيضاء عند أول فتح',
-    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=346')
+    indexHtmlBoot.includes('id="boot"') && indexHtmlBoot.includes('/boot-skeleton.js?v=349')
       && readFileSync(join(ROOT, 'frontend-src/boot-route.js'), 'utf8').includes("orders:'الطلبيات'")
       && !readFileSync(join(ROOT, 'frontend-src/boot-skeleton.js'), 'utf8').includes('boot-filters') && !indexHtmlBoot.includes('boot-spin')
       && !indexHtmlBoot.includes('boot-counter')
@@ -1562,7 +1562,7 @@ try {
   const shipmentShapes = buildShipmentInputs({
     serviceId: 1, recipientZoneId: 1, recipientSubzoneId: 1,
     recipientMobile: '0900000000', recipientAddress: 'طرابلس',
-    price: 999, weight: 9, piecesCount: 9, description: 'طقم ليبي ملكي × 2', notes: 'شحن مجاني',
+    price: 999, weight: 9, piecesCount: 9, description: 'طقم ليبي ملكي', notes: 'شحن مجاني',
   }, { sku: '103', variantName: 'عباية أسود - 3', productPrice: 200, quantity: 2, weight: 1 });
   check('SKU يُرسل أولًا بالشكل الصحيح وحده والرجوع الناجح محفوظ',
     resolveShipmentVariant(catalogExample, { product: 'منتج آخر', variant: '', notes: '' }) === null
@@ -1578,8 +1578,8 @@ try {
       && shipmentShapes.fallback.price === 200
       && shipmentShapes.fallback.weight === 1
       && shipmentShapes.fallback.piecesCount === 2
-      && shipmentShapes.withSku.description === 'طقم ليبي ملكي × 2 — عباية أسود - 3'
-      && shipmentShapes.fallback.description === 'طقم ليبي ملكي × 2 — عباية أسود - 3'
+      && shipmentShapes.withSku.description === 'طقم ليبي ملكي — عباية أسود - 3 - كمية x2'
+      && shipmentShapes.fallback.description === 'طقم ليبي ملكي — عباية أسود - 3 - كمية x2'
       && shipmentShapes.withSku.notes === 'شحن مجاني'
       && shipmentShapes.fallback.notes === 'شحن مجاني'
       && !shipmentShapes.withSku.notes.includes('SKU')
@@ -1838,7 +1838,7 @@ try {
       && rackAgg[0].stats.companyDeductions === 21 && rackAgg[0].stats.deliveredDue === 293
       && rackAgg[0].stats.shortfallFromPrice === 6 && rackAgg[0].stats.collectionFees === 6
       && rackAgg[0].variants[0].stats.shortfallFromPrice === 6
-      && serverJs.includes("price: productPrice") && serverJs.includes("priceTypeCode: 'EXCLD'")
+      && serverJs.includes("shipmentPrice: finalPriceFor(cand)") && serverJs.includes("priceTypeCode: 'INCLD'")
       && serverJs.includes('extra_weight_fees=COALESCE(excluded.extra_weight_fees, company_shipments.extra_weight_fees)')
       && serverJs.includes('delivery_commission=COALESCE(excluded.delivery_commission, company_shipments.delivery_commission)')
       && appJs.includes('companyDeductionsLine') && appJs.includes('الفرق عن سعر المنتج')
@@ -2579,12 +2579,12 @@ try {
       && !('price' in deliveryCreateInputs[1])
       && !('weight' in deliveryCreateInputs[1])
       && !('piecesCount' in deliveryCreateInputs[1])
-      && deliveryCreateInputs[1].priceTypeCode === 'EXCLD'
+      && deliveryCreateInputs[1].priceTypeCode === 'INCLD'
       && deliveryCreateInputs[1].shipmentProducts?.[0]?.productId === 603
       && deliveryCreateInputs[1].shipmentProducts?.[0]?.price === 200
       && deliveryCreateInputs[1].shipmentProducts?.[0]?.quantity === 2
       && !('typeCode' in deliveryCreateInputs[1].shipmentProducts[0])
-      && deliveryCreateInputs[1].description === 'منتج منع الرفع × 2 — كافٍ' && !('notes' in deliveryCreateInputs[1])
+      && deliveryCreateInputs[1].description === 'منتج منع الرفع — كافٍ - كمية x2' && !('notes' in deliveryCreateInputs[1])
       && deliveryCreateInputs[1].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
@@ -2602,8 +2602,8 @@ try {
       && deliveryCreateInputs[2].price === 500
       && deliveryCreateInputs[2].piecesCount === 5
       && deliveryCreateInputs[2].weight >= 1
-      && deliveryCreateAttempts[3].description === 'منتج منع الرفع × 5 — غير معروف' && !('notes' in deliveryCreateAttempts[3])
-      && deliveryCreateInputs[2].description === 'منتج منع الرفع × 5 — غير معروف' && !('notes' in deliveryCreateInputs[2])
+      && deliveryCreateAttempts[3].description === 'منتج منع الرفع — غير معروف - كمية x5' && !('notes' in deliveryCreateAttempts[3])
+      && deliveryCreateInputs[2].description === 'منتج منع الرفع — غير معروف - كمية x5' && !('notes' in deliveryCreateInputs[2])
       && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   // جماعي أ وب يرفعان (الشركة تحكم بمخزونها)، والنافد صفرًا مدخلًا
@@ -2622,7 +2622,7 @@ try {
       && deliveryCreateInputs.length === 5
       && deliveryCreateAttempts.length === 7
       && deliveryCreateInputs[4].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[4].description === 'منتج منع الرفع × 2 — كافٍ' && !('notes' in deliveryCreateInputs[4])
+      && deliveryCreateInputs[4].description === 'منتج منع الرفع — كافٍ - كمية x2' && !('notes' in deliveryCreateInputs[4])
       && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
       && appJs.includes('catch (e) { toast(e.message, true);'),
     JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));
@@ -2959,9 +2959,10 @@ try {
   const workerFees = await call('/api/delivery/fees', { method: 'POST', cookie: confirmWorker, body: { recipientZoneId: 1, recipientSubzoneId: 1 } });
   const workerHide = await call('/api/orders/bulk-hide', { method: 'POST', cookie: confirmWorker, body: { orderIds: [1] } });
   const workerDelete = await call('/api/orders/bulk-delete', { method: 'POST', cookie: confirmWorker, body: { orderIds: [1] } });
-  const workerOwnOrderId = (await call('/api/bootstrap', { cookie: confirmWorker })).data.orders[0]?.id;
+  const workerOwnOrder = (await call('/api/bootstrap', { cookie: confirmWorker })).data.orders[0];
+  const workerOwnOrderId = workerOwnOrder?.id;
   const workerNotePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { order_notes: 'ملاحظة عامل التأكيد' } });
-  const workerPricePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { price: 1 } });
+  const workerPricePatch = await call(`/api/orders/${workerOwnOrderId}`, { method: 'PATCH', cookie: confirmWorker, body: { price: workerOwnOrder?.price ?? 1 } });
   const workerAccountPatch = await call('/api/account', { method: 'PATCH', cookie: confirmWorker, body: { fullName: 'عامل التأكيد الأول' } });
   check('عامل التأكيد فعليًا: حسابه فقط وأرباحي Coming Soon محجوبة، وكل المحجوب 403 من الخادم',
     workerBlocked.every((x) => x.endsWith(':403')) && r.status === 403
@@ -2969,14 +2970,14 @@ try {
       && workerEarningsOwn.status === 403 && !('earnings' in workerEarningsOwn.data) && adminEarningsOwn.status === 403
       && workerManualSync.status === 403 && workerImport.status === 403
       && workerFees.status === 403 && workerHide.status === 403 && workerDelete.status === 403
-      && workerNotePatch.status === 200 && workerPricePatch.status === 403 && workerAccountPatch.status === 200,
+      && workerNotePatch.status === 200 && workerPricePatch.status === 200 && workerAccountPatch.status === 200,
     workerBlocked.join(' ') + ` account=${workerAccount.status} earn=${workerEarningsOwn.status} sync=${workerManualSync.status} import=${workerImport.status} fees=${workerFees.status} hide=${workerHide.status} del=${workerDelete.status}`);
   check('عامل التأكيد: الجانب والخانات المسموحة فقط في الواجهة',
     appJs.includes("const CONFIRMATION_VIEWS = ['orders', 'search', 'shipments', 'earnings', 'settings', 'annonces']")
       && appJs.includes("label: 'الطلبات والتتبع'")
       && appJs.includes("label: 'أرباحي'") && (appJs.match(/label: 'أرباحي'/g) || []).length === 1
       && appJs.includes("r.view === 'earnings' && !isConfirmation()") && appJs.includes("label: 'حسابي'")
-      && appJs.includes("document.body.classList.toggle('dorvilo-admin', isAdmin() || isConfirmation())")
+      && appJs.includes("document.body.classList.toggle('dorvilo-admin', !!state.user)")
       && appJs.includes("const canUploadOrders = () => ['admin', 'confirmation']")
       && appJs.includes('${canUploadOrders() && isConfirmedStatus(o.status)')
       && appJs.includes('bulk-ship-btn')
@@ -4127,7 +4128,7 @@ try {
   const landingOverviewRes = await fetch(BASE + '/overview', { redirect: 'manual' });
   const landingOverview = { status: landingOverviewRes.status, data: await landingOverviewRes.text() };
   check('رابط root صفحة هبوط KORVEX وتسجيل الدخول يدخل المنصة أو يطلب معلومات الدخول',
-    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=346') && String(landingLogin.data).includes('/login-early.js?v=346') && !String(landingRoot.data).includes('href="/overview"')
+    landingRoot.status === 200 && String(landingRoot.data).includes('KORVEX') && String(landingRoot.data).includes('href="/login"') && !String(landingRoot.data).includes('class="topbar"') && String(landingLogin.data).includes('html[data-route="login"] #boot{display:none}') && String(landingLogin.data).includes('/boot-skeleton.js?v=349') && String(landingLogin.data).includes('/login-early.js?v=349') && !String(landingRoot.data).includes('href="/overview"')
       && landingLogin.status === 200 && String(landingLogin.data).includes('الدخول كعامل') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && appJsFinal.includes("location.pathname === '/login'")
       && String(landingRoot.data).includes('تسجيل الدخول') && String(landingRoot.data).includes('class="site-strip"')
@@ -4152,14 +4153,15 @@ try {
       && String(landingRoot.data).includes('KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026')
       && landingOverview.status === 302 && landingOverviewRes.headers.get('location') === '/login'
       && String(landingLogin.data).includes('id="auth-form"')
-      && String(landingLogin.data).includes('/login-early.js?v=346') && String(landingLogin.data).includes('.auth-roles{display:grid')
+      && String(landingLogin.data).includes('/login-early.js?v=349') && String(landingLogin.data).includes('.auth-roles{display:grid')
       && appJsFinal.includes('window.__korvexAppReady = true') && appJsFinal.includes('let lastSourcesSyncAt = Date.now()')
       && String(landingLogin.data).includes('data-auth-role="worker"') && String(landingLogin.data).includes('الدخول كعامل')
       && String(landingLogin.data).includes('data-auth-role="owner"') && String(landingLogin.data).includes('الدخول كصاحب بزنس')
       && String(landingLogin.data).indexOf('الدخول كعامل') < String(landingLogin.data).indexOf('الدخول كصاحب بزنس')
-      && appJsFinal.includes("classList.toggle('worker-view', isConfirmation())")
-      && droviaStylesCss.includes('body.worker-view #dorvilo-bar')
-      && droviaStylesCss.includes('body.worker-view .card'),
+      && appJsFinal.includes("classList.toggle('dorvilo-admin', !!state.user)")
+      && !appJsFinal.includes('worker-view')
+      && !droviaStylesCss.includes('body.worker-view')
+      && droviaStylesCss.includes('body.dorvilo-admin .card'),
     `root=${landingRoot.status} overview=${landingOverview.status}`);
   const signupPageRes = await fetch(BASE + '/signup');
   const signupPage = { status: signupPageRes.status, data: await signupPageRes.text() };
@@ -4170,7 +4172,7 @@ try {
   const usernameCheckTaken = await call('/api/signup/username-check?username=SIGNUP-OWNER-1');
   check('اسم المستخدم يُتحقق منه لحظيًا أثناء الكتابة في signup: متاح ومأخوذ وغير صالح',
     String(signupPage.data).includes('id="username-status"')
-      && String(signupPage.data).includes('/signup.js?v=346')
+      && String(signupPage.data).includes('/signup.js?v=349')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes("usernameInput.addEventListener('input'")
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('/api/signup/username-check?username=')
       && readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8').includes('اسم المستخدم متاح')
@@ -4213,7 +4215,7 @@ try {
   const personalPathPage = await fetch(BASE + '/signup-owner-1/overview', { headers: { Cookie: signupRes.cookie } });
   const personalPathHtml = await personalPathPage.text();
   const mainMembersPage = await fetch(BASE + '/admin/members', { headers: { Cookie: adminW } });
-  const appJsServed = await (await fetch(BASE + '/app.js?v=346')).text();
+  const appJsServed = await (await fetch(BASE + '/app.js?v=349')).text();
   const appJsPersonal = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
   check('app.js المخدوم مصغّر مشوّش بلا مصدر أصلي ولا تعليقات',
     appJsServed.length < appJsPersonal.length && !appJsServed.includes('function syncPersonalUrl()')
@@ -4233,7 +4235,7 @@ try {
       && signupLogin.data.user.personalPath === '/signup-owner-1'
       && tenantWorkerLogin.data.user.personalPath === '/signup-owner-1'
       && mainBootAfterTenants.data.user.personalPath === '/admin'
-      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=346')
+      && personalPathPage.status === 200 && personalPathHtml.includes('/app.js?v=349')
       && mainMembersPage.status === 200
       && readFileSync(join(ROOT, 'frontend-src/login-early.js'), 'utf8').includes("personalPath+(d.user&&d.user.role==='confirmation'?'/orders':'/overview')")
       && appJsPersonal.includes('function syncPersonalUrl()') && appJsPersonal.includes('personalPrefix() + base')
