@@ -11,7 +11,7 @@ import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentV
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
-import { Accuratess, SHIPMENT_STATUS_AR, courierNoteOf, courierNotesOf } from './src/accuratess.js';
+import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
@@ -881,11 +881,22 @@ function workMonitorState(user = null) {
       }).catch(() => {});
     }
     const { telegramEvents, ...safe } = state;
+    // إعدادات التحكم كاملة للمدير وحده حصرًا (ميلود 2026-12-27):
+    // العامل يرى ظهور الإشعارات وأنيميشن الفقاعات في لوحته فقط،
+    // بلا وقت عمل ولا عتبات تتبع ولا حالة تيليغرام في أي رد.
+    if (user && user.role !== 'admin') {
+      const { config, tracking, ...appearance } = safe;
+      return appearance;
+    }
     return { ...safe, telegramConfigured: telegram.botConfigured && telegram.linked, telegram };
   } catch (e) {
     console.warn('تعذّرت مراقبة العمل:', e.message);
-    return { config: getWorkMonitorConfig(db), active: false, serverNow: nowIso(),
+    const fallback = { active: false, workTimeActive: false, serverNow: nowIso(),
       priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, counts: {},
+      orderBubbleAllAlert: false, shipmentBubbleAlerts: {},
+      shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [] };
+    if (user && user.role !== 'admin') return fallback;
+    return { ...fallback, config: getWorkMonitorConfig(db), tracking: getTrackingConfig(db),
       telegramConfigured: false, telegram: publicTelegramStatus(mainDb, activeWorkspaceId) };
   }
 }
@@ -908,15 +919,17 @@ function notifyEvent(event) {
   try {
     const base = event.dedupeKey || `${event.type || 'event'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const roles = event.roles || ['admin', 'confirmation'];
-    let createdAny = false;
-    if (roles.includes('admin')) createdAny = createNotification(db, { role: 'admin', type: event.type || 'info',
+    // حدث تيليغرام فقط (حالة إنشاء الشحنة عند الرفع): صاحب البزنس
+    // فعّله بنفسه، ولا بانر داخل المنصة لفعل قام به هو للتو.
+    let createdAny = !!event.telegramOnly;
+    if (!event.telegramOnly && roles.includes('admin')) createdAny = createNotification(db, { role: 'admin', type: event.type || 'info',
       title: event.title, body: event.body || '', url: event.url || '/orders',
       entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` }).created || createdAny;
     // حصر العمال بطلبياتهم: لا بث لكل عمال التأكيد بنصوص فيها اسم
     // زبون/منتج/حالة طلبيات الغير. الطلبية من orderIds أو entity،
     // وشحنة الشركة تُحلّ بترتيب الربط نفسه؛ بلا طلبية محددة لا عامل.
     let scopedWorkerIds = [];
-    if (roles.includes('confirmation')) {
+    if (!event.telegramOnly && roles.includes('confirmation')) {
       let orderIds = Array.isArray(event.orderIds) ? event.orderIds.map(Number).filter(Boolean) : [];
       if (!orderIds.length && event.entity === 'order' && Number(event.entityId)) orderIds = [Number(event.entityId)];
       if (!orderIds.length && event.entity === 'shipment' && event.entityId) {
@@ -945,12 +958,13 @@ function notifyEvent(event) {
     if (event.dedupeKey && !createdAny) return;
     // تيليغرام حسب خصائص صاحب البزنس المحفوظة في قاعدة البيانات:
     // لا يُرسل إلا ما فعّله بنفسه في بوب أب ربط تيليغرام.
-    // كل حدث لخاصيته وحدها، فلا رسالتان لحدث واحد. أحداث الشركة
-    // العامة بلا خاصية لا تُرسل لتيليغرام: أخبارها مغطاة بالخصائص
-    // المحددة (تعذر/عالقة/خرجت/سُلّمت/رجعت).
-    const telegramFeature = { new_order: 'new_orders',
+    // كل حدث لخاصيته وحدها، فلا رسالتان لحدث واحد. حالات شركة
+    // التوصيل كلها متزامنة: المهمة بخصائصها (تعذر/خرجت/سُلّمت/
+    // رجعت) وبقية الحالات الـ11 بخاصية «تغيّرت حالة شحنة عند الشركة».
+    const telegramFeature = event.telegramFeature || { new_order: 'new_orders',
       carrier_delivered: 'shipment_delivered', carrier_returned: 'shipment_returned',
       carrier_failed: 'shipment_failed', carrier_out: 'shipment_out_for_delivery',
+      carrier_progress: 'shipment_progress',
       order_status: 'status_changes',
       payout: 'payouts', deferred_due: 'deferred_confirmed' }[event.type];
     if (telegramFeature && telegramFeatureEnabled(mainDb, activeWorkspaceId, telegramFeature)) {
@@ -1151,7 +1165,9 @@ function confirmationSettings() {
     sheetName: full.sheetName, sheetConfigured: full.sheetConfigured,
     deliveryConfigured: full.deliveryConfigured,
     linkedDeliveryCompanies: full.linkedDeliveryCompanies,
-    workMonitor: full.workMonitor, workMonitorTimezones: full.workMonitorTimezones, telegram: full.telegram, tracking: full.tracking,
+    // إعدادات التحكم (وقت العمل/تيليغرام/خصائص التتبع) للمدير وحده
+    // حصرًا؛ العامل يصله فقط أثرها في لوحته: صوت الإشعارات يعمل أو لا.
+    tracking: { notificationSound: full.tracking?.notificationSound !== false },
     // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
     // بلا جملة ولا مخزون ولا كلمات إعلانات.
     studies: [],
@@ -1950,6 +1966,17 @@ async function shipOrder(order, params, actor) {
     } catch (attemptErr) { console.error('تعذر حفظ محاولة الشحنة المنشأة:', attemptErr); }
     throw httpError(502, `الطلب ${order.id}: أُنشئت الشحنة عند شركة التوصيل بكود ${created.code} لكن تعذر حفظها في المنصة — لا تعيد الرفع، زامِن شركة التوصيل لاعتمادها بمرجع ORD-${order.id}`);
   }
+  // حالة إنشاء الشحنة عند الشركة (غالبًا PKR طلب شحن) متزامنة مع
+  // تيليغرام بخاصية «تغيّرت حالة شحنة عند الشركة» إن فعّلها صاحب
+  // البزنس، بلا بانر داخل المنصة لفعل قام به هو للتو.
+  if (created?.code) {
+    const ev = carrierStatusEvent(statusCode, created?.status?.name);
+    notifyEvent({ type: ev.type, telegramFeature: ev.feature, telegramOnly: true,
+      title: ev.title,
+      body: `طلبية #${order.id} · ${created.code}: ${ev.name} (${ev.code})${order.customer_name ? ' — ' + order.customer_name : ''} · ${zoneName} / ${subzoneName}`,
+      url: '/shipments', entity: 'order', entityId: order.id,
+      dedupeKey: `carrier:${created.code}:->${ev.code}:created`, roles: ['admin'] });
+  }
   // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
   let cfg = null;
   try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة، لم يُرسل الرفع للشيت:', e.message); }
@@ -2482,17 +2509,17 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
             .run(r.code, r.refNumber || '', r.status?.code || '', r.status?.name || '', r.price ?? null, r.totalAmount ?? null, r.deliveryFees ?? null, r.deliveredAmount ?? null, r.collectedAmount ?? null, r.collected ? 1 : 0, r.paidToCustomer ? 1 : 0, r.deliveredOrReturnedDate || null, safeTrackingUrl(r.trackingUrl), r.createdAt || null, r.recipientName || '', r.recipientMobile || '', r.recipientAddress || '', r.recipientZone?.name || '', r.recipientSubzone?.name || '', r.service?.name || '', r.customerDue ?? null, r.pendingCollectionAmount ?? null, r.returnFees ?? null, r.allDueFees ?? null, r.collectedFees ?? null, r.attempts ?? null, r.description || '', linked.sku || '', linked.sheet_product_name || '', '', r.amount ?? null, r.extraWeightFees ?? null, r.collectionFees ?? null, r.returningDueFees ?? null, r.returnedValue ?? null, r.postFees ?? null, r.tax ?? null, r.deliveryCommission ?? null, r.priceType?.code || '', r.updatedAt || null, r.deliveryDate || null, rawJson, nowIso());
         }
         if (existingCompany && r.status?.code && existingCompany.status_code !== r.status.code) {
-          const failed = r.status.code === 'DEX';
-          const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(r.status.code);
-          const delivered = r.status.code === 'DTR';
+          // كل حالة من الشركة متزامنة مع المنصة وتيليغرام بخاصيتها.
+          // المفتاح بالانتقال ووقت تحديث الشركة: دورة تعذر→خارجة→
+          // تعذر تُشعِر كل مرة، وإعادة نفس المزامنة لا تُشعِر ثانية.
+          const ev = carrierStatusEvent(r.status.code, r.status?.name);
           const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
           notifyEvent({
-            type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : failed ? 'carrier_failed' : r.status.code === 'OTD' ? 'carrier_out' : 'carrier_update',
-            title: delivered ? 'تم التسليم' : failed ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
-            body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${r.status?.name || r.status.code}${r.recipientName ? ' — ' + r.recipientName : ''}`,
-            url: '/shipments', tag: `shipment-${r.code}-${r.status.code}`,
+            type: ev.type, telegramFeature: ev.feature, title: ev.title,
+            body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${SHIPMENT_STATUS_AR[existingCompany.status_code] || existingCompany.status_code || '—'} ← ${ev.name} (${ev.code})${r.recipientName ? ' — ' + r.recipientName : ''}${r.recipientZone?.name ? ' · ' + r.recipientZone.name + (r.recipientSubzone?.name ? ' / ' + r.recipientSubzone.name : '') : ''}${r.attempts != null ? ' · محاولات الاتصال: ' + r.attempts : ''}${r.branch?.name ? ' · الفرع: ' + r.branch.name : ''}`,
+            url: '/shipments', tag: `shipment-${r.code}-${ev.code}`,
             entity: ordId ? 'order' : 'shipment', entityId: ordId || r.code,
-            dedupeKey: `carrier:${r.code}:${r.status.code}`,
+            dedupeKey: `carrier:${r.code}:${existingCompany.status_code || ''}->${ev.code}:${r.updatedAt || ''}`,
             roles: ['admin', 'confirmation'],
           });
         }
@@ -3622,7 +3649,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 380 });
+      return sendJson(res, 200, { ok: true, version: 382 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4209,9 +4236,15 @@ const server = createServer(async (req, res) => {
       if (shipment && refOrderId && Number(refOrderId) !== shipment.order_id) {
         return fail(res, 409, 'مرجع الشحنة لا يطابق كودها في webhook');
       }
+      // الحالة قبل هذا الويبهوك من صف الشركة أو المحلي: بها يُعرف
+      // الانتقال الحقيقي، وتكرار نفس الحالة (الشركة قد ترسل مرتين)
+      // لا يُشعِر ثانية، ودورة تعذر→خارجة→تعذر تُشعِر كل مرة.
+      const whPrevCompany = whCodeIn
+        ? db.prepare('SELECT status_code FROM company_shipments WHERE code=?').get(whCodeIn) : null;
+      const whPrevCode = whPrevCompany?.status_code || shipment?.status_code || '';
       const terminalStatuses = ['DTR', 'RTRN', 'RJCT'];
-      const replayRegression = shipment && terminalStatuses.includes(shipment.status_code)
-        && body.shipmentStatusCode && body.shipmentStatusCode !== shipment.status_code;
+      const replayRegression = terminalStatuses.includes(whPrevCode)
+        && body.shipmentStatusCode && body.shipmentStatusCode !== whPrevCode;
       if (shipment && body.shipmentStatusCode && !replayRegression) {
         updateShipmentStatus(shipment, {
           statusCode: body.shipmentStatusCode,
@@ -4265,17 +4298,16 @@ const server = createServer(async (req, res) => {
             .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
         }
       }
-      if (whCode && body.shipmentStatusCode && !replayRegression) {
-        const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode);
-        const delivered = body.shipmentStatusCode === 'DTR';
+      if (whCode && body.shipmentStatusCode && !replayRegression
+          && whPrevCode !== body.shipmentStatusCode) {
+        const ev = carrierStatusEvent(body.shipmentStatusCode);
         const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
         notifyEvent({
-          type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : body.shipmentStatusCode === 'DEX' ? 'carrier_failed' : body.shipmentStatusCode === 'OTD' ? 'carrier_out' : 'carrier_update',
-          title: delivered ? 'تم التسليم' : body.shipmentStatusCode === 'DEX' ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
-          body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[body.shipmentStatusCode] || body.shipmentStatusCode}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
-          url: '/shipments', tag: `shipment-${whCode}-${body.shipmentStatusCode}`,
+          type: ev.type, telegramFeature: ev.feature, title: ev.title,
+          body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[whPrevCode] || whPrevCode || '—'} ← ${ev.name} (${ev.code})${body.deliveryTypeCode ? ' · نوع التسليم: ' + body.deliveryTypeCode : ''}${body.returnTypeCode ? ' · نوع الإرجاع: ' + body.returnTypeCode : ''}${body.cancellationReasonId != null ? ' · سبب الإلغاء عند الشركة: رقم ' + body.cancellationReasonId : ''}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
+          url: '/shipments', tag: `shipment-${whCode}-${ev.code}`,
           entity: whOrderId ? 'order' : 'shipment', entityId: whOrderId || whCode,
-          dedupeKey: `carrier:${whCode}:${body.shipmentStatusCode}`,
+          dedupeKey: `carrier:${whCode}:${whPrevCode}->${ev.code}:${Date.now()}`,
           roles: ['admin', 'confirmation'],
         });
       }
@@ -5781,7 +5813,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 380, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 382, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

@@ -16,9 +16,9 @@ ok(!bundle.includes('قواعد الأتمتة بلا كود') && !bundle.includ
   'الحزمة المنشورة بلا البطاقة');
 ok(!server.includes('/api/crm/automation') && !server.includes('runCrmAutomations'),
   'لا نقاط تشغيل ولا تشغيل تلقائي للقواعد في الخادم');
-ok(app.includes('وقت العمل ومراقبة العمل') && app.includes('ربط تيليغرام')
+ok(app.includes('وقت العمل والمنطقة الزمنية') && app.includes('ربط تيليغرام')
   && server.includes('workMonitorState') && server.includes('/api/telegram/link'),
   'مراقبة العمل وربط تيليغرام باقيان كما اتفقنا');
-ok(server.includes('version: 380'), 'health v374');
+ok(server.includes('version: 382'), 'health v374');
 console.log(`\n${pass} ناجح، ${fail} فاشل`);
 process.exit(fail ? 1 : 0);

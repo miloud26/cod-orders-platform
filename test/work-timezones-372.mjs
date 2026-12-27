@@ -39,9 +39,9 @@ ok(app.includes('function workTimezoneOptionsHtml')
   && app.includes('<optgroup'),
   'القائمة مجمّعة في الواجهة: الأكثر استعمالًا ثم حسب القارة');
 ok(app.includes('workTimezoneOptionsHtml(state.settings.workMonitor?.timezone'),
-  'بطاقة وقت العمل تستعمل القائمة المجمّعة والمنطقة المحفوظة مختارة');
+  'بوب أب تعديل وقت العمل يستعمل القائمة المجمّعة والمنطقة المحفوظة مختارة');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(server.includes('workMonitorTimezones: WORK_MONITOR_TIMEZONES')
-  && server.includes('version: 380'),
+  && server.includes('version: 382'),
   'الخادم يرسل القائمة الكاملة في v373');
 console.log(`\n${n} فحصًا ناجحًا`);

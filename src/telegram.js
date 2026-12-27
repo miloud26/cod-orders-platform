@@ -20,6 +20,9 @@ export const TELEGRAM_FEATURE_DEFS = Object.freeze({
   shipment_out_for_delivery: { enabled: false, params: {} },
   shipment_delivered: { enabled: false, params: {} },
   shipment_returned: { enabled: false, params: {} },
+  // بقية حالات الشركة كلها: طلب شحن، استلام، مخزن، تحضير، فرع،
+  // تسليم للمندوب، مرفوضة — حتى لا تضيع أي حالة بلا مزامنة.
+  shipment_progress: { enabled: false, params: {} },
   // ٣ · أخبار عامة
   new_orders: { enabled: false, params: {} },
   status_changes: { enabled: false, params: {} },

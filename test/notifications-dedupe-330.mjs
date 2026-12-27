@@ -13,11 +13,12 @@ const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
 const ordersJs = readFileSync(join(ROOT, 'src/orders.js'), 'utf8');
+const accuratessJs = readFileSync(join(ROOT, 'src/accuratess.js'), 'utf8');
 
 check('إشعار جديد بمفتاح ثابت لكل طلبية', serverJs.includes("dedupeKey: `new-order:${id}`"));
 check('تأكيد الشيت بمفتاح ثابت لكل طلبية', serverJs.includes("dedupeKey: `sheet-confirmed:${id}`"));
-check('حالة الشركة بمفتاح ثابت بلا وقت', serverJs.includes("dedupeKey: `carrier:${r.code}:${r.status.code}`")
-  && serverJs.includes("dedupeKey: `carrier:${whCode}:${body.shipmentStatusCode}`")
+check('حالة الشركة بمفتاح انتقال لا يتكرر بنفس المزامنة', serverJs.includes('existingCompany.status_code || \'\'')
+  && serverJs.includes('whPrevCode !== body.shipmentStatusCode')
   && !serverJs.includes('carrier-wh:'));
 check('المكرر لا Push ثانية', serverJs.includes('if (event.dedupeKey && !createdAny) return;'));
 check('upsert يرجع معرفات الجديد والمؤكد', ordersJs.includes('insertedIds, statusChangedIds'));
@@ -30,9 +31,9 @@ check('ألوان: جديد أخضر/حالة أزرق/تسليم مشبع/مر�
   && css.includes('.event-banner.status::before') && css.includes('#2563EB')
   && css.includes('.event-banner.delivered::before') && css.includes('#00A152')
   && css.includes('.event-banner.bad::before') && css.includes('#DC2626'));
-check('أنواع التسليم والمرتجع والتعذر', serverJs.includes("'carrier_delivered'")
-  && serverJs.includes("'carrier_returned'") && serverJs.includes("'carrier_failed'")
-  && serverJs.includes('تعذر التسليم'));
+check('أنواع التسليم والمرتجع والتعذر', accuratessJs.includes("'carrier_delivered'")
+  && accuratessJs.includes("'carrier_returned'") && accuratessJs.includes("'carrier_failed'")
+  && accuratessJs.includes('تعذر التسليم'));
 check('المعروض محفوظ ولا ينقص', appJs.includes('seenNotifIds:${state.user'));
 
 // قاعدة فيها نفس الإشعار غير المقروء عشر مرات كما رأى ميلود

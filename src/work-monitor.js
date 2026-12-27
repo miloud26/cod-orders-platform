@@ -207,6 +207,8 @@ export function evaluateWorkMonitor(db, {
   const empty = { config: cfg, tracking: trk, active: active && trk.enabled,
     workTimeActive: active, serverNow: now.toISOString(),
     priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {},
+    orderBubbleAllAlert: false, shipmentBubbleAlerts: {},
+    shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [],
     telegramEvents: [], counts: {} };
   if (!active || !trk.enabled) return empty;
 
@@ -234,7 +236,9 @@ export function evaluateWorkMonitor(db, {
   const visibleToUser = (o) => !user || user.role === 'admin'
     || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => Number(id) === Number(user.id));
   const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],
-    bubbleAlerts: {}, telegramEvents: [], counts: {} };
+    bubbleAlerts: {}, orderBubbleAllAlert: false, shipmentBubbleAlerts: {},
+    shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [],
+    telegramEvents: [], counts: {} };
   const platform = (event) => {
     if (!createPlatformNotifications || !trk.platformNotifications) return;
     createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
@@ -245,7 +249,10 @@ export function evaluateWorkMonitor(db, {
   };
   const bubble = (status, order) => {
     if (!visibleToUser(order)) return;
-    if (trk.bubbleAnimation) result.bubbleAlerts[status] = true;
+    if (trk.bubbleAnimation) {
+      result.bubbleAlerts[status] = true;
+      result.orderBubbleAllAlert = true;
+    }
     if (trk.rowAnimation && !result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
   };
 
@@ -268,9 +275,12 @@ export function evaluateWorkMonitor(db, {
     const online = onlineAt && now.getTime() - onlineAt <= 60000;
     const busyOnNewer = !!wid && online && recentWorkerEvents.some((e) =>
       Number(e.actor_id) === wid && Date.parse(e.order_created_at) > Date.parse(o.created_at));
-    if (age >= trackMinutes && visibleToUser(o)) {
-      if (trk.priorityFirst && !result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
-      if (trk.rowAnimation && !result.animatedOrderIds.includes(o.id)) result.animatedOrderIds.push(o.id);
+    if (age >= trackMinutes) {
+      // قبل الشحن: فقاعة «بدون حالة» وفقاعة «الكل» في الطلبيات
+      // تتحركان مع الصف، بنفس مفتاح أنيميشن الفقاعات في الإعدادات.
+      bubble('بدون حالة', o);
+      if (trk.priorityFirst && visibleToUser(o)
+        && !result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
     }
     if (age >= trackMinutes) platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
       title: `طلبية جديدة بلا عمل منذ ${trackMinutes} دقيقة`,
@@ -381,9 +391,17 @@ export function evaluateWorkMonitor(db, {
   const TERMINAL = ['DTR', 'RTRN', 'RCV', 'RJCT'];
   let companyRows = [];
   try {
-    companyRows = db.prepare(`SELECT cs.*, o.id AS order_id, o.phone AS order_phone,
-        o.customer_name AS order_customer
+    companyRows = db.prepare(`SELECT cs.*,
+        COALESCE(lo.id, o.id) AS order_id,
+        COALESCE(lo.phone, o.phone) AS order_phone,
+        COALESCE(lo.customer_name, o.customer_name) AS order_customer,
+        COALESCE(lo.assigned_to_id, o.assigned_to_id) AS assigned_to_id,
+        COALESCE(lo.worked_by_id, o.worked_by_id) AS worked_by_id,
+        COALESCE(lo.confirmed_by_id, o.confirmed_by_id) AS confirmed_by_id
       FROM company_shipments cs
+      LEFT JOIN shipments ls ON ls.id=(SELECT MIN(id) FROM shipments
+        WHERE code=cs.code AND code<>'')
+      LEFT JOIN orders lo ON lo.id=ls.order_id
       LEFT JOIN orders o ON cs.ref_number='ORD-'||o.id
       WHERE cs.status_code NOT IN (${TERMINAL.map(() => '?').join(',')})`).all(...TERMINAL);
   } catch { companyRows = []; }
@@ -393,7 +411,10 @@ export function evaluateWorkMonitor(db, {
   const stuckHours = cond('shipment_stuck', 'hours', 48);
   const stuckAttempts = cond('shipment_stuck', 'attempts', 3);
   const stuckAny = cond('shipment_stuck', 'modeAny', 1) >= 1;
-  const stuck = companyRows.filter((s) => {
+  const TOWARD_CUSTOMER = new Set(['PKR','PKM','PKH','PKD','RITS','PRP',
+    'PRPD','BMT','BMR','STD','OTD','DEX','HTR']);
+  const towardRows = companyRows.filter((s) => TOWARD_CUSTOMER.has(s.status_code));
+  const stuck = towardRows.filter((s) => {
     const created = Date.parse(s.company_created_at || '');
     const ageHours = Number.isFinite(created) ? (now.getTime() - created) / 3600000 : 0;
     const byHours = ageHours >= stuckHours;
@@ -408,7 +429,7 @@ export function evaluateWorkMonitor(db, {
       body: `يوجد ${stuck.length} شحنة لم يتم تسليمها (${stuckAny ? 'أكثر من' : 'أكثر من'} ${stuckHours} ساعة ${stuckAny ? 'أو' : 'و'} ${stuckAttempts} محاولات اتصال فأكثر).\n${stuck.map((s) => `${shipLine(s)} · ${s.status_name || s.status_code} · محاولات: ${s.attempts || 0}`).join('\n')}` });
   }
   // إشعار المنصة للعالقة بعتبات بطاقة خصائص التتبع وحدها.
-  const stuckPlatform = companyRows.filter((s) => {
+  const stuckPlatform = towardRows.filter((s) => {
     const created = Date.parse(s.company_created_at || '');
     const ageHours = Number.isFinite(created) ? (now.getTime() - created) / 3600000 : 0;
     return ageHours >= trk.thresholds.stuckHours
@@ -421,7 +442,7 @@ export function evaluateWorkMonitor(db, {
     dedupeKey: `work-monitor:stuck:${trk.thresholds.stuckHours}h:${trk.thresholds.stuckAttempts}a:${stuckPlatform.map((s) => s.code).join(',')}` });
   result.counts.shipmentStuck = stuck.length;
   const noUpdateHours = cond('shipment_no_update', 'hours', 24);
-  const noUpdate = companyRows.filter((s) => {
+  const noUpdate = towardRows.filter((s) => {
     const updated = Date.parse(s.company_updated_at || s.updated_at || '');
     return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= noUpdateHours;
   });
@@ -433,7 +454,7 @@ export function evaluateWorkMonitor(db, {
       body: `يوجد ${noUpdate.length} شحنة بلا أي تحديث منذ أكثر من ${noUpdateHours} ساعة.\n${noUpdate.map((s) => `${shipLine(s)} · ${s.status_name || s.status_code}`).join('\n')}` });
   }
   result.counts.shipmentNoUpdate = noUpdate.length;
-  const noUpdatePlatform = companyRows.filter((s) => {
+  const noUpdatePlatform = towardRows.filter((s) => {
     const updated = Date.parse(s.company_updated_at || s.updated_at || '');
     return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= trk.thresholds.noUpdateHours;
   });
@@ -442,6 +463,38 @@ export function evaluateWorkMonitor(db, {
     title: 'شحنات بلا تحديث من شركة التوصيل',
     body: `يوجد ${noUpdatePlatform.length} شحنة بلا أي تحديث منذ أكثر من ${trk.thresholds.noUpdateHours} ساعة`,
     dedupeKey: `work-monitor:no-update:${trk.thresholds.noUpdateHours}h:${noUpdatePlatform.map((s) => s.code).join(',')}` });
+
+  // أنيميشن فقاعات التتبع بعد الشحن وأثناء التوصيل (ميلود
+  // 2026-12-27): العالقة وبلا تحديث بعتبات بطاقة خصائص التتبع،
+  // وتعذّر التسليم DEX/HTR فورًا. تتحرك فقاعة «قيد التوصيل»
+  // وفقاعة حالة الشحنة نفسها وفقاعة عامل التتبع المسندة إليه،
+  // والصف/البطاقة معها، في صفحة الطلبات والتتبع للمدير والعامل.
+  // عتبات تيليغرام أعلاه تحكم رسالته، وهذه تحكم المنصة، والمفتاح
+  // الواحد bubbleAnimation/rowAnimation في الإعدادات يوقف كليهما
+  // قبل الشحن وبعده معًا.
+  const failedPlatform = towardRows.filter((s) =>
+    ['DEX', 'HTR'].includes(s.status_code));
+  const attentionByCode = new Map();
+  for (const s of [...stuckPlatform, ...noUpdatePlatform, ...failedPlatform])
+    if (s.code) attentionByCode.set(s.code, s);
+  const visibleShipment = (s) => !user || user.role === 'admin'
+    || [s.assigned_to_id, s.worked_by_id, s.confirmed_by_id,
+      s.attributed_worker_id].some((id) => Number(id) === Number(user.id));
+  let shipmentAttention = 0;
+  for (const s of attentionByCode.values()) {
+    if (!visibleShipment(s)) continue;
+    shipmentAttention++;
+    if (trk.bubbleAnimation) {
+      result.shipmentBubbleAlerts.all = true;
+      result.shipmentBubbleAlerts[s.status_code] = true;
+      result.shipmentWorkerBubbleAlerts.all = true;
+      result.shipmentWorkerBubbleAlerts[String(Number(s.assigned_to_id) || 0)] = true;
+    }
+    if (trk.rowAnimation && !result.animatedShipmentCodes.includes(s.code))
+      result.animatedShipmentCodes.push(s.code);
+  }
+  result.counts.shipmentAttention = shipmentAttention;
+  result.counts.shipmentFailed = failedPlatform.length;
 
   // 6) مخزون قليل: الكمية المدخلة للمتغير عند حدّ يضبطه صاحب البزنس.
   const lowStockMax = cond('low_stock', 'maxQty', 1);

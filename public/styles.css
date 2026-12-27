@@ -2922,6 +2922,8 @@ body.dark .app-footer{--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-bo
   0%,100% { box-shadow: 0 0 0 0 rgba(254,89,5,.5); }
   50% { box-shadow: 0 0 0 7px rgba(254,89,5,0); }
 }
+
+.status-pill.work-monitor-pulse,.order-status-chip.work-monitor-pulse { opacity: 1; }
 .work-monitor-pulse { animation: workMonitorPulse 1.5s ease-in-out infinite; }
 @keyframes workMonitorRowPulse {
   0%,100% { box-shadow: inset 4px 0 0 rgba(254,89,5,.95); background-color: rgba(254,89,5,.04); }

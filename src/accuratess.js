@@ -11,6 +11,41 @@ export const SHIPMENT_STATUS_AR = {
   RCV: 'مرتجع في المخزن', OTR: 'خارجة للإرجاع', RTRN: 'تم الإرجاع',
 };
 
+// كل حالات Accuratess الموثقة (19) مربوطة بحدث منصة وخاصية
+// تيليغرام واحدة، فلا حالة تصل من الشركة وتضيع بلا مزامنة:
+// التقدم (طلب شحن/استلام/مخزن/تحضير/فرع/تسليم للمندوب/مرفوضة)
+// خاصية واحدة يفعّلها صاحب البزنس، والحالات المهمة خصائصها كما هي.
+export const CARRIER_STATUS_TELEGRAM = Object.freeze({
+  PKR: 'shipment_progress', PKM: 'shipment_progress', PKH: 'shipment_progress',
+  PKD: 'shipment_progress', RJCT: 'shipment_progress', RITS: 'shipment_progress',
+  PRP: 'shipment_progress', PRPD: 'shipment_progress', BMT: 'shipment_progress',
+  BMR: 'shipment_progress', STD: 'shipment_progress',
+  OTD: 'shipment_out_for_delivery',
+  DEX: 'shipment_failed', HTR: 'shipment_failed',
+  DTR: 'shipment_delivered',
+  RTS: 'shipment_returned', RCV: 'shipment_returned',
+  OTR: 'shipment_returned', RTRN: 'shipment_returned',
+});
+const CARRIER_EVENT_TYPE = Object.freeze({
+  shipment_progress: 'carrier_progress',
+  shipment_out_for_delivery: 'carrier_out',
+  shipment_failed: 'carrier_failed',
+  shipment_delivered: 'carrier_delivered',
+  shipment_returned: 'carrier_returned',
+});
+export function carrierStatusEvent(statusCode, statusName = '') {
+  const code = String(statusCode || '').trim().toUpperCase();
+  const feature = CARRIER_STATUS_TELEGRAM[code] || 'shipment_progress';
+  const name = String(statusName || '').trim() || SHIPMENT_STATUS_AR[code] || code;
+  return { code, name, feature, type: CARRIER_EVENT_TYPE[feature],
+    title: code === 'DTR' ? 'تم التسليم'
+      : code === 'DEX' ? 'تعذر التسليم'
+      : code === 'HTR' ? 'بانتظار إعادة التوصيل'
+      : code === 'OTD' ? 'خرجت للتوصيل'
+      : ['RTS', 'OTR', 'RCV', 'RTRN'].includes(code) ? 'مرتجع'
+      : name };
+}
+
 export class Accuratess {
   constructor({ endpoint, username, password }) {
     this.endpoint = endpoint || 'https://forsan.lg.accuratess.com:8443/graphql';
