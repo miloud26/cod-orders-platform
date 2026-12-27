@@ -71,7 +71,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v341', r.data.version === 341, JSON.stringify(r.data));
+  check('health v343', r.data.version === 343, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'delete-admin-310', password: 'Admin-pass-310', fullName: 'مدير حذف' } });
   const admin = r.cookie;
@@ -133,7 +133,11 @@ try {
   // حذف ناجح: الشركة تحذف بالمعرف الرقمي، المحلي يُنظَّف، الطلبية مؤكدة
   r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerB.cookie,
     body: { code: 'N704DEL310' } });
-  check('العامل صاحب الطلبية يحذف من الشركة بالمعرف الرقمي',
+  check('العامل صاحب الطلبية ممنوع من الحذف v342', r.status === 403 && deletedIds.length === 0,
+    `status=${r.status} deleted=${deletedIds}`);
+  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: admin,
+    body: { code: 'N704DEL310' } });
+  check('المدير يحذف من الشركة بالمعرف الرقمي',
     r.status === 200 && r.data.ok === true && deletedIds.join() === '111'
       && r.data.orderId === 1 && r.data.orderStatus === 'مؤكدة',
     `status=${r.status} ${JSON.stringify(r.data)} deleted=${deletedIds}`);

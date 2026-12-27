@@ -33,7 +33,7 @@ const serverJs = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 check('معالج الأخطاء يُخفي 500 وحده ولا يبتلع رسائل 502/503',
   serverJs.includes('} else if (status === 500) {')
   && !serverJs.includes('} else if (status >= 500) {')
-  && serverJs.includes('version: 341'));
+  && serverJs.includes('version: 343'));
 
 // Unauthenticated قبل التنفيذ: إعادة دخول وإعادة mutation مرة واحدة
 let saveCalls = 0; let loginCalls = 0;

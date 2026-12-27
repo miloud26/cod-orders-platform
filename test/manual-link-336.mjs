@@ -61,7 +61,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v341', r.data.version === 341, JSON.stringify(r.data));
+  check('health v343', r.data.version === 343, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'manual-admin-336', password: 'Admin-pass-336', fullName: 'مدير ربط' } });
   const admin = r.cookie;
@@ -134,7 +134,10 @@ try {
   check('حذف اليدوية ممنوع لغير صاحبها', r.status === 403, `status=${r.status}`);
   r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerA.cookie,
     body: { code: 'N704MAN336' } });
-  check('صاحبها يحذف اليدوية وترجع مؤكدة',
+  check('صاحبها ممنوع من حذف اليدوية v342', r.status === 403, `status=${r.status}`);
+  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: admin,
+    body: { code: 'N704MAN336' } });
+  check('المدير يحذف اليدوية وترجع مؤكدة',
     r.status === 200 && Number(r.data.orderId) === 1 && r.data.orderStatus === 'مؤكدة',
     `status=${r.status} ${JSON.stringify(r.data)}`);
 

@@ -6,7 +6,7 @@ const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'ut
 const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.error('FAIL', name); } else console.log('ok', name); };
-check('زر الاسم فقط للمدير والعامل', app.includes('const assignBoxHtml') && app.includes('if (!(isAdmin() || isConfirmation()) || !order?.id) return') && app.includes('class="assign-name') && app.includes('assign-name-text'));
+check('زر الاسم فقط للمدير فقط v342', app.includes('const assignBoxHtml') && app.includes('if (!isAdmin() || !order?.id) return') && app.includes('class="assign-name') && app.includes('assign-name-text'));
 check('قائمة كل العمال تنفتح في مكانها', app.includes('class="assign-list" role="listbox"') && app.includes('hidden><div class="assign-list-head"') && app.includes('اختر العامل') && app.includes("box.classList.toggle('is-open', !open)"));
 check('بلا بوب أب تأكيد وبلا select قديم', !app.includes('تغيير إسناد الطلبية #${id} إلى ${name}؟') && !app.includes('assign-sel') && !app.includes('assignSelectHtml'));
 check('تحت المعرف في جدول الطلبات', app.includes('class="dorvilo-sel-wrap"') && app.includes('</div>${assignBoxHtml(o, en)}</div>'));

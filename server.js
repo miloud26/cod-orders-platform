@@ -3325,7 +3325,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 341 });
+      return sendJson(res, 200, { ok: true, version: 343 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4999,10 +4999,9 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
       if (!need('read')) return;
-      // عامل التأكيد يصدّر المحددة فقط من تاب الطلبيات (POST بمعرفات)،
-      // بلا تصدير كلي؛ المدير بالمحدد فقط حرفيًا كما كان.
-      if (isConfirmation(user) && req.method !== 'POST') return fail(res, 403, 'تصدير الطلبات غير متاح لعامل التأكيد إلا للمحددة');
-      if (user.role === 'admin' || isConfirmation(user)) {
+      // v342: التصدير للمدير فقط؛ عامل التأكيد لا يرى زره ولا يصدّر.
+      if (isConfirmation(user)) return fail(res, 403, 'تصدير الطلبات غير متاح لعامل التأكيد');
+      if (user.role === 'admin') {
         const rawIds = req.method === 'POST'
           ? (Array.isArray(body.ids) ? body.ids : [])
           : String(url.searchParams.get('ids') || '').split(',');
@@ -5018,8 +5017,6 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, `طلبات محددة غير موجودة: ${missing.join(', ')} — لم يُصدَّر شيء`);
         }
         const orders = ids.map((id) => byId.get(id));
-        if (isConfirmation(user) && orders.some((o) => !orderBelongsToWorker(o, user.id)))
-          return fail(res, 403, 'لا تصدّر إلا طلبياتك');
         logAudit(user, 'تصدير', 'orders', ids.join(','), `تصدير ${ids.length} طلبية محددة`);
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"' });
         return res.end(ordersToCsv(orders));
@@ -5047,8 +5044,7 @@ const server = createServer(async (req, res) => {
       const confirmationDeliveryRead = isConfirmation(user)
         && path === '/api/delivery/shipment';
       const confirmationShip = isConfirmation(user) && req.method === 'POST'
-        && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk'
-          || path === '/api/delivery/shipment/delete');
+        && (/^\/api\/orders\/\d+\/ship$/.test(path) || path === '/api/orders/ship-bulk');
       if (path === '/api/delivery/products' || confirmationDeliveryRead || confirmationShip) { if (!need('read')) return; }
       else if (path !== '/api/shipments/refresh' && path !== '/api/company/full-sync' && !need('ship')) return;
       const client = deliveryClient();
@@ -5086,7 +5082,7 @@ const server = createServer(async (req, res) => {
       // وتظهر حالتها، وإن حذفت تُنظَّف نسخنا المحلية وترجع الطلبية
       // المرتبطة «مؤكدة» بانتظار الرفع. لقطات الدفع لا تُمس أبدًا.
       if (path === '/api/delivery/shipment/delete' && req.method === 'POST') {
-        if (!need('read')) return;
+        if (!need('admin')) return; // v342: حذف من الشركة للمدير فقط
         const code = String(body.code || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
         const detail = await client.shipmentDetail(code);
@@ -5096,9 +5092,6 @@ const server = createServer(async (req, res) => {
         // يشمل اليدوية بلا ORD بهاتف+منتج وحيد. المدير دائمًا.
         const linkedOrder0 = resolveShipmentOrder(code, {
           refNumber: detail.refNumber, recipientMobile: detail.recipientMobile });
-        if (isConfirmation(user)
-          && (!linkedOrder0 || !orderWritableByWorker(linkedOrder0, user.id)))
-          return fail(res, 403, 'هذه الشحنة ليست من عملك');
         if (detail.deletable === false) {
           return fail(res, 400,
             `شركة التوصيل لا تسمح بحذف الشحنة ${code} في حالتها الحالية (${detail.status?.name || detail.status?.code || 'غير معروفة'})`);
@@ -5315,11 +5308,9 @@ const server = createServer(async (req, res) => {
     }
     const assignMatch = path.match(/^\/api\/orders\/(\d+)\/assign$/);
     if (assignMatch && req.method === 'POST') {
-      if (!need('read')) return;
+      if (!need('admin')) return; // v342: تغيير الإسناد للمدير فقط
       const order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(assignMatch[1]));
       if (!order) return fail(res, 404, 'الطلب غير موجود');
-      if (isConfirmation(user) && !orderWritableByWorker(order, user.id))
-        return fail(res, 403, 'هذه الطلبية ليست مسندة إليك');
       if (body.workerId !== undefined && body.workerId !== null && body.workerId !== ''
         && (!Number.isInteger(Number(body.workerId)) || Number(body.workerId) <= 0)) {
         return fail(res, 400, 'معرف عامل التأكيد غير صالح');
