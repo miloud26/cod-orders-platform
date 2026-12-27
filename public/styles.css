@@ -2432,17 +2432,35 @@ body.dark .member-notebook-state.is-off{background:rgba(255,107,107,.15);color:#
   .member-notebook-index-btn:hover,.member-notebook-index-btn:active{transform:none}
 }
 
-#event-banner-root{position:fixed;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:400;display:grid;gap:8px;width:min(560px,calc(100vw - 24px))}
-.event-banner{display:flex;align-items:center;gap:12px;background:#031A38;color:#fff;border:2px solid #FE5905;border-radius:16px;padding:14px 16px;box-shadow:0 18px 44px rgba(3,26,56,.4);animation:event-banner-in .3s ease}
-.event-banner.status{border-color:#2563EB}
-.event-banner.hide{opacity:0;transition:opacity .35s}
-@keyframes event-banner-in{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
-.event-banner-icon{font-size:26px;line-height:1}
-.event-banner-text{display:grid;gap:2px;flex:1;min-width:0}
-.event-banner-text b{font-size:17px}
-.event-banner-text span{font-size:14px;opacity:.92;overflow-wrap:anywhere}
-.event-banner-close{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;font-size:22px;line-height:1;cursor:pointer}
-.event-banner-close:hover{background:rgba(255,255,255,.16)}
+#event-banner-root{position:fixed;top:max(16px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));z-index:400;display:grid;gap:10px;width:min(384px,calc(100vw - 32px));pointer-events:none}
+.event-banner{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:flex-start;gap:12px;color:#fff;background:linear-gradient(135deg,rgba(10,44,88,.97),rgba(3,26,56,.94) 58%,rgba(2,18,40,.96));-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:15px 16px 17px;box-shadow:0 24px 54px rgba(2,18,40,.5),0 4px 14px rgba(2,18,40,.35),inset 0 1px 0 rgba(255,255,255,.14);animation:event-banner-in .55s cubic-bezier(.21,1.02,.55,1.18) both}
+.event-banner::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,#FFB25E,#FE5905 55%,#E30613)}
+.event-banner.status::before{background:linear-gradient(180deg,#7DD3FC,#2563EB 55%,#1D4ED8)}
+.event-banner.hide{opacity:0;transform:translateX(-28px) scale(.97);transition:opacity .35s ease,transform .35s ease}
+@keyframes event-banner-in{from{opacity:0;transform:translateX(-56px) scale(.96)}to{opacity:1;transform:none}}
+.event-banner-icon{flex:none;position:relative;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;background:radial-gradient(circle at 32% 28%,#FFB25E,#FE5905 62%,#E64A02);box-shadow:0 8px 20px rgba(254,89,5,.45),inset 0 1px 0 rgba(255,255,255,.45)}
+.event-banner.status .event-banner-icon{background:radial-gradient(circle at 32% 28%,#7DD3FC,#2563EB 62%,#1D4ED8);box-shadow:0 8px 20px rgba(37,99,235,.45),inset 0 1px 0 rgba(255,255,255,.45)}
+.event-banner-icon::after{content:'';position:absolute;inset:-5px;border-radius:50%;border:2px solid rgba(254,89,5,.55);animation:event-banner-ring 1.6s ease-out 2}
+.event-banner.status .event-banner-icon::after{border-color:rgba(59,130,246,.55)}
+@keyframes event-banner-ring{from{opacity:.9;transform:scale(.82)}to{opacity:0;transform:scale(1.22)}}
+.event-banner-icon svg{width:23px;height:23px;transform-origin:50% 12%;animation:event-banner-swing .9s ease .15s 2}
+.event-banner.status .event-banner-icon svg{animation:event-banner-spin .9s ease .15s 1}
+@keyframes event-banner-swing{0%,100%{transform:rotate(0)}25%{transform:rotate(14deg)}55%{transform:rotate(-11deg)}80%{transform:rotate(6deg)}}
+@keyframes event-banner-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+.event-banner-text{display:grid;gap:3px;flex:1;min-width:0;padding-top:1px}
+.event-banner-kicker{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.4px;color:#FFB25E}
+.event-banner.status .event-banner-kicker{color:#93C5FD}
+.event-banner-kicker::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px rgba(255,178,94,.22)}
+.event-banner.status .event-banner-kicker::before{box-shadow:0 0 0 3px rgba(147,197,253,.22)}
+.event-banner-text b{font-size:16px;line-height:1.35}
+.event-banner-text span{font-size:13.5px;line-height:1.55;color:rgba(255,255,255,.86);overflow-wrap:anywhere}
+.event-banner-close{flex:none;width:28px;height:28px;margin:-4px -4px 0 0;border-radius:50%;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:rgba(255,255,255,.85);font-size:17px;line-height:1;cursor:pointer;transition:background .2s,color .2s,transform .2s}
+.event-banner-close:hover{background:rgba(255,255,255,.2);color:#fff;transform:rotate(90deg)}
+.event-banner-progress{position:absolute;left:0;bottom:0;height:3px;width:100%;transform-origin:left;background:linear-gradient(90deg,#FE5905,#FFB25E);animation:event-banner-progress 15s linear both}
+.event-banner.status .event-banner-progress{background:linear-gradient(90deg,#2563EB,#7DD3FC)}
+@keyframes event-banner-progress{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media(max-width:520px){#event-banner-root{left:12px;top:max(12px,env(safe-area-inset-top));width:calc(100vw - 24px)}}
+@media(prefers-reduced-motion:reduce){.event-banner,.event-banner-icon svg,.event-banner-icon::after{animation:none}.event-banner-progress{animation-duration:15s}}
 .drovia-annonces-btn{position:relative}
 .notif-badge{position:absolute;top:-7px;inset-inline-end:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#E30613;color:#fff;font-size:11px;font-weight:900;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--bg,#fff)}
 
