@@ -7,7 +7,7 @@ const pub = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.error('FAIL', name); } else console.log('ok', name); };
-check('health v365', server.includes('version: 371'));
+check('health v365', server.includes('version: 372'));
 check('حبة برتقالية بنفس مقاس الأزرار', css.includes('.ship-actions .assign-name,.ship-card .assign-name{justify-content:center;gap:6px;min-width:118px;min-height:34px;padding:6px 14px;border:1px solid #C2410C;border-radius:999px;background:#EA580C;color:#fff;font-size:12.5px;font-weight:900'));
 check('نفس مقاس زر الحذف والتتبع', css.includes('.delete-ship-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 14px') && css.includes('.track-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 14px'));
 check('hover وفتح القائمة وبلا إسناد', css.includes('.ship-actions .assign-name:hover') && css.includes('.ship-actions .assign-box.is-open .assign-name') && css.includes('.ship-actions .assign-name.is-empty'));

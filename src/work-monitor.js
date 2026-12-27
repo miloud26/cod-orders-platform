@@ -4,12 +4,19 @@ import { canonicalOrderStatus, createNotification, ensureCrmTables } from './crm
 export const WORK_MONITOR_DEFAULTS = Object.freeze({
   start: '09:00', end: '19:00', timezone: 'Africa/Algiers',
 });
-export const WORK_MONITOR_TIMEZONES = [
+// الأكثر استعمالًا عند تجار المنصة أولًا، ثم كل المناطق الزمنية العالمية
+// التي يعرفها Node/ICU (أكثر من 400 منطقة) حتى يختار كل تاجر منطقته
+// مهما كان بلد المؤكدين الذين يعمل معهم، دون قائمة ناقصة تُصان يدويًا.
+const COMMON_WORK_MONITOR_TIMEZONES = [
   'Africa/Algiers','Africa/Tripoli','Africa/Tunis','Africa/Casablanca','Africa/Cairo',
   'Europe/Paris','Europe/London','Europe/Berlin','Europe/Madrid','Europe/Rome',
   'Asia/Dubai','Asia/Riyadh','Asia/Qatar','Asia/Kuwait','Asia/Baghdad','Asia/Beirut',
   'America/New_York','America/Chicago','America/Denver','America/Los_Angeles','UTC',
 ];
+export const WORK_MONITOR_TIMEZONES = Object.freeze([...new Set([
+  ...COMMON_WORK_MONITOR_TIMEZONES,
+  ...(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []),
+])]);
 const OTHER_STATUSES = ['خارج التغطية','مغلق','خارج الخدمة','لم يتم الرد'];
 const parseTime = (v) => {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v || '').trim());
