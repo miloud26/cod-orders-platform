@@ -12,6 +12,7 @@ import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, save
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
+import { EcomDelivery, normalizeDzPhone, resolveDzWilayaId, resolveDzCommuneName, buildEcomColis, DZ_WILAYAS_AR, ecomStatusCode } from './src/ecom.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
@@ -1682,8 +1683,165 @@ function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', c
     note: code ? `شحنة شركة التوصيل ${code}` : 'شحنة موجودة عند شركة التوصيل' });
   return true;
 }
+
+// v398 ميلود: رفع الطلبية في النسخة الجزائرية كان يمر بمسار ليبيا
+// كاملًا (شركة الفرسان ومناطقها وهاتف 09 وSKU رقمي) فتخرج أخطاء.
+// الآن السوق الجزائري يُرفع لشركته الأولى E-com Delivery حسب
+// API v2 حرفيًا: POST /colis بمصفوفة، id_wilaya برقم الولاية،
+// commune باسمها عند الشركة، total مبلغ COD الكلي بالدينار،
+// confirmee=1 لأن الطلبية مؤكدة عندنا، وid_externe=ORD-<id>.
+function ecomClient() {
+  return new EcomDelivery({
+    apiKey: decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc')),
+    apiToken: decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')),
+  });
+}
+async function shipOrderEcom(order, params, actor) {
+  if (params.deliveryCompanyId && params.deliveryCompanyId !== 'ecom') {
+    throw httpError(400, 'شركة التوصيل المختارة غير مربوطة بعد في السوق الجزائري — المربوطة هي E-com Delivery');
+  }
+  if (!isConfirmedStatus(order.status)) {
+    throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  }
+  if (order.status === MANUAL_UPLOADED_STATUS) {
+    throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
+  }
+  if (orderCarrierShipment(order.id)) {
+    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+  }
+  const client = ecomClient();
+  if (!client.configured) {
+    throw httpError(400, `الطلب ${order.id}: E-com Delivery غير مربوطة — اربط KEY وToken من شركات التوصيل أولًا`);
+  }
+  ensureShipmentAttempts();
+  const priorAttempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?').get(order.id);
+  if (priorAttempt) {
+    throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة عند E-com Delivery نتيجتها غير محسومة — تحقق من حسابك عندها بمرجع ORD-${order.id} قبل أي إعادة رفع حتى لا يتكرر الطرد`);
+  }
+  const phone = normalizeDzPhone(params.phone || order.phone);
+  if (!phone) {
+    throw httpError(400, `الطلب ${order.id}: رقم هاتف الزبون «${order.phone || ''}» غير صالح جزائريًا — يجب أن يكون 05/06/07 متبوعًا بـ 8 أرقام`);
+  }
+  if (!String(order.customer_name || '').trim()) {
+    throw httpError(400, `الطلب ${order.id}: اسم الزبون مفقود — E-com Delivery تفرض nom_complet`);
+  }
+  const quantity = Number(order.quantity) || 1;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100000) {
+    throw httpError(400, `الطلب ${order.id}: الكمية يجب أن تكون عددًا صحيحًا موجبًا`);
+  }
+  const total = Number(order.total) > 0 ? Number(order.total)
+    : (Number(order.price) || 0) + (Number(order.delevery) || 0);
+  if (!Number.isFinite(total) || total <= 0) {
+    throw httpError(400, `الطلب ${order.id}: المجموع الكلي (سعر المنتج + التوصيل) مفقود أو صفر — E-com Delivery تفرض total مبلغ التحصيل بالدينار`);
+  }
+  // الولاية برقمها الرسمي: من اسمها العربي أو libelle الشركة،
+  // والبلدية باسمها الحرفي في قائمة الشركة لتلك الولاية.
+  let wilayaId = resolveDzWilayaId(params.zoneName || order.wilaya);
+  if (!wilayaId) {
+    let companyWilayas = [];
+    try { companyWilayas = await client.wilayas(); } catch (e) { throw e; }
+    wilayaId = resolveDzWilayaId(params.zoneName || order.wilaya, companyWilayas);
+  }
+  if (!wilayaId) {
+    throw httpError(400, `الطلب ${order.id}: الولاية «${order.wilaya || ''}» غير معروفة — اكتبها باسمها الرسمي أو رقمها (مثال: عين الدفلى أو 44)`);
+  }
+  const wilayaName = DZ_WILAYAS_AR[wilayaId] || String(order.wilaya || wilayaId);
+  const stopDeskCode = String(params.stopDeskCode || params.code_stopdesk || '').trim();
+  let communeName = '';
+  if (!stopDeskCode) {
+    const communeRaw = String(params.subzoneName || order.commune || order.subzone_name || '').trim();
+    if (!communeRaw) {
+      throw httpError(400, `الطلب ${order.id}: البلدية مفقودة — E-com Delivery تفرض commune للتوصيل للمنزل`);
+    }
+    const companyCommunes = await client.communes(wilayaId);
+    communeName = resolveDzCommuneName(communeRaw, companyCommunes);
+    if (!communeName) {
+      throw httpError(400, `الطلب ${order.id}: البلدية «${communeRaw}» غير موجودة في قائمة E-com Delivery لولاية ${wilayaName} (${wilayaId}) — صحّح اسم البلدية كما هو عند الشركة ثم أعد الرفع`);
+    }
+  }
+  // المنتج والمتغير: اختيار SKU عندنا اختياري في الجزائر (ref_article
+  // نص حر عند الشركة)، ولا يُفرض رقميًا كما في ليبيا.
+  const catalog = listCatalog(db);
+  const resolvedVariant = resolveShipmentVariant(catalog, order, params);
+  const variantName = String(resolvedVariant?.variant?.variant_name || order.variant || '').trim();
+  const productName = String(resolvedVariant?.product?.sheet_name || order.product || '').trim();
+  const article = [productName, variantName && !productName.includes(variantName) ? variantName : '']
+    .filter(Boolean).join(' — ') || 'منتج';
+  const colis = buildEcomColis({
+    order, wilayaId, communeName, phone, article, quantity,
+    refArticle: resolvedVariant?.variant?.sku || '',
+    total,
+    address: params.address || [communeName, wilayaName].filter(Boolean).join(' - '),
+    note: order.order_notes || '',
+    stopDeskCode,
+  });
+  db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
+    VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
+  let created;
+  try {
+    created = await client.createParcel(colis);
+  } catch (e) {
+    if (e.ambiguous) {
+      db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
+        .run(String(e.message || '').slice(0, 500), nowIso(), order.id);
+    } else {
+      // رفض صريح من الشركة = لم يُنشأ طرد، فالمحاولة لا تحجب إعادة الرفع.
+      db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+    }
+    throw e;
+  }
+  const code = created.tracking;
+  const statusName = 'En Traitement — قيد المعالجة عند E-com Delivery';
+  const shippingFee = Number(order.delevery) >= 0 && order.delevery !== null
+    && order.delevery !== '' ? Number(order.delevery) : null;
+  db.exec('BEGIN');
+  try {
+    db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
+      subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, code, `ORD-${order.id}`,
+      null, wilayaId, null, wilayaName, communeName, 'ECOM', statusName,
+      Math.round(total), shippingFee, '', resolvedVariant?.variant?.sku || '',
+      productName, JSON.stringify(created.raw || {}), nowIso(), nowIso());
+    db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
+      price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
+      recipient_zone, recipient_subzone, description, sku, sheet_product_name, raw_json, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET
+        sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END,
+        sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
+      .run(code, `ORD-${order.id}`, 'ECOM', statusName, Math.round(total), shippingFee,
+        '', nowIso(), order.customer_name || '', phone, wilayaName, communeName,
+        article, resolvedVariant?.variant?.sku || '', productName,
+        JSON.stringify(created.raw || {}), nowIso());
+    db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?").run(nowIso(), order.id);
+    addEvent(db, order.id, {
+      type: 'shipment', from: order.status || 'بدون حالة',
+      to: `${statusName} (${code})`, source: 'delivery', actor,
+      note: ['رُفع إلى E-com Delivery', variantName,
+        resolvedVariant?.variant?.sku ? `SKU ${resolvedVariant.variant.sku}` : '',
+        `${wilayaName} / ${communeName}`].filter(Boolean).join(' · '),
+    });
+    db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ }
+    console.error(`أُنشئ طرد الطلب ${order.id} عند E-com Delivery (${code}) وتعذر حفظه محليًا:`, e);
+    try {
+      db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, error, created_at, updated_at)
+        VALUES(?,?,'ambiguous',?,?,?)
+        ON CONFLICT(order_id) DO UPDATE SET state='ambiguous', error=excluded.error, updated_at=excluded.updated_at`)
+        .run(order.id, `ORD-${order.id}`, `code:${code} ${String(e.message || '').slice(0, 400)}`, nowIso(), nowIso());
+    } catch (attemptErr) { console.error('تعذر حفظ محاولة الطرد المنشأ:', attemptErr); }
+    throw httpError(502, `الطلب ${order.id}: أُنشئ الطرد عند E-com Delivery بكود ${code} لكن تعذر حفظه في المنصة — لا تعيد الرفع`);
+  }
+  return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
+}
 async function shipOrder(order, params, actor) {
   params = params && typeof params === 'object' ? params : {};
+  // السوق الجزائري يُرفع لشركته E-com Delivery، لا لمسار ليبيا أبدًا.
+  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
+    || getSetting(db, 'market') === 'DZ') {
+    return shipOrderEcom(order, params, actor);
+  }
   // v368: اختيار شركة التوصيل من بوب أب الرفع. المربوطة فعلًا وحدها
   // تُقبل؛ شركة غير مربوطة تُرفض صراحة ولا تُرفع الطلبية لغيرها صامتًا.
   if (params.deliveryCompanyId !== undefined && params.deliveryCompanyId !== null
@@ -2493,7 +2651,130 @@ function applyCompanyWebhookNotes() {
   }
   return applied;
 }
+
+// v398 ميلود: سحب بيانات E-com Delivery — كان الربط رفعًا فقط فلا
+// تصل الطرود المرفوعة خارج النظام (~200 طرد). الآن GET /colis
+// مرقّمًا حتى آخر صفحة: كل طرد يدخل company_shipments بحالته عند
+// الشركة، ويُربط بطلبية المنصة بمرجع ORD-<id> إن وُجد، وإلا
+// بهاتف+مجموع وحيد لا لبس فيه بين المؤكدة بلا شحنة، فيُعتمد
+// مرفوعًا بكوده الحقيقي بدل بقائه «مؤكدة» ورفعه ثانية.
+async function syncEcomShipments(actor = 'auto', { dueOnly = false } = {}) {
+  if (companySyncRunning) return { skipped: true, reason: 'running' };
+  if (dueOnly && !companySyncDue()) {
+    return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
+  }
+  const client = ecomClient();
+  if (!client.configured) return { skipped: true, reason: 'not-configured' };
+  companySyncRunning = true;
+  let checked = 0, imported = 0, changed = 0, linked = 0, pagesFetched = 0, remoteTotal = 0;
+  try {
+    const items = [];
+    for (let page = 1; page <= 200; page++) {
+      const data = await client.listParcels(page, 100);
+      const pageItems = Array.isArray(data?.items) ? data.items
+        : (Array.isArray(data) ? data : null);
+      if (!pageItems) throw httpError(502, 'E-com Delivery ردّت بلا قائمة طرود صالحة (items)');
+      pagesFetched++;
+      remoteTotal = Number(data?.total) || remoteTotal;
+      items.push(...pageItems);
+      const totalPages = Number(data?.total_pages) || 0;
+      if (totalPages ? page >= totalPages : pageItems.length < 100) break;
+    }
+    const seen = new Set();
+    for (const item of items) {
+      const code = String(item?.tracking || item?.code || '').trim();
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      try {
+        if (db.prepare('SELECT code FROM deleted_company_shipments WHERE code=?').get(code)) continue;
+      } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
+      checked++;
+      const situation = String(item.situation || '').trim();
+      const etat = String(item.etat_logistique || '').trim();
+      const statusCode = ecomStatusCode(situation, etat);
+      const statusName = [situation, etat].filter(Boolean).join(' — ') || 'E-com Delivery';
+      const ref = String(item.id_externe || '').trim();
+      const phone = normalizeDzPhone(item.mobile_1 || item.mobile || item.telephone || '')
+        || String(item.mobile_1 || item.mobile || '').trim();
+      const total = Number(item.total ?? item.montant ?? item.prix);
+      const wilayaId = Number(item.id_wilaya) || null;
+      const wilayaName = (wilayaId && DZ_WILAYAS_AR[wilayaId])
+        || String(item.wilaya || '').trim();
+      const communeName = String(item.commune || '').trim();
+      const article = String(item.article || item.produit || '').trim();
+      const createdAt = String(item.date_creation || item.created_at || item.date || '').trim();
+      const existing = db.prepare('SELECT code, status_code, status_name FROM company_shipments WHERE code=?').get(code);
+      db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
+        price, tracking_url, company_created_at, recipient_name, recipient_mobile,
+        recipient_address, recipient_zone, recipient_subzone, description, sku,
+        sheet_product_name, raw_json, updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(code) DO UPDATE SET
+          ref_number=CASE WHEN excluded.ref_number <> '' THEN excluded.ref_number ELSE company_shipments.ref_number END,
+          status_code=excluded.status_code, status_name=excluded.status_name,
+          price=COALESCE(excluded.price, company_shipments.price),
+          company_created_at=COALESCE(excluded.company_created_at, company_shipments.company_created_at),
+          recipient_name=CASE WHEN excluded.recipient_name <> '' THEN excluded.recipient_name ELSE company_shipments.recipient_name END,
+          recipient_mobile=CASE WHEN excluded.recipient_mobile <> '' THEN excluded.recipient_mobile ELSE company_shipments.recipient_mobile END,
+          recipient_zone=CASE WHEN excluded.recipient_zone <> '' THEN excluded.recipient_zone ELSE company_shipments.recipient_zone END,
+          recipient_subzone=CASE WHEN excluded.recipient_subzone <> '' THEN excluded.recipient_subzone ELSE company_shipments.recipient_subzone END,
+          description=CASE WHEN excluded.description <> '' THEN excluded.description ELSE company_shipments.description END,
+          raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
+        .run(code, ref, statusCode, statusName,
+          Number.isFinite(total) ? total : null, '',
+          createdAt && Number.isFinite(Date.parse(createdAt)) ? new Date(createdAt).toISOString() : null,
+          String(item.nom_complet || item.nom || '').trim(), phone,
+          String(item.adresse || '').trim(), wilayaName, communeName, article,
+          String(item.ref_article || '').trim(), article,
+          JSON.stringify(item), nowIso());
+      if (!existing) imported++;
+      else if (existing.status_code !== statusCode || existing.status_name !== statusName) changed++;
+      // الربط بطلبية المنصة: مرجع ORD-<id> أولًا، وإلا هاتف+مجموع وحيد.
+      let order = null;
+      const refMatch = ref.match(/^ORD-(\d+)$/i);
+      if (refMatch) order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(refMatch[1]));
+      if (!order && phone && Number.isFinite(total)) {
+        const candidates = db.prepare(`SELECT o.* FROM orders o
+          LEFT JOIN shipments sh ON sh.order_id = o.id
+          WHERE sh.id IS NULL AND o.phone LIKE ? AND ABS(o.total - ?) < 1
+          LIMIT 3`).all(`%${phone.slice(-9)}`, total);
+        const exact = candidates.filter((o) => normalizeDzPhone(o.phone) === phone
+          && isConfirmedStatus(o.status));
+        if (exact.length === 1) order = exact[0];
+      }
+      if (order && !orderCarrierShipment(order.id)) {
+        db.prepare(`INSERT INTO shipments(order_id, code, ref_number, zone_id, zone_name,
+          subzone_name, status_code, status_name, price, sku, sheet_product_name,
+          raw_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(order.id, code, ref || `ORD-${order.id}`, wilayaId, wilayaName,
+            communeName, statusCode, statusName,
+            Number.isFinite(total) ? Math.round(total) : Number(order.total) || 0,
+            String(item.ref_article || '').trim(), article,
+            JSON.stringify(item), nowIso(), nowIso());
+        db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?")
+          .run(nowIso(), order.id);
+        addEvent(db, order.id, { type: 'shipment', from: order.status || 'بدون حالة',
+          to: `${statusName} (${code})`, source: 'delivery', actor,
+          note: 'اعتُمد من سحب E-com Delivery — طرد موجود عند الشركة' });
+        linked++;
+      } else if (order) {
+        db.prepare('UPDATE shipments SET status_code=?, status_name=?, updated_at=? WHERE order_id=? AND code=?')
+          .run(statusCode, statusName, nowIso(), order.id, code);
+      }
+    }
+    setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
+    return { checked, imported, changed, linked, pagesFetched, remoteTotal,
+      syncComplete: true, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') };
+  } finally {
+    companySyncRunning = false;
+  }
+}
 async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false, yieldLock = null, lockHooks = null } = {}) {
+  // السوق الجزائري يُسحب من E-com Delivery، لا من Accuratess ليبيا.
+  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
+    || getSetting(db, 'market') === 'DZ') {
+    return syncEcomShipments(actor, { dueOnly });
+  }
   if (companySyncRunning) return { skipped: true, reason: 'running' };
   if (dueOnly && !companySyncDue()) {
     return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
@@ -3760,7 +4041,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 397 });
+      return sendJson(res, 200, { ok: true, version: 398 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5978,7 +6259,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 397,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 398,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
