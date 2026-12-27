@@ -9,7 +9,7 @@ const normStatusText = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-
 const isConfirmedStatus = (st) => {
   const x = normStatusText(st);
   if (!x || x.includes('ملغ') || x.includes('الغاء')) return false;
-  if (['مرفوعه لشركه التوصيل','مرفوعه','تم رفعها','تم الرفع','تم التسليم','مسلمه'].includes(x)) return true;
+  if (['مرفوعه لشركه التوصيل','مرفوعه','تم رفعها','تم الرفع','تم الرفع الي شركه التوصيل يدويا','تم التسليم','مسلمه'].includes(x)) return true;
   if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(x)) return false;
   if (/(^| )(not|unconfirmed|pending|awaiting|waiting|later)( |$)/.test(x)) return false;
   return x.includes('موكد') || x.includes('تاكيد') || /(^| )اكد( |$)/.test(x) || /(^| )confirm(ed|ation)?( |$)/.test(x);
@@ -905,18 +905,22 @@ export function workerStats(db, workerId, from = '', to = '') {
       CONF004_CONFIRMED_FROM_SOURCE, ADM001_CONFIRMED_BEFORE_SOURCE,
       CONF004_DELIVERED_85_SOURCE, ADM001_DELIVERED_REST_SOURCE, ADM001_PREVIOUS_DELIVERED_SOURCE].includes(o.assignment_source) && ship?.status_code === 'DTR';
     const assignedDay = dayOf(o.assigned_at, orderDay);
-    const conf004OrderVisible = !isConf004 || orderDay >= CONF004_ZERO_FROM_DAY;
-    if (conf004OrderVisible && isAssigned && inRange(assignedDay) && (allDelivered || afterReset(o.assigned_at, o.created_at))) assigned++;
+    // كل عدّاد بيوم حدثه وحده (ميلود 2026-12-27): المؤكدة بتاريخ
+    // تأكيدها لا تاريخ دخول الطلبية، فطلبية دخلت بالأمس وأُكّدت اليوم
+    // تُحسب مؤكدة اليوم. حد Sara 2026-12-26 يطبق على يوم الحدث نفسه
+    // عبر effectiveFrom، فلا بوابة بيوم دخول الطلبية تحجب حدثًا لاحقًا.
+    // والمرفوعة للشركة فعلًا أو يدويًا تبقى مؤكدة في العدد للحساب.
+    if (isAssigned && inRange(assignedDay) && (allDelivered || afterReset(o.assigned_at, o.created_at))) assigned++;
     const confirmedDay = dayOf(o.confirmed_at, orderDay);
     // مؤكدة ثم ملغاة لا تُحسب مؤكدة أبدًا ولو بقي confirmed_by عليها.
-    if (conf004OrderVisible && isOwner && !isCancelledStatusText(o.status)
+    if (isOwner && !isCancelledStatusText(o.status)
       && (isConfirmedStatus(o.status) || !!ship)
       && inRange(confirmedDay)
       && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
-    const cancelledDay = dayOf(o.cancelled_at || o.updated_at, orderDay);
-    if (conf004OrderVisible && isOwner && isCancelledStatusText(o.status) && inRange(cancelledDay)
+    const cancelledDay = dayOf(o.cancelled_at, orderDay);
+    if (isOwner && isCancelledStatusText(o.status) && inRange(cancelledDay)
       && afterReset(o.cancelled_at || o.updated_at, o.created_at)) cancelled++;
-    if (conf004OrderVisible && isOwner && ship && inRange(uploadDay) && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
+    if (isOwner && ship && inRange(uploadDay) && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
     if (isOwner && ship?.status_code === 'DTR' && inRange(deliveredDay)
       && (allDelivered || afterReset(shipAt, o.updated_at || o.created_at))) delivered++;
     if (isOwner && ['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
