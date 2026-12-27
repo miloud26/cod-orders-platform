@@ -13,7 +13,7 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-check('health v321', serverJs.includes('version: 321'));
+check('health v322', serverJs.includes('version: 322'));
 check('إشعار طلب جديد من الشيت', serverJs.includes("type: 'new_order'") && serverJs.includes('طلب جديد من الشيت'));
 check('إشعار معلومة شركة التوصيل', serverJs.includes("type: 'carrier_update'") && serverJs.includes('معلومة جديدة من شركة التوصيل'));
 check('إشعار تغيّر الحالة مفرد وجماعي', (serverJs.match(/type: 'order_status'/g) || []).length >= 3);
