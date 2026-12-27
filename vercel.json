@@ -435,6 +435,22 @@
     {
       "source": "/:path((?!api/).*)",
       "destination": "/api/not-found"
+    },
+    {
+      "source": "/annonces",
+      "destination": "/api/app-page?view=annonces"
+    },
+    {
+      "source": "/annonces/",
+      "destination": "/api/app-page?view=annonces"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces",
+      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
     }
   ]
 }

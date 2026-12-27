@@ -560,6 +560,7 @@ for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['
 // الشيت، ثم تاريخ الشحنة عند الشركة — لا created_at/updated_at أبدًا
 // لطلبية قديمة. محروس بمفتاح إعدادات حتى لا يمس تأكيدًا حقيقيًا لاحقًا.
 try { repairConfirmedAtBackfill(db); } catch { /* الترميم لا يكسر الإقلاع */ }
+try { repairUploadedDate20261227(db); } catch { /* التصحيح لا يكسر الإقلاع */ }
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_confirmed_at ON orders(confirmed_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS worker_compensation (
@@ -736,6 +737,78 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
   db.__confirmedAtRepairChanged = changed;
   return { done: true, already: false, changed, fromEvent, fromDay, fromShipment, kept };
+}
+
+// تصحيح ميلود 2026-12-27: الطلبيات 926 و915 و911 و905 و903 و899
+// رُفعت فعليًا البارحة 2026-12-26، لكن تعليمها/تسجيلها اليوم جعلها
+// تظهر في «المرفوعة اليوم». نرجع تاريخ الرفع وحده يومًا واحدًا لهذه
+// المعرفات في قاعدة ميلود فقط، بلا حذف طلبية أو شحنة أو تغيير حالة
+// أو مال. يعاد الفحص بعد مزامنة الشركة حتى لا تعيد المزامنة التاريخ
+// الخاطئ فوق التصحيح؛ وبعد رجوعه إلى 26 لا يتغير شيء.
+export const UPLOADED_DATE_REPAIR_20261227_KEY = 'repairUploadedDate20261227';
+export const UPLOADED_DATE_REPAIR_20261227_IDS = [926, 915, 911, 905, 903, 899];
+const algiersDayDbFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const algiersDayDb = (value) => {
+  const d = new Date(value || '');
+  return Number.isNaN(d.getTime()) ? '' : algiersDayDbFmt.format(d);
+};
+const previousDayIso = (value) => new Date(Date.parse(value) - 864e5).toISOString();
+export function repairUploadedDate20261227(db) {
+  const result = { changed: 0, manual: 0, company: 0, local: 0, skipped: false };
+  try {
+    const owner = db.prepare("SELECT id FROM users WHERE username = 'miloud26' LIMIT 1").get();
+    if (!owner) { result.skipped = true; return result; }
+  } catch { result.skipped = true; return result; }
+  const ids = UPLOADED_DATE_REPAIR_20261227_IDS;
+  const marks = ids.map(() => '?').join(',');
+  db.exec('BEGIN');
+  try {
+    const orders = db.prepare(
+      `SELECT id, status, manual_uploaded_at, updated_at FROM orders WHERE id IN (${marks})`).all(...ids);
+    const updManual = db.prepare('UPDATE orders SET manual_uploaded_at = ? WHERE id = ?');
+    for (const o of orders) {
+      if (o.status !== 'تم الرفع إلى شركة التوصيل يدويًا') continue;
+      const at = o.manual_uploaded_at || o.updated_at;
+      if (algiersDayDb(at) !== '2026-12-27') continue;
+      updManual.run(previousDayIso(at), o.id);
+      result.manual++; result.changed++;
+    }
+    try {
+      const refs = ids.map((id) => `ORD-${id}`);
+      const rows = db.prepare(
+        `SELECT code, company_created_at FROM company_shipments WHERE ref_number IN (${marks})`).all(...refs);
+      const updCompany = db.prepare('UPDATE company_shipments SET company_created_at = ? WHERE code = ?');
+      for (const row of rows) {
+        if (algiersDayDb(row.company_created_at) !== '2026-12-27') continue;
+        updCompany.run(previousDayIso(row.company_created_at), row.code);
+        result.company++; result.changed++;
+      }
+    } catch { /* لا جدول شركة بعد */ }
+    try {
+      const rows = db.prepare(
+        `SELECT id, created_at FROM shipments WHERE order_id IN (${marks})`).all(...ids);
+      const updLocal = db.prepare('UPDATE shipments SET created_at = ? WHERE id = ?');
+      for (const row of rows) {
+        if (algiersDayDb(row.created_at) !== '2026-12-27') continue;
+        updLocal.run(previousDayIso(row.created_at), row.id);
+        result.local++; result.changed++;
+      }
+    } catch { /* لا جدول شحنات بعد */ }
+    if (result.changed) {
+      db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+      db.prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+        .run(UPLOADED_DATE_REPAIR_20261227_KEY, JSON.stringify({
+          ids, manual: result.manual, company: result.company, local: result.local,
+          at: new Date().toISOString(),
+        }));
+    }
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
+  if (result.changed) db.__uploadedDateRepair20261227Changed = result.changed;
+  return result;
 }
 
 export const nowIso = () => new Date().toISOString();

@@ -1,0 +1,20 @@
+// v316: بطاقة كل منتج منفصلة بمسافات واضحة وملخص وجدول مقروء.
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
+const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
+const bundle = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+const pubCss = readFileSync(join(ROOT, 'public/styles.css'), 'utf8');
+const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
+let failures = 0;
+const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) failures++; };
+check('قائمة منتجات بلا حاوية بطاقة واحدة', app.includes('class="catalog-list"') && app.includes('catalog-list-title'));
+check('عنوان وعدد متغيرات وملخص لكل منتج', app.includes('catalog-card-head') && app.includes('catalog-variant-count') && app.includes('catalog-card-summary'));
+check('SKU لا يلتف واسم المتغير واضح', app.includes('catalog-sku') && app.includes('catalog-variant-name') && css.includes('.catalog-sku{white-space:nowrap'));
+check('مسافات وفصل واضح بين البطاقات', css.includes('.catalog-list{display:grid;gap:22px') && css.includes('.catalog-list .catalog-card{margin:0;padding:20px'));
+check('الحزمة المنشورة فيها البطاقات الجديدة', bundle.includes('catalog-list') && bundle.includes('catalog-card-summary') && pubCss.includes('.catalog-list{display:grid;gap:22px'));
+check('health v316', server.includes('version: 316'));
+console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ بطاقات المنتجات v316 ناجح');
+process.exit(failures ? 1 : 0);

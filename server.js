@@ -4,7 +4,7 @@ import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY } from './src/db.js';
+import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
@@ -336,8 +336,8 @@ function workspaceIdForOwner(username) {
   return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
 }
 const ADMIN_VIEWS = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies'];
-const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings'];
-const SHARED_VIEWS = ['orders','search','shipments','settings'];
+const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings','annonces'];
+const SHARED_VIEWS = ['orders','search','shipments','settings','annonces'];
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
@@ -567,6 +567,14 @@ try {
   // تُنسخ إلى Turso فلا يُعاد الترميم على نسخة قديمة كل إقلاع.
   if (rep.changed || db.__confirmedAtRepairChanged)
     setSetting(db, CONFIRMED_AT_REPAIR_KEY, getSetting(db, CONFIRMED_AT_REPAIR_KEY));
+} catch { /* لا يكسر الإقلاع */ }
+// تصحيح مرفوعة 2026-12-27 الست: بعد Turso أيضًا، وإعادة كتابة مفتاحه
+// عند أي تغيير حتى تُنسخ النتيجة ولا ترجع نسخة قديمة بالتاريخ الخاطئ.
+try {
+  const rep = repairUploadedDate20261227(db);
+  if (rep.changed || db.__uploadedDateRepair20261227Changed)
+    setSetting(db, UPLOADED_DATE_REPAIR_20261227_KEY,
+      getSetting(db, UPLOADED_DATE_REPAIR_20261227_KEY));
 } catch { /* لا يكسر الإقلاع */ }
 let bootMigrated = false;
 // ترحيلات/تصفيرات مؤرخة منجزة في الإنتاج (2026-12-16..23): لا تُعاد
@@ -1023,7 +1031,7 @@ const usernameError = (v) => {
 };
 // اسم مستخدم التسجيل هو رابط صاحب البزنس الفرعي نفسه، فصيغته واحدة
 // في الفحص اللحظي أثناء الكتابة وفي التسجيل النهائي حتى لا يختلفا.
-const RESERVED_SIGNUP_USERNAMES = new Set(['www', 'api', 'admin', 'login', 'signup', 'pricing', 'overview', 'orders', 'support', 'korvex', 'cod-orders-platform']);
+const RESERVED_SIGNUP_USERNAMES = new Set(['www', 'api', 'admin', 'login', 'signup', 'pricing', 'overview', 'orders', 'support', 'annonces', 'korvex', 'cod-orders-platform']);
 const signupUsernameError = (username) => (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(username) || RESERVED_SIGNUP_USERNAMES.has(username))
   ? 'اسم المستخدم يكون بالإنجليزية الصغيرة وأرقام وشرطة فقط، 3 إلى 30 حرفًا، لأنه سيكون رابطك الشخصي'
   : '';
@@ -2365,6 +2373,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
     // بعد مزامنة الشركة: مسلمة سابقة لليوم لا تبقى باسم CONF-004،
     // والمسلمة من اليوم المنسوبة إليها تبقى لها ويبدأ عدّها.
     try { if (activeWorkspaceId === 1) zeroConf004DeliveredBeforeToday(db); } catch (e) { console.warn('تعذر تصفير مسلمة CONF-004 بعد مزامنة الشركة:', e.message); }
+    try { if (activeWorkspaceId === 1) repairUploadedDate20261227(db); } catch (e) { console.warn('تعذر تصحيح تاريخ مرفوعة 2026-12-27 بعد مزامنة الشركة:', e.message); }
     const detectedPayout = processPendingCompanyPayouts() || detectStoredCompanyPayoutOnce();
     return { checked, changed, imported, notesFetched, feesFetched, skuFetched, detectedPayout, syncComplete,
       pagesFetched, remoteTotal: remoteTotal || checked, statusCounts,
@@ -2496,6 +2505,7 @@ function saveCompanyShipmentFullDetail(code, detail) {
   } else if (/^ORD-\d+$/.test(detail.refNumber || '')) {
     markOrderUploaded(Number(detail.refNumber.slice(4)), detail.createdAt, 'system', code);
   }
+  try { repairUploadedDate20261227(db); } catch { /* المزامنة التالية تصحح التاريخ */ }
   return { historyCount: history.length, historyInserted };
 }
 function companyFullSyncProgress(runId) {
@@ -3133,7 +3143,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings'];
+      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings','annonces'];
       const rawSegs = path.replace(/^\//, '').split('/');
       const segs = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '' ? rawSegs.slice(0, -1) : rawSegs;
       let decodedSegs;
@@ -3202,7 +3212,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 313 });
+      return sendJson(res, 200, { ok: true, version: 316 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
