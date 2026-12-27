@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+let n=0; const ok=(c,m)=>{assert.ok(c,m);n++;};
+ok(server.includes('const fetchChannelRows'), 'sheet fetch split from write');
+ok(server.includes('function applyChannelRows'), 'sheet write under lock only');
+ok(server.includes('Promise.allSettled(channels.map((ch) => fetchChannelRows(ch)))'), 'channels fetched in parallel');
+ok(server.includes('lockHooks: { release: releaseDbLockTemporarily'), 'endpoint releases DB lock during Google fetch');
+ok(server.includes('const metadataOnly = totalChanges(db) === changesBefore'), 'no-change pull detected');
+ok(server.includes('!metadataOnlyChange && (totalChanges(db)'), 'no whole-DB Turso backup when nothing new');
+ok(server.includes("path === '/api/sync/sheet') await syncDbFromTurso(30000)"), 'no forced Turso roundtrip before sheet pull');
+ok(server.includes('حُذفت أثناء السحب'), 'channel deleted mid-fetch inserts nothing');
+ok(app.includes('const renderSoon = () => { void refresh(); };'), 'renders on each source, sheet not waiting carrier');
+ok(/version: (369|[4-9]\d\d)/.test(server), 'health >= v369');
+console.log(`sheet-sync-fast-369: ${n}/${n}`);

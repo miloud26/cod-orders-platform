@@ -2855,11 +2855,24 @@ const allPayouts = (withSummary = false) => {
   return rows.map((r) => ({ ...r, summary: byId.get(r.id) || null }));
 };
 let channelSyncRunning = false;
-async function syncChannel(channel, actor = 'auto', yieldLock = null) {
-  await yieldLock?.();
-  const rows = await fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
+// v369: جلب الشيت من Google هو الجزء البطيء، فانفصل عن الكتابة:
+// الجلب يحدث بلا قفل قاعدة البيانات (لا يجمّد الواجهة ولا سحب
+// الشركة ولا تحديث البيانات)، والكتابة وحدها تحت القفل كالمعتاد.
+const fetchChannelRows = (channel) => fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
+function applyChannelRows(channel, rows, actor = 'auto') {
+  // قناة حُذفت أثناء الجلب بلا قفل: لا تُدخل طلبياتها بعد حذفها
+  if (!db.prepare('SELECT id FROM sales_channels WHERE id=?').get(channel.id)) {
+    return { inserted: 0, skipped: 0, statusChanged: 0, duplicateSkipped: 0,
+      deletedSkipped: 0, testSkipped: 0, metadataOnly: true,
+      message: `قناة ${channel.name}: حُذفت أثناء السحب` };
+  }
   const orders = channelRowsToOrders(rows, channel);
+  const changesBefore = totalChanges(db);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
+  // لا جديد ولا تأكيد ولا أي كتابة طلبية: التغيير الوحيد ختم آخر
+  // سحب، فلا نسخ كامل للقاعدة إلى Turso قبل الرد ولا إفراغ كاش
+  // bootstrap — هذا وحده كان يضيف ثواني لكل ضغطة تحديث بلا جديد.
+  const metadataOnly = totalChanges(db) === changesBefore;
   // الشيت إدخال أول مرة فقط: لا تحديث للموجود أبدًا إلا تأكيد الشيت
   // وحده فيُحفظ مؤكدة في قاعدة البيانات، ونفس الهاتف والمنتج مكرر لا يمر.
   const msg = `${result.inserted} جديد، ${result.skipped - (result.testSkipped || 0)} موجود مسبقًا`
@@ -2870,9 +2883,14 @@ async function syncChannel(channel, actor = 'auto', yieldLock = null) {
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
   notifySheetOrders(result, channel.name);
-  return { ...result, message: `قناة ${channel.name}: ${msg}` };
+  return { ...result, metadataOnly, message: `قناة ${channel.name}: ${msg}` };
 }
-async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = null } = {}) {
+async function syncChannel(channel, actor = 'auto', yieldLock = null) {
+  await yieldLock?.();
+  const rows = await fetchChannelRows(channel);
+  return applyChannelRows(channel, rows, actor);
+}
+async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = null, lockHooks = null } = {}) {
   if (channelSyncRunning) return [];
   channelSyncRunning = true;
   const results = [];
@@ -2882,14 +2900,31 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = nu
     const dueBefore = Date.now() - 150 * 1000;
     const channels = allChannels().filter((c) => c.active
       && (!dueOnly || !c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore));
-    for (const ch of channels) {
-      try { results.push({ channelId: ch.id, ok: true, ...(await syncChannel(ch, actor, yieldLock)) }); }
-      catch (e) {
+    if (!channels.length) return results;
+    // v369: كل القنوات تُجلب بالتوازي وبلا قفل (lockHooks يحرّر قفل
+    // الطلب/المؤقّت أثناء الجلب ويستعيده قبل الكتابة)، فزمن السحب
+    // زمن أبطأ قناة وحدها، وبقية المنصة تعمل أثناءه بلا انتظار.
+    let fetched;
+    if (lockHooks) {
+      lockHooks.release();
+      try {
+        fetched = await Promise.allSettled(channels.map((ch) => fetchChannelRows(ch)));
+      } finally { await lockHooks.reacquire(); }
+    } else {
+      await yieldLock?.();
+      fetched = await Promise.allSettled(channels.map((ch) => fetchChannelRows(ch)));
+    }
+    channels.forEach((ch, i) => {
+      const f = fetched[i];
+      try {
+        if (f.status === 'rejected') throw f.reason;
+        results.push({ channelId: ch.id, ok: true, ...applyChannelRows(ch, f.value, actor) });
+      } catch (e) {
         db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
           .run(nowIso(), 'خطأ: ' + e.message, nowIso(), ch.id);
-        results.push({ channelId: ch.id, ok: false, error: e.message });
+        results.push({ channelId: ch.id, ok: false, metadataOnly: true, error: e.message });
       }
-    }
+    });
   } finally { channelSyncRunning = false; }
   return results;
 }
@@ -2906,8 +2941,19 @@ async function runAutomaticChannelSync() {
     if (!allChannels().some((c) => c.active && (!c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore))) return;
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
-    await syncAllChannels('auto', { dueOnly: true, yieldLock: makeDbLockYielder(holder) });
-    if (totalChanges(db) !== before) {
+    // v369: الجلب بلا قفل، والنسخ إلى Turso عند تغيير طلبيات فعلي
+    // فقط؛ ختم آخر سحب وحده لا يستحق نسخ القاعدة كاملة كل 3 دقائق.
+    const results = await syncAllChannels('auto', { dueOnly: true, lockHooks: {
+      release: () => { holder.release?.(); holder.release = null; },
+      reacquire: async () => {
+        holder.release = await acquireDbLock(120000, -1);
+        await syncDbFromTurso(30000);
+        activateMainDb();
+      },
+    } });
+    const realChange = results.some((r) => !r.metadataOnly)
+      || totalChanges(db) - before > results.length;
+    if (realChange) {
       bumpDbVersion(db);
       await backupDb();
     }
@@ -3392,7 +3438,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 368 });
+      return sendJson(res, 200, { ok: true, version: 369 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3507,11 +3553,11 @@ const server = createServer(async (req, res) => {
     // قبل السحب ويُستعاد بعده قبل الرد
     const releaseDbLockTemporarily = () => releaseOnce();
     let requestWorkspaceId = 1;
-    const reacquireDbLock = async () => {
+    const reacquireDbLock = async (tursoMaxAgeMs = 0) => {
       if (!lockHeld) {
         releaseDbLock = await acquireDbLock(30000, 1);
         lockHeld = true;
-        await syncDbFromTurso();
+        await syncDbFromTurso(tursoMaxAgeMs);
         activateWorkspace(requestWorkspaceId);
       }
     };
@@ -3523,6 +3569,10 @@ const server = createServer(async (req, res) => {
     // مستثنى أصلًا): كانت كل نبضة/قراءة تمسك القفل برحلة Turso كاملة.
     if (path === '/api/presence') { /* بلا فحص */ }
     else if (req.method === 'GET') await syncDbFromTurso(30000);
+    // v369: سحب الشيت مصدره خارجي وإدخاله أول مرة فقط، فبناءه على
+    // فحص Turso عمره ثوانٍ آمن (أي أحدث يُستعاد عند النسخ والسحب
+    // التالي يعيد الإدخال)؛ الفحص القسري كان رحلة شبكة قبل كل ضغطة.
+    else if (path === '/api/sync/sheet') await syncDbFromTurso(30000);
     else await syncDbFromTurso();
     activateMainDb(); ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
@@ -3542,13 +3592,17 @@ const server = createServer(async (req, res) => {
     // على Vercel قد تتجمد النسخة فور إرسال الرد، فلا مؤقّت مؤجل: أي تعديل
     // فعلي يُرفع dbVersion ويُنتظر نسخه إلى Turso قبل إنهاء الرد. إن رُفض
     // النسخ لأن Turso أحدث، تُستعاد الأحدث ويُعاد فتح القاعدة داخل backupDb.
+    // v369: سحب شيت بلا أي تغيير طلبيات (ختم آخر سحب فقط) لا يُنسخ
+    // إلى Turso ولا يفرّغ كاش bootstrap قبل الرد؛ الختم وحده إن ضاع
+    // بموت النسخة يعني سحبًا مستحقًا أبكر، لا ضياع بيانات أبدًا.
+    let metadataOnlyChange = false;
     const end = res.end.bind(res);
     res.end = (...args) => {
       if (ended) return res;
       ended = true;
       (async () => {
         try {
-          if (path !== '/api/presence' && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
+          if (path !== '/api/presence' && !metadataOnlyChange && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
             // أي تعديل فعلي يفرّغ كاش bootstrap قبل خروج الرد، فلا
             // يقدّم الطلب التالي بيانات قبل التعديل مهما كان مصدره.
             invalidateBootstrapCache();
@@ -4983,7 +5037,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/channels/sync-all' && req.method === 'POST') {
       if (!need('read')) return;
       if (isConfirmation(user) && !body.dueOnly) return fail(res, 403, 'مزامنة قنوات البيع يدويًا للمدير فقط');
-      const channelResults = await syncAllChannels(user, { dueOnly: !!body.dueOnly });
+      const channelResults = await syncAllChannels(user, { dueOnly: !!body.dueOnly,
+        lockHooks: { release: releaseDbLockTemporarily, reacquire: () => reacquireDbLock(30000) } });
+      if (channelResults.length && channelResults.every((r) => r.metadataOnly)) metadataOnlyChange = true;
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true });
       return sendJson(res, 200, { results: channelResults, channels: publicChannels() });
     }
@@ -5044,7 +5100,13 @@ const server = createServer(async (req, res) => {
       // كل الطلبيات). بلا قنوات نشطة يكون الشيت المباشر هو المسار.
       const activeChannels = allChannels().filter((c) => c.active);
       if (activeChannels.length) {
-        const results = await syncAllChannels(user, { dueOnly: !!body.dueOnly && !body.instant });
+        // v369: الجلب من Google بلا قفل القاعدة، فلا يقف تحديث
+        // البيانات ولا سحب الشركة خلفه، والكتابة تحت القفل كالمعتاد.
+        const results = await syncAllChannels(user, {
+          dueOnly: !!body.dueOnly && !body.instant,
+          lockHooks: { release: releaseDbLockTemporarily, reacquire: () => reacquireDbLock(30000) },
+        });
+        if (results.length && results.every((r) => r.metadataOnly)) metadataOnlyChange = true;
         if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'channels' });
         if (!results.length) {
           return sendJson(res, 200, { path: 'channels', inserted: 0, updated: 0, statusChanged: 0,
@@ -5070,16 +5132,20 @@ const server = createServer(async (req, res) => {
         }
       }
       const cfg = sheetConfig();
+      if (!cfg.appsScriptUrl && !cfg.spreadsheetId) return fail(res, 400, 'اضبط رابط Apps Script أو Spreadsheet ID في الإعدادات أولًا');
+      if (!cfg.appsScriptUrl && !cfg.sa) return fail(res, 400, 'حساب خدمة Google غير مضبوط (مسار ملف أو GOOGLE_SERVICE_ACCOUNT_JSON)');
+      // v369: الجلب الخارجي بلا قفل القاعدة كمسار القنوات حرفيًا
       let rows;
-      if (cfg.appsScriptUrl) {
-        rows = await fetchRowsViaAppsScript(cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName);
-      } else {
-        if (!cfg.spreadsheetId) return fail(res, 400, 'اضبط رابط Apps Script أو Spreadsheet ID في الإعدادات أولًا');
-        if (!cfg.sa) return fail(res, 400, 'حساب خدمة Google غير مضبوط (مسار ملف أو GOOGLE_SERVICE_ACCOUNT_JSON)');
-        rows = await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
-      }
+      releaseDbLockTemporarily();
+      try {
+        rows = cfg.appsScriptUrl
+          ? await fetchRowsViaAppsScript(cfg.appsScriptUrl, cfg.appsScriptToken, cfg.sheetName)
+          : await readSheetRows(cfg.sa, cfg.spreadsheetId, cfg.sheetName);
+      } finally { await reacquireDbLock(30000); }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
+      const changesBeforeUpsert = totalChanges(db);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
+      if (totalChanges(db) === changesBeforeUpsert) metadataOnlyChange = true;
       notifySheetOrders(result, 'الشيت');
       setSetting(db, 'directSheetLastSyncAt', nowIso());
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
@@ -5446,7 +5512,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 368, forceRefresh: forceRefreshSignal() });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 369, forceRefresh: forceRefreshSignal() });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

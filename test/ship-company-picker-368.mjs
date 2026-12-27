@@ -8,5 +8,5 @@ ok(app.includes('لا شركة مربوطة بعد'), 'حالة لا شركة م
 ok((app.match(/deliveryCompanyId/g) || []).length >= 4, 'الاختيار يُرسل مفردًا وجماعيًا');
 ok(server.includes("linkedDeliveryCompanies:"), 'الخادم يعرض الشركات المربوطة');
 ok(server.includes("params.deliveryCompanyId !== 'forsan'"), 'الخادم يرفض شركة غير مربوطة');
-ok(server.includes('version: 368'), 'الإصدار 368');
+ok(/version: (36[8-9]|[4-9]\d\d)/.test(server), 'الإصدار 368 فأحدث');
 console.log(`ship-company-picker-368: ${n}/${n}`);
