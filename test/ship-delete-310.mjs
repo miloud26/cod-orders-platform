@@ -71,7 +71,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v310', r.data.version === 310, JSON.stringify(r.data));
+  check('health v311', r.data.version === 311, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'delete-admin-310', password: 'Admin-pass-310', fullName: 'مدير حذف' } });
   const admin = r.cookie;
