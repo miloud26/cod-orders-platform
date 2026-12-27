@@ -2911,3 +2911,6 @@ body.dark .app-footer{--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-bo
 .app-footer .drovia-footer-brand{margin-top:6px}
 .drovia-tutorials-wrap{margin-top:20px}
 @media(max-width:820px){.app-footer{padding-inline:14px}}
+
+.ship-company-label{display:block;margin:0 0 12px;font-weight:700}
+.ship-company-label select{display:block;width:100%;margin-top:6px;padding:10px 12px;border:1px solid var(--border,#E2E8F0);border-radius:10px;background:var(--surface,#fff);color:inherit;font:inherit}

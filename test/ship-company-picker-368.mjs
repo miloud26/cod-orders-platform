@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+const app = fs.readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
+const server = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+let n = 0; const ok = (c, m) => { if (!c) { console.error('❌', m); process.exit(1); } n++; console.log('✓', m); };
+ok(app.includes('id="ship-company"'), 'قائمة شركات التوصيل في بوب أب الرفع');
+ok(app.includes('linkedDeliveryCompanies'), 'القائمة من الشركات المربوطة فقط');
+ok(app.includes('لا شركة مربوطة بعد'), 'حالة لا شركة مربوطة');
+ok((app.match(/deliveryCompanyId/g) || []).length >= 4, 'الاختيار يُرسل مفردًا وجماعيًا');
+ok(server.includes("linkedDeliveryCompanies:"), 'الخادم يعرض الشركات المربوطة');
+ok(server.includes("params.deliveryCompanyId !== 'forsan'"), 'الخادم يرفض شركة غير مربوطة');
+ok(server.includes('version: 368'), 'الإصدار 368');
+console.log(`ship-company-picker-368: ${n}/${n}`);

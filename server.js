@@ -986,6 +986,10 @@ function publicSettings() {
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: deliveryCredentials().username,
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
+    // v368: الشركات المربوطة فعلًا لاختيارها في بوب أب الرفع؛ تاجر
+    // يتعامل مع أكثر من شركة يختار أي واحدة تُرفع لها الطلبية.
+    linkedDeliveryCompanies: (() => { const c = deliveryCredentials();
+      return (c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []; })(),
     deliveryUsernameSet: !!deliveryCredentials().username,
     deliveryPasswordSet: !!deliveryCredentials().password,
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
@@ -1041,6 +1045,7 @@ function confirmationSettings() {
   return {
     sheetName: full.sheetName, sheetConfigured: full.sheetConfigured,
     deliveryConfigured: full.deliveryConfigured,
+    linkedDeliveryCompanies: full.linkedDeliveryCompanies,
     // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
     // بلا جملة ولا مخزون ولا كلمات إعلانات.
     studies: [],
@@ -1446,6 +1451,12 @@ function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', c
 }
 async function shipOrder(order, params, actor) {
   params = params && typeof params === 'object' ? params : {};
+  // v368: اختيار شركة التوصيل من بوب أب الرفع. المربوطة فعلًا وحدها
+  // تُقبل؛ شركة غير مربوطة تُرفض صراحة ولا تُرفع الطلبية لغيرها صامتًا.
+  if (params.deliveryCompanyId !== undefined && params.deliveryCompanyId !== null
+    && params.deliveryCompanyId !== '' && params.deliveryCompanyId !== 'forsan') {
+    throw httpError(400, 'شركة التوصيل المختارة غير مربوطة بعد — اربطها أولًا من شركات التوصيل');
+  }
   for (const [field, label] of [['serviceId', 'خدمة الشحن'], ['zoneId', 'المنطقة'],
     ['subzoneId', 'المنطقة الفرعية'], ['variantId', 'المتغير']]) {
     if (params[field] !== undefined && params[field] !== null && params[field] !== ''
@@ -3381,7 +3392,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 366 });
+      return sendJson(res, 200, { ok: true, version: 368 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5027,13 +5038,13 @@ const server = createServer(async (req, res) => {
     // --- مزامنة واستيراد/تصدير ---
     if (path === '/api/sync/sheet' && req.method === 'POST') {
       if (!need('read')) return;
-      if (isConfirmation(user) && !body.dueOnly) return fail(res, 403, 'مزامنة الشيت يدويًا للمدير فقط');
+      if (isConfirmation(user) && !body.dueOnly && !body.instant) return fail(res, 403, 'مزامنة الشيت يدويًا للمدير فقط');
       // مسار سحب واحد حرفيًا: إن وُجدت قنوات بيع نشطة تُسحب هي وحدها،
       // ولا يُسحب الشيت المباشر معها في نفس الضغطة أبدًا (ذلك ما كرّر
       // كل الطلبيات). بلا قنوات نشطة يكون الشيت المباشر هو المسار.
       const activeChannels = allChannels().filter((c) => c.active);
       if (activeChannels.length) {
-        const results = await syncAllChannels(user, { dueOnly: !!body.dueOnly });
+        const results = await syncAllChannels(user, { dueOnly: !!body.dueOnly && !body.instant });
         if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'channels' });
         if (!results.length) {
           return sendJson(res, 200, { path: 'channels', inserted: 0, updated: 0, statusChanged: 0,
@@ -5050,7 +5061,7 @@ const server = createServer(async (req, res) => {
       }
       // سحب تلقائي مستحق: حسابات مفتوحة كثيرة لا تسحب الشيت المباشر
       // معًا كل مرة؛ مرة كل ~3 دقائق تكفي، واليدوي بلا dueOnly فوري.
-      if (body.dueOnly) {
+      if (body.dueOnly && !body.instant) {
         const lastDirect = Date.parse(getSetting(db, 'directSheetLastSyncAt') || '') || 0;
         if (lastDirect && Date.now() - lastDirect < 150 * 1000) {
           return sendJson(res, 200, { path: 'sheet', skipped: true, reason: 'not-due',
@@ -5416,9 +5427,9 @@ const server = createServer(async (req, res) => {
       if (path === '/api/shipments/refresh' && req.method === 'POST') {
         // تحديث شركة التوصيل الفوري لكل الأدوار، عامل التأكيد أيضًا،
         // والجلب المستحق مرة كل 5 دقائق من دورة الواجهة الصامتة.
-        const dueOnly = !!body.dueOnly;
+        const dueOnly = !!body.dueOnly && !body.instant;
         if (!need('read')) return;
-        if (isConfirmation(user) && !dueOnly) return fail(res, 403, 'جلب بيانات شركة التوصيل يدويًا للمدير فقط');
+        if (isConfirmation(user) && !dueOnly && !body.instant) return fail(res, 403, 'جلب بيانات شركة التوصيل يدويًا للمدير فقط');
         const result = await syncCompanyShipments(user, { dueOnly });
         refreshPhoneProfiles(db);
         // السحب المكتشف أثناء التحديث مالٌ: يخرج للمدير وحده، لا لعامل التأكيد
@@ -5435,7 +5446,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 366, forceRefresh: forceRefreshSignal() });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 368, forceRefresh: forceRefreshSignal() });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

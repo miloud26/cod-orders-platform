@@ -15,8 +15,8 @@ ok(html.indexOf('id="page-title"') < html.indexOf('id="orders-instant-refresh"')
 ok(/id="orders-instant-refresh"[^>]*hidden/.test(html), 'hidden by default');
 ok(html.includes('تحديث الآن'), 'Arabic label');
 
-// يظهر في الطلبيات فقط
-ok(app.includes("instantRefresh.hidden = state.view !== 'orders'"), 'orders view only');
+// v367: يظهر بجانب العنوان في كل الصفحات للعامل والأدمن
+ok(app.includes('instantRefresh.hidden = !state.user'), 'all pages worker+admin');
 
 // الجانب المقابل للعنوان + دوران عند الضغط
 ok(css.includes('.orders-instant-refresh{margin-inline-start:auto'), 'opposite side of title');
@@ -25,11 +25,11 @@ ok(css.includes('@keyframes orders-refresh-spin'), 'spin keyframes');
 
 // الضغط يجلب البيانات فورًا: شيت + شركة توصيل ثم إعادة عرض
 ok(app.includes('async function instantRefreshOrders'), 'instant refresh handler');
-ok(app.includes("api('/api/sync/sheet', { method: 'POST', body: { dueOnly }"), 'sheet pull now');
-ok(app.includes("api('/api/shipments/refresh', { method: 'POST', body: { dueOnly }"), 'carrier pull now');
-ok(app.includes('const dueOnly = isConfirmation()'), 'worker due-only per server rule, admin forced');
+ok(app.includes("api('/api/sync/sheet', { method: 'POST', body: { instant: true }"), 'sheet pull now');
+ok(app.includes("api('/api/shipments/refresh', { method: 'POST', body: { instant: true }"), 'carrier pull now');
+ok(!app.includes('const dueOnly = isConfirmation()'), 'worker forced instant, not due-only');
 ok(app.includes("btn.classList.add('is-spinning')") && app.includes("btn.classList.remove('is-spinning')"), 'spin on/off');
 ok(app.includes("e.target.closest?.('#orders-instant-refresh')"), 'click wired');
 
-ok(server.includes('version: 365'), 'health v365');
+ok(/version: (36[7-9]|[4-9]\d\d)/.test(server), 'health >= v367');
 console.log(`orders-instant-refresh-355: ${n}/${n}`);
