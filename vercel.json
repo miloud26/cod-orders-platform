@@ -289,6 +289,14 @@
       "destination": "/api/app-page?view=delivery-companies"
     },
     {
+      "source": "/annonces",
+      "destination": "/api/app-page?view=annonces"
+    },
+    {
+      "source": "/annonces/",
+      "destination": "/api/app-page?view=annonces"
+    },
+    {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/login",
       "destination": "/api/tenant-page?tenant=:tenant&view=login"
     },
@@ -417,6 +425,14 @@
       "destination": "/api/tenant-page?tenant=:tenant&view=product"
     },
     {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces",
+      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
+    },
+    {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)",
       "destination": "/api/tenant-page?tenant=:tenant&view=overview"
     },
@@ -435,22 +451,6 @@
     {
       "source": "/:path((?!api/).*)",
       "destination": "/api/not-found"
-    },
-    {
-      "source": "/annonces",
-      "destination": "/api/app-page?view=annonces"
-    },
-    {
-      "source": "/annonces/",
-      "destination": "/api/app-page?view=annonces"
-    },
-    {
-      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces",
-      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
-    },
-    {
-      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces/",
-      "destination": "/api/tenant-page?tenant=:tenant&view=annonces"
     }
   ]
 }

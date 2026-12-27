@@ -32,7 +32,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v316', r.data.version === 316, JSON.stringify(r.data));
+  check('health v317', r.data.version === 317, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
   r = await call('/api/setup', { method: 'POST', body: {
@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=316'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=317'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=316'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=317'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });
@@ -69,9 +69,15 @@ try {
       && app.includes('state.user?.fullName')
       && !app.includes('MILOUD 26 44') && !app.includes('AÏN DEFLA')
       && !app.includes('KHEMIS MILIANA') && !app.includes('770312656'));
-  check('روابط Vercel العامة والشخصية annonces',
-    vercel.includes('"/annonces"') && vercel.includes('/api/app-page?view=annonces')
-      && vercel.includes('/annonces"') && vercel.includes('/api/tenant-page?tenant=:tenant&view=annonces'));
+  const vercelJson = JSON.parse(vercel);
+  const rewriteIndex = (source) => vercelJson.rewrites.findIndex((r) => r.source === source);
+  const catchAllIndex = vercelJson.rewrites.findIndex((r) => r.destination === '/api/not-found');
+  check('روابط Vercel العامة والشخصية annonces قبل catch-all',
+    rewriteIndex('/annonces') >= 0 && rewriteIndex('/annonces') < catchAllIndex
+      && rewriteIndex('/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces') >= 0
+      && rewriteIndex('/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces') < catchAllIndex
+      && vercel.includes('/api/app-page?view=annonces')
+      && vercel.includes('/api/tenant-page?tenant=:tenant&view=annonces'));
   check('التنسيقات والحزمة المنشورة فيها الجديد',
     css.includes('.drovia-annonces-btn') && css.includes('.support-popup')
       && bundle.includes('اعلانات') && bundle.includes('+213777651022')
