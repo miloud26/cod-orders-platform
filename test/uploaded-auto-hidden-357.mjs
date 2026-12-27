@@ -22,7 +22,8 @@ check('فلتر قديم على الرفع يُصفَّر', app.includes("state.
 // الحذف افتراضي لا نهائي: العدّ والحسابات باقية
 // v359: فقاعة المؤكدة للمتوفر في الجدول، وكل المؤكدة في خانة العامل.
 check('فقاعة المؤكدة للمتوفر في الجدول', app.includes("statusCounts.set('مؤكدة', confirmedInTableCount)"));
-check('خانة مؤكدة العامل شاملة المرفوعة', app.includes('state.orders.filter((o) => isConfirmedStatus(o.status)).length'));
+// v363: خانة مؤكدة العامل لليوم بتاريخ تأكيدها شاملة المرفوعة.
+check('خانة مؤكدة العامل شاملة المرفوعة', app.includes("confirmedAt(o) && inPeriod(confirmedAt(o), 'today')"));
 check('خانة المرفوعة في الرئيسية باقية', app.includes('الطلبات المرفوعة إلى شركة التوصيل'));
 check('تعليم الرفع اليدوي باقٍ كإجراء', app.includes("data-status=\"${esc(v)}\"") && app.includes('MANUAL_UPLOADED_STATUS'));
 console.log(fails ? `${fails} فشل` : 'الكل ناجح');

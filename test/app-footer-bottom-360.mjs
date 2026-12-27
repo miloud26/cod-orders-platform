@@ -28,5 +28,5 @@ ok(css.includes('#main{display:flex;flex-direction:column;min-height:100dvh'), '
 ok(css.includes('#content{flex:1 0 auto'), 'content stretches');
 ok(/\.app-footer\{[^}]*margin-top:auto/.test(css), 'footer pushed to bottom');
 ok(css.includes('body.dark .app-footer'), 'dark footer colors');
-ok(server.includes('version: 362'), 'health v362');
+ok(server.includes('version: 363'), 'health v363');
 console.log(`app-footer-bottom-360: ${n}/${n}`);

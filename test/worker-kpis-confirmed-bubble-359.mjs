@@ -27,9 +27,12 @@ check('الفقاعة المتوفرة في الجدول 4',
 check('فقاعة المؤكدة من المتوفر في الجدول', app.includes('const confirmedInTableCount = base.filter((o) => isConfirmedStatus(o.status)).length;'));
 check('لا عدّ فقاعة شامل للمرفوعة', !app.includes('confirmedAllCount'));
 check('خانتا العامل في لوحة طلبياته فقط', app.includes("const workerKpis = isConfirmation() && !scopedProduct"));
-check('خانة الواردة كل طلبيات العامل', app.includes("kpi('📥', 'rgba(14,165,233,.12)', state.orders.length, 'الطلبات الواردة'"));
-check('خانة المؤكدة كل المؤكدة تشمل المرفوعة',
-  app.includes("state.orders.filter((o) => isConfirmedStatus(o.status)).length, 'الطلبات المؤكدة', '<div class=\"kpi-sub\">كل الوقت · تشمل المرفوعة</div>'"));
+// v363: الخانات صارت لليوم فقط مع خانة المرفوعة، والفقاعة كما هي.
+check('خانة الواردة اليوم', app.includes("workerTodayIncoming, 'الطلبات الواردة', '<div class=\"kpi-sub\">اليوم</div>'"));
+check('خانة المؤكدة اليوم تشمل المرفوعة',
+  app.includes("workerTodayConfirmed, 'الطلبات المؤكدة', '<div class=\"kpi-sub\">اليوم · تشمل المرفوعة</div>'"));
+check('خانة المرفوعة اليوم فعلًا ويدويًا',
+  app.includes("workerTodayUploaded, 'الطلبات المرفوعة', '<div class=\"kpi-sub\">اليوم · فعلًا ويدويًا</div>'"));
 check('الخانتان فوق فلاتر الطلبيات', app.includes('${workerKpis}\n    ${scopedProduct ?'));
 console.log(fails ? `${fails} فشل` : 'الكل ناجح');
 process.exit(fails ? 1 : 0);

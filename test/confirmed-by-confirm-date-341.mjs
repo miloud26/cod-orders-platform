@@ -15,7 +15,7 @@ const check = (n, c, x = '') => {
   console.log(`${c ? '✅' : '❌'} ${n}${c ? '' : ' — ' + x}`);
   if (!c) fails++;
 };
-check('health v362', readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 362'));
+check('health v363', readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 363'));
 
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-conf342-'));
 const d = openDb(join(tmp, 'main.db'));
