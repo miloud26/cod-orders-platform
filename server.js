@@ -104,6 +104,12 @@ function senderZoneForShipment() {
 // على الطلبية، ثم كل زوج بنفس اسم الفرعية في القائمة (طريق المطار:
 // طرابلس 1/22 وضواحي طرابلس 139/488). القائمة الثابتة قد تضم زوجًا
 // غير مسعّر حيًا عند الشركة، فالحسم النهائي بفحص رسوم حي قبل الإنشاء.
+function isZoneRejection(e) {
+  const keys = (e?.graphqlErrors || []).flatMap((g) =>
+    Object.keys(g?.extensions?.validation || {})).join(' ');
+  return e?.status === 400
+    && /قائمة أسعار|المنطقة المحددة|recipientZone|recipientSubzone|senderZone|senderSubzone/.test(`${keys} ${e.message || ''}`);
+}
 function recipientZoneCandidates(order, params, resolved) {
   const out = []; const seen = new Set();
   const add = (pair) => {
@@ -1451,69 +1457,60 @@ async function shipOrder(order, params, actor) {
     ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
     return ['0' + ph];
   })();
-  // فحص رسوم حي (query بلا إنشاء) قبل أي محاولة رفع: الزوج المسعّر
-  // فعليًا عند الشركة هو الذي يُرسل، لا زوج القائمة الثابتة وحده.
-  // رفض منطقة صريح يجرب المرشح التالي؛ خطأ شبكة لا يحجب الرفع.
+  // فحص رسوم حي (query بلا إنشاء) لترتيب المرشحين فقط، لا بوابة:
+  // v307 وثق به وحده، فإما نجح الرسوم ورفض الإنشاء المنطقة بلا أزواج
+  // ظاهرة، أو رفض الرسوم زوجًا يقبله الإنشاء. الحكم النهائي saveShipment
+  // نفسه: رفض منطقة صريح (تحقق 400) يعني لم تُنشأ شحنة، فيُجرَّب
+  // الزوج التالي بأمان، وإن رُفضت كلها تظهر الأزواج المجرّبة حرفيًا.
+  const senderCandidates = [];
   {
-    const senderCandidates = [];
     const seenSender = new Set();
     for (const cand of [senderZone, { zone: { id: 1 }, subzone: { id: 1 } }]) {
       const key = `${cand.zone.id}/${cand.subzone.id}`;
       if (!seenSender.has(key)) { seenSender.add(key); senderCandidates.push(cand); }
     }
-    const tried = []; let zoneRejection = null; let priced = null;
-    outer:
-    for (const senderCand of senderCandidates) {
-      for (const cand of recipientZoneCandidates(order, params, resolvedZone)) {
-        try {
-          await client.fees({ serviceId, weight, price: productPrice,
-            recipientZoneId: Number(cand.zone.id),
-            recipientSubzoneId: Number(cand.subzone.id),
-            senderZoneId: Number(senderCand.zone.id),
-            senderSubzoneId: Number(senderCand.subzone.id) });
-          priced = { senderCand, cand }; break outer;
-        } catch (e) {
-          const keys = (e.graphqlErrors || []).flatMap((g) =>
-            Object.keys(g?.extensions?.validation || {})).join(' ');
-          const zoneErr = e.status === 400
-            && /قائمة أسعار|المنطقة المحددة|recipientZone|recipientSubzone|senderZone|senderSubzone/.test(`${keys} ${e.message || ''}`);
-          if (!zoneErr) break outer;
-          zoneRejection = e;
-          tried.push(`مرسل ${senderCand.zone.id}/${senderCand.subzone.id} ← ${cand.zone.name}/${cand.subzone.name} (${cand.zone.id}/${cand.subzone.id})`);
-        }
+  }
+  const recipientCandidates = recipientZoneCandidates(order, params, resolvedZone);
+  let pricedPair = null;
+  probe:
+  for (const senderCand of senderCandidates) {
+    for (const cand of recipientCandidates) {
+      try {
+        const fees = await client.fees({ serviceId, weight, price: productPrice,
+          recipientZoneId: Number(cand.zone.id),
+          recipientSubzoneId: Number(cand.subzone.id),
+          senderZoneId: Number(senderCand.zone.id),
+          senderSubzoneId: Number(senderCand.subzone.id) });
+        // رد رسوم فارغ ليس نجاحًا مسعّرًا (v308): لا يُختار به زوج.
+        if (!fees || typeof fees !== 'object') continue;
+        pricedPair = { senderCand, cand }; break probe;
+      } catch (e) {
+        if (isZoneRejection(e)) continue;
+        // خطأ غير منطقة في الفحص لا يحجب ولا يختار: الإنشاء هو الحكم.
+        break probe;
       }
-    }
-    if (priced) {
-      senderZone = priced.senderCand;
-      const cand = priced.cand;
-      if (Number(cand.zone.id) !== zoneId || Number(cand.subzone.id) !== subzoneId) {
-        zoneObj = cand.zone; subzoneObj = cand.subzone;
-        zoneId = Number(cand.zone.id); subzoneId = Number(cand.subzone.id);
-        zoneName = String(cand.zone.name).trim();
-        subzoneName = String(cand.subzone.name).trim();
-        db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
-          zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
-          .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
-        order.wilaya = zoneName; order.commune = subzoneName;
-        order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
-        if (!params.address) address = `${subzoneName} - ${zoneName}`;
-      }
-    } else if (zoneRejection && tried.length) {
-      throw httpError(400, `الطلب ${order.id}: شركة التوصيل رفضت كل أزواج المنطقة المسعّرة المجرّبة [${tried.join('؛ ')}] — ${zoneRejection.message}`);
     }
   }
-  const shipmentInputs = buildShipmentInputs({
+  const pairAttempts = [];
+  {
+    const seenPair = new Set();
+    const addPair = (senderCand, cand) => {
+      const key = `${senderCand.zone.id}/${senderCand.subzone.id}->${cand.zone.id}/${cand.subzone.id}`;
+      if (!seenPair.has(key)) { seenPair.add(key); pairAttempts.push({ senderCand, cand }); }
+    };
+    if (pricedPair) addPair(pricedPair.senderCand, pricedPair.cand);
+    for (const senderCand of senderCandidates)
+      for (const cand of recipientCandidates) addPair(senderCand, cand);
+  }
+  const buildInputsFor = (senderCand, cand) => buildShipmentInputs({
     serviceId: Number(serviceId),
-    // منطقة المرسل إلزامية عمليًا: قائمة الأسعار تُحسب من المرسل إلى
-    // الزبون، وبدونها يرفض الخادم مدنًا يقبلها تطبيق الهاتف.
-    senderZoneId: Number(senderZone.zone.id),
-    senderSubzoneId: Number(senderZone.subzone.id),
-    recipientZoneId: zoneId, recipientSubzoneId: subzoneId,
+    senderZoneId: Number(senderCand.zone.id),
+    senderSubzoneId: Number(senderCand.subzone.id),
+    recipientZoneId: Number(cand.zone.id),
+    recipientSubzoneId: Number(cand.subzone.id),
     recipientName: order.customer_name,
-    recipientAddress: address || '—',
+    recipientAddress: params.address || `${cand.subzone.name} - ${cand.zone.name}`,
     refNumber: `ORD-${order.id}`,
-    // سعر المنتج فقط؛ الشركة تضيف سعر الشحن افتراضيًا. في محاولة SKU
-    // يكون السعر داخل shipmentProducts، وفي الرجوع يكون price في الأعلى.
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
     senderAddress: '.', senderMobile: /^\+?[\d\s-]{7,20}$/.test(String(deliveryCredentials().username || '')) ? deliveryCredentials().username : undefined,
@@ -1531,38 +1528,57 @@ async function shipOrder(order, params, actor) {
   db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
     VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
   let created = null; let lastErr = null;
-  for (const recipientMobile of phoneFormats) {
+  const triedPairs = []; let zoneRejection = null;
+  for (const { senderCand, cand } of pairAttempts) {
+    const shipmentInputs = buildInputsFor(senderCand, cand);
     try {
       try {
         created = await client.createShipment({
-          ...shipmentInputs.withSku, recipientMobile,
+          ...shipmentInputs.withSku, recipientMobile: phoneFormats[0],
         });
       } catch (e) {
         if (!isShipmentProductRejection(e)) throw e;
         created = await client.createShipment({
-          ...shipmentInputs.fallback, recipientMobile,
+          ...shipmentInputs.fallback, recipientMobile: phoneFormats[0],
         });
       }
-      break;
     } catch (e) {
       lastErr = e;
-      if (/recipient ?mobile|رقم هاتف/i.test(e.message) && e.status === 400) continue;
-      // رفض تحقق صريح = لم تُنشأ شحنة: تُمسح المحاولة ويُسمح بالتصحيح.
-      // غيره (مهلة/شبكة/502) غامض: تبقى المحاولة مانعة للتكرار.
+      if (isZoneRejection(e)) {
+        zoneRejection = e;
+        triedPairs.push(`مرسل ${senderCand.zone.id}/${senderCand.subzone.id} ← ${cand.zone.name}/${cand.subzone.name} (${cand.zone.id}/${cand.subzone.id})`);
+        continue;
+      }
       if (e.status === 400 || e.phase === 'login') {
         db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
       } else {
         db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
           .run(String(e.message || '').slice(0, 500), nowIso(), order.id);
       }
-      // خطأ بلا status من عميل الشركة لا يظهر «خطأ داخلي» مجهولًا:
-      // النتيجة غامضة، المحاولة باقية مانعة للتكرار، والرسالة واضحة.
       if (!e.status) {
         console.error(`خطأ غير مصنف عند رفع الطلب ${order.id} لشركة التوصيل:`, e);
         throw httpError(502, `الطلب ${order.id}: تعذر تأكيد نتيجة الرفع عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة لحسم المحاولة بمرجع ORD-${order.id}`);
       }
       throw e;
     }
+    if (created) {
+      senderZone = senderCand;
+      zoneObj = cand.zone; subzoneObj = cand.subzone;
+      zoneId = Number(cand.zone.id); subzoneId = Number(cand.subzone.id);
+      zoneName = String(cand.zone.name).trim();
+      subzoneName = String(cand.subzone.name).trim();
+      if (!params.address) address = `${subzoneName} - ${zoneName}`;
+      db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
+        zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
+        .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      order.wilaya = zoneName; order.commune = subzoneName;
+      order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
+      break;
+    }
+  }
+  if (!created && zoneRejection) {
+    db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
+    throw httpError(400, `الطلب ${order.id}: شركة التوصيل رفضت منطقة كل الأزواج المجرّبة عند الإنشاء [${triedPairs.join('؛ ')}] — ${zoneRejection.message}`);
   }
   if (!created) {
     db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
@@ -3165,7 +3181,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 307 });
+      return sendJson(res, 200, { ok: true, version: 308 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
