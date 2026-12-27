@@ -14,6 +14,15 @@ const JS = ['app.js', 'boot-route.js', 'boot-skeleton.js', 'bootstrap-early.js',
   'login-early.js', 'pricing.js', 'signup.js', 'sw.js'];
 const CSS = ['styles.css', 'brand.css', 'brand-dark.css'];
 const HTML = ['index.html', 'landing.html', 'pricing.html', 'signup.html'];
+// v312: إصدار الأصول يتبع إصدار الخادم دائمًا؛ بقاء ?v= قديم مع
+// immutable cache كان يخفي أزرارًا جديدة رغم دفعها (زر حذف الشركة).
+const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
+  .match(/ok: true, version: (\d+)/)?.[1];
+if (!VERSION) throw new Error('server version not found');
+const stampAssets = (s) => s
+  .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup)\.js\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/(styles\.css\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/korvex-shell-v\d+/g, `korvex-shell-v${VERSION}`);
 
 // إزالة تعليقات CSS مع احترام السلاسل النصية
 function stripCssComments(css) {
@@ -38,7 +47,7 @@ function stripCssComments(css) {
 }
 
 for (const file of JS) {
-  const code = readFileSync(join(SRC, file), 'utf8');
+  const code = stampAssets(readFileSync(join(SRC, file), 'utf8'));
   const result = await minify(code, {
     compress: { passes: 2 },
     mangle: { toplevel: true },
@@ -66,7 +75,7 @@ for (const file of CSS) {
 }
 for (const file of HTML) {
   const html = readFileSync(join(SRC, file), 'utf8');
-  const out = html.replace(/<!--[\s\S]*?-->/g, '');
+  const out = stampAssets(html.replace(/<!--[\s\S]*?-->/g, ''));
   writeFileSync(join(OUT, file), out);
   console.log(`${file}: ${html.length} -> ${out.length}`);
 }
