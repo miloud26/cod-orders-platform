@@ -49,10 +49,10 @@ check('ثوابت كل رفع: FDP تسليم الطرد، فتح مسموح Y،
 
 const serverJs = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const productsJs = readFileSync(new URL('../src/products.js', import.meta.url), 'utf8');
-check('لا بناء للاحقة كمية في الخادم أو الحمولة، وhealth v354',
+check('لا بناء للاحقة كمية في الخادم أو الحمولة، وhealth v357',
   !serverJs.includes('- كمية x${') && !productsJs.includes('quantitySuffix')
     && serverJs.includes('quantity: order.quantity')
-    && serverJs.includes('version: 354'));
+    && serverJs.includes('version: 357'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ كمية الشحنة في حقل API v353 ناجح');
 process.exit(failures ? 1 : 0);
