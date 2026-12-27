@@ -19,7 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES } from './src/work-monitor.js';
-import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, normalizeTelegramFeatures } from './src/telegram.js';
+import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeatureConditions, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
@@ -863,7 +863,7 @@ const workMonitorTelegramAttempts = new Map();
 function workMonitorState(user = null) {
   try {
     autoHideCancelledOrders(db);
-    const state = evaluateWorkMonitor(db, { user, presence: presenceSeen, workspaceId: activeWorkspaceId });
+    const state = evaluateWorkMonitor(db, { user, presence: presenceSeen, workspaceId: activeWorkspaceId, conditions: telegramFeaturesForWorkspace(mainDb, activeWorkspaceId) });
     const telegram = publicTelegramStatus(mainDb, activeWorkspaceId);
     const telegramChatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
       || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
@@ -945,14 +945,51 @@ function notifyEvent(event) {
     if (event.dedupeKey && !createdAny) return;
     // تيليغرام حسب خصائص صاحب البزنس المحفوظة في قاعدة البيانات:
     // لا يُرسل إلا ما فعّله بنفسه في بوب أب ربط تيليغرام.
+    // كل حدث لخاصيته: التسليم والتعذر والرجوع والخروج للتوصيل خصائص
+    // مستقلة، ومعلومات الشركة العامة لما عداها، فلا رسالتان لحدث واحد.
     const telegramFeature = { new_order: 'new_orders', carrier_update: 'carrier_updates',
-      carrier_delivered: 'carrier_updates', carrier_returned: 'carrier_updates',
-      carrier_failed: 'carrier_updates', order_status: 'status_changes',
+      carrier_delivered: 'shipment_delivered', carrier_returned: 'shipment_returned',
+      carrier_failed: 'shipment_failed', carrier_out: 'shipment_out_for_delivery',
+      order_status: 'status_changes',
       payout: 'payouts', deferred_due: 'deferred_confirmed' }[event.type];
     if (telegramFeature && telegramFeatureEnabled(mainDb, activeWorkspaceId, telegramFeature)) {
-      const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
-      if (chatId) void sendTelegramNotification(`${event.title}\n${event.body || ''}`, process.env, chatId)
-        .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
+      const cond = telegramFeatureConditions(mainDb, activeWorkspaceId, telegramFeature);
+      // الشروط الديناميكية التي ملأها صاحب البزنس تحكم الإرسال فعلًا.
+      const ids = (Array.isArray(event.orderIds) && event.orderIds.length ? event.orderIds
+        : event.entity === 'order' && Number(event.entityId) ? [Number(event.entityId)] : [])
+        .map(Number).filter(Boolean);
+      let refs = [];
+      try {
+        refs = ids.map((id) => db.prepare(`SELECT o.id, o.phone, o.quantity,
+            COALESCE((SELECT cs.code FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id ORDER BY cs.company_created_at DESC LIMIT 1),
+              (SELECT sh.code FROM shipments sh WHERE sh.order_id=o.id AND sh.code<>'' LIMIT 1), '') AS tracking_code,
+            (SELECT cs.attempts FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id ORDER BY cs.company_created_at DESC LIMIT 1) AS attempts,
+            (SELECT COALESCE(cs.delivered_amount, cs.price) FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id ORDER BY cs.company_created_at DESC LIMIT 1) AS amount
+          FROM orders o WHERE o.id=?`).get(id)).filter(Boolean);
+        if (!refs.length && event.entity === 'shipment' && event.entityId) {
+          const cs = db.prepare('SELECT code AS tracking_code, recipient_mobile AS phone, attempts FROM company_shipments WHERE code=?')
+            .get(String(event.entityId));
+          if (cs) refs = [{ id: null, ...cs }];
+        }
+      } catch { refs = []; }
+      let pass = true;
+      if (telegramFeature === 'shipment_failed' && cond.minAttempts > 0)
+        pass = refs.some((r) => Number(r.attempts || 0) >= cond.minAttempts);
+      if (telegramFeature === 'shipment_delivered' && cond.minAmount > 0)
+        pass = refs.some((r) => Number(r.amount || 0) >= cond.minAmount);
+      if (telegramFeature === 'new_orders' && cond.minQuantity > 1)
+        pass = refs.some((r) => Number(r.quantity || 1) >= cond.minQuantity);
+      if (telegramFeature === 'payouts' && cond.minAmount > 0)
+        pass = Number(event.amount || 0) >= cond.minAmount;
+      const chatId = pass ? telegramChatIdForWorkspace(activeWorkspaceId) : '';
+      if (chatId) {
+        // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
+        // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
+        const refLines = refs.map((r) => `${r.id ? `#${r.id} · ` : ''}هاتف: ${r.phone || '—'}${r.tracking_code ? ` · كود التتبع: ${r.tracking_code}` : ''}`);
+        const text = `${event.title}\n${event.body || ''}${refLines.length ? `\n${refLines.join('\n')}` : ''}`;
+        void sendTelegramNotification(text, process.env, chatId)
+          .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
+      }
     }
     // حدث مكرر بمفتاح ثابت لم يُنشئ أي إشعار: لا بانر ولا صوت ثانية.
     // والإشعار داخل المنصة فقط (بانر + جرس + صوت) بأمر ميلود
@@ -2240,7 +2277,7 @@ function recordDetectedCompanyPayout(candidates) {
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId);
-  if (payout) notifyEvent({ type: 'payout', title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}`, roles: ['admin'] });
+  if (payout) notifyEvent({ type: 'payout', amount, title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}`, roles: ['admin'] });
   return payout;
 }
 function processPendingCompanyPayouts() {
@@ -2459,7 +2496,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           const delivered = r.status.code === 'DTR';
           const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
           notifyEvent({
-            type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : failed ? 'carrier_failed' : 'carrier_update',
+            type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : failed ? 'carrier_failed' : r.status.code === 'OTD' ? 'carrier_out' : 'carrier_update',
             title: delivered ? 'تم التسليم' : failed ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
             body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${r.status?.name || r.status.code}${r.recipientName ? ' — ' + r.recipientName : ''}`,
             url: '/shipments', tag: `shipment-${r.code}-${r.status.code}`,
@@ -3594,7 +3631,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 376 });
+      return sendJson(res, 200, { ok: true, version: 377 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4233,7 +4270,7 @@ const server = createServer(async (req, res) => {
         const courierNote = notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder});
         if (courierNote?.created && telegramFeatureEnabled(mainDb, activeWorkspaceId, 'courier_notes')) {
           const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
-          if (chatId) void sendTelegramNotification(`ملاحظة ساعي جديدة\n${whCode}: ${String(body.notes).slice(0, 300)}`, process.env, chatId)
+          if (chatId) void sendTelegramNotification(`ملاحظة ساعي جديدة\n${linkedOrder?.id ? `#${linkedOrder.id} · هاتف: ${linkedOrder.phone || '—'} · ` : ''}كود التتبع: ${whCode}: ${String(body.notes).slice(0, 300)}`, process.env, chatId)
             .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
         }
       }
@@ -4242,7 +4279,7 @@ const server = createServer(async (req, res) => {
         const delivered = body.shipmentStatusCode === 'DTR';
         const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
         notifyEvent({
-          type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : body.shipmentStatusCode === 'DEX' ? 'carrier_failed' : 'carrier_update',
+          type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : body.shipmentStatusCode === 'DEX' ? 'carrier_failed' : body.shipmentStatusCode === 'OTD' ? 'carrier_out' : 'carrier_update',
           title: delivered ? 'تم التسليم' : body.shipmentStatusCode === 'DEX' ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
           body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[body.shipmentStatusCode] || body.shipmentStatusCode}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
           url: '/shipments', tag: `shipment-${whCode}-${body.shipmentStatusCode}`,
@@ -5753,7 +5790,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 376, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 377, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

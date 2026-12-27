@@ -2,27 +2,49 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export const TELEGRAM_BOT_USERNAME = 'korvex_platform_bot';
 // خصائص تيليغرام التي يفعّلها/يعطّلها صاحب البزنس من بوب أب الربط؛
-// تُحفظ اختياراته في قاعدة البيانات ولا تُرسل إلا المفعّلة منها.
-export const TELEGRAM_FEATURES = [
-  'new_idle', 'confirmed_unuploaded', 'deferred_confirmed', 'callback_due',
-  'other_statuses', 'new_orders', 'carrier_updates', 'status_changes',
-  'courier_notes', 'payouts',
-];
-export const TELEGRAM_DEFAULT_FEATURES = Object.freeze({
-  new_idle: true, confirmed_unuploaded: true, deferred_confirmed: true,
-  callback_due: true, other_statuses: true, new_orders: false,
-  carrier_updates: false, status_changes: false, courier_notes: false,
-  payouts: false,
+// لا شروط ثابتة: كل إجراء بشروط ديناميكية يملؤها صاحب البزنس حسب
+// عمله (دقائق/ساعات/عدد/محاولات/مبلغ)، تُحفظ في قاعدة البيانات
+// ولا تُرسل إلا المفعّلة منها وبالشروط التي ضبطها هو.
+const P = (def, min, max) => ({ default: def, min, max });
+export const TELEGRAM_FEATURE_DEFS = Object.freeze({
+  new_idle: { enabled: true, params: { minutes: P(60, 5, 1440) } },
+  confirmed_unuploaded: { enabled: true, params: { minutes: P(60, 5, 1440), minCount: P(1, 1, 500) } },
+  deferred_confirmed: { enabled: true, params: { minutes: P(60, 0, 1440) } },
+  callback_due: { enabled: true, params: { minutes: P(60, 0, 1440) } },
+  other_statuses: { enabled: true, params: { hours: P(6, 1, 72) } },
+  shipment_failed: { enabled: true, params: { minAttempts: P(0, 0, 20) } },
+  shipment_delivered: { enabled: false, params: { minAmount: P(0, 0, 1000000) } },
+  shipment_returned: { enabled: false, params: {} },
+  shipment_out_for_delivery: { enabled: false, params: {} },
+  shipment_stuck: { enabled: true, params: { hours: P(48, 1, 720), attempts: P(3, 1, 20), modeAny: P(1, 0, 1) } },
+  shipment_no_update: { enabled: false, params: { hours: P(24, 1, 720) } },
+  low_stock: { enabled: false, params: { maxQty: P(1, 0, 100000) } },
+  new_orders: { enabled: false, params: { minQuantity: P(1, 1, 1000) } },
+  carrier_updates: { enabled: false, params: {} },
+  status_changes: { enabled: false, params: {} },
+  courier_notes: { enabled: false, params: {} },
+  payouts: { enabled: false, params: { minAmount: P(0, 0, 1000000) } },
 });
+export const TELEGRAM_FEATURES = Object.keys(TELEGRAM_FEATURE_DEFS);
 export function normalizeTelegramFeatures(input) {
-  const out = { ...TELEGRAM_DEFAULT_FEATURES };
-  if (input && typeof input === 'object') {
-    for (const key of TELEGRAM_FEATURES) {
-      if (key in input) out[key] = !!input[key];
+  const out = {};
+  for (const [key, def] of Object.entries(TELEGRAM_FEATURE_DEFS)) {
+    const raw = input && typeof input === 'object' ? input[key] : undefined;
+    const entry = { enabled: def.enabled };
+    for (const [param, spec] of Object.entries(def.params)) entry[param] = spec.default;
+    if (typeof raw === 'boolean') entry.enabled = raw;
+    else if (raw && typeof raw === 'object') {
+      if ('enabled' in raw) entry.enabled = !!raw.enabled;
+      for (const [param, spec] of Object.entries(def.params)) {
+        const v = Number(raw[param]);
+        if (Number.isFinite(v)) entry[param] = Math.min(spec.max, Math.max(spec.min, v));
+      }
     }
+    out[key] = entry;
   }
   return out;
 }
+export const TELEGRAM_DEFAULT_FEATURES = Object.freeze(normalizeTelegramFeatures(null));
 const parseFeatures = (json) => {
   try { return normalizeTelegramFeatures(JSON.parse(json || '{}')); }
   catch { return { ...TELEGRAM_DEFAULT_FEATURES }; }
@@ -83,13 +105,18 @@ export function createTelegramLinkCode(mainDb, { workspaceId, ownerUsername = ''
 
 export function telegramFeaturesForWorkspace(mainDb, workspaceId) {
   const link = telegramLinkForWorkspace(mainDb, workspaceId);
-  return link ? parseFeatures(link.features_json) : { ...TELEGRAM_DEFAULT_FEATURES };
+  return link ? parseFeatures(link.features_json) : normalizeTelegramFeatures(null);
+}
+// شروط خاصية واحدة كما ضبطها صاحب البزنس (أو الافتراضية).
+export function telegramFeatureConditions(mainDb, workspaceId, feature) {
+  return telegramFeaturesForWorkspace(mainDb, workspaceId)[feature]
+    || normalizeTelegramFeatures(null)[feature] || { enabled: false };
 }
 export function telegramFeatureEnabled(mainDb, workspaceId, feature) {
   if (!TELEGRAM_FEATURES.includes(feature)) return false;
   // مساحة المنصة الرئيسية بلا ربط بوت لكن بمحادثة بيئة قديمة:
   // تبقى خصائص مراقبة العمل الافتراضية كما كانت قبل الخصائص.
-  return !!telegramFeaturesForWorkspace(mainDb, workspaceId)[feature];
+  return !!telegramFeatureConditions(mainDb, workspaceId, feature).enabled;
 }
 
 export function telegramLinkForWorkspace(mainDb, workspaceId) {

@@ -17,8 +17,8 @@ CREATE TABLE orders(id INTEGER PRIMARY KEY,customer_name TEXT,phone TEXT,product
   worked_at TEXT,confirmed_at TEXT,cancelled_at TEXT,deferred_upload_at TEXT,callback_at TEXT,
   hidden_from_table INTEGER DEFAULT 0);
 CREATE TABLE order_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER,type TEXT,from_value TEXT,to_value TEXT,actor_id INTEGER,created_at TEXT);
-CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER);
-CREATE TABLE company_shipments(code TEXT PRIMARY KEY,ref_number TEXT);
+CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER,code TEXT DEFAULT '');
+CREATE TABLE company_shipments(code TEXT PRIMARY KEY,ref_number TEXT,status_code TEXT DEFAULT '',status_name TEXT DEFAULT '',attempts INTEGER,company_created_at TEXT,company_updated_at TEXT,updated_at TEXT,recipient_mobile TEXT DEFAULT '');
 INSERT INTO users VALUES(1,'owner','صاحب الشغل','ADM-1','','admin',1,1,NULL,'2026-01-01');
 INSERT INTO users VALUES(2,'sara','Sara','CONF-004','CONF-004','confirmation',1,1,NULL,'2026-01-01');
 `);
@@ -88,5 +88,5 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(app.includes('id="work-monitor-form"') && app.includes('work-monitor-timezone'), 'بطاقة وقت العمل والمنطقة الزمنية في الإعدادات');
 ok(app.includes('askCallbackAt') && server.includes('اختر تاريخ إعادة الاتصال المتفق عليه مع الزبون'), 'بوب أب تاريخ إعادة الاتصال للمؤجلة مفردًا وجماعيًا وخادمًا');
 ok(app.includes('isCancelledExpired') && app.includes('24 * 3600000'), 'الملغاة تختفي من الواجهة والفقاعة بعد 24 ساعة');
-ok(server.includes('workMonitor: workMonitorState(user)') && server.includes('version: 376'), 'الحالة تصل bootstrap ونبضة الحضور في v371');
+ok(server.includes('workMonitor: workMonitorState(user)') && server.includes('version: 377'), 'الحالة تصل bootstrap ونبضة الحضور في v371');
 console.log(`\n${n} فحصًا ناجحًا`);

@@ -18,7 +18,7 @@ const a = createTelegramLinkCode(db, { workspaceId: 2, ownerUsername: 'shop-a', 
 ok(/^KORVEX-[A-F0-9]{6}-[A-F0-9]{6}-[A-F0-9]{6}$/.test(a.code), 'الكود الوحيد بصيغة تُنسخ وتُلصق في البوت');
 ok(!JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all()).includes(a.code),
   'الكود لا يُخزن صريحًا في قاعدة البيانات');
-ok(a.features.new_orders && !a.features.confirmed_unuploaded && !('bogus' in a.features),
+ok(a.features.new_orders.enabled && !a.features.confirmed_unuploaded.enabled && !('bogus' in a.features),
   'الخصائص المختارة تُطبّع وتُحفظ مع العملية');
 
 // البوت يتحقق من الكود وصاحبه حتى بلا شرطات/حروف صغيرة
@@ -28,7 +28,7 @@ ok(link?.workspace_id === 2 && link.chat_id === '111', 'البوت تعرّف ع
 ok(telegramFeatureEnabled(db, 2, 'new_orders') && telegramFeatureEnabled(db, 2, 'carrier_updates')
   && !telegramFeatureEnabled(db, 2, 'confirmed_unuploaded') && !telegramFeatureEnabled(db, 2, 'payouts'),
   'الإشعارات حسب الاختيارات المحفوظة في قاعدة البيانات');
-ok(publicTelegramStatus(db, 2, {}).linked && publicTelegramStatus(db, 2, {}).features.new_orders,
+ok(publicTelegramStatus(db, 2, {}).linked && publicTelegramStatus(db, 2, {}).features.new_orders.enabled,
   'المنصة تظهر تم الربط والخصائص المفعّلة');
 ok(!consumeTelegramLinkCode(db, a.code, { chatId: '999', now }), 'الكود لشخص واحد وعملية واحدة فقط');
 
@@ -40,7 +40,7 @@ consumeTelegramLinkCode(db, b.code, { chatId: '111', telegramUsername: 'owner_a'
 ok(!telegramFeatureEnabled(db, 2, 'new_orders') && telegramFeatureEnabled(db, 2, 'payouts'),
   'بعد التعديل والتحقق تتحدث الخصائص في قاعدة البيانات');
 ok(telegramLinkForWorkspace(db, 2).chat_id === '111', 'التعديل لا يفقد الربط');
-ok(normalizeTelegramFeatures(null).new_idle === true, 'الافتراضي خصائص مراقبة العمل مفعّلة');
+ok(normalizeTelegramFeatures(null).new_idle.enabled === true, 'الافتراضي خصائص مراقبة العمل مفعّلة');
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
@@ -57,5 +57,5 @@ ok(server.includes('normalizeTelegramFeatures(body.features)')
   'الخادم يحفظ الخصائص ولا يرسل إلا المفعّلة');
 ok(wm.includes("feature: 'new_idle'") && wm.includes("feature: 'other_statuses'"),
   'أحداث مراقبة العمل موسومة بخصائصها');
-ok(server.includes('version: 376'), 'health v376');
+ok(server.includes('version: 377'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);
