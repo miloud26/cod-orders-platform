@@ -80,7 +80,13 @@ const notificationScope=(db,user)=>{
   if(user.role==='admin')return{sql:`((user_id=? AND user_identity=?) OR (user_id IS NULL AND (role='' OR role='admin')))${daySql}`,args:[user.id,identity,...dayArgs]};
   return{sql:`(user_id=? AND user_identity=?)${daySql}`,args:[user.id,identity,...dayArgs]};
 };
-export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}){
+// تنبيهات النظام الداخلية (فشل نسخ Turso وما شابه) لا تُعرض أبدًا:
+// لا في الاعلانات ولا في الإشعارات ولا الشارة ولا البانر ولا الصوت.
+// مكانها سجل الخادم فقط، فلا تُنشأ هنا أصلًا، والقديم منها يُحجب
+// من القائمة حتى لا يظهر بعد التحديث.
+export const SYSTEM_NOTIFICATION_TYPES = new Set(['db_backup_failed']);
+export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
+  if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   ensureCrmTables(db);
   const identity=userId?userIdentityOf(db,userId):null;
   const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
@@ -89,18 +95,24 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
 }
 export function listNotifications(db,user,limit=100){
   ensureCrmTables(db); const scope=notificationScope(db,user);
-  return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}
-    ORDER BY id DESC LIMIT ?`).all(...scope.args,Math.min(200,limit));
+  const hidden=[...SYSTEM_NOTIFICATION_TYPES];
+  const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
+  return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}${hiddenSql}
+    ORDER BY id DESC LIMIT ?`).all(...scope.args,...hidden,Math.min(200,limit));
 }
 export function markNotificationsRead(db,user,ids=null){
   ensureCrmTables(db); const scope=notificationScope(db,user);
+  // تنبيهات النظام محجوبة أصلًا؛ تعليم الكل كمقروء لا يمسّها ولا
+  // تُحسب في أي عدّاد ظاهر.
+  const hidden=[...SYSTEM_NOTIFICATION_TYPES];
+  const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
   if(Array.isArray(ids)&&ids.length){
     const q=ids.map(()=>'?').join(',');
-    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND ${scope.sql}`)
-      .run(nowIso(),...ids.map(Number),...scope.args).changes;
+    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
+      .run(nowIso(),...ids.map(Number),...scope.args,...hidden).changes;
   }
-  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}`)
-    .run(nowIso(),...scope.args).changes;
+  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}${hiddenSql}`)
+    .run(nowIso(),...scope.args,...hidden).changes;
 }
 export async function sendTelegramNotification(text,env=process.env){
   const token=env.TELEGRAM_BOT_TOKEN||'', chatId=env.TELEGRAM_CHAT_ID||'';

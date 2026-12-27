@@ -447,19 +447,10 @@ async function backupDb() {
   const result = await tursoBackupNow(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
   if (!result.ok) {
-    // تنبيه فشل النسخ للمدير داخل المنصة وPush، بلا بطاقة واجهة
-    // جديدة؛ مرة كل ساعة لنفس الخطأ حتى لا يغرق التنبيهات.
-    try {
-      const hour = new Date().toISOString().slice(0, 13);
-      const created = createNotification(db, { role: 'admin', type: 'db_backup_failed',
-        title: 'فشل نسخ قاعدة البيانات الاحتياطي',
-        body: `تعذر النسخ إلى Turso: ${String(result.error || 'خطأ غير معروف').slice(0, 300)}`,
-        url: '/overview', entity: 'database', entityId: 'turso',
-        dedupeKey: `db-backup-failed:${hour}:${String(result.error || '').slice(0, 80)}` }).created;
-      if (created) notifyPushLater({ title: 'فشل نسخ قاعدة البيانات الاحتياطي',
-        body: String(result.error || 'تعذر النسخ إلى Turso').slice(0, 160),
-        url: '/overview', tag: 'db-backup-failed', roles: ['admin'] });
-    } catch (e) { console.warn('تعذر تنبيه فشل النسخ:', e.message); }
+    // فشل النسخ تنبيه نظام داخلي: سجل الخادم فقط، لا يُعرض أبدًا
+    // في الاعلانات ولا الإشعارات ولا Push (أمر ميلود 2026-12-27).
+    console.warn('فشل نسخ قاعدة البيانات الاحتياطي إلى Turso:',
+      String(result.error || 'خطأ غير معروف').slice(0, 300));
   }
   return result;
 }
@@ -3240,7 +3231,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 322 });
+      return sendJson(res, 200, { ok: true, version: 323 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4105,7 +4096,7 @@ const server = createServer(async (req, res) => {
         .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 500);
       const extra=[
         ...db.prepare('SELECT id,action,entity,entity_id,details,created_at FROM automation_runs ORDER BY id DESC LIMIT 200').all().map(r=>({...r,actor:'النظام',actor_name:'النظام',actor_code:'',role:'automation',source:'automation'})),
-        ...db.prepare('SELECT id,type AS action,entity,entity_id,(title||\' — \'||body) AS details,created_at FROM notifications ORDER BY id DESC LIMIT 200').all().map(r=>({...r,actor:'النظام',actor_name:'النظام',actor_code:'',role:'notification',source:'notification'})),
+        ...db.prepare("SELECT id,type AS action,entity,entity_id,(title||' — '||body) AS details,created_at FROM notifications WHERE type<>'db_backup_failed' ORDER BY id DESC LIMIT 200").all().map(r=>({...r,actor:'النظام',actor_name:'النظام',actor_code:'',role:'notification',source:'notification'})),
         ...db.prepare('SELECT id,status AS action,\'order\' AS entity,CAST(order_id AS TEXT) AS entity_id,(\'إعادة اتصال: \'||status||\' · \'||due_at||\' · \'||state) AS details,created_at FROM callback_reminders ORDER BY id DESC LIMIT 200').all().map(r=>({...r,actor:'النظام',actor_name:'النظام',actor_code:'',role:'callback',source:'callback'}))];
       const all=[...merged,...extra].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,1000)
         .filter(r=>!q||JSON.stringify(r).toLowerCase().includes(q.toLowerCase()));
