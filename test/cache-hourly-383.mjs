@@ -15,7 +15,7 @@ const build = read('scripts', 'build-frontend.mjs');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v383', server.includes('version: 383'));
+check('health v383', server.includes('version: 384'));
 check('الحذف كل ساعة حرفيًا', hourly.includes('var HOUR_MS = 60 * 60 * 1000;')
   && hourly.includes('Date.now() - lastPurgeAt() >= HOUR_MS'));
 check('فحص كل دقيقة ومع العودة للتبويب والشبكة',
@@ -61,8 +61,8 @@ check('الحقول المخفية لا تمنع التحديث أبدًا',
 check('فحص ثانٍ للعمل الجديد أثناء الحذف',
   app.includes("if ($('#modal-root')?.children.length || hasUnsavedWork()) return;"));
 check('الحزمة المنشورة تحمل النظام', existsSync(join(ROOT, 'public', 'cache-hourly.js'))
-  && read('public', 'index.html').includes('/cache-hourly.js?v=383')
-  && read('public', 'sw.js').includes('korvex-shell-v383'));
+  && read('public', 'index.html').includes('/cache-hourly.js?v=384')
+  && read('public', 'sw.js').includes('korvex-shell-v384'));
 
 console.log(`cache-hourly-383: ${n - bad}/${n}`);
 if (bad) process.exit(1);

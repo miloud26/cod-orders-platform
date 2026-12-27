@@ -79,16 +79,16 @@ ok(!Object.keys(st.bubbleAlerts).length && !st.orderBubbleAllAlert
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(app.includes("workShipmentBubbleAlert(value === 'in-transit' ? 'all' : value)")
-  && app.includes("workShipmentBubbleAlert('all')")
-  && app.includes('workShipmentBubbleAlert(c)'),
-  'فقاعات التتبع للمدير والعامل مربوطة بالأنيميشن');
-ok(app.includes('workShipmentWorkerBubbleAlert(value)')
+ok(app.includes("workShipmentCountBubbleAlert(value === 'in-transit' ? cs : cs.filter((x) => x.status_code === value))")
+  && app.includes('workShipmentCountBubbleAlert(cs)')
+  && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))'),
+  'فقاعات التتبع للمدير والعامل مربوطة بالأنيميشن حسب شحنات عددها');
+ok(app.includes('workShipmentCountBubbleAlert(rows)')
   && app.includes('workAnimatedShipment(x)'),
   'فقاعة عامل التتبع وصف/بطاقة الشحنة مربوطتان');
 ok(app.includes("['orders', 'product', 'overview', 'shipments']"),
   'نبضة الحضور تحدّث صفحة التتبع في مكانها عند تغيّر الأنيميشن');
 ok(css.includes('.status-pill.work-monitor-pulse') && css.includes('opacity: 1'),
   'الفقاعة المحتاجة انتباهًا واضحة ولو غير مختارة');
-ok(server.includes('version: 383'), 'health v381');
+ok(server.includes('version: 384'), 'health v381');
 console.log(`\n${n} فحصًا ناجحًا`);

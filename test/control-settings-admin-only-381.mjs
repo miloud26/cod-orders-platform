@@ -10,7 +10,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.error('FAIL', name); } else console.log('ok', name); };
 
-check('health v381', server.includes('version: 383'));
+check('health v381', server.includes('version: 384'));
 
 // بطاقات التحكم في الإعدادات للمدير فقط في الواجهة، وبطاقة واحدة
 // لخصائص التتبع لا مكررة.
@@ -40,9 +40,9 @@ check('حالة المراقبة لغير المدير بلا config/tracking/te
 
 // الظهور للعامل والمدير: أنيميشن الفقاعات والإشعارات بلا بوابة دور.
 check('أنيميشن فقاعات الطلبيات بلا بوابة دور (عامل ومدير)',
-  app.includes("const workBubbleAlert = (status) => workMonitorActive()")
-  && app.includes("workBubbleAlert(value) ? ' work-monitor-pulse' : ''")
-  && !app.includes('isAdmin() && workBubbleAlert'));
+  app.includes("const workCountBubbleAlert = (rows) => workMonitorActive()")
+  && app.includes("workCountBubbleAlert(represented) ? ' work-monitor-pulse' : ''")
+  && !app.includes('isAdmin() && workCountBubbleAlert'));
 check('إشعارات المنصة تصل العامل والمدير (حصر العامل بطلبياته فقط)',
   server.includes("const roles = event.roles || ['admin', 'confirmation'];")
   && server.includes('scopedWorkerIds'));

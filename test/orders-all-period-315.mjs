@@ -28,7 +28,7 @@ check('جدول الطلبيات كل الوقت بلا فلتر فترة',
     && section.includes("bubble('', L('الكل (كل الوقت)', 'All (all time)'), base.length"));
 check('الحزمة المنشورة فيها شرط الحذف وكل الوقت',
   bundle.includes('الكل (كل الوقت)') && bundle.includes('dorvilo-orders-summary'));
-check('health v365', server.includes('version: 383'));
+check('health v365', server.includes('version: 384'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ طلبيات الكل v315 ناجح');
 process.exit(failures ? 1 : 0);

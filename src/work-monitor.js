@@ -207,6 +207,7 @@ export function evaluateWorkMonitor(db, {
   const empty = { config: cfg, tracking: trk, active: active && trk.enabled,
     workTimeActive: active, serverNow: now.toISOString(),
     priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {},
+    bubbleAttentionOrderIds: [], bubbleAttentionShipmentCodes: [],
     orderBubbleAllAlert: false, shipmentBubbleAlerts: {},
     shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [],
     telegramEvents: [], counts: {} };
@@ -236,8 +237,10 @@ export function evaluateWorkMonitor(db, {
   const visibleToUser = (o) => !user || user.role === 'admin'
     || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => Number(id) === Number(user.id));
   const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],
-    bubbleAlerts: {}, orderBubbleAllAlert: false, shipmentBubbleAlerts: {},
-    shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [],
+    bubbleAlerts: {}, bubbleAttentionOrderIds: [],
+    bubbleAttentionShipmentCodes: [], orderBubbleAllAlert: false,
+    shipmentBubbleAlerts: {}, shipmentWorkerBubbleAlerts: {},
+    animatedShipmentCodes: [],
     telegramEvents: [], counts: {} };
   const platform = (event) => {
     if (!createPlatformNotifications || !trk.platformNotifications) return;
@@ -252,6 +255,11 @@ export function evaluateWorkMonitor(db, {
     if (trk.bubbleAnimation) {
       result.bubbleAlerts[status] = true;
       result.orderBubbleAllAlert = true;
+      // v384: معرفات الطلبيات المحتاجة نفسها، حتى تحرّك الواجهة
+      // فقاعة العدد التي تحتوي هذه الطلبية حرفيًا فقط — منتجًا
+      // وحالةً وعددًا — لا كل فقاعات الموقع بتنبيه عام واحد.
+      if (!result.bubbleAttentionOrderIds.includes(order.id))
+        result.bubbleAttentionOrderIds.push(order.id);
     }
     if (trk.rowAnimation && !result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
   };
@@ -489,6 +497,8 @@ export function evaluateWorkMonitor(db, {
       result.shipmentBubbleAlerts[s.status_code] = true;
       result.shipmentWorkerBubbleAlerts.all = true;
       result.shipmentWorkerBubbleAlerts[String(Number(s.assigned_to_id) || 0)] = true;
+      if (!result.bubbleAttentionShipmentCodes.includes(s.code))
+        result.bubbleAttentionShipmentCodes.push(s.code);
     }
     if (trk.rowAnimation && !result.animatedShipmentCodes.includes(s.code))
       result.animatedShipmentCodes.push(s.code);

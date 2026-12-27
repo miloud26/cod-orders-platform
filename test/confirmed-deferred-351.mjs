@@ -29,7 +29,7 @@ check('بوب أب موعد الرفع عند تغيير الحالة', app.incl
   && app.includes('id="deferred-upload-at"') && app.includes('متى يجب رفعها إلى شركة التوصيل'));
 check('إشعار عند فتح المنصة للمستحقة', app.includes('showDeferredDueBanners()')
   && app.includes('حان وقت رفع طلبية مؤكدة مؤجلة'));
-check('أنيميشن خفيف على فقاعة الحالة المستحقة', app.includes('workBubbleAlert(value)')
+check('أنيميشن خفيف على فقاعة الحالة المستحقة', app.includes('workCountBubbleAlert(represented)')
   && css.includes('@keyframes workMonitorPulse') && css.includes('.work-monitor-pulse'));
 check('فقاعة مؤكدة مؤجلة في شريط الحالات', app.includes("'مؤكدة','مؤكدة مؤجلة',"));
 

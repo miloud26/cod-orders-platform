@@ -44,5 +44,5 @@ ok(server.includes('linkedTelegramWorkspaceIds(mainDb)') && server.includes('tel
   'الأتمتة ترسل لكل صاحب بزنس مربوط في محادثته');
 ok(app.includes('id="telegram-link-btn"') && app.includes('حفظ وربط'),
   'زر ربط تيليغرام وبوب أب الخصائص في الإعدادات');
-ok(server.includes('version: 383'), 'الإصدار v373');
+ok(server.includes('version: 384'), 'الإصدار v373');
 console.log(`\n${n} فحصًا ناجحًا`);
