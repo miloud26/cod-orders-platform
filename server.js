@@ -1357,7 +1357,7 @@ async function shipOrder(order, params, actor) {
     // يكون السعر داخل shipmentProducts، وفي الرجوع يكون price في الأعلى.
     priceTypeCode: 'EXCLD',
     paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
-    senderAddress: '.', senderMobile: deliveryCredentials().username,
+    senderAddress: '.', senderMobile: /^\+?[\d\s-]{7,20}$/.test(String(deliveryCredentials().username || '')) ? deliveryCredentials().username : undefined,
     description: `${shipmentDescription}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: params.freeShipping ? 'شحن مجاني' : undefined,
     size: { length: 30, width: 20, height: 10 },
@@ -3006,7 +3006,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 304 });
+      return sendJson(res, 200, { ok: true, version: 305 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5291,11 +5291,15 @@ const server = createServer(async (req, res) => {
       status = 409; message = 'هذه البيانات مسجلة أصلًا، لم يُحفظ شيء جديد';
     } else if (status === 500 && /CHECK constraint|FOREIGN KEY constraint/i.test(message)) {
       status = 400; message = 'بيانات غير صالحة أو مرتبطة بسجل غير موجود، لم يُحفظ شيء';
-    } else if (status >= 500) {
-      // خطأ داخلي غير متوقع: يُسجَّل كاملًا في الخادم ولا يتسرب نصه
-      // (SQL/مسارات/تفاصيل) إلى الواجهة، والرسالة واضحة للمستخدم.
+    } else if (status === 500) {
+      // خطأ داخلي غير متوقع وحده يُخفى نصه (SQL/مسارات/تفاصيل).
+      // أخطاء البوابة المقصودة 502/503 رسائلها واضحة للمستخدم أصلًا
+      // (رفض/تعذر شركة التوصيل) وإخفاؤها كان سبب «خطأ داخلي» المجهول
+      // عند رفع 899 رغم إصلاح v304 (v305).
       console.error(e);
       message = 'حدث خطأ داخلي في الخادم، حاول مجددًا بعد لحظات';
+    } else if (status > 500) {
+      console.error(e);
     }
     if (res.headersSent) return res.end();
     return fail(res, status, message);

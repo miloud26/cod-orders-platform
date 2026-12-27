@@ -49,6 +49,8 @@ export class Accuratess {
         validationText(e?.extensions?.validation) || String(e?.message || 'رفضت شركة التوصيل الطلب')).join('؛ '));
       // رفض تحقق من مدخلاتنا خطأ طلب واضح، وباقي أخطاء الشركة بوابة 502 لا 500
       err.status = gqlErrors.some((e) => e?.extensions?.validation) ? 400 : 502;
+      // تشخيص في لوق الخادم فقط: نص خطأ الشركة وحقول التحقق، بلا أسرار
+      console.error('خطأ GraphQL من شركة التوصيل:', err.message);
       err.graphqlErrors = gqlErrors;
       throw err;
     }
@@ -77,8 +79,9 @@ export class Accuratess {
     try {
       return await this.raw(query, variables);
     } catch (e) {
-      // لا إعادة تنفيذ mutation بعد غموض مصادقة: قد تكون الشركة نفذتها.
-      if (!mutation && /unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
+      // Unauthenticated تعني رفضًا قبل تنفيذ العملية أصلًا، فإعادة الدخول
+      // وإعادة المحاولة مرة واحدة آمنة حتى للـmutation ولا تنشئ شحنة مكررة.
+      if (/unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
       throw e;
     }
   }

@@ -328,6 +328,7 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
     weight: _ignoredWeight,
     piecesCount: _ignoredPiecesCount,
     price: _ignoredPrice,
+    typeCode: _baseTypeCode,
     shipmentProducts: _ignoredShipmentProducts,
     ...common
   } = base || {};
@@ -346,6 +347,7 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, quan
     },
     fallback: {
       ...common,
+      ...(_baseTypeCode ? { typeCode: _baseTypeCode } : {}),
       price: Number(productPrice),
       weight: Number(weight),
       piecesCount: Number(quantity),
@@ -363,7 +365,7 @@ export function isShipmentProductRejection(error) {
     Object.entries(e?.extensions?.validation || {}));
   for (const [key, messages] of entries) {
     const text = (Array.isArray(messages) ? messages : [messages]).join(' ');
-    if (['input.weight', 'input.piecesCount', 'input.price'].includes(key)
+    if (['input.weight', 'input.piecesCount', 'input.price', 'input.typeCode'].includes(key)
       && /محظور|prohibited|not allowed/i.test(text)) return true;
     if (/^input\.shipmentProducts\.\d+\.productId$/.test(key)
       && /PRODUCT_NOT_IN_CUSTOMER_PRODUCTS|غير موجود|not exist|not found/i.test(text)) return true;
