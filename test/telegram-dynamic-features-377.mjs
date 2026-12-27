@@ -10,16 +10,16 @@ const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 // شروط ديناميكية يملؤها صاحب البزنس، لا ثابتة، وتُحصر في حدود آمنة
 const f = normalizeTelegramFeatures({
   shipment_stuck: { enabled: true, hours: 24, attempts: 5, modeAny: 0 },
-  shipment_failed: { enabled: true, minAttempts: 2 },
+  shipment_failed: { enabled: true },
   new_idle: false,
-  confirmed_unuploaded: { enabled: true, minutes: 99999, minCount: 3 },
+  confirmed_unuploaded: { enabled: true, minutes: 99999 },
   bogus: { enabled: true },
 });
 ok(f.shipment_stuck.hours === 24 && f.shipment_stuck.attempts === 5 && f.shipment_stuck.modeAny === 0,
   'شروط الشحنة العالقة كما ملأها صاحب البزنس');
-ok(f.shipment_failed.minAttempts === 2 && f.new_idle.enabled === false,
-  'شرط محاولات تعذر التسليم والتوافق مع القيمة المنطقية القديمة');
-ok(f.confirmed_unuploaded.minutes === 1440 && f.confirmed_unuploaded.minCount === 3 && !('bogus' in f),
+ok(f.shipment_failed.enabled === true && !('minAttempts' in f.shipment_failed) && f.new_idle.enabled === false,
+  'تعذر التسليم بلا شرط زائد والتوافق مع القيمة المنطقية القديمة');
+ok(f.confirmed_unuploaded.minutes === 1440 && !('minCount' in f.confirmed_unuploaded) && !('bogus' in f),
   'الشروط تُحصر في حدودها ولا خاصية مخترعة');
 for (const key of ['shipment_failed', 'shipment_delivered', 'shipment_returned',
   'shipment_out_for_delivery', 'shipment_stuck', 'shipment_no_update', 'low_stock'])
@@ -88,11 +88,11 @@ ok(server.includes("carrier_delivered: 'shipment_delivered'")
   && server.includes("carrier_out: 'shipment_out_for_delivery'"),
   'التسليم والتعذر والرجوع والخروج للتوصيل خصائص مستقلة في الخادم');
 ok(server.includes('conditions: telegramFeaturesForWorkspace')
-  && server.includes('cond.minAttempts') && server.includes('cond.minAmount')
-  && server.includes('cond.minQuantity'),
-  'شروط صاحب البزنس تصل المراقبة وتحكم الإرسال');
+  && !server.includes('cond.minAttempts') && !server.includes('cond.minAmount')
+  && !server.includes('carrier_updates'),
+  'شروط صاحب البزنس تصل المراقبة، والشروط الزائدة محذوفة');
 ok(app.includes('data-telegram-param') && app.includes('shipment_stuck')
-  && app.includes('شحنة تعذّر تسليمها') && app.includes('شحنة تم تسليمها'),
+  && app.includes('تعذّر تسليم شحنة') && app.includes('شحنة تم تسليمها'),
   'بوب أب تيليغرام فيه كل الخصائص وحقول شروطها');
-ok(server.includes('version: 378'), 'health v377');
+ok(server.includes('version: 379'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);

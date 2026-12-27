@@ -1,29 +1,31 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 export const TELEGRAM_BOT_USERNAME = 'korvex_platform_bot';
-// خصائص تيليغرام التي يفعّلها/يعطّلها صاحب البزنس من بوب أب الربط؛
-// لا شروط ثابتة: كل إجراء بشروط ديناميكية يملؤها صاحب البزنس حسب
-// عمله (دقائق/ساعات/عدد/محاولات/مبلغ)، تُحفظ في قاعدة البيانات
-// ولا تُرسل إلا المفعّلة منها وبالشروط التي ضبطها هو.
+// خصائص تيليغرام مرتبة بترتيب رحلة الطلبية: قبل الشحن، بعد
+// الشحن، أخبار عامة. كل خاصية جملة واحدة في البوب أب والرقم
+// داخلها هو الشرط الوحيد الذي يغيّره صاحب البزنس حسب عمله؛
+// لا شروط زائدة بلا معنى، ولا يُرسل إلا ما شغّله بنفسه.
 const P = (def, min, max) => ({ default: def, min, max });
 export const TELEGRAM_FEATURE_DEFS = Object.freeze({
+  // ١ · قبل الشحن: التأكيد والعمل
   new_idle: { enabled: true, params: { minutes: P(60, 5, 1440) } },
-  confirmed_unuploaded: { enabled: true, params: { minutes: P(60, 5, 1440), minCount: P(1, 1, 500) } },
+  confirmed_unuploaded: { enabled: true, params: { minutes: P(60, 5, 1440) } },
   deferred_confirmed: { enabled: true, params: { minutes: P(60, 0, 1440) } },
   callback_due: { enabled: true, params: { minutes: P(60, 0, 1440) } },
   other_statuses: { enabled: true, params: { hours: P(6, 1, 72) } },
-  shipment_failed: { enabled: true, params: { minAttempts: P(0, 0, 20) } },
-  shipment_delivered: { enabled: false, params: { minAmount: P(0, 0, 1000000) } },
-  shipment_returned: { enabled: false, params: {} },
-  shipment_out_for_delivery: { enabled: false, params: {} },
+  // ٢ · بعد الشحن: التوصيل
+  shipment_failed: { enabled: true, params: {} },
   shipment_stuck: { enabled: true, params: { hours: P(48, 1, 720), attempts: P(3, 1, 20), modeAny: P(1, 0, 1) } },
   shipment_no_update: { enabled: false, params: { hours: P(24, 1, 720) } },
-  low_stock: { enabled: false, params: { maxQty: P(1, 0, 100000) } },
-  new_orders: { enabled: false, params: { minQuantity: P(1, 1, 1000) } },
-  carrier_updates: { enabled: false, params: {} },
+  shipment_out_for_delivery: { enabled: false, params: {} },
+  shipment_delivered: { enabled: false, params: {} },
+  shipment_returned: { enabled: false, params: {} },
+  // ٣ · أخبار عامة
+  new_orders: { enabled: false, params: {} },
   status_changes: { enabled: false, params: {} },
   courier_notes: { enabled: false, params: {} },
-  payouts: { enabled: false, params: { minAmount: P(0, 0, 1000000) } },
+  payouts: { enabled: false, params: {} },
+  low_stock: { enabled: false, params: { maxQty: P(1, 0, 100000) } },
 });
 export const TELEGRAM_FEATURES = Object.keys(TELEGRAM_FEATURE_DEFS);
 export function normalizeTelegramFeatures(input) {

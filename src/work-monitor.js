@@ -241,7 +241,6 @@ export function evaluateWorkMonitor(db, {
   // 2) المؤكدة غير المرفوعة: نصف ساعة أنيميشن، ساعة تيليغرام بالعدد.
   const confirmed = orders.filter((o) => statusOf(o) === 'مؤكدة' && !uploaded(o));
   const confirmedMinutes = cond('confirmed_unuploaded', 'minutes', 60);
-  const confirmedMinCount = Math.max(1, cond('confirmed_unuploaded', 'minCount', 1));
   const confirmed30 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= confirmedMinutes / 2);
   const confirmed60 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= confirmedMinutes);
   confirmed30.forEach((o) => bubble('مؤكدة', o));
@@ -249,7 +248,7 @@ export function evaluateWorkMonitor(db, {
     workerId: ownerId(confirmed30[0]), title: 'مؤكدة لم تُرفع منذ نصف ساعة',
     body: `يوجد ${confirmed30.length} طلبية مؤكدة عمر أقدمها أكثر من نصف ساعة ولم تُرفع بعد`,
     dedupeKey: `work-monitor:confirmed30:${confirmed30.map((o) => o.id).join(',')}` });
-  if (confirmed60.length >= confirmedMinCount) {
+  if (confirmed60.length) {
     result.telegramEvents.push({ feature: 'confirmed_unuploaded', key: `work-monitor:telegram:confirmed${confirmedMinutes}:${confirmed60.map((o) => o.id).join(',')}`,
       refs: orderRefs(confirmed60),
       title: '⚠️ طلبيات مؤكدة لم تُرفع بعد',

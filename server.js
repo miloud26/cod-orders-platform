@@ -19,7 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES } from './src/work-monitor.js';
-import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeatureConditions, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
+import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
@@ -945,16 +945,15 @@ function notifyEvent(event) {
     if (event.dedupeKey && !createdAny) return;
     // تيليغرام حسب خصائص صاحب البزنس المحفوظة في قاعدة البيانات:
     // لا يُرسل إلا ما فعّله بنفسه في بوب أب ربط تيليغرام.
-    // كل حدث لخاصيته: التسليم والتعذر والرجوع والخروج للتوصيل خصائص
-    // مستقلة، ومعلومات الشركة العامة لما عداها، فلا رسالتان لحدث واحد.
-    const telegramFeature = { new_order: 'new_orders', carrier_update: 'carrier_updates',
+    // كل حدث لخاصيته وحدها، فلا رسالتان لحدث واحد. أحداث الشركة
+    // العامة بلا خاصية لا تُرسل لتيليغرام: أخبارها مغطاة بالخصائص
+    // المحددة (تعذر/عالقة/خرجت/سُلّمت/رجعت).
+    const telegramFeature = { new_order: 'new_orders',
       carrier_delivered: 'shipment_delivered', carrier_returned: 'shipment_returned',
       carrier_failed: 'shipment_failed', carrier_out: 'shipment_out_for_delivery',
       order_status: 'status_changes',
       payout: 'payouts', deferred_due: 'deferred_confirmed' }[event.type];
     if (telegramFeature && telegramFeatureEnabled(mainDb, activeWorkspaceId, telegramFeature)) {
-      const cond = telegramFeatureConditions(mainDb, activeWorkspaceId, telegramFeature);
-      // الشروط الديناميكية التي ملأها صاحب البزنس تحكم الإرسال فعلًا.
       const ids = (Array.isArray(event.orderIds) && event.orderIds.length ? event.orderIds
         : event.entity === 'order' && Number(event.entityId) ? [Number(event.entityId)] : [])
         .map(Number).filter(Boolean);
@@ -972,16 +971,7 @@ function notifyEvent(event) {
           if (cs) refs = [{ id: null, ...cs }];
         }
       } catch { refs = []; }
-      let pass = true;
-      if (telegramFeature === 'shipment_failed' && cond.minAttempts > 0)
-        pass = refs.some((r) => Number(r.attempts || 0) >= cond.minAttempts);
-      if (telegramFeature === 'shipment_delivered' && cond.minAmount > 0)
-        pass = refs.some((r) => Number(r.amount || 0) >= cond.minAmount);
-      if (telegramFeature === 'new_orders' && cond.minQuantity > 1)
-        pass = refs.some((r) => Number(r.quantity || 1) >= cond.minQuantity);
-      if (telegramFeature === 'payouts' && cond.minAmount > 0)
-        pass = Number(event.amount || 0) >= cond.minAmount;
-      const chatId = pass ? telegramChatIdForWorkspace(activeWorkspaceId) : '';
+      const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
       if (chatId) {
         // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
@@ -3631,7 +3621,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 378 });
+      return sendJson(res, 200, { ok: true, version: 379 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5790,7 +5780,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 378, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 379, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

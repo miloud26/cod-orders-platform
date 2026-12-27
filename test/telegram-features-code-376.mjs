@@ -13,7 +13,7 @@ const now = new Date('2026-12-27T12:00:00Z');
 
 // حفظ وربط: خصائص مختارة + كود وحيد يُنسخ ويُلصق في البوت
 const chosen = { new_idle: true, confirmed_unuploaded: false, new_orders: true,
-  carrier_updates: true, payouts: false, bogus: true };
+  status_changes: true, payouts: false, bogus: true };
 const a = createTelegramLinkCode(db, { workspaceId: 2, ownerUsername: 'shop-a', features: chosen, now });
 ok(/^KORVEX-[A-F0-9]{6}-[A-F0-9]{6}-[A-F0-9]{6}$/.test(a.code), 'الكود الوحيد بصيغة تُنسخ وتُلصق في البوت');
 ok(!JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all()).includes(a.code),
@@ -25,7 +25,7 @@ ok(a.features.new_orders.enabled && !a.features.confirmed_unuploaded.enabled && 
 const link = consumeTelegramLinkCode(db, a.code.toLowerCase().replaceAll('-', ' '),
   { chatId: '111', telegramUsername: 'owner_a', now });
 ok(link?.workspace_id === 2 && link.chat_id === '111', 'البوت تعرّف على صاحب الكود وربطه');
-ok(telegramFeatureEnabled(db, 2, 'new_orders') && telegramFeatureEnabled(db, 2, 'carrier_updates')
+ok(telegramFeatureEnabled(db, 2, 'new_orders') && telegramFeatureEnabled(db, 2, 'status_changes')
   && !telegramFeatureEnabled(db, 2, 'confirmed_unuploaded') && !telegramFeatureEnabled(db, 2, 'payouts'),
   'الإشعارات حسب الاختيارات المحفوظة في قاعدة البيانات');
 ok(publicTelegramStatus(db, 2, {}).linked && publicTelegramStatus(db, 2, {}).features.new_orders.enabled,
@@ -57,5 +57,5 @@ ok(server.includes('normalizeTelegramFeatures(body.features)')
   'الخادم يحفظ الخصائص ولا يرسل إلا المفعّلة');
 ok(wm.includes("feature: 'new_idle'") && wm.includes("feature: 'other_statuses'"),
   'أحداث مراقبة العمل موسومة بخصائصها');
-ok(server.includes('version: 378'), 'health v377');
+ok(server.includes('version: 379'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);

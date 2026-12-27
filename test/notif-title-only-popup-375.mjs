@@ -6,7 +6,7 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 let pass = 0, fail = 0;
 const check = (name, ok) => { if (ok) { pass++; console.log('✓', name); } else { fail++; console.log('✗', name); } };
 
-check('health v375', server.includes('version: 378'));
+check('health v375', server.includes('version: 379'));
 check('panel row title only', app.includes('<span class="unread-notif-text"><b>${esc(n.title')
   && !app.includes('${esc(n.body || \'\')}</small>${notifOrderInfoHtml(n)}')
   && !app.includes('unread-notif-at'));
