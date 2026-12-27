@@ -38,7 +38,7 @@ for (const page of pages) {
 
 // عقد هيكل المنصة ودخولها (المعرفات التي يعتمد عليها app.js عند الإقلاع)
 const index = html['index.html'];
-const requiredIds = ['boot', 'boot-title', 'boot-skeleton', 'auth', 'auth-title',
+const requiredIds = ['boot', 'boot-retry', 'auth', 'auth-title',
   'auth-subtitle', 'auth-roles', 'auth-form', 'auth-full-name', 'auth-username',
   'auth-password', 'auth-error', 'auth-submit', 'app', 'sidebar', 'nav',
   'scrim', 'main', 'dorvilo-bar', 'current-page',

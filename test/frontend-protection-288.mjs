@@ -35,7 +35,7 @@ for (const f of ['index.html', 'landing.html', 'pricing.html', 'signup.html']) {
   const html = readFileSync(join(ROOT, 'public', f), 'utf8');
   check(`${f}: بلا تعليقات HTML`, !html.includes('<!--'));
 }
-check('index.html يشير v300', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=357'));
+check('index.html يشير v300', readFileSync(join(ROOT, 'public', 'index.html'), 'utf8').includes('/app.js?v=358'));
 check('sw.js كاش v300', readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8').includes('korvex-shell-v357'));
 check('frontend-src موجود محليًا', existsSync(join(ROOT, 'frontend-src', 'app.js')));
 

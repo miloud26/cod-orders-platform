@@ -54,7 +54,7 @@ check('الخادم يرسل ملاحظة الطلبية الفعلية في not
   serverJs.includes("String(order.order_notes || '').trim()")
     && serverJs.includes('notes: shipmentNotes')
     && serverJs.includes('variantName: shipmentVariantName')
-    && serverJs.includes('version: 357'));
+    && serverJs.includes('version: 358'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ وصف/ملاحظات الرفع v340 ناجح');
 process.exit(failures ? 1 : 0);

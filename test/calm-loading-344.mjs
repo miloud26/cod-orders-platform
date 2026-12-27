@@ -14,6 +14,6 @@ ok(!css.includes('button.loading::after'), 'no spinner css');
 ok(app.includes("classList.add('is-busy')"), 'calm busy state');
 ok(!index.includes('boot-spin') && !index.includes('boot-block'), 'no boot spinner/blocks');
 ok(!boot.includes('boot-filters') && !boot.includes('boot-cards'), 'no boot skeleton shapes');
-ok(app.includes('loading-bar') && css.includes('.loading-bar{'), 'one slim loading bar');
+ok(app.includes('korvex-loading') && css.includes('.korvex-loading{'), 'premium logo loading only');
 ok(!app.includes('skl-filters') && !app.includes('skl-cards'), 'no route skeleton shapes');
 console.log(`calm-loading-344: ${n}/${n}`);
