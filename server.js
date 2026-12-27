@@ -23,6 +23,79 @@ import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' }
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
 const CUSTOMER_PRICE_ZONES = (deliveryZonesStatic.zones || []).filter((z) =>
   ![151, 153].includes(Number(z.id)) && !/^دخل الشرك/.test(String(z.name || '').trim()));
+// حسم منطقة الرفع من قائمة أسعار العميل نفسها (v306): الطلب 899 معروض
+// «طرابلس / طريق المطار» لكن معرفات مخزنة قديمة/متناقضة (مثل ضواحي
+// طرابلس/طريق المطار أو فرعية من منطقة أخرى) كانت تُرسل كما هي فترفض
+// الشركة «المنطقة المحددة غير موجودة في قائمة أسعار العميل». الأسماء
+// المعروضة على الطلبية هي الحقيقة عند غياب اختيار صريح من المنتقي،
+// والمعرفات تُؤخذ من القائمة لا من ذاكرة قديمة.
+function normalizeZoneName(value) {
+  return String(value || '')
+    .replace(/\s*✓\s*$/, '')
+    .replace(/\s*[—–-]\s*\d+(?:[.,]\d+)?\s*د\.?\s*ل\.?\s*$/, '')
+    .replace(/[ً-ٰٟ]/g, '')
+    .replace(/ـ/g, '')
+    .replace(/[إأآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+function customerZonePair(zoneId, subzoneId) {
+  const zone = CUSTOMER_PRICE_ZONES.find((z) => String(z.id) === String(zoneId));
+  const subzone = zone?.subzones?.find((x) => String(x.id) === String(subzoneId));
+  return zone && subzone ? { zone, subzone } : null;
+}
+function resolveCustomerZone(order, params = {}) {
+  const byNames = (zoneValues, subzoneValues) => {
+    const zoneNames = [...new Set(zoneValues.map(normalizeZoneName).filter(Boolean))];
+    const subzoneNames = [...new Set(subzoneValues.map(normalizeZoneName).filter(Boolean))];
+    for (const zoneName of zoneNames) {
+      const zone = CUSTOMER_PRICE_ZONES.find((z) => normalizeZoneName(z.name) === zoneName);
+      if (!zone) continue;
+      for (const subzoneName of subzoneNames) {
+        const subzone = (zone.subzones || [])
+          .find((x) => normalizeZoneName(x.name) === subzoneName);
+        if (subzone) return { zone, subzone };
+      }
+    }
+    return null;
+  };
+  // أسماء الاختيار الصريح ثم أسماء الطلبية المعروضة تسبق أي معرفات
+  // متناقضة معها؛ المعرفات وحدها تُقبل إن لم يوجد زوج أسماء في القائمة.
+  const named = byNames([params.zoneName], [params.subzoneName])
+    || byNames([order?.wilaya, order?.commune], [order?.subzone_name, order?.commune]);
+  if (named) return named;
+  const explicit = customerZonePair(params.zoneId, params.subzoneId);
+  if (explicit) return explicit;
+  const zoneNames = [params.zoneName, order?.wilaya, order?.commune]
+    .map(normalizeZoneName).filter(Boolean);
+  const subzoneNames = [params.subzoneName, order?.subzone_name, order?.commune]
+    .map(normalizeZoneName).filter(Boolean);
+  const stored = customerZonePair(order?.zone_id, order?.subzone_id);
+  if (stored) return stored;
+  // فرعية وحيدة الاسم في القائمة كلها ولا اسم منطقة يناقضها: لا تخمين
+  // عند تكرار الاسم (طريق المطار موجودة في طرابلس وضواحيها معًا).
+  for (const subzoneName of [...new Set(subzoneNames)]) {
+    const matches = CUSTOMER_PRICE_ZONES.flatMap((zone) => (zone.subzones || [])
+      .filter((x) => normalizeZoneName(x.name) === subzoneName)
+      .map((subzone) => ({ zone, subzone })));
+    if (matches.length === 1
+      && (!zoneNames.length || zoneNames.includes(normalizeZoneName(matches[0].zone.name))
+        || zoneNames.includes(subzoneName))) return matches[0];
+  }
+  return null;
+}
+function senderCustomerZone() {
+  const configured = customerZonePair(
+    getSetting(db, 'senderZoneId'), getSetting(db, 'senderSubzoneId'));
+  if (configured) return configured;
+  const zone = CUSTOMER_PRICE_ZONES
+    .find((z) => String(z.id) === String(deliveryZonesStatic.senderZoneId || 1))
+    || CUSTOMER_PRICE_ZONES[0];
+  return { zone, subzone: zone?.subzones?.[0] };
+}
 import { safeTrackingUrl, readLimitedJson, isAllowedPushEndpoint, assertSafeOutboundUrl } from './src/url-safety.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -1266,25 +1339,30 @@ async function shipOrder(order, params, actor) {
     || Number(order.quantity) > 100000) {
     throw httpError(400, `الطلب ${order.id}: الكمية يجب أن تكون عددًا صحيحًا موجبًا`);
   }
-  const serviceId = params.serviceId || 1;
-  let zoneId = params.zoneId || order.zone_id;
-  let subzoneId = params.subzoneId || order.subzone_id;
-  if (!zoneId || !subzoneId) {
-    const z = CUSTOMER_PRICE_ZONES.find((x) => x.name.trim() === String(order.wilaya || order.commune || '').trim());
-    if (z) { zoneId = zoneId || z.id;
-      const sub = z.subzones.find((x) => x.name.trim() === String(order.subzone_name || order.commune || '').trim());
-      if (sub) subzoneId = subzoneId || sub.id; }
+  const serviceId = Number(params.serviceId || deliveryZonesStatic.serviceId || 1);
+  const resolvedZone = resolveCustomerZone(order, params);
+  if (!resolvedZone) {
+    throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية من قائمة أسعار العميل أولًا بزر تعديل في جدول الطلبات`);
   }
-  const zoneName = params.zoneName || order.commune || '';
-  const subzoneName = params.subzoneName || order.subzone_name || '';
-  if (!zoneId || !subzoneId) throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية أولًا بزر تعديل في جدول الطلبات`);
+  const { zone: zoneObj, subzone: subzoneObj } = resolvedZone;
+  const zoneId = Number(zoneObj.id);
+  const subzoneId = Number(subzoneObj.id);
+  const zoneName = String(zoneObj.name).trim();
+  const subzoneName = String(subzoneObj.name).trim();
+  // تثبيت الحسم على الطلبية نفسها حتى لا تعود المعرفات القديمة في
+  // الرفع التالي أو الجدول؛ السعر والمجموع لا يُمسان هنا.
+  if (Number(order.zone_id) !== zoneId || Number(order.subzone_id) !== subzoneId
+    || String(order.wilaya || '').trim() !== zoneName
+    || String(order.commune || '').trim() !== subzoneName
+    || String(order.subzone_name || '').trim() !== subzoneName) {
+    db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
+      zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
+      .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+    order.wilaya = zoneName; order.commune = subzoneName;
+    order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
+  }
   // total في المنصة = سعر المنتج + سعر الشحن، ويبقى كما هو للعرض والشيت.
   // لشركة التوصيل يُرسل سعر المنتج فقط لأن الشحن يُضاف افتراضيًا من الشركة.
-  const zoneObj = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(zoneId));
-  const subzoneObj = zoneObj?.subzones?.find((x) => String(x.id) === String(subzoneId));
-  if (!zoneObj || !subzoneObj) {
-    throw httpError(400, `الطلب ${order.id}: المنطقة الفرعية لا تنتمي للمنطقة المختارة عند شركة التوصيل`);
-  }
   const deliveryFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
     ? Number(order.delevery)
     : (subzoneObj && Number.isFinite(Number(subzoneObj.fee)) ? Number(subzoneObj.fee) : null);
@@ -1336,7 +1414,8 @@ async function shipOrder(order, params, actor) {
   const weightRaw = Number(params.weight || weights[order.product] || 1);
   const weight = Number.isFinite(weightRaw) && weightRaw > 0 ? weightRaw : 1;
   const client = deliveryClient();
-  const address = params.address || [order.subzone_name, order.commune].filter(Boolean).join(' - ') || order.commune;
+  const senderZone = senderCustomerZone();
+  const address = params.address || `${subzoneName} - ${zoneName}`;
   const phoneFormats = (() => {
     let ph = String(params.phone || order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
     if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
@@ -1347,9 +1426,9 @@ async function shipOrder(order, params, actor) {
     serviceId: Number(serviceId),
     // منطقة المرسل إلزامية عمليًا: قائمة الأسعار تُحسب من المرسل إلى
     // الزبون، وبدونها يرفض الخادم مدنًا يقبلها تطبيق الهاتف.
-    senderZoneId: Number(getSetting(db, 'senderZoneId') || 1),
-    senderSubzoneId: Number(getSetting(db, 'senderSubzoneId') || 1),
-    recipientZoneId: Number(zoneId), recipientSubzoneId: Number(subzoneId),
+    senderZoneId: Number(senderZone.zone.id),
+    senderSubzoneId: Number(senderZone.subzone.id),
+    recipientZoneId: zoneId, recipientSubzoneId: subzoneId,
     recipientName: order.customer_name,
     recipientAddress: address || '—',
     refNumber: `ORD-${order.id}`,
@@ -1418,7 +1497,7 @@ async function shipOrder(order, params, actor) {
   try {
     const fees = await client.fees({
       serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
-      senderZoneId: getSetting(db, 'senderZoneId') || 1, senderSubzoneId: getSetting(db, 'senderSubzoneId') || 1,
+      senderZoneId: senderZone.zone.id, senderSubzoneId: senderZone.subzone.id,
     });
     if (fees) {
       const feeSum = (Number(fees.delivery) || 0) + (Number(fees.weight) || 0) + (Number(fees.collection) || 0);
@@ -3006,7 +3085,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 305 });
+      return sendJson(res, 200, { ok: true, version: 306 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4823,7 +4902,12 @@ const server = createServer(async (req, res) => {
           try {
             if (!order) throw new Error('الطلب غير موجود');
             if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) throw new Error('هذه الطلبية ليست من عملك');
-            const shipment = await shipOrder(order, body, user);
+            const perOrder = body.orderZones && typeof body.orderZones === 'object'
+              && !Array.isArray(body.orderZones)
+              && body.orderZones[id] && typeof body.orderZones[id] === 'object'
+              ? body.orderZones[id] : {};
+            const shipment = await shipOrder(order,
+              { ...body, ...perOrder, orderZones: undefined }, user);
             try { markWorked(db, order.id, user, 'مؤكدة'); } catch { /* جانبي */ }
             results.push({ orderId: id, ok: true, code: shipment.code });
           } catch (e) {
