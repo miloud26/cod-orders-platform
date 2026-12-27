@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { encryptSecret } from '../src/auth.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 3361, MOCK = 3362, BASE = `http://localhost:${PORT}`;
+const PORT = 3362, MOCK = 3362, BASE = `http://localhost:${PORT}`;
 const SECRET = 'manual336-secret-0123456789abcdef0123456';
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-manual336-'));
 const dbPath = join(tmp, 'main.db');
@@ -61,7 +61,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v359', r.data.version === 359, JSON.stringify(r.data));
+  check('health v362', r.data.version === 362, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'manual-admin-336', password: 'Admin-pass-336', fullName: 'مدير ربط' } });
   const admin = r.cookie;

@@ -7,7 +7,7 @@ check('الإسناد للمدير فقط لا العامل v342', app.includes(
 check('حذف من الشركة للمدير فقط v342', app.includes("const deleteShipBtn = (x) => admin"));
 check('إسناد shipments للمدير فقط v342', app.includes("if (!admin || !orderId) return '';") && app.includes('${shipAssignHtml(x)}'));
 check('اعلانات ودعم في الناف بار لكل الأدوار', app.includes('data-annonces-link') && app.includes('data-no-loading="1"'));
-check('فوتر العامل باسمه وAlgeria', app.includes('workerFooter') && app.includes('Algeria · COMMERCIAL'));
+check('فوتر عام لكل الأدوار باسمه وAlgeria v360', app.includes('renderAppFooter') && !app.includes('workerFooter'));
 check('الخادم: حذف الشركة للمدير فقط v342', server.includes("حذف من الشركة للمدير فقط"));
 check('الخادم: إعادة الإسناد للمدير فقط v342', server.includes('تغيير الإسناد للمدير فقط'));
 check('الخادم: قائمة العمال ومعرف الإسناد للعامل', server.includes("['admin','confirmation'].includes(user.role)") && server.includes("for (const f of ['assignment_source'"));

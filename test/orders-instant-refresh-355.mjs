@@ -31,5 +31,5 @@ ok(app.includes('const dueOnly = isConfirmation()'), 'worker due-only per server
 ok(app.includes("btn.classList.add('is-spinning')") && app.includes("btn.classList.remove('is-spinning')"), 'spin on/off');
 ok(app.includes("e.target.closest?.('#orders-instant-refresh')"), 'click wired');
 
-ok(server.includes('version: 359'), 'health v359');
+ok(server.includes('version: 362'), 'health v362');
 console.log(`orders-instant-refresh-355: ${n}/${n}`);

@@ -32,7 +32,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v359', r.data.version === 359, JSON.stringify(r.data));
+  check('health v362', r.data.version === 362, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
   r = await call('/api/setup', { method: 'POST', body: {
@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=359'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=362'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=359'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=362'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });
@@ -62,12 +62,12 @@ try {
       && app.includes('للدعم، تواصل معنا عبر الواتساب'));
   check('اللوغو يرجع إلى overview وبلا أيقونة هامبرغر أمامه',
     app.includes('class="drovia-brand" id="admin-brand-btn" href="${state.user.role === \'admin\' ? routeFor(\'overview\') : routeFor(\'orders\')}"')
-      && app.includes("drovia-footer-brand\"><a href=\"${routeFor(isAdmin() ? 'overview' : 'orders')}\"")
+      && app.includes("home.href = routeFor(isAdmin() ? 'overview' : 'orders')")
       && !app.includes('drovia-sidebar-btn')
       && landing.includes('id="top"') && landing.includes('href="/#top"'));
   check('الفوتر Algeria والرقم التجاري واسم الزبون المسجل',
-    app.includes('Algeria · COMMERCIAL : <bdi dir="ltr">+213777651022</bdi>')
-      && app.includes('state.user?.fullName')
+    readFileSync(join(ROOT, 'frontend-src/index.html'), 'utf8').includes('Algeria · COMMERCIAL : <bdi dir="ltr">+213777651022</bdi>')
+      && app.includes('state.user.fullName')
       && !app.includes('MILOUD 26 44') && !app.includes('AÏN DEFLA')
       && !app.includes('KHEMIS MILIANA') && !app.includes('770312656'));
   const vercelJson = JSON.parse(vercel);
@@ -83,8 +83,10 @@ try {
     css.includes('.annonces-hero h2{margin:0 0 6px;font-size:26px;color:#fff}'));
   check('التنسيقات والحزمة المنشورة فيها الجديد',
     css.includes('.drovia-annonces-btn') && css.includes('.support-popup')
-      && bundle.includes('اعلانات') && bundle.includes('+213777651022')
-      && bundle.includes('Algeria') && !bundle.includes('MILOUD 26 44'));
+      && bundle.includes('اعلانات')
+      && readFileSync(join(ROOT, 'public/index.html'), 'utf8').includes('+213777651022')
+      && readFileSync(join(ROOT, 'public/index.html'), 'utf8').includes('Algeria')
+      && !bundle.includes('MILOUD 26 44'));
 } finally {
   server.kill('SIGTERM');
 }

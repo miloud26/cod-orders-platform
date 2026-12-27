@@ -12,7 +12,7 @@ const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const bundle = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
 
-check('health v359', serverJs.includes('version: 359'));
+check('health v362', serverJs.includes('version: 362'));
 check('لا قائمة إشعارات غير مقروءة في الواجهة', !appJs.includes('unreadNotificationsHtml')
   && !appJs.includes('إشعارات غير مقروءة') && !appJs.includes('data-notif-open'));
 const annonces = appJs.slice(appJs.indexOf('function renderAnnonces()'),

@@ -20,5 +20,5 @@ ok(!index.includes('scrollbar-gutter:stable'), 'no reserved scrollbar gutter');
 ok(!index.includes('boot-spin') && !index.includes('boot-block'), 'no spinner/blocks');
 ok(boot.includes("getElementById('boot-retry')") && boot.includes('15000'), 'slow-load fallback timer');
 ok(!boot.includes('boot-filters') && !boot.includes('boot-cards'), 'no skeleton shapes');
-ok(server.includes('version: 359'), 'health v359');
+ok(server.includes('version: 362'), 'health v362');
 console.log(`boot-placeholder-354: ${n}/${n}`);
