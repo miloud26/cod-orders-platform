@@ -16,9 +16,10 @@ check('health v381', server.includes('version: 382'));
 // لخصائص التتبع لا مكررة.
 check('بطاقة وقت العمل للمدير فقط', app.includes('${isAdmin() ? `<div class="card account-card" id="work-monitor-card">'));
 check('بطاقة تيليغرام للمدير فقط', app.includes('${isAdmin() ? `<div class="card account-card" id="telegram-card">'));
-check('بطاقة خصائص التتبع واحدة وللمدير فقط',
-  (app.match(/id="tracking-form"/g) || []).length === 1
-  && app.includes("${isAdmin() ? (() => { const trk = state.settings.tracking"));
+check('بطاقة خصائص التتبع واحدة وللمدير فقط (نظيفة، والتفاصيل في بوب أب التعديل)',
+  (app.match(/id="tracking-card"/g) || []).length === 1
+  && app.includes('${isAdmin() ? `<div class="card account-card" id="tracking-card">')
+  && (app.match(/id="tracking-form"/g) || []).length === 1);
 
 // الخادم يمنع غير المدير من تغيير أي إعداد تحكم.
 check('حفظ الإعدادات (وقت العمل/التتبع) للمدير خادميًا',

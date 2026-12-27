@@ -15,7 +15,7 @@ const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
 check('health v365', serverJs.includes('version: 382'));
 check('إشعار طلب جديد من الشيت', serverJs.includes("type: 'new_order'") && serverJs.includes('طلب جديد من الشيت'));
-check('إشعار معلومة شركة التوصيل', serverJs.includes("'carrier_update'") && serverJs.includes('معلومة جديدة من شركة التوصيل'));
+check('إشعار معلومة شركة التوصيل', serverJs.includes('carrierStatusEvent') && serverJs.includes("carrier_progress: 'shipment_progress'"));
 check('إشعار تغيّر الحالة مفرد وجماعي', (serverJs.match(/type: 'order_status'/g) || []).length >= 3);
 check('بانر علوي مع علامة إخفاء', appJs.includes('showEventBanner') && appJs.includes('event-banner-close') && css.includes('#event-banner-root'));
 check('شارة عدد غير المقروء على الجرس', appJs.includes('notif-badge') && appJs.includes('unreadNotifs') && css.includes('.notif-badge'));
