@@ -23,7 +23,7 @@ const inputs = buildShipmentInputs(base,
 
 for (const [label, input] of [['SKU', inputs.withSku], ['الرجوع', inputs.fallback]]) {
   check(`${label}: المتغير في الوصف لا في الملاحظات`,
-    input.description === 'طقم ليبي ملكي — عباية أسود - 3 - كمية x2'
+    input.description === 'طقم ليبي ملكي — عباية أسود - 3'
       && input.notes === 'اتصل قبل الوصول'
       && !input.notes.includes('عباية'),
     JSON.stringify({ description: input.description, notes: input.notes }));
@@ -43,10 +43,10 @@ check('بلا ملاحظة فعلية: notes فارغة لا تحمل المتغ
   JSON.stringify(noNotes.withSku));
 
 const already = buildShipmentInputs(
-  { ...base, description: 'طقم ليبي ملكي — عباية أسود - 3 - كمية x2' },
+  { ...base, description: 'طقم ليبي ملكي — عباية أسود - 3' },
   { sku: '103', variantName: 'عباية أسود - 3', productPrice: 320, shipmentPrice: 335, quantity: 2, weight: 1 });
 check('المتغير لا يتكرر في الوصف',
-  already.withSku.description === 'طقم ليبي ملكي — عباية أسود - 3 - كمية x2',
+  already.withSku.description === 'طقم ليبي ملكي — عباية أسود - 3',
   already.withSku.description);
 
 const serverJs = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
@@ -54,7 +54,7 @@ check('الخادم يرسل ملاحظة الطلبية الفعلية في not
   serverJs.includes("String(order.order_notes || '').trim()")
     && serverJs.includes('notes: shipmentNotes')
     && serverJs.includes('variantName: shipmentVariantName')
-    && serverJs.includes('version: 352'));
+    && serverJs.includes('version: 353'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ وصف/ملاحظات الرفع v340 ناجح');
 process.exit(failures ? 1 : 0);

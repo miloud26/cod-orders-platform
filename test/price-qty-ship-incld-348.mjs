@@ -1,7 +1,7 @@
 // v348: السعر في الجدول زر يفتح بوب أب بسيطًا (مدير وعامل على
 // طلبياته)، تغيير الكمية يحسب سعر المنتج الجديد فورًا ويحفظه،
 // والرفع يرسل النهائي (منتج + شحن المنطقة) INCLD شامل الشحن،
-// والوصف ينتهي بـ«- كمية x<كمية الجدول>».
+// والكمية في حقلها في API لا في الوصف.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -28,16 +28,16 @@ const inputs = buildShipmentInputs({
   priceTypeCode: 'INCLD', paymentTypeCode: 'COLC', typeCode: 'FDP',
   description: 'منتج سعر', notes: 'اتصل قبل الوصول',
 }, { sku: '348', variantName: 'أحمر', productPrice: 330, shipmentPrice: 345, quantity: 3, weight: 1 });
-check('حمولة SKU: النهائي 345 INCLD والوصف بكمية x3',
+check('حمولة SKU: النهائي 345 INCLD والوصف بلا كمية',
   inputs.withSku.priceTypeCode === 'INCLD'
     && inputs.withSku.shipmentProducts[0].price === 345
     && inputs.withSku.shipmentProducts[0].quantity === 3
-    && inputs.withSku.description === 'منتج سعر — أحمر - كمية x3'
+    && inputs.withSku.description === 'منتج سعر — أحمر'
     && inputs.withSku.notes === 'اتصل قبل الوصول',
   JSON.stringify(inputs.withSku));
 check('حمولة الرجوع: price النهائي 345 والوصف نفسه',
   inputs.fallback.price === 345 && inputs.fallback.priceTypeCode === 'INCLD'
-    && inputs.fallback.description === 'منتج سعر — أحمر - كمية x3',
+    && inputs.fallback.description === 'منتج سعر — أحمر',
   JSON.stringify(inputs.fallback));
 
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
@@ -88,7 +88,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v352', r.data.version === 352, JSON.stringify(r.data));
+  check('health v353', r.data.version === 353, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'price-admin-348', password: 'Admin-pass-348', fullName: 'مدير سعر' } });
   const admin = r.cookie;
@@ -137,7 +137,7 @@ try {
       && r.data.order.price === 330 && r.data.order.total === 345,
     `status=${r.status} ${JSON.stringify(r.data.order)}`);
 
-  // الرفع: النهائي 345 شامل شحن طريق المطار 15، INCLD، وصف بكمية x3
+  // الرفع: النهائي 345 شامل شحن طريق المطار 15، INCLD، وصف بلا كمية
   r = await call('/api/orders/1/ship', { method: 'POST', cookie: admin, body: {} });
   const sent = createInputs[0] || {};
   check('الرفع يرسل النهائي شامل الشحن INCLD',
@@ -146,8 +146,8 @@ try {
       && sent.shipmentProducts?.[0]?.quantity === 3
       && !('price' in sent),
     `status=${r.status} ${JSON.stringify(sent)}`);
-  check('وصف الرفع ينتهي بكمية الجدول والملاحظات للملاحظة فقط',
-    sent.description === 'منتج سعر — أحمر - كمية x3'
+  check('وصف الرفع بلا كمية والكمية في حقلها والملاحظات للملاحظة فقط',
+    sent.description === 'منتج سعر — أحمر'
       && sent.notes === 'اتصل قبل الوصول',
     JSON.stringify({ description: sent.description, notes: sent.notes }));
   check('الحفظ المحلي بسعر الشحنة النهائي ورسم المنطقة',

@@ -327,8 +327,10 @@ export function resolveShipmentVariant(catalog, order, params = {}) {
 // v348: السعر المرسل للشركة هو النهائي شامل مصاريف شحن المنطقة
 // (shipmentPrice) مع priceTypeCode=INCLD في base، فيدخل هو نفسه في
 // shipmentProducts.price وفي price الرجوع، حتى لا تضيف الشركة الشحن
-// مرة ثانية ولا تحصّل سعر المنتج وحده. وينتهي الوصف دائمًا
-// بـ«- كمية x<كمية الجدول>» مرة واحدة.
+// مرة ثانية ولا تحصّل سعر المنتج وحده. v353: الكمية لا تُكتب في
+// الوصف أبدًا؛ مكانها حقل الكمية الخاص بها في API الشركة وحده:
+// shipmentProducts[].quantity في محاولة SKU (piecesCount محظور معها
+// عند الشركة)، وpiecesCount في محاولة الرجوع بلا SKU.
 export function buildShipmentInputs(base, { sku, variantName, productPrice, shipmentPrice, quantity, weight }) {
   const {
     weight: _ignoredWeight,
@@ -340,18 +342,23 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, ship
   } = base || {};
   const cleanSku = String(sku || '').trim();
   const cleanVariantName = String(variantName || '').trim();
-  const baseDescription = String(common.description || '').trim();
-  const qty = Number(quantity);
-  const quantitySuffix = Number.isInteger(qty) && qty > 0 ? `- كمية x${qty}` : '';
+  // أي لاحقة كمية قديمة في الوصف الوارد تُنزع: الكمية في حقلها فقط.
+  const baseDescription = String(common.description || '').trim()
+    .replace(/\s*[—-]\s*كمية\s*x\s*\d+\s*$/i, '').trim();
   const description = [baseDescription,
-    cleanVariantName && !baseDescription.includes(cleanVariantName) ? cleanVariantName : '',
-    quantitySuffix && !baseDescription.includes(quantitySuffix) ? quantitySuffix : '']
-    .filter(Boolean).join(' — ').replace(` — ${quantitySuffix}`, ` ${quantitySuffix}`) || undefined;
+    cleanVariantName && !baseDescription.includes(cleanVariantName) ? cleanVariantName : '']
+    .filter(Boolean).join(' — ') || undefined;
   const notes = String(common.notes || '').trim() || undefined;
+  // سعر المنتج محسوب أصلًا بمراعاة كمية الجدول (تغيير الكمية يعيد
+  // حسابه)، وshipmentPrice = ذلك السعر + مصاريف الشحن مرة واحدة.
   const carrierPrice = Number(shipmentPrice ?? productPrice);
+  // ثوابت كل رفع: نوع الطرد تسليم الطرد كاملًا FDP (افتراضي الشركة،
+  // وtypeCode محظور مع shipmentProducts فيُفرض صراحة في الرجوع فقط)،
+  // فتح الطرد مسموح Y، ونوع السعر دائمًا شامل جميع مصاريف الشحن INCLD.
+  const fixed = { ...common, priceTypeCode: 'INCLD', openableCode: 'Y' };
   return {
     withSku: {
-      ...common,
+      ...fixed,
       description,
       notes,
       shipmentProducts: [{
@@ -361,8 +368,8 @@ export function buildShipmentInputs(base, { sku, variantName, productPrice, ship
       }],
     },
     fallback: {
-      ...common,
-      ...(_baseTypeCode ? { typeCode: _baseTypeCode } : {}),
+      ...fixed,
+      typeCode: 'FDP',
       price: carrierPrice,
       weight: Number(weight),
       piecesCount: Number(quantity),

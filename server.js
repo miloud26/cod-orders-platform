@@ -1590,13 +1590,12 @@ async function shipOrder(order, params, actor) {
   assertShipmentStockAvailable(catalog,
     allCompanyShipmentsLight(), ordersForLink(), order, resolvedVariant);
   const shipmentVariantName = String(resolvedVariant.variant.variant_name || '').trim();
-  // الوصف: المنتج — المتغير - كمية x<كمية الجدول> (اللاحقة والمتغير
-  // يضيفهما buildShipmentInputs مرة واحدة في المحاولتين).
+  // الوصف: المنتج — المتغير فقط، بلا كمية (v353: الكمية في حقل
+  // الكمية الخاص بها في API الشركة، والمتغير يضيفه buildShipmentInputs).
   const shipmentDescriptionBase = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))}`;
   const shipmentDescription = [shipmentDescriptionBase,
-    shipmentVariantName && !shipmentDescriptionBase.includes(shipmentVariantName) ? shipmentVariantName : '',
-    `- كمية x${order.quantity}`].filter(Boolean).join(' — ')
-    .replace(` — - كمية x${order.quantity}`, ` - كمية x${order.quantity}`);
+    shipmentVariantName && !shipmentDescriptionBase.includes(shipmentVariantName) ? shipmentVariantName : '']
+    .filter(Boolean).join(' — ');
   // notes عند الشركة للملاحظات الفعلية فقط: ملاحظة الطلبية المكتوبة
   // عندنا، و«شحن مجاني» إن طُلب؛ اسم المتغير لم يعد يدخلها (v340).
   const shipmentNotes = [String(order.order_notes || '').trim(),
@@ -1697,7 +1696,7 @@ async function shipOrder(order, params, actor) {
     recipientAddress: params.address || `${cand.subzone.name} - ${cand.zone.name}`,
     refNumber: `ORD-${order.id}`,
     priceTypeCode: 'INCLD',
-    paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: params.openableCode || 'Y',
+    paymentTypeCode: 'COLC', typeCode: 'FDP', openableCode: 'Y',
     senderAddress: '.', senderMobile: /^\+?[\d\s-]{7,20}$/.test(String(deliveryCredentials().username || '')) ? deliveryCredentials().username : undefined,
     description: `${shipmentDescriptionBase}${params.dimensions ? ` (${params.dimensions})` : ''}`,
     notes: shipmentNotes,
@@ -3373,7 +3372,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 352 });
+      return sendJson(res, 200, { ok: true, version: 353 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

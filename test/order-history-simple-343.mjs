@@ -9,7 +9,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v352', server.includes('version: 352'));
+check('health v353', server.includes('version: 353'));
 
 // زر الهيستوري في جدول الطلبات يفتح openOrderDetail
 check('زر الهيستوري في الجدول', app.includes('work-icon-btn detail-btn')
