@@ -99,7 +99,7 @@ export function ensureCrmTables(db){
       let workers=[];try{workers=db.prepare(`SELECT id,username,created_at FROM users
         WHERE role='confirmation' AND COALESCE(active,1)=1`).all();}catch{}
       const rows=db.prepare(`SELECT * FROM notifications WHERE read_at IS NULL
-        AND type NOT IN ('payout','low_stock','stale_worker','db_backup_failed')
+        AND type NOT IN ('worker_idle','db_backup_failed')
         ORDER BY id ASC`).all();
       const baseOf=(r)=>r.dedupe_key
         ? r.dedupe_key.replace(/:(admin|u\d+|worker:\d+)$/,'')
@@ -126,6 +126,18 @@ export function ensureCrmTables(db){
         .run('notifEqualDeleteRead389',JSON.stringify({purgedRead,mirrored,at:new Date().toISOString()}));
     }
   }catch{/* الموازنة لا تكسر الإقلاع؛ تعاد في المحاولة التالية */}
+  // v392: الإشعارات غير الحقيقية القديمة تُحذف من قاعدة البيانات
+  // نهائيًا مرة واحدة في كل قاعدة، فلا تبقى في الجرس ولا تعود.
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const doneReal=db.prepare('SELECT value FROM settings WHERE key=?').get('notifRealOnlyPurge392');
+    if(!doneReal){
+      const real=[...REAL_NOTIFICATION_TYPES];
+      const purged=db.prepare(`DELETE FROM notifications WHERE type NOT IN (${real.map(()=>'?').join(',')})`).run(...real).changes;
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('notifRealOnlyPurge392',JSON.stringify({purged,at:new Date().toISOString()}));
+    }
+  }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,
@@ -183,11 +195,19 @@ const notificationScope=(db,user)=>{
 export const SYSTEM_NOTIFICATION_TYPES = new Set(['db_backup_failed']);
 // أنواع خاصة بالمدير وحده لا تُنسخ لعامل التأكيد أبدًا: دفعة
 // مالية بمبلغها، مخزون البزنس، وعامل متوقف أُعيد توزيع طلباته.
-export const ADMIN_ONLY_NOTIFICATION_TYPES = new Set(['payout','low_stock','stale_worker']);
+export const ADMIN_ONLY_NOTIFICATION_TYPES = new Set(['worker_idle']);
+// الإشعارات الحقيقية فقط (ميلود 2026-12-27 v392): 1،4،5،16،20،21،22
+// فرادى، ومجموعة العمل 23-35، ومجموعة المشاكل 36-37+6+14، و38 عامل
+// لا يعمل للأدمن وحده. كل ما عداها محذوف نهائيًا لا يُنشأ أبدًا.
+export const REAL_NOTIFICATION_TYPES = new Set(['new_order','carrier_pkh','carrier_pkd',
+  'carrier_delivered','carrier_returned','courier_note','payout',
+  'work_monitor_new','work_monitor_confirmed','deferred_due','work_monitor_deferred',
+  'work_monitor_other','work_monitor_stuck','work_monitor_no_update','carrier_problem',
+  'worker_idle']);
 export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
-  // v390: تغيير حالة الطلب ليس إشعارًا أبدًا، من أي مسار جاء.
-  if (type === 'order_status') return { created: false, id: null };
+  // v392: غير الإشعارات الحقيقية لا يُنشأ أبدًا، من أي مسار جاء.
+  if (!REAL_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   ensureCrmTables(db);
   // إشعار قُرئ وحُذف من القاعدة لا يُعاد إنشاؤه أبدًا بنفس المفتاح،
   // ولو أعاد تقييم المراقبة طلبه في الدقيقة التالية.
@@ -204,7 +224,7 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
 // عامل معني محدد يصل كل عمال التأكيد النشطين، فلا يضيع إشعار
 // طلبية غير مسندة عن العامل ولا يبقى عند الأدمن وحده.
 export function createNotificationBothRoles(db,{workerIds=null,type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
-  if (SYSTEM_NOTIFICATION_TYPES.has(type) || type === 'order_status') return { created: false, id: null };
+  if (SYSTEM_NOTIFICATION_TYPES.has(type) || !REAL_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   const base=String(dedupeKey||'').replace(/:(admin|u\d+|worker:\d+)$/,'')
     || `notif:${Date.now()}:${Math.random().toString(36).slice(2,8)}`;
   const admin=createNotification(db,{role:'admin',type,title,body,url,entity,entityId,dedupeKey:`${base}:admin`});

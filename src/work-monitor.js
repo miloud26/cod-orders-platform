@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from './db.js';
-import { canonicalOrderStatus, createNotificationBothRoles, ensureCrmTables } from './crm.js';
+import { canonicalOrderStatus, createNotification, createNotificationBothRoles, ensureCrmTables } from './crm.js';
 import { escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './telegram.js';
 
 export const WORK_MONITOR_DEFAULTS = Object.freeze({
@@ -312,6 +312,7 @@ export function evaluateWorkMonitor(db, {
   const newUntouched = [];
   const idleTelegramItems = [];
   const idleTelegramRefs = [];
+  const idleByWorker = new Map();
   const idleMinutes = cond('new_idle', 'minutes', 60);
   for (const o of orders) {
     if (statusOf(o) !== 'بدون حالة' || o.worked_at || uploaded(o)) continue;
@@ -340,6 +341,10 @@ export function evaluateWorkMonitor(db, {
       idleTelegramItems.push({ id: `${o.id}@${iso(o.created_at)}`,
         line: `${orderRefLine(o)}${o.customer_name ? `\n👤 الزبون: ${escTelegram(o.customer_name)}` : ''}${o.product ? `\n📦 المنتج: ${escTelegram(o.product)}` : ''}\n🧑‍💼 العامل: ${escTelegram(workerName(wid))} · ⏱ ${tgBold(Math.floor(age))} دقيقة بلا عمل` });
       idleTelegramRefs.push(...orderRefs([o]));
+      if (wid) {
+        if (!idleByWorker.has(wid)) idleByWorker.set(wid, []);
+        idleByWorker.get(wid).push({ o, age, online });
+      }
     }
     // لا بوب أب وسط الشاشة (ميلود 2026-12-27): عند ضعف العتبة
     // إشعار عادي فقط، وتيليغرام كما كان.
@@ -355,6 +360,20 @@ export function evaluateWorkMonitor(db, {
     intro: `يوجد ${tgBold(idleTelegramItems.length)} طلبية جديدة بلا عمل منذ أكثر من ${tgBold(idleMinutes)} دقيقة في وقت العمل.`,
     hint: 'راجع العامل المسندة إليه وابدأ بالأقدم.',
     items: idleTelegramItems, refs: idleTelegramRefs }));
+  // إشعار «عامل لا يعمل» للأدمن وحده (ميلود v392): عند فتحه يرى
+  // اسم العامل ومعرفه ومعلومات مهمة، ولا يصل العامل نفسه أبدًا.
+  if (createPlatformNotifications && trk.platformNotifications) {
+    for (const [wid, rows] of idleByWorker) {
+      const u = users.get(Number(wid)) || {};
+      const code = u.person_code || u.worker_code || '';
+      const oldest = rows[0];
+      createNotification(db, { role: 'admin', type: 'worker_idle',
+        title: 'عامل لا يعمل الآن',
+        body: `العامل: ${workerName(wid)}${code ? ` · المعرف: ${code}` : ''}${u.username ? ` · اسم المستخدم: ${u.username}` : ''} · رقم الحساب: ${wid} · ${rows.length} طلبية جديدة بلا عمل منذ أكثر من ${idleMinutes} دقيقة في وقت العمل · أقدمها طلبية #${oldest.o.id}${oldest.o.customer_name ? ' — ' + oldest.o.customer_name : ''}${oldest.o.phone ? ' · الهاتف: ' + oldest.o.phone : ''}${oldest.o.product ? ' · المنتج: ' + oldest.o.product : ''} · عمرها ${Math.floor(oldest.age)} دقيقة · ${oldest.online ? 'متصل الآن' : 'غير متصل الآن'}${u.last_seen_at ? ' · آخر نشاط: ' + u.last_seen_at : ''}`,
+        url: '/members', entity: 'user', entityId: wid,
+        dedupeKey: `worker-idle:${wid}:${rows.map((r) => r.o.id).join(',')}` });
+    }
+  }
   result.counts.newUntouchedOverHour = visibleCount(newUntouched);
 
   // 2) المؤكدة غير المرفوعة: نصف ساعة أنيميشن، ساعة تيليغرام بالعدد.
@@ -575,26 +594,7 @@ export function evaluateWorkMonitor(db, {
   result.counts.shipmentAttention = shipmentAttention;
   result.counts.shipmentFailed = failedPlatform.filter((s) => visibleShipment(s)).length;
 
-  // 6) مخزون قليل: الكمية المدخلة للمتغير عند حدّ يضبطه صاحب البزنس.
-  const lowStockMax = cond('low_stock', 'maxQty', 1);
-  let lowStock = [];
-  try {
-    lowStock = db.prepare(`SELECT v.variant_name, v.sku, v.stock_initial, p.sheet_name
-      FROM product_variants v JOIN products p ON p.id=v.product_id
-      WHERE v.stock_initial IS NOT NULL AND v.stock_initial<=? ORDER BY v.stock_initial ASC`).all(lowStockMax);
-  } catch { lowStock = []; }
-  if (lowStock.length) {
-    result.telegramEvents.push(telegramGroupEvent({
-      feature: 'low_stock', groupKey: 'low_stock',
-      legacyPrefix: 'work-monitor:telegram:low-stock:',
-      icon: '📦', title: 'مخزون قليل',
-      intro: `يوجد ${tgBold(lowStock.length)} متغير مخزونه المدخل ${tgBold(lowStockMax)} أو أقل.`,
-      hint: 'زوّد المخزون أو أوقف الإعلان عنها قبل نفادها.',
-      items: lowStock.map((v) => ({ id: v.sku || `${v.sheet_name}:${v.variant_name || ''}`,
-        line: `📦 ${tgBold(`${v.sheet_name}${v.variant_name ? ' — ' + v.variant_name : ''}`)}${v.sku ? `\n🏷 SKU: ${tgCode(v.sku)}` : ''}\n🔢 الكمية: ${tgBold(v.stock_initial)}` })),
-      refs: [] }));
-  }
-  result.counts.lowStock = user && user.role !== 'admin' ? 0 : lowStock.length;
+  result.counts.lowStock = 0;
 
   result.priorityOrderIds.sort((a, b) => {
     const oa = orders.find((o) => o.id === a), ob = orders.find((o) => o.id === b);

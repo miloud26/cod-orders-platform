@@ -37,11 +37,9 @@ ins.run('company_announcement', 'اعلان شركة حقيقي', null);
 
 ensureCrmTables(db);
 const left = db.prepare('SELECT type, read_at FROM notifications ORDER BY id').all();
-check('الـ50 غير المقروءة حُذفت من القاعدة', left.length === 1, JSON.stringify(left));
-check('المقروءة حُذفت من القاعدة (v389) واعلان الشركة بقي',
-  !left.some((r) => r.read_at)
-  && left.some((r) => r.type === 'company_announcement' && !r.read_at),
-  JSON.stringify(left));
+check('الـ50 غير المقروءة حُذفت من القاعدة', left.length === 0, JSON.stringify(left));
+check('المقروءة واعلان الشركة كإشعار حُذفا من القاعدة (v392: الحقيقية فقط)',
+  left.length === 0, JSON.stringify(left));
 const flag = db.prepare('SELECT value FROM settings WHERE key=?')
   .get('annoncesBadgePurge20261227');
 check('الحذف مسجل مرة واحدة بعدده', !!flag && JSON.parse(flag.value).purged === 50,
@@ -54,8 +52,8 @@ const rows = listNotifications(db, { id: 1, role: 'admin' }, 50);
 check('خبر الشيت الجديد باقٍ للبانر ولا يُحذف ثانية',
   rows.some((r) => r.type === 'new_order' && !r.read_at),
   JSON.stringify(rows.map((r) => r.type)));
-check('شارة الاعلانات تعدّ الاعلان الحقيقي وحده',
-  rows.filter((r) => !r.read_at && r.type === 'company_announcement').length === 1);
+check('لا إشعار اعلان شركة أبدًا (v392)',
+  rows.filter((r) => r.type === 'company_announcement').length === 0);
 
 console.log(failures ? `\n❌ ${failures} فشل` : '\n✅ كل فحوص حذف شارة الاعلانات ناجحة');
 process.exit(failures ? 1 : 0);

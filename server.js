@@ -977,9 +977,9 @@ function notifyEvent(event) {
     // التوصيل كلها متزامنة: المهمة بخصائصها (تعذر/خرجت/سُلّمت/
     // رجعت) وبقية الحالات الـ11 بخاصية «تغيّرت حالة شحنة عند الشركة».
     const telegramFeature = event.telegramFeature || { new_order: 'new_orders',
+      carrier_pkh: 'shipment_pickup_deferred', carrier_pkd: 'shipment_received',
       carrier_delivered: 'shipment_delivered', carrier_returned: 'shipment_returned',
-      carrier_failed: 'shipment_failed', carrier_out: 'shipment_out_for_delivery',
-      carrier_progress: 'shipment_progress',
+      carrier_problem: 'shipment_failed',
       payout: 'payouts', deferred_due: 'deferred_confirmed' }[event.type];
     if (telegramFeature && telegramFeatureEnabled(mainDb, activeWorkspaceId, telegramFeature)) {
       const ids = (Array.isArray(event.orderIds) && event.orderIds.length ? event.orderIds
@@ -1005,7 +1005,7 @@ function notifyEvent(event) {
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
         const refLines = refs.map((r) => telegramRefCard({ id: r.id || null, phone: r.phone || '', trackingCode: r.tracking_code || '' }));
         const icon = { new_orders: '🆕', shipment_delivered: '✅', shipment_returned: '↩️',
-          shipment_failed: '❌', shipment_out_for_delivery: '🚚', shipment_progress: '📦',
+          shipment_failed: '❌', shipment_pickup_deferred: '⏳', shipment_received: '📥',
           payouts: '💰', deferred_confirmed: '⏰' }[telegramFeature] || '🔔';
         const hint = { shipment_failed: 'اتصل بالزبون أو صحّح العنوان ثم اطلب إعادة التوصيل.',
           shipment_returned: 'تابع رجوعها للمخزن وحدّث المخزون عند وصولها.',
@@ -1992,7 +1992,7 @@ async function shipOrder(order, params, actor) {
   // البزنس، بلا بانر داخل المنصة لفعل قام به هو للتو.
   if (created?.code) {
     const ev = carrierStatusEvent(statusCode, created?.status?.name);
-    notifyEvent({ type: ev.type, telegramFeature: ev.feature, telegramOnly: true,
+    if (ev) notifyEvent({ type: ev.type, telegramFeature: ev.feature, telegramOnly: true,
       title: ev.title,
       body: `طلبية #${order.id} · ${created.code}: ${ev.name} (${ev.code})${order.customer_name ? ' — ' + order.customer_name : ''} · ${zoneName} / ${subzoneName}`,
       url: '/shipments', entity: 'order', entityId: order.id,
@@ -2316,7 +2316,7 @@ function recordDetectedCompanyPayout(candidates) {
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId);
-  if (payout) notifyEvent({ type: 'payout', amount, title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}`, roles: ['admin'] });
+  if (payout) notifyEvent({ type: 'payout', amount, title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}` });
   return payout;
 }
 function processPendingCompanyPayouts() {
@@ -2535,7 +2535,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           // تعذر تُشعِر كل مرة، وإعادة نفس المزامنة لا تُشعِر ثانية.
           const ev = carrierStatusEvent(r.status.code, r.status?.name);
           const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
-          notifyEvent({
+          if (ev) notifyEvent({
             type: ev.type, telegramFeature: ev.feature, title: ev.title,
             body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${SHIPMENT_STATUS_AR[existingCompany.status_code] || existingCompany.status_code || '—'} ← ${ev.name} (${ev.code})${r.recipientName ? ' — ' + r.recipientName : ''}${r.recipientZone?.name ? ' · ' + r.recipientZone.name + (r.recipientSubzone?.name ? ' / ' + r.recipientSubzone.name : '') : ''}${r.attempts != null ? ' · محاولات الاتصال: ' + r.attempts : ''}${r.branch?.name ? ' · الفرع: ' + r.branch.name : ''}`,
             url: '/shipments', tag: `shipment-${r.code}-${ev.code}`,
@@ -3670,7 +3670,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 391 });
+      return sendJson(res, 200, { ok: true, version: 392 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4343,7 +4343,7 @@ const server = createServer(async (req, res) => {
           && whPrevCode !== body.shipmentStatusCode) {
         const ev = carrierStatusEvent(body.shipmentStatusCode);
         const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
-        notifyEvent({
+        if (ev) notifyEvent({
           type: ev.type, telegramFeature: ev.feature, title: ev.title,
           body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[whPrevCode] || whPrevCode || '—'} ← ${ev.name} (${ev.code})${body.deliveryTypeCode ? ' · نوع التسليم: ' + body.deliveryTypeCode : ''}${body.returnTypeCode ? ' · نوع الإرجاع: ' + body.returnTypeCode : ''}${body.cancellationReasonId != null ? ' · سبب الإلغاء عند الشركة: رقم ' + body.cancellationReasonId : ''}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
           url: '/shipments', tag: `shipment-${whCode}-${ev.code}`,
@@ -5856,7 +5856,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 391,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 392,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

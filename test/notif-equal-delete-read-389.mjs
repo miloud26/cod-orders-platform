@@ -24,7 +24,7 @@ const titles = (rows) => rows.map((r) => `${r.type}|${r.title}|${r.body}`).sort(
 createNotificationBothRoles(db, { workerIds: [2], type: 'new_order', title: 'طلب جديد من الشيت',
   body: 'طلبية #10 — زبون', url: '/orders', entity: 'order', entityId: 10, dedupeKey: 'new-order:10' });
 // بلا عامل محدد (طلبية غير مسندة): يصل العامل أيضًا لا الأدمن وحده
-createNotificationBothRoles(db, { type: 'carrier_failed', title: 'تعذر التسليم',
+createNotificationBothRoles(db, { type: 'carrier_problem', title: 'تعذر التسليم',
   body: 'طلبية #11 · N7040011', url: '/shipments', entity: 'order', entityId: 11, dedupeKey: 'carrier:N7040011:DEX' });
 // إعادة نفس الحدث لا تكرر أي نسخة
 createNotificationBothRoles(db, { workerIds: [2], type: 'new_order', title: 'طلب جديد من الشيت',
@@ -66,13 +66,19 @@ markNotificationsRead(db, worker, null);
 ok(db.prepare('SELECT COUNT(*) c FROM notifications').get().c === 0,
   'قراءة الكل في الدورين تفرّغ جدول الإشعارات حرفيًا');
 
-// نوع خاص بالمدير وحده لا يُنسخ للعامل (دفعة مالية بمبلغها)
+// كل الإشعارات الحقيقية للأدمن والعامل إلا عامل لا يعمل (v392)
 createNotificationBothRoles(db, { type: 'payout', title: 'دفعة مالية جديدة',
   body: 'وصلت دفعة 100 من شركة التوصيل', url: '/payouts', entity: 'payout',
   entityId: 1, dedupeKey: 'payout:1' });
 ok(listNotifications(db, admin, 50).length === 1
-  && listNotifications(db, worker, 50).length === 0,
-  'الدفعة المالية للمدير وحده لا تصل العامل');
+  && listNotifications(db, worker, 50).length === 1,
+  'الدفعة المالية تصل الأدمن والعامل معًا');
+createNotificationBothRoles(db, { type: 'worker_idle', title: 'عامل لا يعمل الآن',
+  body: 'العامل: سارة · المعرف: CONF-004', url: '/members', entity: 'user',
+  entityId: 2, dedupeKey: 'worker-idle:2:test' });
+ok(listNotifications(db, admin, 50).some((n) => n.type === 'worker_idle')
+  && !listNotifications(db, worker, 50).some((n) => n.type === 'worker_idle'),
+  'عامل لا يعمل للأدمن وحده لا يصل العامل');
 
 // موازنة الموجود: إشعار قديم عند الأدمن وحده تنشأ له نسخة عامل
 const db2 = new DatabaseSync(':memory:');
@@ -97,7 +103,7 @@ ok(db2.prepare("SELECT COUNT(*) c FROM notifications WHERE body='طلبية #21'
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const monitor = readFileSync(new URL('../src/work-monitor.js', import.meta.url), 'utf8');
-ok(server.includes('version: 391'), 'health v389');
+ok(server.includes('version: 392'), 'health v389');
 ok(server.includes('createNotificationBothRoles(db,')
   && !server.includes('Number(uid) !== Number(event.actorId'),
   'الخادم يسجل النسختين ولا يستبعد صاحب الإجراء');

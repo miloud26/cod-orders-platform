@@ -22,7 +22,7 @@ ok(f.shipment_failed.enabled === true && !('minAttempts' in f.shipment_failed) &
 ok(f.confirmed_unuploaded.minutes === 1440 && !('minCount' in f.confirmed_unuploaded) && !('bogus' in f),
   'الشروط تُحصر في حدودها ولا خاصية مخترعة');
 for (const key of ['shipment_failed', 'shipment_delivered', 'shipment_returned',
-  'shipment_out_for_delivery', 'shipment_stuck', 'shipment_no_update', 'low_stock'])
+  'shipment_pickup_deferred', 'shipment_received', 'shipment_stuck', 'shipment_no_update'])
   ok(TELEGRAM_FEATURES.includes(key), `خاصية ${key} موجودة في بوب أب تيليغرام`);
 
 const db = new DatabaseSync(':memory:');
@@ -54,7 +54,6 @@ const conditions = normalizeTelegramFeatures({
   new_idle: { enabled: true, minutes: 30 },
   shipment_stuck: { enabled: true, hours: 48, attempts: 3, modeAny: 1 },
   shipment_no_update: { enabled: true, hours: 24 },
-  low_stock: { enabled: true, maxQty: 1 },
 });
 const st = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map(), conditions });
 const stuck = st.telegramEvents.find((x) => x.feature === 'shipment_stuck');
@@ -65,8 +64,8 @@ ok(stuck.refs[0].id === 10 && stuck.refs[0].trackingCode === 'N7049999',
   'مرجع الشحنة يحمل المعرف والهاتف وكود التتبع');
 const noUpdate = st.telegramEvents.find((x) => x.feature === 'shipment_no_update');
 ok(noUpdate && noUpdate.body.includes('N7049999'), 'بلا تحديث منذ شرط صاحب البزنس');
-ok(st.telegramEvents.some((x) => x.feature === 'low_stock' && x.body.includes('SKU-1')),
-  'مخزون قليل عند حد صاحب البزنس');
+ok(!st.telegramEvents.some((x) => x.feature === 'low_stock'),
+  'مخزون قليل محذوف نهائيًا (v392)');
 const idle = st.telegramEvents.find((x) => x.feature === 'new_idle');
 ok(idle && idle.body.includes('#11') && idle.body.includes('0987654321')
   && !idle.body.includes('كود التتبع'),
@@ -83,16 +82,16 @@ ok(!strict.telegramEvents.some((x) => x.feature === 'shipment_stuck'),
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 ok(server.includes("carrier_delivered: 'shipment_delivered'")
-  && server.includes("carrier_failed: 'shipment_failed'")
+  && server.includes("carrier_problem: 'shipment_failed'")
   && server.includes("carrier_returned: 'shipment_returned'")
-  && server.includes("carrier_out: 'shipment_out_for_delivery'"),
-  'التسليم والتعذر والرجوع والخروج للتوصيل خصائص مستقلة في الخادم');
+  && server.includes("carrier_pkh: 'shipment_pickup_deferred'"),
+  'التسليم والتعذر والرجوع وتأجيل الاستلام خصائص مستقلة في الخادم');
 ok(server.includes('conditions: telegramFeaturesForWorkspace')
   && !server.includes('cond.minAttempts') && !server.includes('cond.minAmount')
   && !server.includes('carrier_updates'),
   'شروط صاحب البزنس تصل المراقبة، والشروط الزائدة محذوفة');
 ok(app.includes('data-telegram-param') && app.includes('shipment_stuck')
-  && app.includes('تعذّر تسليم شحنة') && app.includes('شحنة تم تسليمها'),
+  && app.includes('رُفضت شحنة أو تعذّر تسليمها') && app.includes('شحنة تم تسليمها'),
   'بوب أب تيليغرام فيه كل الخصائص وحقول شروطها');
-ok(server.includes('version: 391'), 'health v377');
+ok(server.includes('version: 392'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);

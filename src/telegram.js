@@ -14,20 +14,17 @@ export const TELEGRAM_FEATURE_DEFS = Object.freeze({
   callback_due: { enabled: true, params: { minutes: P(60, 0, 1440) } },
   other_statuses: { enabled: true, params: { hours: P(6, 1, 72) } },
   // ٢ · بعد الشحن: التوصيل
+  shipment_pickup_deferred: { enabled: false, params: {} },
+  shipment_received: { enabled: false, params: {} },
   shipment_failed: { enabled: true, params: {} },
   shipment_stuck: { enabled: true, params: { hours: P(48, 1, 720), attempts: P(3, 1, 20), modeAny: P(1, 0, 1) } },
   shipment_no_update: { enabled: false, params: { hours: P(24, 1, 720) } },
-  shipment_out_for_delivery: { enabled: false, params: {} },
   shipment_delivered: { enabled: false, params: {} },
   shipment_returned: { enabled: false, params: {} },
-  // بقية حالات الشركة كلها: طلب شحن، استلام، مخزن، تحضير، فرع،
-  // تسليم للمندوب، مرفوضة — حتى لا تضيع أي حالة بلا مزامنة.
-  shipment_progress: { enabled: false, params: {} },
   // ٣ · أخبار عامة
   new_orders: { enabled: false, params: {} },
   courier_notes: { enabled: false, params: {} },
   payouts: { enabled: false, params: {} },
-  low_stock: { enabled: false, params: { maxQty: P(1, 0, 100000) } },
 });
 export const TELEGRAM_FEATURES = Object.keys(TELEGRAM_FEATURE_DEFS);
 export function normalizeTelegramFeatures(input) {

@@ -1,4 +1,4 @@
-// v391: نسبة موثوقية الرقم تحت الهاتف بتنسيق الصورة (حبة ملوّنة
+// v392: نسبة موثوقية الرقم تحت الهاتف بتنسيق الصورة (حبة ملوّنة
 // بالنسبة وتحتها ✓ المستلمة و× المرتجعة)، من سجل نتائج دائم في
 // قاعدة البيانات يبدأ تتبع المستلمة/المرتجعة من الآن؛ الرقم الجديد
 // بلا نتيجة سابقة لا يظهر له أي شيء.
@@ -13,7 +13,7 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const styles = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-check('health v391', serverJs.includes('version: 391'));
+check('health v392', serverJs.includes('version: 392'));
 check('شارة بتنسيق الصورة: حبة نسبة وتحتها ✓ و×',
   appJs.includes('phone-rel-pill rel-${level}') && appJs.includes('✓ ${delivered}')
   && appJs.includes('× ${returned}') && styles.includes('.phone-rel-pill.rel-low{background:#E31B23}')
@@ -74,5 +74,5 @@ check('مزامنة السجل تسجل النتيجة الجديدة', syncPhon
 profiles = refreshPhoneProfiles(db);
 check('الرقم صار له تاريخ: ✓1 ×0 = 100%',
   profiles.get('0922222222')?.delivered === 1 && profiles.get('0922222222')?.rate === 100);
-console.log(failures ? `\n❌ ${failures} فشل` : '\n✅ كل فحوص v391 ناجحة');
+console.log(failures ? `\n❌ ${failures} فشل` : '\n✅ كل فحوص v392 ناجحة');
 process.exit(failures ? 1 : 0);

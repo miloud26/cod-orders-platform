@@ -32,7 +32,7 @@ check('ألوان: جديد أخضر/حالة أزرق/تسليم مشبع/مر�
   && css.includes('.event-banner.delivered::before') && css.includes('#00A152')
   && css.includes('.event-banner.bad::before') && css.includes('#DC2626'));
 check('أنواع التسليم والمرتجع والتعذر', accuratessJs.includes("'carrier_delivered'")
-  && accuratessJs.includes("'carrier_returned'") && accuratessJs.includes("'carrier_failed'")
+  && accuratessJs.includes("'carrier_returned'") && accuratessJs.includes("'carrier_problem'")
   && accuratessJs.includes('تعذر التسليم'));
 check('المعروض محفوظ ولا ينقص', appJs.includes('seenNotifIds:${state.user'));
 

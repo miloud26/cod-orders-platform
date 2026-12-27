@@ -22,6 +22,6 @@ check('جدول ستاتيكي فقط: متغير وSKU وسعر شراء', prod
 check('SKU لا يلتف واسم المتغير واضح', app.includes('catalog-sku') && app.includes('catalog-variant-name') && css.includes('.catalog-sku{white-space:nowrap'));
 check('مسافات وفصل واضح بين البطاقات', css.includes('.catalog-list{display:grid;gap:22px') && css.includes('.catalog-list .catalog-card{margin:0;padding:20px'));
 check('الحزمة المنشورة فيها البطاقات الستاتيكية', bundle.includes('catalog-list') && bundle.includes('catalog-static-table') && !bundle.includes('catalog-card-summary') && pubCss.includes('.catalog-list{display:grid;gap:22px'));
-check('health v365', server.includes('version: 391'));
+check('health v365', server.includes('version: 392'));
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ بطاقات المنتجات الستاتيكية ناجح');
 process.exit(failures ? 1 : 0);

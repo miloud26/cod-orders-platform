@@ -10,10 +10,10 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 // ترتيب رحلة الطلبية: قبل الشحن، بعد الشحن، أخبار عامة
 ok(TELEGRAM_FEATURES.join(',') === [
   'new_idle', 'confirmed_unuploaded', 'deferred_confirmed', 'callback_due', 'other_statuses',
-  'shipment_failed', 'shipment_stuck', 'shipment_no_update', 'shipment_out_for_delivery',
-  'shipment_delivered', 'shipment_returned', 'shipment_progress',
-  'new_orders', 'courier_notes', 'payouts', 'low_stock',
-].join(','), '16 خاصية مرتبة بترتيب رحلة الطلبية، بلا تغيّر حالة طلبية (v390)');
+  'shipment_pickup_deferred', 'shipment_received', 'shipment_failed', 'shipment_stuck',
+  'shipment_no_update', 'shipment_delivered', 'shipment_returned',
+  'new_orders', 'courier_notes', 'payouts',
+].join(','), '15 خاصية حقيقية مرتبة بترتيب رحلة الطلبية (v392)');
 ok(!TELEGRAM_FEATURES.includes('carrier_updates'), 'الخاصية العامة المكررة محذوفة');
 
 // لا شروط زائدة بلا معنى، والشرط الوحيد رقم داخل الجملة
@@ -45,5 +45,5 @@ ok(!app.includes('معلومات شركة التوصيل الأخرى') && !app.
   'التفاصيل غير المفهومة محذوفة من الواجهة');
 ok(app.includes('data-telegram-row') && app.includes('el.disabled = !box.checked'),
   'الخاصية المطفأة باهتة وأرقامها معطلة');
-ok(!server.includes('carrier_updates') && server.includes('version: 391'), 'الخادم بلا خاصية مكررة، v379');
+ok(!server.includes('carrier_updates') && server.includes('version: 392'), 'الخادم بلا خاصية مكررة، v379');
 console.log(`\n${n} فحصًا ناجحًا`);
