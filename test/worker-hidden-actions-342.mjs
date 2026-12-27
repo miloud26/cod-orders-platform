@@ -8,7 +8,7 @@ const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.error('FAIL', name); } else console.log('ok', name); };
-check('health v366', server.includes('version: 392'));
+check('health v366', server.includes('version: 393'));
 check('إسناد جدول الطلبات والتتبع للمدير فقط', app.includes("if (!isAdmin() || !order?.id) return ''")
   && app.includes('if (!admin || !orderId) return'));
 check('زر التصدير للمدير فقط', app.includes('${isAdmin() ? `<button type="button" class="order-status-chip bulk-inline-btn export-selected-btn"'));

@@ -192,6 +192,12 @@ function ensureWorkspaceRegistry() {
     }
   } catch { /* جدول مستخدمين قديم بلا person_code: workspaceOwnerUsername يرجع للمدير الأول */ }
   try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
+  // v393 ميلود: لكل صاحب بزنس سوقان بنفس اليوزر — ليبيا (قاعدته
+  // الأصلية ببياناتها) والجزائر (قاعدة مستقلة فارغة تمامًا تُجهَّز
+  // من الآن). السوق الجزائري مساحة مرتبطة بالأصلية parent، لا نسخ
+  // أي بيانات بينهما أبدًا، والتبديل من toggle الناف بار فقط.
+  try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN market TEXT NOT NULL DEFAULT 'LY'"); } catch { /* موجود */ }
+  try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN parent_workspace_id INTEGER'); } catch { /* موجود */ }
   ensureTelegramTables(mainDb);
 }
 function activateMainDb() {
@@ -292,6 +298,66 @@ function createWorkspaceDatabaseInner({ fullName, phone, username, password, wor
   persistActiveWorkspace();
   return { workspaceId, tenantUserId: Number(userInfo.lastInsertRowid) };
 }
+// v393: سوق الجزائر لنفس صاحب الحساب — قاعدة فارغة بجداول النظام
+// كلها وحساب المدير نفسه (نفس اليوزر وكلمة المرور)، بلا طلبيات ولا
+// منتجات ولا قنوات ولا شركات ولا أي بيانات من السوق الليبي.
+function marketOfWorkspace(workspaceId) {
+  try {
+    return mainDb.prepare('SELECT market FROM workspaces WHERE id=?').get(Number(workspaceId) || 1)?.market || 'LY';
+  } catch { return 'LY'; }
+}
+function baseWorkspaceId(workspaceId) {
+  try {
+    const row = mainDb.prepare('SELECT parent_workspace_id FROM workspaces WHERE id=?').get(Number(workspaceId) || 1);
+    return Number(row?.parent_workspace_id) || (Number(workspaceId) || 1);
+  } catch { return Number(workspaceId) || 1; }
+}
+function ensureAlgeriaWorkspace(baseId) {
+  ensureWorkspaceRegistry();
+  const base = Number(baseId) || 1;
+  const existing = mainDb.prepare(
+    "SELECT id FROM workspaces WHERE parent_workspace_id=? AND market='DZ'").get(base);
+  if (existing) return Number(existing.id);
+  const owner = workspaceOwnerUsername(base);
+  if (!owner) return 0;
+  const ownerRow = mainDb.prepare(
+    'SELECT username, full_name, phone, password_hash FROM users WHERE lower(username)=lower(?) AND workspace_id=?')
+    .get(owner, base)
+    || mainDb.prepare('SELECT username, full_name, phone, password_hash FROM users WHERE lower(username)=lower(?)').get(owner);
+  if (!ownerRow) return 0;
+  const info = mainDb.prepare(
+    "INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at, market, parent_workspace_id) VALUES(?, NULL, ?, ?, 'DZ', ?)")
+    .run(`${owner}#DZ`, nowIso(), nowIso(), base);
+  const workspaceId = Number(info.lastInsertRowid);
+  try {
+    const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
+    tenantDbPath = join(dir, `workspace-${workspaceId}.db`);
+    for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
+    tenantDb = openDb(tenantDbPath);
+    ensureCrmTables(tenantDb);
+    tenantDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(ownerRow.username, ownerRow.full_name || '', ownerRow.phone || '', ownerRow.password_hash, 'admin', 'admin', 1, nowIso());
+    ensurePersonCodes(tenantDb);
+    setSetting(tenantDb, 'workspaceId', String(workspaceId));
+    setSetting(tenantDb, 'market', 'DZ');
+    setSetting(tenantDb, 'country', 'DZ');
+    setSetting(tenantDb, 'currency', 'DZD');
+    ensureDbVersion(tenantDb, 0);
+    db = tenantDb; activeWorkspaceId = workspaceId;
+    persistActiveWorkspace();
+    activateMainDb();
+    return workspaceId;
+  } catch (e) {
+    try { if (tenantDb) tenantDb.close(); } catch { /* */ }
+    tenantDb = null; tenantDbPath = ''; activateMainDb();
+    try { mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
+    throw e;
+  }
+}
+function marketCookie(req) {
+  const m = String(req.headers.cookie || '').match(/(?:^|;\s*)korvex_market=(DZ|LY)(?:;|$)/);
+  return m ? m[1] : 'LY';
+}
 // كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
 // ويفرّغ الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
 const bootstrapCache = new Map();
@@ -302,7 +368,7 @@ const WILDCARD_DOMAIN_ACTIVE = process.env.WILDCARD_DOMAIN_ACTIVE === '1';
 function workspaceOwnerUsername(workspaceId) {
   const id = Number(workspaceId) || 1;
   ensureWorkspaceRegistry();
-  const owner = mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(id)?.owner_username || '';
+  const owner = String(mainDb.prepare('SELECT owner_username FROM workspaces WHERE id=?').get(id)?.owner_username || '').replace(/#DZ$/i, '');
   if (id !== 1) return owner;
   // لا تستثنِ مساحة ميلود: إن كان سجلها فارغًا/قديمًا فصاحبها أول
   // مدير فيها، وإلا لا رابط مخصص له وحده دون بقية أصحاب البزنس.
@@ -1415,6 +1481,7 @@ const publicAccount = (row) => row ? {
   displayName: displayName(row), role: row.role, active: !!row.active,
   email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change, passwordPromptSeen: !!row.password_prompt_seen,
   workspaceId: accountWorkspaceId(row),
+  market: marketOfWorkspace(accountWorkspaceId(row)),
   personalPath: personalPathForWorkspace(accountWorkspaceId(row)),
   personalUrl: personalUrlForWorkspace(accountWorkspaceId(row)),
   personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(accountWorkspaceId(row)),
@@ -3670,7 +3737,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 392 });
+      return sendJson(res, 200, { ok: true, version: 393 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3809,6 +3876,18 @@ const server = createServer(async (req, res) => {
     activateMainDb(); ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
     requestWorkspaceId = Number(registryUser?.workspaceId) || 1;
+    // v393: toggle السوق — نفس اليوزر ونفس الجلسة؛ الكوكي يختار
+    // السوق فقط والخادم يتحقق أن المسجل صاحب البزنس نفسه، فلا يفتح
+    // عامل ولا غريب قاعدة السوق الجزائري. قاعدة الجزائر تُجهَّز فارغة
+    // عند أول دخول صاحبها حتى قبل أول تبديل.
+    if (registryUser?.role === 'admin'
+        && workspaceOwnerUsername(baseWorkspaceId(requestWorkspaceId)).toLowerCase()
+          === String(registryUser.username).toLowerCase()) {
+      const dzId = ensureAlgeriaWorkspace(baseWorkspaceId(requestWorkspaceId));
+      if (dzId && marketCookie(req) === 'DZ' && path !== '/api/login' && path !== '/api/signup') {
+        requestWorkspaceId = dzId;
+      }
+    }
     const subdomain = hostSubdomain(req);
     if (subdomain && registryUser && workspaceOwnerUsername(requestWorkspaceId) !== subdomain) {
       return fail(res, 403, 'هذا الرابط خاص بصاحب بزنس آخر، ادخل من رابطك الشخصي');
@@ -3859,6 +3938,20 @@ const server = createServer(async (req, res) => {
     if (path === '/api/me' && req.method === 'GET') {
       const hasUsers = !!db.prepare('SELECT id FROM users LIMIT 1').get();
       return sendJson(res, 200, { setupRequired: !hasUsers, user: ownAccount(user) });
+    }
+    if (path === '/api/market' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const market = String(body.market || '').toUpperCase();
+      if (!['DZ', 'LY'].includes(market)) return fail(res, 400, 'سوق غير معروف');
+      const base = baseWorkspaceId(requestWorkspaceId);
+      if (workspaceOwnerUsername(base).toLowerCase() !== String(user.username).toLowerCase())
+        return fail(res, 403, 'تبديل السوق لصاحب البزنس وحده');
+      if (market === 'DZ' && !ensureAlgeriaWorkspace(base))
+        return fail(res, 500, 'تعذر تجهيز قاعدة السوق الجزائري');
+      const secure = IS_VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
+      res.setHeader('Set-Cookie',
+        `korvex_market=${market}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${14 * 86400}${secure}`);
+      return sendJson(res, 200, { ok: true, market });
     }
     if (path === '/api/setup' && req.method === 'POST') {
       if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
@@ -5856,7 +5949,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 392,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 393,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

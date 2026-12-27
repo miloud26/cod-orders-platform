@@ -99,5 +99,5 @@ ok(css.includes('.status-pill.work-monitor-pulse,.nav-count.work-monitor-pulse')
   && !css.includes('.order-status-chip.work-monitor-pulse')
   && !css.includes('.deferred-due-pulse'),
   'CSS الأنيميشن لفقاعات العدد فقط');
-ok(server.includes('version: 392'), 'health v384');
+ok(server.includes('version: 393'), 'health v384');
 console.log(`\n${n} فحصًا ناجحًا`);

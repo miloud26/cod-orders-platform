@@ -64,5 +64,5 @@ ok(server.includes('notifications: listNotifications(db, user, 50), callbacksDue
   && app.includes('applyPresenceNotifications(r.notifications, r.callbacksDue)')
   && app.includes('dingNewNotifications(rows);'),
   'نبضة الحضور تحمل الإشعارات والواجهة تعرض البانر والصوت والجرس لحظيًا');
-ok(server.includes('version: 392'), 'health v387');
+ok(server.includes('version: 393'), 'health v387');
 console.log(`\n${n} فحصًا ناجحًا`);
