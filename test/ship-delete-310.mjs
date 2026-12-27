@@ -1,4 +1,4 @@
-// v310/v364: زر أحمر أمام التتبع لحذف الطلبية من شركة التوصيل
+// v310/v365: زر أحمر أمام التتبع لحذف الطلبية من شركة التوصيل
 // فعليًا مباشرة (للمدير فقط، بتأكيد). الشركة هي الحكم:
 // deletable=false يعني لا حذف يُرسل، والحذف الناجح عند الشركة
 // يحذف الطلبية نهائيًا من KORVEX — لا رجوع «مؤكدة» ولا ظهور مجددًا.
@@ -71,7 +71,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v364', r.data.version === 364, JSON.stringify(r.data));
+  check('health v365', r.data.version === 365, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'delete-admin-310', password: 'Admin-pass-310', fullName: 'مدير حذف' } });
   const admin = r.cookie;

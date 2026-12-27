@@ -1,4 +1,4 @@
-// v362/v364: شحنة حُذفت عند شركة التوصيل فعليًا وبقيت نسختها في
+// v362/v365: شحنة حُذفت عند شركة التوصيل فعليًا وبقيت نسختها في
 // KORVEX: جلبها يرجع NOT AUTHORIZED. الآن تُحذف من KORVEX نهائيًا
 // مع طلبيتها — لا رجوع «مؤكدة» ولا ظهور مجددًا (ميلود 2026-12-27).
 // وإن بقيت عند الشركة ورفض الحذف NOT AUTHORIZED لا يُحذف شيء محليًا
@@ -77,7 +77,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v364', r.data.version === 364, JSON.stringify(r.data));
+  check('health v365', r.data.version === 365, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'ghost-admin-362', password: 'Admin-pass-362', fullName: 'مدير شبح' } });
   const admin = r.cookie;

@@ -2899,8 +2899,8 @@ body.dark .ship-actions .assign-name.is-empty,body.dark .ship-card .assign-name.
 
 #boot .korvex-loading-logo,.auth-shell .auth-logo-img{color:transparent}
 
-.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
-@media(max-width:820px){.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.grid.kpi.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:820px){.grid.kpi.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 #app{min-height:100dvh}
 #main{display:flex;flex-direction:column;min-height:100dvh;flex:1 1 auto;min-width:0}

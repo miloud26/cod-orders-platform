@@ -20,6 +20,7 @@ const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
   .match(/ok: true, version: (\d+)/)?.[1];
 if (!VERSION) throw new Error('server version not found');
 const stampAssets = (s) => s
+  .replaceAll('__KORVEX_VERSION__', VERSION)
   .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup)\.js\?v=)\d+/g, `$1${VERSION}`)
   .replace(/((?:styles|brand|brand-dark)\.css\?v=)\d+/g, `$1${VERSION}`)
   .replace(/korvex-shell-v\d+/g, `korvex-shell-v${VERSION}`);

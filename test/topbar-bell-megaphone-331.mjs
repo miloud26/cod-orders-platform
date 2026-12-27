@@ -7,7 +7,7 @@ const index = readFileSync(join(ROOT, 'frontend-src/index.html'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let fails = 0;
 const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
-check('health v364+', /version: 3[5-9]\d|version: [4-9]\d\d/.test(server));
+check('health v365+', /version: 3[5-9]\d|version: [4-9]\d\d/.test(server));
 check('لا اسم/معرف/بروفيل ولا خروج في الجانب', !index.includes('id="user-box"') && !index.includes('id="logout"') && !app.includes('user-avatar-letter'));
 check('الخروج أسفل الإعدادات', app.includes('settings-logout-card') && app.includes('data-logout'));
 check('جرس الإشعارات 🔔 بعدد غير المقروء في الأعلى', app.includes('data-notif-bell') && app.includes('🔔') && app.includes('unreadNotificationRows().length'));

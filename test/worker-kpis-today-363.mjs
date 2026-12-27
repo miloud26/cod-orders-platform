@@ -56,6 +56,6 @@ check('لا خانة كل الوقت عند العامل', !app.includes("kpi-su
 check('الجدول كل المتاحة كل الوقت كما هو',
   app.includes('const visibleAll = baseAll.filter((o) => !isUploadedOrder(o));')
   && app.includes("bubble('', L('الكل (كل الوقت)', 'All (all time)'), base.length"));
-check('ثلاث خانات في صف واحد', css.includes('.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}'));
+check('ثلاث خانات في صف واحد', css.includes('.grid.kpi.worker-orders-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}'));
 console.log(fails ? `${fails} فشل` : 'الكل ناجح');
 process.exit(fails ? 1 : 0);

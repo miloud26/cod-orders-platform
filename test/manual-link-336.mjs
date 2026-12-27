@@ -1,6 +1,6 @@
 // v336: شحنة يدوية عند الشركة بلا ORD تُربط بهاتف+منتج وحيد لا لبس
 // فيه فقط: تظهر للعامل صاحبها بإسنادها، تفاصيلها وحذفها له وللمدير،
-// والحذف يحذف الطلبية نهائيًا لا يرجعها «مؤكدة» (v364). عند اللبس (طلبيتان نفس الهاتف+المنتج)
+// والحذف يحذف الطلبية نهائيًا لا يرجعها «مؤكدة» (v365). عند اللبس (طلبيتان نفس الهاتف+المنتج)
 // لا ربط ولا إسناد خاطئ. وإشعارات العامل محصورة بطلبياته.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -61,7 +61,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v364', r.data.version === 364, JSON.stringify(r.data));
+  check('health v365', r.data.version === 365, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'manual-admin-336', password: 'Admin-pass-336', fullName: 'مدير ربط' } });
   const admin = r.cookie;
