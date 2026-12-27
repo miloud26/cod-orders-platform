@@ -88,5 +88,5 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(app.includes('id="work-monitor-card"') && app.includes('work-monitor-edit-btn') && app.includes('id="work-monitor-form"') && app.includes('work-monitor-timezone'), 'بطاقة وقت العمل نظيفة وخصائص المنطقة الزمنية في بوب أب التعديل');
 ok(app.includes('askCallbackAt') && server.includes('اختر تاريخ إعادة الاتصال المتفق عليه مع الزبون'), 'بوب أب تاريخ إعادة الاتصال للمؤجلة مفردًا وجماعيًا وخادمًا');
 ok(app.includes('isCancelledExpired') && app.includes('24 * 3600000'), 'الملغاة تختفي من الواجهة والفقاعة بعد 24 ساعة');
-ok(server.includes('workMonitor: bootWorkMonitor') && server.includes('workMonitor: presenceWorkMonitor') && server.includes('version: 386'), 'الحالة تصل bootstrap ونبضة الحضور');
+ok(server.includes('workMonitor: bootWorkMonitor') && server.includes('workMonitor: presenceWorkMonitor') && server.includes('version: 387'), 'الحالة تصل bootstrap ونبضة الحضور');
 console.log(`\n${n} فحصًا ناجحًا`);

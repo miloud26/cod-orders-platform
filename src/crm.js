@@ -128,7 +128,10 @@ export function listNotifications(db,user,limit=100){
   ensureCrmTables(db); const scope=notificationScope(db,user);
   const hidden=[...SYSTEM_NOTIFICATION_TYPES];
   const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
-  return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}${hiddenSql}
+  // أمر ميلود 2026-12-27: أي إشعار يُقرأ يختفي وينقص من جرس
+  // الإشعارات. القائمة لغير المقروء فقط، فالمقروء لا يعود في
+  // Bootstrap ولا نبضة الحضور ولا يحجز مكانًا في حد الخمسين.
+  return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}${hiddenSql} AND read_at IS NULL
     ORDER BY id DESC LIMIT ?`).all(...scope.args,...hidden,Math.min(200,limit));
 }
 export function markNotificationsRead(db,user,ids=null){
@@ -139,8 +142,18 @@ export function markNotificationsRead(db,user,ids=null){
   const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
   if(Array.isArray(ids)&&ids.length){
     const q=ids.map(()=>'?').join(',');
-    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
-      .run(nowIso(),...ids.map(Number),...scope.args,...hidden).changes;
+    // اللوحة تعرض المكرر حرفيًا (نوع+عنوان+نص) سطرًا واحدًا،
+    // فقراءة السطر تعلّم كل نسخه مقروءة معه؛ وإلا طفت نسخة
+    // أخرى مكانه ولم يختفِ الإشعار ولم ينقص عدّاد الجرس.
+    const targets=db.prepare(`SELECT DISTINCT type,title,body FROM notifications
+      WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
+      .all(...ids.map(Number),...scope.args,...hidden);
+    if(!targets.length)return 0;
+    const dupSql=targets.map(()=>' (type=? AND title=? AND body=?)').join(' OR');
+    const dupArgs=targets.flatMap((t)=>[t.type,t.title,t.body]);
+    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?)
+      WHERE ${scope.sql}${hiddenSql} AND (id IN (${q}) OR (${dupSql}))`)
+      .run(nowIso(),...scope.args,...hidden,...ids.map(Number),...dupArgs).changes;
   }
   return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}${hiddenSql}`)
     .run(nowIso(),...scope.args,...hidden).changes;
