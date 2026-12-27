@@ -43,7 +43,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v312', r.data.version === 312, JSON.stringify(r.data));
+  check('health v313', r.data.version === 313, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'manual-admin-311', password: 'Admin-pass-311', fullName: 'مدير يدوي' } });
   const admin = r.cookie;
@@ -90,11 +90,11 @@ try {
   const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
   check('الزر في شريط الحالات المشترك وفلتر الحالات',
     app.includes("'تم الرفع إلى شركة التوصيل يدويًا'")
-      && app.includes('manual-uploaded-chip')
-      && app.includes('manual-uploaded-bubble')
+      && !app.includes('manual-uploaded-chip')
+      && !app.includes('manual-uploaded-bubble')
       && app.includes('buildWorkOrders(scopedProduct, en)'));
-  check('شكل box border box بإطار واضح',
-    css.includes('.order-status-chip.manual-uploaded-chip{box-sizing:border-box;border:2px solid #7C3AED;border-radius:8px'));
+  check('شكل الزر مثل باقي أزرار الحالات تمامًا بلا تنسيق خاص',
+    !css.includes('manual-uploaded-chip') && !css.includes('manual-uploaded-bubble'));
 } finally {
   server.kill('SIGTERM');
 }

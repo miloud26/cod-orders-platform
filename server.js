@@ -3202,7 +3202,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 312 });
+      return sendJson(res, 200, { ok: true, version: 313 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4499,10 +4499,13 @@ const server = createServer(async (req, res) => {
           confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
           confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
           cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
+          manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
           hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
           updated_at=? WHERE id=?`)
           .run(status, confirmTransition ? 1 : 0, at, leavingConfirm ? 1 : 0,
             leavingConfirm ? 1 : 0, isCancelledStatus(status) ? 1 : 0, at,
+            status === MANUAL_UPLOADED_STATUS ? 1 : 0, at,
+            status !== MANUAL_UPLOADED_STATUS && before.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
             (!isCancelledStatus(status) && isCancelledStatus(before.status)) ? 1 : 0, at, id);
         count++; changed.push({ ...before, status });
         markWorked(db,id,user,status,confirmTransition);
@@ -4653,12 +4656,15 @@ const server = createServer(async (req, res) => {
         confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
         confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
+        manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
         hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
         updated_at=? WHERE id=?`)
         .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId,
           confirmTransition ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
           isCancelledStatus(status) && status !== order.status ? 1 : 0, patchAt,
           !isCancelledStatus(status) ? 1 : 0,
+          status === MANUAL_UPLOADED_STATUS && status !== order.status ? 1 : 0, patchAt,
+          status !== MANUAL_UPLOADED_STATUS && order.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
           (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
           patchAt, order.id);
       if (price !== (order.price ?? null) || zoneDelevery !== (order.delevery ?? null) || zoneTotal !== order.total) {

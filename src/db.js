@@ -330,10 +330,20 @@ for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NU
   // أوتوماتيكيًا دون تدخل بشري، وتبقى في القاعدة والإحصائيات
   ['cancelled_at','TEXT'],
   // ملاحظات حرة لكل طلبية يكتبها المستخدم: فارغة ابتداءً، منفصلة عن ملاحظات الشيت والشركة
-  ['order_notes',"TEXT NOT NULL DEFAULT ''"]]) {
+  ['order_notes',"TEXT NOT NULL DEFAULT ''"],
+  // لحظة تعليم «تم الرفع يدويًا»: تُحسب بها في المرفوعة بتاريخ رفعها كالرفع الفعلي
+  ['manual_uploaded_at','TEXT']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }
+// ملء رجعي: مرفوعة يدويًا قبل وجود العمود تُختم من أحدث حدث حالة إليها، وإلا updated_at
+try {
+  db.exec(`UPDATE orders SET manual_uploaded_at = COALESCE(
+      (SELECT MAX(e.created_at) FROM order_events e WHERE e.order_id = orders.id
+         AND e.type = 'status' AND e.to_value = 'تم الرفع إلى شركة التوصيل يدويًا'),
+      updated_at)
+    WHERE status = 'تم الرفع إلى شركة التوصيل يدويًا' AND manual_uploaded_at IS NULL`);
+} catch { /* جدول أحداث قديم بلا أعمدة */ }
 // لقطة تفاصيل كل طرد داخل السحب التلقائي: إضافة فقط لقواعد موجودة،
 // حتى تبقى تفاصيل السحب مخزنة كما كانت وقت الكشف ولا تتغير بتغيّر الشحنة لاحقًا.
 for (const [col, type] of [['status_code',"TEXT NOT NULL DEFAULT ''"],['status_name',"TEXT NOT NULL DEFAULT ''"],
