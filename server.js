@@ -198,6 +198,9 @@ function ensureWorkspaceRegistry() {
   // أي بيانات بينهما أبدًا، والتبديل من toggle الناف بار فقط.
   try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN market TEXT NOT NULL DEFAULT 'LY'"); } catch { /* موجود */ }
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN parent_workspace_id INTEGER'); } catch { /* موجود */ }
+  // v394: عند التسجيل يُعرض السوق الجزائري أو الليبي أو معًا؛ الحسابات
+  // القديمة (ميلود) معًا افتراضيًا كما بُني لها في v393.
+  try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN markets TEXT NOT NULL DEFAULT 'BOTH'"); } catch { /* موجود */ }
   ensureTelegramTables(mainDb);
 }
 function activateMainDb() {
@@ -267,12 +270,12 @@ function activateWorkspace(workspaceId) {
   db = tenantDb; activeWorkspaceId = id;
   return db;
 }
-function createWorkspaceDatabase({ fullName, phone, username, password }) {
+function createWorkspaceDatabase({ fullName, phone, username, password, markets = 'BOTH' }) {
   ensureWorkspaceRegistry();
-  const info = mainDb.prepare('INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at) VALUES(?, NULL, ?, ?)')
-    .run(username, nowIso(), nowIso());
+  const info = mainDb.prepare('INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at, market, markets) VALUES(?, NULL, ?, ?, ?, ?)')
+    .run(username, nowIso(), nowIso(), markets === 'DZ' ? 'DZ' : 'LY', markets);
   const workspaceId = Number(info.lastInsertRowid);
-  try { return createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }); }
+  try { return createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId, markets }); }
   catch (e) {
     try { if (tenantDb) tenantDb.close(); } catch { /* */ }
     tenantDb = null; tenantDbPath = ''; activateMainDb();
@@ -283,7 +286,7 @@ function createWorkspaceDatabase({ fullName, phone, username, password }) {
     throw e;
   }
 }
-function createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }) {
+function createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId, markets = 'BOTH' }) {
   const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
   tenantDbPath = join(dir, `workspace-${workspaceId}.db`);
   for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
@@ -293,6 +296,9 @@ function createWorkspaceDatabaseInner({ fullName, phone, username, password, wor
     .run(username, fullName, phone, hashPassword(password), 'admin', 'admin', 1, nowIso());
   ensurePersonCodes(tenantDb);
   setSetting(tenantDb, 'workspaceId', String(workspaceId));
+  setSetting(tenantDb, 'market', markets === 'DZ' ? 'DZ' : 'LY');
+  setSetting(tenantDb, 'country', markets === 'DZ' ? 'DZ' : 'LY');
+  setSetting(tenantDb, 'currency', markets === 'DZ' ? 'DZD' : 'LYD');
   ensureDbVersion(tenantDb, 0);
   db = tenantDb; activeWorkspaceId = workspaceId;
   persistActiveWorkspace();
@@ -305,6 +311,15 @@ function marketOfWorkspace(workspaceId) {
   try {
     return mainDb.prepare('SELECT market FROM workspaces WHERE id=?').get(Number(workspaceId) || 1)?.market || 'LY';
   } catch { return 'LY'; }
+}
+function marketsOfWorkspace(workspaceId) {
+  try {
+    const row = mainDb.prepare('SELECT market, markets, parent_workspace_id FROM workspaces WHERE id=?')
+      .get(Number(workspaceId) || 1);
+    if (!row) return 'BOTH';
+    if (row.parent_workspace_id) return 'BOTH';
+    return ['DZ', 'LY', 'BOTH'].includes(row.markets) ? row.markets : 'BOTH';
+  } catch { return 'BOTH'; }
 }
 function baseWorkspaceId(workspaceId) {
   try {
@@ -1190,7 +1205,7 @@ function publicSettings() {
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
     // v368: الشركات المربوطة فعلًا لاختيارها في بوب أب الرفع؛ تاجر
     // يتعامل مع أكثر من شركة يختار أي واحدة تُرفع لها الطلبية.
-    linkedDeliveryCompanies: (() => { const c = deliveryCredentials();
+    linkedDeliveryCompanies: (() => { if (marketOfWorkspace(activeWorkspaceId) === 'DZ') return []; const c = deliveryCredentials();
       return (c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []; })(),
     deliveryUsernameSet: !!deliveryCredentials().username,
     deliveryPasswordSet: !!deliveryCredentials().password,
@@ -1482,6 +1497,7 @@ const publicAccount = (row) => row ? {
   email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change, passwordPromptSeen: !!row.password_prompt_seen,
   workspaceId: accountWorkspaceId(row),
   market: marketOfWorkspace(accountWorkspaceId(row)),
+  markets: marketsOfWorkspace(baseWorkspaceId(accountWorkspaceId(row))),
   personalPath: personalPathForWorkspace(accountWorkspaceId(row)),
   personalUrl: personalUrlForWorkspace(accountWorkspaceId(row)),
   personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(accountWorkspaceId(row)),
@@ -3737,7 +3753,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 393 });
+      return sendJson(res, 200, { ok: true, version: 395 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3881,6 +3897,7 @@ const server = createServer(async (req, res) => {
     // عامل ولا غريب قاعدة السوق الجزائري. قاعدة الجزائر تُجهَّز فارغة
     // عند أول دخول صاحبها حتى قبل أول تبديل.
     if (registryUser?.role === 'admin'
+        && marketsOfWorkspace(baseWorkspaceId(requestWorkspaceId)) === 'BOTH'
         && workspaceOwnerUsername(baseWorkspaceId(requestWorkspaceId)).toLowerCase()
           === String(registryUser.username).toLowerCase()) {
       const dzId = ensureAlgeriaWorkspace(baseWorkspaceId(requestWorkspaceId));
@@ -3944,6 +3961,8 @@ const server = createServer(async (req, res) => {
       const market = String(body.market || '').toUpperCase();
       if (!['DZ', 'LY'].includes(market)) return fail(res, 400, 'سوق غير معروف');
       const base = baseWorkspaceId(requestWorkspaceId);
+      if (marketsOfWorkspace(base) !== 'BOTH')
+        return fail(res, 403, 'حسابك بسوق واحد كما اخترت عند التسجيل');
       if (workspaceOwnerUsername(base).toLowerCase() !== String(user.username).toLowerCase())
         return fail(res, 403, 'تبديل السوق لصاحب البزنس وحده');
       if (market === 'DZ' && !ensureAlgeriaWorkspace(base))
@@ -3989,10 +4008,13 @@ const server = createServer(async (req, res) => {
       if (signupFormatError) return fail(res, 400, signupFormatError);
       const signupPwError = passwordPolicyError(password, username);
       if (signupPwError) return fail(res, 400, signupPwError);
+      const markets = String(body.markets || 'BOTH').toUpperCase();
+      if (!['DZ', 'LY', 'BOTH'].includes(markets))
+        return fail(res, 400, 'اختر السوق: الجزائري أو الليبي أو معًا');
       activateMainDb(); ensureWorkspaceRegistry();
       if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
         || mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
-      const created = createWorkspaceDatabase({ fullName, phone, username, password });
+      const created = createWorkspaceDatabase({ fullName, phone, username, password, markets });
       requestWorkspaceId = created.workspaceId;
       const registry = mainDb.prepare('SELECT id, username, role FROM users WHERE lower(username)=lower(?)').get(username);
       const s = createSession(mainDb, { id: registry.id, username: registry.username, role: registry.role }, APP_SECRET);
@@ -5949,7 +5971,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 393,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 395,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

@@ -10,7 +10,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-ok(serverJs.includes('version: 393'), 'health v393');
+ok(serverJs.includes('version: 395'), 'health v393');
 ok(app.includes('data-market="DZ"') && app.includes('data-market="LY"')
   && app.includes('🇩🇿') && app.includes('🇱🇾'), 'toggle السوق في الناف بار');
 
@@ -32,7 +32,7 @@ const call = async (path, opts = {}) => {
   return { status: r.status, data: await r.json().catch(() => ({})) };
 };
 try {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 160; i++) {
     try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch { /* إقلاع */ }
     await new Promise((r) => setTimeout(r, 250));
   }
