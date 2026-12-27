@@ -21,6 +21,6 @@ check('الطي أيقونات فقط بلا تسميات مضغوطة', layer.i
 check('الهاتف بعرض وارتفاع لمس مناسبين', layer.includes('@media(max-width:820px)') && layer.includes('width:min(84vw,280px)'));
 check('الأسفل الفارغ مخفي تمامًا', layer.includes('.sidebar-foot[hidden]{display:none}') && layer.includes('#user-box:empty{display:none}'));
 check('الطبقة وصلت الحزمة المنشورة', pubCss.includes('.dorvilo-pwa-actions') && pubCss.includes('min(84vw,280px)'));
-check('styles.css المنشور بإصدار الخادم', pubIndex.includes('/styles.css?v=347'));
+check('styles.css المنشور بإصدار الخادم', pubIndex.includes('/styles.css?v=349'));
 console.log(`sidebar-style-334: ${pass} ✅ ${fail} ❌`);
 process.exit(fail ? 1 : 0);
