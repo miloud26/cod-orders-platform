@@ -6,7 +6,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -884,6 +884,32 @@ function notifyEvent(event) {
     // والإشعار داخل المنصة فقط (بانر + جرس + صوت) بأمر ميلود
     // 2026-12-27: لا إشعارات على الحاسوب كله أبدًا، فلا Push هنا.
   } catch (e) { console.warn('تعذّر إشعار الحدث:', e.message); }
+}
+// موعد رفع «مؤكدة مؤجلة»: يُقبل ISO أو datetime-local ويُخزن ISO.
+function parseDeferredUploadAt(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const d = new Date(value.trim());
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+// عند وصول موعد رفع مؤكدة مؤجلة يُنشأ إشعار داخل المنصة مرة واحدة
+// لكل طلبية وموعد (مفتاح ثابت)، للمدير وعاملها صاحبها. يُفحص عند
+// فتح المنصة (bootstrap) بلا مؤقتات خارجية؛ والواجهة تعرض البانر
+// والأنيميشن ما دامت مستحقة ولم تُرفع.
+let lastDeferredDueCheckAt = 0;
+function checkDeferredDueNotifications() {
+  if (Date.now() - lastDeferredDueCheckAt < 30000) return;
+  lastDeferredDueCheckAt = Date.now();
+  try {
+    const due = db.prepare(`SELECT id, customer_name, product, deferred_upload_at FROM orders
+      WHERE status=? AND deferred_upload_at IS NOT NULL AND deferred_upload_at<=?
+      ORDER BY deferred_upload_at ASC, id ASC LIMIT 50`).all(CONFIRMED_DEFERRED_STATUS, nowIso());
+    for (const o of due) {
+      notifyEvent({ type: 'deferred_due', title: 'حان وقت رفع طلبية مؤكدة مؤجلة',
+        body: `طلبية #${o.id}${o.customer_name ? ' — ' + o.customer_name : ''}${o.product ? ' · ' + o.product : ''} صارت متاحة للرفع إلى شركة التوصيل الآن`,
+        url: '/orders', entity: 'order', entityId: o.id,
+        dedupeKey: `deferred-due:${o.id}:${o.deferred_upload_at}` });
+    }
+  } catch (e) { console.warn('تعذّر فحص المؤكدة المؤجلة المستحقة:', e.message); }
 }
 // إشعار واحد لكل طلبية جديدة/مؤكدة من الشيت بمفتاح ثابت: إعادة
 // المزامنة مهما تكررت لا تُظهر نفس الطلبية «جديدة» عشر مرات.
@@ -1779,7 +1805,10 @@ async function shipOrder(order, params, actor) {
       shipmentDescription, resolvedVariant?.variant?.sku || '',
       resolvedVariant?.product?.sheet_name || order.product || '',
       JSON.stringify(created || {}), nowIso());
-  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', confirmed_at=COALESCE(confirmed_at, ?), updated_at=? WHERE id=?").run(nowIso(), nowIso(), order.id);
+  // الرفع لا يحرّك تاريخ التأكيد ولا يُنقص المؤكدة: confirmed_at يبقى
+  // كما كان، وإن غاب يُثبَّت على دخول الطلبية لا لحظة الرفع فلا تنتقل
+  // مؤكدة فترة سابقة إلى اليوم عند رفعها (ميلود 2026-12-27).
+  db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?").run(nowIso(), order.id);
   addEvent(db, order.id, {
     type: 'shipment', from: order.status || 'بدون حالة',
     to: `${SHIPMENT_STATUS_AR[statusCode] || statusCode} (${created?.code || ''})`,
@@ -3344,7 +3373,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 349 });
+      return sendJson(res, 200, { ok: true, version: 352 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4308,6 +4337,7 @@ const server = createServer(async (req, res) => {
       if (!need('read')) return;
       // صيانة دورية لا مع كل تحميل: الإخفاء التلقائي له مؤقّته أيضًا،
       // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
+      checkDeferredDueNotifications();
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
       const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
       const bootHit = bootstrapCache.get(bootKey);
@@ -4640,12 +4670,18 @@ const server = createServer(async (req, res) => {
           : 'حالة ما قبل شحن غير معروفة');
       }
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
+      const bulkDeferredAt = status === CONFIRMED_DEFERRED_STATUS
+        ? parseDeferredUploadAt(body.deferred_upload_at) : null;
+      if (status === CONFIRMED_DEFERRED_STATUS && !bulkDeferredAt) {
+        return fail(res, 400, 'اختر متى تُرفع الطلبية المؤكدة المؤجلة إلى شركة التوصيل');
+      }
       let count = 0; const skipped = []; const changed = [];
       db.exec('BEGIN');
       try { for (const id of ids) {
         const before = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
-        // ذات شحنة فعلية مجمّدة عند مرفوعة: لا خروج جماعي منها
-        if (!before || before.status === status || orderCarrierShipment(id)) { skipped.push(id); continue; }
+        // ذات شحنة فعلية مجمّدة عند مرفوعة: لا خروج جماعي منها.
+        // مؤكدة مؤجلة بنفس الحالة تُحدَّث بموعدها الجديد فقط.
+        if (!before || (before.status === status && status !== CONFIRMED_DEFERRED_STATUS) || orderCarrierShipment(id)) { skipped.push(id); continue; }
         const at = nowIso();
         const confirmTransition = isConfirmedStatus(status) && !isConfirmedStatus(before.status);
         const leavingConfirm = !isConfirmedStatus(status) && isConfirmedStatus(before.status);
@@ -4654,12 +4690,14 @@ const server = createServer(async (req, res) => {
           confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
           cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
           manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
+          deferred_upload_at=?,
           hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
           updated_at=? WHERE id=?`)
-          .run(status, confirmTransition ? 1 : 0, at, leavingConfirm ? 1 : 0,
+          .run(status, (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, at, leavingConfirm ? 1 : 0,
             leavingConfirm ? 1 : 0, isCancelledStatus(status) ? 1 : 0, at,
             status === MANUAL_UPLOADED_STATUS ? 1 : 0, at,
             status !== MANUAL_UPLOADED_STATUS && before.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
+            bulkDeferredAt,
             (!isCancelledStatus(status) && isCancelledStatus(before.status)) ? 1 : 0, at, id);
         count++; changed.push({ ...before, status });
         markWorked(db,id,user,status,confirmTransition);
@@ -4758,6 +4796,15 @@ const server = createServer(async (req, res) => {
           return fail(res, 409, 'هذه الطلبية مرفوعة فعليًا لشركة التوصيل — حالتها لا تتغير يدويًا');
         }
       }
+      // «مؤكدة مؤجلة» بلا موعد رفع لا تُحفظ: البوب أب يرسل الموعد مع
+      // الحالة، ويُخزن في القاعدة؛ الخروج منها يمسح الموعد.
+      let deferredUploadAt = status === CONFIRMED_DEFERRED_STATUS
+        ? (body.deferred_upload_at !== undefined
+          ? parseDeferredUploadAt(body.deferred_upload_at) : (order.deferred_upload_at || null))
+        : null;
+      if (status === CONFIRMED_DEFERRED_STATUS && !deferredUploadAt) {
+        return fail(res, 400, 'اختر متى تُرفع الطلبية المؤكدة المؤجلة إلى شركة التوصيل');
+      }
       const calls = body.calls !== undefined ? String(body.calls ?? '').slice(0, 100) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes ?? '').slice(0, 500) : order.notes;
       const orderNotes = body.order_notes !== undefined ? String(body.order_notes ?? '').slice(0, 2000) : (order.order_notes || '');
@@ -4839,14 +4886,16 @@ const server = createServer(async (req, res) => {
         confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
         manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
+        deferred_upload_at=?,
         hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
         updated_at=? WHERE id=?`)
         .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId,
-          confirmTransition ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
+          (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
           isCancelledStatus(status) && status !== order.status ? 1 : 0, patchAt,
           !isCancelledStatus(status) ? 1 : 0,
           status === MANUAL_UPLOADED_STATUS && status !== order.status ? 1 : 0, patchAt,
           status !== MANUAL_UPLOADED_STATUS && order.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
+          deferredUploadAt,
           (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
           patchAt, order.id);
       if (price !== (order.price ?? null) || zoneDelevery !== (order.delevery ?? null) || zoneTotal !== order.total) {
@@ -4862,7 +4911,12 @@ const server = createServer(async (req, res) => {
       }
       if (quantity !== order.quantity) addEvent(db, order.id, { type: 'quantity', from: String(order.quantity), to: String(quantity), source: 'manual', actor: user });
       if (variant !== (order.variant || '')) addEvent(db, order.id, { type: 'variant', from: order.variant || '', to: variant, source: 'manual', actor: user });
-      if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user });
+      if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user,
+        note: status === CONFIRMED_DEFERRED_STATUS && deferredUploadAt ? `الرفع إلى شركة التوصيل: ${deferredUploadAt}` : '' });
+      else if (status === CONFIRMED_DEFERRED_STATUS && deferredUploadAt !== (order.deferred_upload_at || null)) {
+        addEvent(db, order.id, { type: 'status', from: status, to: status, source: 'manual', actor: user,
+          note: `تغيّر موعد الرفع إلى شركة التوصيل: ${deferredUploadAt}` });
+      }
       if (calls !== order.calls) addEvent(db, order.id, { type: 'calls', from: order.calls, to: calls, source: 'manual', actor: user });
       if (notes !== order.notes) addEvent(db, order.id, { type: 'notes', from: order.notes, to: notes, source: 'manual', actor: user });
       if (orderNotes !== (order.order_notes || '')) addEvent(db, order.id, { type: 'order_notes', from: order.order_notes || '', to: orderNotes, source: 'manual', actor: user });

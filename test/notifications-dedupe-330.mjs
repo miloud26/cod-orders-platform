@@ -23,7 +23,8 @@ check('المكرر لا Push ثانية', serverJs.includes('if (event.dedupeKe
 check('upsert يرجع معرفات الجديد والمؤكد', ordersJs.includes('insertedIds, statusChangedIds'));
 check('اختفاء أسرع 8 ثوانٍ', appJs.includes('8000 + index * 160') && css.includes('animation:event-banner-progress 8s'));
 check('الضغط يوصل للطلبية', appJs.includes('openNotification(n)') && appJs.includes('openOrderDetail(orderId)'));
-check('غير المقروء بالأسفل', appJs.includes('unreadNotificationsHtml') && appJs.includes('إشعارات غير مقروءة'));
+check('غير المقروء في لوحة الجرس لا في الاعلانات', appJs.includes('openNotificationsPanel')
+  && !appJs.includes('unreadNotificationsHtml') && !appJs.includes('إشعارات غير مقروءة'));
 check('ألوان: جديد أخضر/حالة أزرق/تسليم مشبع/مرتجع أحمر',
   css.includes('.event-banner.new::before') && css.includes('#16A34A')
   && css.includes('.event-banner.status::before') && css.includes('#2563EB')

@@ -1,8 +1,8 @@
 import { nowIso, getSetting, setSetting, addEvent, actorSnapshot } from './db.js';
 import { normalizePhone, arabicDigitsToWestern, displayName, personCodeFor, redistributeWorkerOrders, orderBelongsToWorker } from './workers.js';
 
-export const ORDER_STATUSES = ['مؤكدة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
-export const CALLBACK_EXCLUDED = new Set(['مؤكدة','ملغاة','مؤجلة','مرفوعة لشركة التوصيل']);
+export const ORDER_STATUSES = ['مؤكدة','مؤكدة مؤجلة','خارج التغطية','مؤجلة','مرفوعة لشركة التوصيل','مغلق','ملغاة','لم يتم الرد','مكرر','مزال يتشاور','تحويل','خارج الخدمة','بدون حالة'];
+export const CALLBACK_EXCLUDED = new Set(['مؤكدة','مؤكدة مؤجلة','ملغاة','مؤجلة','مرفوعة لشركة التوصيل']);
 export const CALLBACK_DELAY_HOURS = {'لم يتم الرد':2,'مغلق':2,'خارج التغطية':4,'خارج الخدمة':24,'مزال يتشاور':24,'تحويل':4,'مكرر':24,'بدون حالة':2,'':2};
 const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون حالة';
   const n=x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u064b-\u065f\u0670\u0640]/g,'')
@@ -12,6 +12,7 @@ const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون ح�
   // «لم يتم التأكيد/غير مؤكدة» ليست مؤكدة ولو احتوت كلمة التأكيد
   if(/(^|\s)(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|قيد|يحتاج)(\s|$)/.test(n))return x;
   if(/(^|\s)(not|unconfirmed|pending|awaiting|waiting|later)(\s|$)/.test(n.toLowerCase()))return x;
+  if(['موكده موجله','موكد موجل'].includes(n))return 'مؤكدة مؤجلة';
   if(n.includes('موكد')||n.includes('تاكيد')||/(^|\s)اكد(\s|$)/.test(n)||/(^|\s)confirm(ed|ation)?(\s|$)/.test(n.toLowerCase()))return 'مؤكدة'; return x;};
 export { canonical as canonicalOrderStatus };
 

@@ -8,7 +8,8 @@ import { assignOrder, refreshPhoneProfiles, normalizePhone } from './workers.js'
 // «تم الرفع إلى شركة التوصيل يدويًا» حالة مستقلة بأمر ميلود: تعني أن
 // الرفع تم خارج المنصة، فلا تخلط بشحنة شركة حقيقية ولا تبقى بانتظار الرفع.
 export const MANUAL_UPLOADED_STATUS = 'تم الرفع إلى شركة التوصيل يدويًا';
-export const MANUAL_ORDER_STATUSES = ['مؤكدة', MANUAL_UPLOADED_STATUS, 'خارج التغطية', 'مؤجلة', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
+export const CONFIRMED_DEFERRED_STATUS = 'مؤكدة مؤجلة';
+export const MANUAL_ORDER_STATUSES = ['مؤكدة', CONFIRMED_DEFERRED_STATUS, MANUAL_UPLOADED_STATUS, 'خارج التغطية', 'مؤجلة', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
 export const PRE_SHIPMENT_STATUSES = MANUAL_ORDER_STATUSES;
 export const UPLOADED_STATUS = 'مرفوعة لشركة التوصيل';
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
@@ -41,6 +42,9 @@ export function canonicalStatus(status) {
   const raw = String(status ?? '').trim();
   if (!raw) return raw;
   if (normStatus(raw) === 'تم الرفع الي شركه التوصيل يدويا') return MANUAL_UPLOADED_STATUS;
+  // «مؤكدة مؤجلة» حالة مستقلة: مؤكدة لكن رفعها مؤجل لموعد محدد،
+  // فلا تُطوى في «مؤكدة» العادية عند العرض/الفلترة/العدّ.
+  if (['موكده موجله', 'موكد موجل'].includes(normStatus(raw))) return CONFIRMED_DEFERRED_STATUS;
   if (['مرفوعه لشركه التوصيل', 'مرفوعه', 'تم رفعها', 'تم الرفع'].includes(normStatus(raw))) return 'مرفوعة لشركة التوصيل';
   return isConfirmedStatus(raw) ? 'مؤكدة' : raw;
 }
