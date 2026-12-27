@@ -3318,6 +3318,15 @@ function updateCompanyFullSyncRun(runId, patch = {}) {
   return companyFullSyncProgress(runId);
 }
 async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 } = {}) {
+  // السوق الجزائري: المزامنة الكاملة هي سحب E-com Delivery كله.
+  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
+    || getSetting(db, 'market') === 'DZ') {
+    const result = await syncEcomShipments(actor);
+    if (result.skipped) return { skipped: true, reason: result.reason, run: null };
+    return { run: { complete: true, status: 'completed', listed: result.checked,
+      pages: result.pagesFetched, done: result.checked, history_entries: 0,
+      errors: 0, imported: result.imported, linked: result.linked } };
+  }
   const client = deliveryClient();
   if (!client.configured) return { skipped: true, reason: 'not-configured', run: companyFullSyncProgress() };
   if (companySyncRunning) return { skipped: true, reason: 'running', run: companyFullSyncProgress() };
