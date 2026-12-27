@@ -41,8 +41,11 @@ export class Accuratess {
     if (gqlErrors.length) {
       const validationText = (v) => {
         if (!v || typeof v !== 'object') return '';
-        return Object.values(v).flatMap((m) => (Array.isArray(m) ? m : [m]))
-          .map((m) => (m && typeof m === 'object' ? (m.message || JSON.stringify(m)) : String(m ?? '')))
+        // اسم الحقل المرفوض جزء من التشخيص: بدونه لا يُعرف هل الرفض
+        // لمنطقة المرسل أم المستلم أم الخدمة (طلب 899).
+        return Object.entries(v).flatMap(([key, m]) =>
+          (Array.isArray(m) ? m : [m]).map((x) =>
+            `${key}: ${x && typeof x === 'object' ? (x.message || JSON.stringify(x)) : String(x ?? '')}`))
           .filter(Boolean).join('؛ ');
       };
       const err = new Error(gqlErrors.map((e) =>

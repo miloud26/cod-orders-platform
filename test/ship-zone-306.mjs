@@ -40,7 +40,7 @@ const mock = createServer((req, res) => {
       inputs.push(variables.input);
       const i = variables.input || {};
       if (i.recipientZoneId !== 1 || i.recipientSubzoneId !== 22
-        || i.senderZoneId !== 1 || i.senderSubzoneId !== 1) {
+        || i.senderZoneId !== 151 || i.senderSubzoneId !== 999) {
         return res.end(JSON.stringify({ errors: [{ message: 'Validation failed',
           extensions: { validation: { 'input.recipientZoneId':
             ['المنطقة المحددة غير موجودة في قائمة أسعار العميل'] } } }],
@@ -75,7 +75,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v306', r.data.version === 306, JSON.stringify(r.data));
+  check('health v307', r.data.version === 307, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'zone-admin-306', password: 'Admin-pass-306', fullName: 'مدير منطقة' } });
   const admin = r.cookie;
@@ -87,7 +87,7 @@ try {
   set.run('accuratessEndpoint', `http://127.0.0.1:${MOCK}/graphql`);
   set.run('accuratessUsername', 'fake-zone-user');
   set.run('accuratessPasswordEnc', encryptSecret(SECRET, 'fake-zone-password'));
-  // منطقة مرسل داخلية/متناقضة في الإعدادات: لا تُرسل للشركة
+  // منطقة مرسل الإعدادات تُرسل كما هي كما في النسخ الناجحة (v307)
   set.run('senderZoneId', '151');
   set.run('senderSubzoneId', '999');
   db.close();
@@ -127,7 +127,7 @@ try {
   check('899 بمعرفات ضواحي مخزنة يُرفع طرابلس 1/طريق المطار 22',
     r.status === 201 && !!r.data.shipment?.code
       && inputs[0]?.recipientZoneId === 1 && inputs[0]?.recipientSubzoneId === 22
-      && inputs[0]?.senderZoneId === 1 && inputs[0]?.senderSubzoneId === 1
+      && inputs[0]?.senderZoneId === 151 && inputs[0]?.senderSubzoneId === 999
       && inputs[0]?.serviceId === 1
       && inputs[0]?.recipientAddress === 'طريق المطار - طرابلس'
       && r.data.shipment.zone_name === 'طرابلس'

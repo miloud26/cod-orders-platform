@@ -87,14 +87,43 @@ function resolveCustomerZone(order, params = {}) {
   }
   return null;
 }
-function senderCustomerZone() {
-  const configured = customerZonePair(
-    getSetting(db, 'senderZoneId'), getSetting(db, 'senderSubzoneId'));
-  if (configured) return configured;
-  const zone = CUSTOMER_PRICE_ZONES
-    .find((z) => String(z.id) === String(deliveryZonesStatic.senderZoneId || 1))
-    || CUSTOMER_PRICE_ZONES[0];
-  return { zone, subzone: zone?.subzones?.[0] };
+// منطقة المرسل ليست منطقة زبون: النسخ الناجحة قبل يومين كانت ترسل
+// إعدادات المرسل كما هي (وقد تكون منطقة شركة داخلية مثل دخل الشركة
+// 151/533)، وv306 فرضها داخل قائمة أسعار العميل أو 1/1 فانكسر الرفع.
+// قائمة العميل تحكم منطقة المستلم وحدها؛ المرسل إعدادات أو 1/1.
+function senderZoneForShipment() {
+  const zoneId = Number(getSetting(db, 'senderZoneId'));
+  const subzoneId = Number(getSetting(db, 'senderSubzoneId'));
+  if (Number.isInteger(zoneId) && zoneId > 0
+    && Number.isInteger(subzoneId) && subzoneId > 0) {
+    return { zone: { id: zoneId }, subzone: { id: subzoneId } };
+  }
+  return { zone: { id: 1 }, subzone: { id: 1 } };
+}
+// أزواج مستلم مرشحة لنفس الفرعية: المحسوم من الأسماء أولًا، ثم المخزن
+// على الطلبية، ثم كل زوج بنفس اسم الفرعية في القائمة (طريق المطار:
+// طرابلس 1/22 وضواحي طرابلس 139/488). القائمة الثابتة قد تضم زوجًا
+// غير مسعّر حيًا عند الشركة، فالحسم النهائي بفحص رسوم حي قبل الإنشاء.
+function recipientZoneCandidates(order, params, resolved) {
+  const out = []; const seen = new Set();
+  const add = (pair) => {
+    if (!pair) return;
+    const key = `${pair.zone.id}/${pair.subzone.id}`;
+    if (!seen.has(key)) { seen.add(key); out.push(pair); }
+  };
+  add(resolved);
+  add(customerZonePair(params?.zoneId, params?.subzoneId));
+  add(customerZonePair(order?.zone_id, order?.subzone_id));
+  const names = [params?.subzoneName, order?.subzone_name, order?.commune]
+    .map(normalizeZoneName).filter(Boolean);
+  for (const name of [...new Set(names)]) {
+    for (const zone of CUSTOMER_PRICE_ZONES) {
+      for (const subzone of zone.subzones || []) {
+        if (normalizeZoneName(subzone.name) === name) add({ zone, subzone });
+      }
+    }
+  }
+  return out;
 }
 import { safeTrackingUrl, readLimitedJson, isAllowedPushEndpoint, assertSafeOutboundUrl } from './src/url-safety.js';
 
@@ -1340,15 +1369,15 @@ async function shipOrder(order, params, actor) {
     throw httpError(400, `الطلب ${order.id}: الكمية يجب أن تكون عددًا صحيحًا موجبًا`);
   }
   const serviceId = Number(params.serviceId || deliveryZonesStatic.serviceId || 1);
-  const resolvedZone = resolveCustomerZone(order, params);
+  let resolvedZone = resolveCustomerZone(order, params);
   if (!resolvedZone) {
     throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية من قائمة أسعار العميل أولًا بزر تعديل في جدول الطلبات`);
   }
-  const { zone: zoneObj, subzone: subzoneObj } = resolvedZone;
-  const zoneId = Number(zoneObj.id);
-  const subzoneId = Number(subzoneObj.id);
-  const zoneName = String(zoneObj.name).trim();
-  const subzoneName = String(subzoneObj.name).trim();
+  let { zone: zoneObj, subzone: subzoneObj } = resolvedZone;
+  let zoneId = Number(zoneObj.id);
+  let subzoneId = Number(subzoneObj.id);
+  let zoneName = String(zoneObj.name).trim();
+  let subzoneName = String(subzoneObj.name).trim();
   // تثبيت الحسم على الطلبية نفسها حتى لا تعود المعرفات القديمة في
   // الرفع التالي أو الجدول؛ السعر والمجموع لا يُمسان هنا.
   if (Number(order.zone_id) !== zoneId || Number(order.subzone_id) !== subzoneId
@@ -1414,14 +1443,65 @@ async function shipOrder(order, params, actor) {
   const weightRaw = Number(params.weight || weights[order.product] || 1);
   const weight = Number.isFinite(weightRaw) && weightRaw > 0 ? weightRaw : 1;
   const client = deliveryClient();
-  const senderZone = senderCustomerZone();
-  const address = params.address || `${subzoneName} - ${zoneName}`;
+  let senderZone = senderZoneForShipment();
+  let address = params.address || `${subzoneName} - ${zoneName}`;
   const phoneFormats = (() => {
     let ph = String(params.phone || order.phone || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\.0+$/, '').replace(/[^\d]/g, '');
     if (ph.startsWith('00218')) ph = ph.slice(5); else if (ph.startsWith('218')) ph = ph.slice(3);
     ph = ph.replace(/^0+/, ''); if (ph.length > 9) ph = ph.slice(-9);
     return ['0' + ph];
   })();
+  // فحص رسوم حي (query بلا إنشاء) قبل أي محاولة رفع: الزوج المسعّر
+  // فعليًا عند الشركة هو الذي يُرسل، لا زوج القائمة الثابتة وحده.
+  // رفض منطقة صريح يجرب المرشح التالي؛ خطأ شبكة لا يحجب الرفع.
+  {
+    const senderCandidates = [];
+    const seenSender = new Set();
+    for (const cand of [senderZone, { zone: { id: 1 }, subzone: { id: 1 } }]) {
+      const key = `${cand.zone.id}/${cand.subzone.id}`;
+      if (!seenSender.has(key)) { seenSender.add(key); senderCandidates.push(cand); }
+    }
+    const tried = []; let zoneRejection = null; let priced = null;
+    outer:
+    for (const senderCand of senderCandidates) {
+      for (const cand of recipientZoneCandidates(order, params, resolvedZone)) {
+        try {
+          await client.fees({ serviceId, weight, price: productPrice,
+            recipientZoneId: Number(cand.zone.id),
+            recipientSubzoneId: Number(cand.subzone.id),
+            senderZoneId: Number(senderCand.zone.id),
+            senderSubzoneId: Number(senderCand.subzone.id) });
+          priced = { senderCand, cand }; break outer;
+        } catch (e) {
+          const keys = (e.graphqlErrors || []).flatMap((g) =>
+            Object.keys(g?.extensions?.validation || {})).join(' ');
+          const zoneErr = e.status === 400
+            && /قائمة أسعار|المنطقة المحددة|recipientZone|recipientSubzone|senderZone|senderSubzone/.test(`${keys} ${e.message || ''}`);
+          if (!zoneErr) break outer;
+          zoneRejection = e;
+          tried.push(`مرسل ${senderCand.zone.id}/${senderCand.subzone.id} ← ${cand.zone.name}/${cand.subzone.name} (${cand.zone.id}/${cand.subzone.id})`);
+        }
+      }
+    }
+    if (priced) {
+      senderZone = priced.senderCand;
+      const cand = priced.cand;
+      if (Number(cand.zone.id) !== zoneId || Number(cand.subzone.id) !== subzoneId) {
+        zoneObj = cand.zone; subzoneObj = cand.subzone;
+        zoneId = Number(cand.zone.id); subzoneId = Number(cand.subzone.id);
+        zoneName = String(cand.zone.name).trim();
+        subzoneName = String(cand.subzone.name).trim();
+        db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
+          zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
+          .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+        order.wilaya = zoneName; order.commune = subzoneName;
+        order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
+        if (!params.address) address = `${subzoneName} - ${zoneName}`;
+      }
+    } else if (zoneRejection && tried.length) {
+      throw httpError(400, `الطلب ${order.id}: شركة التوصيل رفضت كل أزواج المنطقة المسعّرة المجرّبة [${tried.join('؛ ')}] — ${zoneRejection.message}`);
+    }
+  }
   const shipmentInputs = buildShipmentInputs({
     serviceId: Number(serviceId),
     // منطقة المرسل إلزامية عمليًا: قائمة الأسعار تُحسب من المرسل إلى
@@ -3085,7 +3165,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 306 });
+      return sendJson(res, 200, { ok: true, version: 307 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
