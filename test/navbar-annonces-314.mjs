@@ -32,7 +32,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v353', r.data.version === 353, JSON.stringify(r.data));
+  check('health v354', r.data.version === 354, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
   r = await call('/api/setup', { method: 'POST', body: {
@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=353'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=354'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=353'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=354'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });

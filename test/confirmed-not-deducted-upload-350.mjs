@@ -11,7 +11,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let fails = 0;
 const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? '' : ' — ' + x}`); if (!c) fails++; };
 
-check('health v353', server.includes('version: 353'));
+check('health v354', server.includes('version: 354'));
 // محاكاة عدّ الفقاعة: 5 مؤكدة، رُفعت 2 فعلًا و1 يدويًا، بقيت 2 بانتظار
 const orders = [
   { status: 'مؤكدة' }, { status: 'مؤكدة' },

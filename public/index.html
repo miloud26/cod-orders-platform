@@ -15,14 +15,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<script src="/boot-route.js?v=353"></script>
-<link rel="preload" href="/app.js?v=353" as="script">
-<link rel="stylesheet" href="/styles.css?v=353">
-<link rel="stylesheet" href="/brand.css?v=353">
+<script src="/boot-route.js?v=355"></script>
+<link rel="preload" href="/app.js?v=355" as="script">
+<link rel="stylesheet" href="/styles.css?v=355">
+<link rel="stylesheet" href="/brand.css?v=355">
 <style>
 /* هيكل تحميل فوري للصفحة المطلوبة نفسها قبل وصول البيانات */
 *{box-sizing:border-box}
-html{scrollbar-gutter:stable}
+html{scrollbar-gutter:auto}
 body{margin:0;background:#F3F5F7;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
 html.boot-dark body{background:#0E1B2C;color:#F4F7FA}
 #boot{position:fixed;inset:0;z-index:999;overflow:auto;background:#F3F5F7;padding:18px}
@@ -30,11 +30,14 @@ html.boot-dark #boot{background:#0E1B2C;color:#F4F7FA}
 .boot-inner{max-width:1440px;margin:0 auto}
 .boot-head{display:flex;align-items:center;gap:16px;min-height:58px;padding:8px 12px;background:#fff;border:1px solid #E2E8F0;border-radius:14px}
 html.boot-dark .boot-head{background:#16283F;border-color:#2A3D57}
-#boot .boot-logo{width:min(220px,52vw);aspect-ratio:864/234;display:block;flex:none}
+#boot .boot-logo{width:min(220px,52vw);aspect-ratio:864/234;display:block;flex:none;object-fit:contain;background-image:none}
+html.boot-dark #boot .boot-logo{content:url("/korvex-logo-dark.png")}
+.boot-text{min-width:0}.boot-sub{margin-top:2px;font-size:13px;font-weight:650;color:#5B6B7F}
+html.boot-dark .boot-sub{color:#9FB3C8}
+.boot-retry{margin-top:16px;min-height:42px;padding:8px 22px;border:1.5px solid #FE5905;border-radius:10px;background:#fff;color:#C2410C;font:inherit;font-weight:900;cursor:pointer}
+html.boot-dark .boot-retry{background:#16283F;color:#FF8A5C}
 html.boot-dark #boot .boot-logo{background-color:transparent}
 .boot-title{font-size:19px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@keyframes bootspin{to{transform:rotate(360deg)}}
-html.boot-dark html.boot-dark @keyframes bootskl{to{transform:translateX(-100%)}}
 
 .boot-title{min-width:0}
 .boot-bar{height:3px;margin-top:14px;border-radius:99px;background:linear-gradient(90deg,transparent,#EA580C,transparent);background-size:40% 100%;background-repeat:no-repeat;animation:bootbar 1.1s ease-in-out infinite}
@@ -48,7 +51,8 @@ html[data-route="login"] #boot{display:none}
    نفس قيم styles.css حرفيًا، فلا قفزة شكل عند وصوله. */
 .auth-wrap{min-height:100dvh;display:grid;place-items:center;padding:20px}
 .auth-shell{width:min(680px,100%);text-align:center}
-.auth-shell .auth-logo-img{width:min(280px,80vw);margin-inline:auto;margin-bottom:16px;display:block}
+.auth-shell .auth-logo-img{width:min(280px,80vw);aspect-ratio:864/234;object-fit:contain;background-image:none;margin-inline:auto;margin-bottom:16px;display:block}
+html.boot-dark .auth-shell .auth-logo-img{content:url("/korvex-logo-dark.png")}
 .auth-shell h1{font-size:26px;margin:14px 0 4px;color:#10243E}
 html.boot-dark .auth-shell h1{color:#E3F2FF}
 .auth-shell>p{margin:0 0 22px}.muted{color:#5B6B7F}.error{color:#B42318;font-weight:600}
@@ -76,14 +80,16 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 </style>
 </head>
 <body>
-<div id="boot" role="status" aria-busy="true"><div class="boot-inner">
-  <div class="boot-head"><span class="boot-logo dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span><div class="boot-title" id="boot-title"></div></div>
+<div id="boot" role="status" aria-busy="true" aria-label="جارٍ التحميل"><div class="boot-inner">
+  <div class="boot-head"><img class="boot-logo dorvilo-logo-img" src="/korvex-logo.png" alt="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية" width="220" height="60"><div class="boot-text"><div class="boot-title" id="boot-title">جارٍ التحميل…</div><div class="boot-sub" id="boot-sub">لحظة واحدة، نجهّز صفحتك</div></div></div>
   <div class="boot-skeleton" id="boot-skeleton"><div class="boot-bar"></div></div>
+  <button type="button" class="boot-retry" id="boot-retry" hidden>إعادة المحاولة</button>
+  <noscript><p class="boot-sub">فعّل JavaScript في المتصفح لاستعمال منصة KORVEX.</p></noscript>
 </div></div>
-<script src="/boot-skeleton.js?v=353"></script>
+<script src="/boot-skeleton.js?v=355"></script>
 <div id="auth" class="auth-wrap" hidden>
   <div class="auth-shell">
-    <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية"></span>
+    <img class="auth-logo-img dorvilo-logo-img" src="/korvex-logo.png" alt="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية" width="280" height="76">
     <h1 id="auth-title">تسجيل الدخول</h1>
     <p id="auth-subtitle" class="muted">اختر نوع الدخول للمتابعة</p>
     <div class="auth-roles" id="auth-roles" role="group" aria-label="نوع الدخول">
@@ -109,7 +115,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </div>
 </div>
 
-<script src="/login-early.js?v=353"></script>
+<script src="/login-early.js?v=355"></script>
 <div id="app" hidden>
   <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
   <aside id="sidebar" aria-label="الجانب">
@@ -123,7 +129,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   <main id="main">
     
     <div id="dorvilo-bar"></div>
-    <div class="drovia-current-page" id="current-page"><span class="page-title-icon" id="page-title-icon" aria-hidden="true"></span><h1 id="page-title"></h1><span id="page-subtitle"></span></div>
+    <div class="drovia-current-page" id="current-page"><span class="page-title-icon" id="page-title-icon" aria-hidden="true"></span><h1 id="page-title"></h1><span id="page-subtitle"></span><button type="button" id="orders-instant-refresh" class="orders-instant-refresh" data-no-loading hidden title="تحديث البيانات الآن" aria-label="تحديث البيانات الآن"><span class="orders-instant-refresh-icon" aria-hidden="true">↻</span><span>تحديث الآن</span></button></div>
     <section id="content" tabindex="-1" aria-label="محتوى الصفحة"></section>
   </main>
 </div>
@@ -131,7 +137,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 <div id="modal-root"></div>
 <div id="event-banner-root" aria-live="assertive"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script src="/bootstrap-early.js?v=353"></script>
-<script defer src="/app.js?v=353"></script>
+<script src="/bootstrap-early.js?v=355"></script>
+<script defer src="/app.js?v=355"></script>
 </body>
 </html>
