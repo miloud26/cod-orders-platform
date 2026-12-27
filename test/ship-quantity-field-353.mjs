@@ -52,7 +52,7 @@ const productsJs = readFileSync(new URL('../src/products.js', import.meta.url), 
 check('لا بناء للاحقة كمية في الخادم أو الحمولة، وhealth v365',
   !serverJs.includes('- كمية x${') && !productsJs.includes('quantitySuffix')
     && serverJs.includes('quantity: order.quantity')
-    && serverJs.includes('version: 377'));
+    && serverJs.includes('version: 378'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ كمية الشحنة في حقل API v353 ناجح');
 process.exit(failures ? 1 : 0);

@@ -154,7 +154,7 @@ export function evaluateWorkMonitor(db, {
   const cfg = getWorkMonitorConfig(db);
   const active = isWorkTime(now, cfg);
   const empty = { config: cfg, active, serverNow: now.toISOString(),
-    priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, popups: [],
+    priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {},
     telegramEvents: [], counts: {} };
   if (!active) return empty;
 
@@ -182,7 +182,7 @@ export function evaluateWorkMonitor(db, {
   const visibleToUser = (o) => !user || user.role === 'admin'
     || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => Number(id) === Number(user.id));
   const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],
-    bubbleAlerts: {}, popups: [], telegramEvents: [], counts: {} };
+    bubbleAlerts: {}, telegramEvents: [], counts: {} };
   const platform = (event) => {
     if (!createPlatformNotifications) return;
     createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
@@ -195,13 +195,6 @@ export function evaluateWorkMonitor(db, {
     if (!visibleToUser(order)) return;
     result.bubbleAlerts[status] = true;
     if (!result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
-  };
-  const popup = (order, kind, title, body, age) => {
-    if (!visibleToUser(order)) return;
-    result.popups.push({ key: `${kind}:${order.id}:${statusSince(order)}`,
-      orderId: order.id, kind, title, body, ageMinutes: Math.floor(age),
-      customerName: order.customer_name || '', phone: order.phone || '',
-      product: order.product || '', status: statusOf(order) });
   };
 
   // 1) الجديدة بلا عمل: ساعة كاملة من وقت العمل الفعلي.
@@ -236,8 +229,12 @@ export function evaluateWorkMonitor(db, {
         title: '⚠️ عامل لا يعمل الآن على طلبية جديدة',
         body: `العامل الموكلة إليه الطلبية لا يعمل الآن.\n${orderLabel(o)}\n${orderRefLine(o)}\nالعامل: ${workerName(wid)}\nالسبب: عمر الطلبية أكثر من ${idleMinutes} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم التعامل معها.` });
     }
-    if (age >= idleMinutes * 2) popup(o, 'new120', 'يرجى العمل على هذه الطلبية',
-      `${orderLabel(o)} · عمرها أكثر من ${idleMinutes * 2} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`, age);
+    // لا بوب أب وسط الشاشة (ميلود 2026-12-27): عند ضعف العتبة
+    // إشعار عادي فقط، وتيليغرام كما كان.
+    if (age >= idleMinutes * 2) platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
+      title: 'يرجى العمل على هذه الطلبية',
+      body: `${orderLabel(o)} · عمرها أكثر من ${idleMinutes * 2} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`,
+      dedupeKey: `work-monitor:new${idleMinutes * 2}:${o.id}:${iso(o.created_at)}` });
   }
   result.counts.newUntouchedOverHour = newUntouched.length;
 
@@ -295,7 +292,8 @@ export function evaluateWorkMonitor(db, {
     result.counts[group.status] = { over30: over30.length, over60: over60.length };
   }
 
-  // 4) الحالات الأخرى: 3 ساعات أنيميشن، 4 بوب أب، 6 تيليغرام.
+  // 4) الحالات الأخرى: 3 ساعات أنيميشن، 4 إشعار عادي، 6 تيليغرام.
+  // لا بوب أب وسط الشاشة أبدًا (ميلود 2026-12-27).
   for (const status of OTHER_STATUSES) {
     const rows = orders.filter((o) => statusOf(o) === status && !uploaded(o))
       .map((o) => ({ o, age: workAgeMinutes(statusSince(o), now, cfg) }));
@@ -308,9 +306,10 @@ export function evaluateWorkMonitor(db, {
       workerId: ownerId(over3[0].o), title: `طلبيات «${status}» منذ 3 ساعات`,
       body: `يوجد ${over3.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 3 ساعات في وقت العمل`,
       dedupeKey: `work-monitor:${status}:180:${over3.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
-    over4.forEach(({ o, age }) => popup(o, `other240:${status}`,
-      `طلبية «${status}» تحتاج عملًا الآن`,
-      `${orderLabel(o)} · حالتها «${status}» منذ أكثر من 4 ساعات في وقت العمل (${Math.floor(age)} دقيقة). يرجى العمل عليها.`, age));
+    if (over4.length) platform({ type: 'work_monitor_other', orderId: over4[0].o.id,
+      workerId: ownerId(over4[0].o), title: `طلبيات «${status}» تحتاج عملًا الآن`,
+      body: `يوجد ${over4.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 4 ساعات في وقت العمل. يرجى العمل عليها.`,
+      dedupeKey: `work-monitor:${status}:240:${over4.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
     if (over6.length) {
       result.telegramEvents.push({ feature: 'other_statuses', key: `work-monitor:telegram:${status}:${otherMinutes}:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}`,
         refs: orderRefs(over6.map(({ o }) => o)),

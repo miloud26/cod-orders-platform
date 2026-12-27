@@ -885,7 +885,7 @@ function workMonitorState(user = null) {
   } catch (e) {
     console.warn('تعذّرت مراقبة العمل:', e.message);
     return { config: getWorkMonitorConfig(db), active: false, serverNow: nowIso(),
-      priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, popups: [], counts: {},
+      priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, counts: {},
       telegramConfigured: false, telegram: publicTelegramStatus(mainDb, activeWorkspaceId) };
   }
 }
@@ -3631,7 +3631,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 377 });
+      return sendJson(res, 200, { ok: true, version: 378 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5790,7 +5790,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 377, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 378, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---

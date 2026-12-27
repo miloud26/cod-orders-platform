@@ -57,14 +57,14 @@ ev.run(6,'status','','لم يتم الرد',2,'2026-12-27T08:00:00Z');
 let st = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map() });
 ok(st.active, 'المراقبة نشطة داخل وقت العمل');
 ok(st.priorityOrderIds[0] === 1 && st.animatedOrderIds.includes(1), 'الجديدة بلا عمل أول سطر وبأنيميشن');
-ok(st.popups.some((x) => x.orderId === 1), 'بوب أب الجديدة بعد ساعتين');
+ok(!('popups' in st), 'لا بوب أب وسط الشاشة للجديدة بعد ساعتين (v378)');
 ok(st.telegramEvents.some((x) => x.body.includes('لا يعمل الآن') && x.body.includes('#1')), 'تيليغرام: العامل لا يعمل والطلبية أكثر من ساعة');
 ok(st.bubbleAlerts['مؤكدة'] && st.counts.confirmedOver30 === 2, 'أنيميشن فقاعة المؤكدة بعد نصف ساعة');
 ok(st.telegramEvents.some((x) => x.body.includes('1 طلبية مؤكدة لم يتم رفعها')), 'تيليغرام بعدد المؤكدة غير المرفوعة بعد ساعة');
 ok(st.bubbleAlerts['مؤكدة مؤجلة'] && st.bubbleAlerts['مؤجلة'], 'أنيميشن مؤكدة مؤجلة والمؤجلة بعد نصف ساعة من موعدهما');
 ok(st.telegramEvents.some((x) => x.title.includes('مؤكدة مؤجلة')) && st.telegramEvents.some((x) => x.title.includes('مؤجلة لإعادة الاتصال')), 'تيليغرام المؤجلة بنوعيها بعد ساعة');
-ok(st.bubbleAlerts['لم يتم الرد'] && st.popups.some((x) => x.orderId === 6)
-  && st.telegramEvents.some((x) => x.title.includes('6 ساعات')), 'لم يتم الرد: 3 ساعات أنيميشن و4 بوب أب و6 تيليغرام');
+ok(st.bubbleAlerts['لم يتم الرد'] && !('popups' in st)
+  && st.telegramEvents.some((x) => x.title.includes('6 ساعات')), 'لم يتم الرد: 3 ساعات أنيميشن و4 إشعار عادي و6 تيليغرام بلا بوب أب');
 const notifs = db.prepare("SELECT COUNT(*) n FROM notifications WHERE type LIKE 'work_monitor%'").get().n;
 ok(notifs >= 5, 'إشعارات المنصة تُنشأ كذلك');
 
@@ -79,14 +79,14 @@ ok(st.priorityOrderIds[0] === 1, 'الأولوية أول سطر تبقى مع �
 // After 19:00 local everything stops.
 st = evaluateWorkMonitor(db, { now: new Date('2026-12-27T18:30:00Z'),
   user: { id: 1, role: 'admin' }, presence: new Map() });
-ok(!st.active && !st.telegramEvents.length && !st.popups.length
+ok(!st.active && !st.telegramEvents.length && !('popups' in st)
   && !Object.keys(st.bubbleAlerts).length && !st.priorityOrderIds.length,
-  'بعد 7 مساءً يتوقف التيليغرام والأنيميشن والبوب أب والأولوية');
+  'بعد 7 مساءً يتوقف التيليغرام والأنيميشن والأولوية');
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(app.includes('id="work-monitor-form"') && app.includes('work-monitor-timezone'), 'بطاقة وقت العمل والمنطقة الزمنية في الإعدادات');
 ok(app.includes('askCallbackAt') && server.includes('اختر تاريخ إعادة الاتصال المتفق عليه مع الزبون'), 'بوب أب تاريخ إعادة الاتصال للمؤجلة مفردًا وجماعيًا وخادمًا');
 ok(app.includes('isCancelledExpired') && app.includes('24 * 3600000'), 'الملغاة تختفي من الواجهة والفقاعة بعد 24 ساعة');
-ok(server.includes('workMonitor: workMonitorState(user)') && server.includes('version: 377'), 'الحالة تصل bootstrap ونبضة الحضور في v371');
+ok(server.includes('workMonitor: workMonitorState(user)') && server.includes('version: 378'), 'الحالة تصل bootstrap ونبضة الحضور');
 console.log(`\n${n} فحصًا ناجحًا`);
