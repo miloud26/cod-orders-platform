@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=396'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=399'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=396'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=399'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });

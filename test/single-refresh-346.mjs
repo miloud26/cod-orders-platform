@@ -13,10 +13,11 @@ check('health v365+', /version: 3[5-9]\d|version: [4-9]\d\d/.test(server));
 check('لا مستمع controllerchange يعيد التحميل', !app.includes("addEventListener('controllerchange'"));
 check('لا swReloaded', !app.includes('swReloaded'));
 check('تسجيل Service Worker باقٍ', app.includes("navigator.serviceWorker.register('/sw.js')"));
-// v365: إعادة تحميل ثانية وحيدة عند إصدار واجهة أحدث من المحمّلة
+// v365: إعادة تحميل وحيدة عند إصدار واجهة أحدث من المحمّلة
 // (تبويب قديم)، مرة واحدة لكل إصدار — لا رفراش مزدوج عند النشر.
-check('إعادتا تحميل فقط: خروج + إصدار أحدث مرة واحدة',
-  (app.match(/location\.reload\(\)/g) || []).length === 2
+// v393 أضاف تبديل السوق ليبيا/الجزائر إعادة تحميل مقصودة واحدة.
+check('ثلاث إعادات فقط: خروج + تبديل سوق + إصدار أحدث مرة واحدة',
+  (app.match(/location\.reload\(\)/g) || []).length === 3
   && app.includes('sessionStorage.getItem(key)'));
 
 console.log(`single-refresh-346: ${n - bad}/${n}`);

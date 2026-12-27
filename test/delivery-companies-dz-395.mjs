@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
-ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 396'), 'health v395');
+ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 399'), 'health v395');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 for (const name of ['YALIDINE','ZR EXPRESS','NOEST EXPRESS','MAYSTRO','DHD','GUEPEX','ANDERSON','CONEXLOG','EMS CHAMPION POST','LEOPARD EXPRESS'])
   ok(app.includes(name), `شركة جزائرية ${name}`);

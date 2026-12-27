@@ -328,7 +328,7 @@ export function openDb(dbPath) {
     );
   `);
 // ترحيل قواعد موجودة: أعمدة بيانات الشركة الكاملة
-for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
+for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NULL DEFAULT ''"],['zone_id','INTEGER'],['subzone_id','INTEGER'],['canonical_zone_id','INTEGER'],['canonical_subzone_id','INTEGER'],['subzone_name',"TEXT NOT NULL DEFAULT ''"],['variant',"TEXT NOT NULL DEFAULT ''"],['price','REAL'],['delevery','REAL'],
   // حالة الطلب كما هي في عمود L بالشيت + ملاحظات الشيت + كل خلايا الصف حرفيًا
   ['sheet_status',"TEXT NOT NULL DEFAULT ''"],['sheet_notes',"TEXT NOT NULL DEFAULT ''"],['sheet_data',"TEXT NOT NULL DEFAULT ''"],
   // حذف افتراضي: إخفاء من جدول الطلبات فقط دون أي حذف فعلي من قاعدة البيانات

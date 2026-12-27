@@ -45,5 +45,5 @@ ok(!app.includes('معلومات شركة التوصيل الأخرى') && !app.
   'التفاصيل غير المفهومة محذوفة من الواجهة');
 ok(app.includes('data-telegram-row') && app.includes('el.disabled = !box.checked'),
   'الخاصية المطفأة باهتة وأرقامها معطلة');
-ok(!server.includes('carrier_updates') && server.includes('version: 396'), 'الخادم بلا خاصية مكررة، v379');
+ok(!server.includes('carrier_updates') && server.includes('version: 399'), 'الخادم بلا خاصية مكررة، v379');
 console.log(`\n${n} فحصًا ناجحًا`);

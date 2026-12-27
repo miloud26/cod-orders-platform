@@ -9,7 +9,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-ok(server.includes('version: 398'), 'health v398');
+ok(server.includes('version: 399'), 'health v398');
 ok(normalizeDzPhone('+213 550 12 34 56') === '0550123456', 'هاتف +213 يصبح محليًا');
 ok(normalizeDzPhone('0930711726') === '', 'هاتف ليبي 09 مرفوض جزائريًا');
 ok(resolveDzWilayaId('عين الدفلى') === 44 && resolveDzWilayaId('44') === 44

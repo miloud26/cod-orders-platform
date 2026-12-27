@@ -90,5 +90,5 @@ ok(app.includes("['orders', 'product', 'overview', 'shipments']"),
   'نبضة الحضور تحدّث صفحة التتبع في مكانها عند تغيّر الأنيميشن');
 ok(css.includes('.status-pill.work-monitor-pulse') && css.includes('opacity: 1'),
   'الفقاعة المحتاجة انتباهًا واضحة ولو غير مختارة');
-ok(server.includes('version: 396'), 'health v381');
+ok(server.includes('version: 399'), 'health v381');
 console.log(`\n${n} فحصًا ناجحًا`);

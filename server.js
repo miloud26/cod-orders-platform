@@ -19,13 +19,26 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
+import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical, resolveDzCanonical, dzCompanyCommuneName } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
-const CUSTOMER_PRICE_ZONES = (deliveryZonesStatic.zones || []).filter((z) =>
-  ![151, 153].includes(Number(z.id)) && !/^دخل الشرك/.test(String(z.name || '').trim()));
+// v399 ميلود: قائمة أسعار العميل صارت مشتقة من سجل المناطق الموحّد
+// (src/canonical-zones.json): كل منطقة/فرعية بمعرف KORVEX موحّد،
+// ومعرفها عند الفرسان، ومتوسط سعر الشحن من عينات الشركات الموثقة
+// (اليوم عينة الفرسان وحدها فيساوي السعر الحالي حرفيًا). التقاطع
+// الأصغر بين قوائم الأسعار المتاحة هو هذه القائمة 133/481 نفسها؛
+// قوائم بقية الشركات ليست عامة وتُطابَق بالمعرف الموحّد عند ربطها.
+const CUSTOMER_PRICE_ZONES = CANONICAL_ZONES.libya.zones.map((z) => ({
+  id: z.companies.forsan.zoneId, name: z.name,
+  canonicalId: z.canonicalId, code: z.code,
+  subzones: z.subzones.map((x) => ({
+    id: x.companies.forsan.subzoneId, name: x.name, fee: x.averageFee,
+    canonicalId: x.canonicalId, code: x.code, averageFee: x.averageFee,
+  })),
+}));
 // حسم منطقة الرفع من قائمة أسعار العميل نفسها (v306): الطلب 899 معروض
 // «طرابلس / طريق المطار» لكن معرفات مخزنة قديمة/متناقضة (مثل ضواحي
 // طرابلس/طريق المطار أو فرعية من منطقة أخرى) كانت تُرسل كما هي فترفض
@@ -269,6 +282,7 @@ function activateWorkspace(workspaceId) {
   try { tenantDb.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_lower_username_unique ON users(lower(username))'); } catch { /* تكرار قديم */ }
   ensureCrmTables(tenantDb); ensurePersonCodes(tenantDb);
   db = tenantDb; activeWorkspaceId = id;
+  backfillCanonicalOrderIds(db, marketOfWorkspace(id));
   return db;
 }
 function createWorkspaceDatabase({ fullName, phone, username, password, markets = 'BOTH' }) {
@@ -312,6 +326,34 @@ function marketOfWorkspace(workspaceId) {
   try {
     return mainDb.prepare('SELECT market FROM workspaces WHERE id=?').get(Number(workspaceId) || 1)?.market || 'LY';
   } catch { return 'LY'; }
+}
+// v399: تعبئة المعرف الموحّد على الطلبيات الموجودة بلا نقل أي بيانات:
+// ليبيا من زوج الفرسان المخزن أو الأسماء المعروضة، والجزائر من اسم
+// الولاية والبلدية عربيًا/فرنسيًا عبر السجل. ما لم يُحسم يبقى null
+// ويُحسم عند تعديل المنطقة أو الرفع، لا تخمين.
+const canonicalBackfilledDbs = new WeakSet();
+function backfillCanonicalOrderIds(targetDb, market) {
+  if (!targetDb || canonicalBackfilledDbs.has(targetDb)) return;
+  canonicalBackfilledDbs.add(targetDb);
+  try { targetDb.exec('ALTER TABLE orders ADD COLUMN canonical_zone_id INTEGER'); } catch { /* موجود */ }
+  try { targetDb.exec('ALTER TABLE orders ADD COLUMN canonical_subzone_id INTEGER'); } catch { /* موجود */ }
+  try {
+    const rows = targetDb.prepare(`SELECT id, wilaya, commune, subzone_name, zone_id, subzone_id
+      FROM orders WHERE canonical_zone_id IS NULL OR canonical_subzone_id IS NULL`).all();
+    const upd = targetDb.prepare('UPDATE orders SET canonical_zone_id=?, canonical_subzone_id=? WHERE id=?');
+    for (const o of rows) {
+      let cz = null; let cs = null;
+      if (market === 'DZ') {
+        const hit = resolveDzCanonical({ wilaya: o.wilaya, commune: o.commune || o.subzone_name });
+        if (hit) { cz = hit.wilaya.canonicalId; cs = hit.commune.canonicalId; }
+      } else {
+        const hit = lyCanonicalFromCompanyPair('forsan', o.zone_id, o.subzone_id)
+          || resolveLyCanonical({ zoneName: o.wilaya, subzoneName: o.subzone_name || o.commune });
+        if (hit) { cz = hit.zone.canonicalId; cs = hit.subzone.canonicalId; }
+      }
+      if (cz && cs) upd.run(cz, cs, o.id);
+    }
+  } catch (e) { console.warn('تعذرت تعبئة المعرفات الموحدة:', e.message); }
 }
 function marketsOfWorkspace(workspaceId) {
   try {
@@ -633,6 +675,7 @@ function touchPresence(userId, persist = false) {
 }
 const bootSync = await syncDbFromTurso();
 ensureDbVersion(db, bootSync?.version || 0);
+backfillCanonicalOrderIds(db, 'LY');
 const bootChanges = totalChanges(db);
 // ترميم confirmed_at التاريخي (v294) بعد مزامنة Turso حتى تُحفظ
 // نتيجته وتُنسخ مع تغييرات الإقلاع، لا على نسخة محلية ستُستبدل.
@@ -1734,9 +1777,15 @@ async function shipOrderEcom(order, params, actor) {
   if (!Number.isFinite(total) || total <= 0) {
     throw httpError(400, `الطلب ${order.id}: المجموع الكلي (سعر المنتج + التوصيل) مفقود أو صفر — E-com Delivery تفرض total مبلغ التحصيل بالدينار`);
   }
-  // الولاية برقمها الرسمي: من اسمها العربي أو libelle الشركة،
-  // والبلدية باسمها الحرفي في قائمة الشركة لتلك الولاية.
-  let wilayaId = resolveDzWilayaId(params.zoneName || order.wilaya);
+  // v399: الحسم بالمعرف الموحّد أولًا (ولاية وبلدية عربي/فرنسي من
+  // السجل)، ثم يُبحث عن اسم البلدية الحرفي في قائمة E-com نفسها،
+  // فاختلاف التسمية لا يكسر الرفع. الولاية برقمها الرسمي 1-58.
+  const dzCanonical = resolveDzCanonical({
+    wilaya: params.zoneName || order.wilaya,
+    commune: params.subzoneName || order.commune || order.subzone_name,
+  });
+  let wilayaId = dzCanonical?.wilaya.canonicalId
+    || resolveDzWilayaId(params.zoneName || order.wilaya);
   if (!wilayaId) {
     let companyWilayas = [];
     try { companyWilayas = await client.wilayas(); } catch (e) { throw e; }
@@ -1754,7 +1803,9 @@ async function shipOrderEcom(order, params, actor) {
       throw httpError(400, `الطلب ${order.id}: البلدية مفقودة — E-com Delivery تفرض commune للتوصيل للمنزل`);
     }
     const companyCommunes = await client.communes(wilayaId);
-    communeName = resolveDzCommuneName(communeRaw, companyCommunes);
+    communeName = (dzCanonical
+      ? dzCompanyCommuneName(dzCanonical.commune.canonicalId, companyCommunes) : '')
+      || resolveDzCommuneName(communeRaw, companyCommunes);
     if (!communeName) {
       throw httpError(400, `الطلب ${order.id}: البلدية «${communeRaw}» غير موجودة في قائمة E-com Delivery لولاية ${wilayaName} (${wilayaId}) — صحّح اسم البلدية كما هو عند الشركة ثم أعد الرفع`);
     }
@@ -1799,7 +1850,7 @@ async function shipOrderEcom(order, params, actor) {
     db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
       subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, code, `ORD-${order.id}`,
-      null, wilayaId, null, wilayaName, communeName, 'ECOM', statusName,
+      null, wilayaId, dzCanonical?.commune.canonicalId || null, wilayaName, communeName, 'ECOM', statusName,
       Math.round(total), shippingFee, '', resolvedVariant?.variant?.sku || '',
       productName, JSON.stringify(created.raw || {}), nowIso(), nowIso());
     db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
@@ -1812,7 +1863,8 @@ async function shipOrderEcom(order, params, actor) {
         '', nowIso(), order.customer_name || '', phone, wilayaName, communeName,
         article, resolvedVariant?.variant?.sku || '', productName,
         JSON.stringify(created.raw || {}), nowIso());
-    db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?").run(nowIso(), order.id);
+    db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), canonical_zone_id=COALESCE(?, canonical_zone_id), canonical_subzone_id=COALESCE(?, canonical_subzone_id), updated_at=? WHERE id=?")
+      .run(dzCanonical?.wilaya.canonicalId || null, dzCanonical?.commune.canonicalId || null, nowIso(), order.id);
     addEvent(db, order.id, {
       type: 'shipment', from: order.status || 'بدون حالة',
       to: `${statusName} (${code})`, source: 'delivery', actor,
@@ -1936,8 +1988,9 @@ async function shipOrder(order, params, actor) {
     || String(order.commune || '').trim() !== subzoneName
     || String(order.subzone_name || '').trim() !== subzoneName) {
     db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
-      zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
-      .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+      zone_id=?, subzone_id=?, canonical_zone_id=?, canonical_subzone_id=?, updated_at=? WHERE id=?`)
+      .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId,
+        zoneObj.canonicalId || null, subzoneObj.canonicalId || null, nowIso(), order.id);
     order.wilaya = zoneName; order.commune = subzoneName;
     order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
   }
@@ -2160,8 +2213,9 @@ async function shipOrder(order, params, actor) {
       subzoneName = String(cand.subzone.name).trim();
       if (!params.address) address = `${subzoneName} - ${zoneName}`;
       db.prepare(`UPDATE orders SET wilaya=?, commune=?, subzone_name=?,
-        zone_id=?, subzone_id=?, updated_at=? WHERE id=?`)
-        .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId, nowIso(), order.id);
+        zone_id=?, subzone_id=?, canonical_zone_id=?, canonical_subzone_id=?, updated_at=? WHERE id=?`)
+        .run(zoneName, subzoneName, subzoneName, zoneId, subzoneId,
+          zoneObj.canonicalId || null, subzoneObj.canonicalId || null, nowIso(), order.id);
       order.wilaya = zoneName; order.commune = subzoneName;
       order.subzone_name = subzoneName; order.zone_id = zoneId; order.subzone_id = subzoneId;
       break;
@@ -4050,7 +4104,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 398 });
+      return sendJson(res, 200, { ok: true, version: 399 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5679,6 +5733,8 @@ const server = createServer(async (req, res) => {
       // أي منطقة/فرعية خارجها (أو فرعية لا تنتمي لمنطقتها) تُرفض،
       // والأسماء ورسم التوصيل تُؤخذ من القائمة نفسها لا من المتصفح.
       let zoneWilaya = wilaya, zoneCommune = commune, zoneSubzoneName = subzoneName;
+      let canonicalZoneId = order.canonical_zone_id || null;
+      let canonicalSubzoneId = order.canonical_subzone_id || null;
       let zoneDelevery = delevery, zoneTotal = total;
       if (body.zone_id !== undefined || body.subzone_id !== undefined
         || body.wilaya !== undefined || body.commune !== undefined || body.subzone_name !== undefined) {
@@ -5688,6 +5744,8 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'اختر منطقة ومنطقة فرعية من قائمة أسعار العميل المدعومة عند شركة التوصيل');
         }
         zoneId = Number(zoneObj.id); subzoneId = Number(subzoneObj.id);
+        canonicalZoneId = zoneObj.canonicalId || null;
+        canonicalSubzoneId = subzoneObj.canonicalId || null;
         zoneWilaya = String(zoneObj.name).trim();
         zoneCommune = String(subzoneObj.name).trim();
         zoneSubzoneName = String(subzoneObj.name).trim();
@@ -5705,7 +5763,7 @@ const server = createServer(async (req, res) => {
         && isConfirmedStatus(order.status);
       db.exec('BEGIN');
       try {
-      db.prepare(`UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?,
+      db.prepare(`UPDATE orders SET status=?, calls=?, notes=?, order_notes=?, quantity=?, variant=?, price=?, delevery=?, total=?, wilaya=?, commune=?, subzone_name=?, zone_id=?, subzone_id=?, canonical_zone_id=?, canonical_subzone_id=?,
         confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
         confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
@@ -5713,7 +5771,7 @@ const server = createServer(async (req, res) => {
         deferred_upload_at=?, callback_at=?,
         hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
         updated_at=? WHERE id=?`)
-        .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId,
+        .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId, canonicalZoneId, canonicalSubzoneId,
           (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
           isCancelledStatus(status) && status !== order.status ? 1 : 0, patchAt,
           !isCancelledStatus(status) ? 1 : 0,
@@ -5958,13 +6016,26 @@ const server = createServer(async (req, res) => {
       return res.end(ordersToCsv(orders));
     }
 
+    // v399: ملخص سجل المناطق الموحّد وشركاته وحالة مطابقة كل شركة؛
+    // السجل الكامل في src/canonical-zones.json.
+    if (path === '/api/delivery/canonical-zones' && req.method === 'GET') {
+      if (!need('read')) return;
+      const market = url.searchParams.get('market') === 'DZ' ? 'DZ' : 'LY';
+      const reg = market === 'DZ' ? CANONICAL_ZONES.algeria : CANONICAL_ZONES.libya;
+      return sendJson(res, 200, { version: CANONICAL_ZONES.version, market,
+        methodology: CANONICAL_ZONES.methodology, companies: reg.companies,
+        zones: market === 'DZ' ? reg.wilayas.length : reg.zones.length,
+        subzones: market === 'DZ'
+          ? reg.wilayas.reduce((a, w) => a + w.communes.length, 0)
+          : reg.zones.reduce((a, z) => a + z.subzones.length, 0) });
+    }
     if ((path === '/api/delivery/zones' || path === '/api/delivery/subzones') && req.method === 'GET') {
       if (!need('read')) return;
       if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: CUSTOMER_PRICE_ZONES.map((z) => url.searchParams.get('full') === '1'
-        ? { id: z.id, name: z.name, subzones: (z.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) }
+        ? { id: z.id, name: z.name, canonicalId: z.canonicalId, code: z.code, subzones: (z.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee, canonicalId: x.canonicalId, code: x.code, averageFee: x.averageFee })) }
         : { id: z.id, name: z.name }) });
       const z = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
-      return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
+      return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee, canonicalId: x.canonicalId, code: x.code, averageFee: x.averageFee })) });
     }
     // --- شركة التوصيل ---
     if (path.startsWith('/api/delivery/') || path.startsWith('/api/delivery-companies/') || path === '/api/company/full-sync' || path === '/api/shipments/refresh' || /\/ship$/.test(path) || path === '/api/orders/ship-bulk') {
@@ -6149,9 +6220,9 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/delivery/zones' || path === '/api/delivery/subzones') {
         // داتا ثابتة داخل المشروع لتفادي GET من شركة التوصيل في كل مرة
-        if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: CUSTOMER_PRICE_ZONES.map((z) => ({ id: z.id, name: z.name })) });
+        if (path === '/api/delivery/zones') return sendJson(res, 200, { zones: CUSTOMER_PRICE_ZONES.map((z) => ({ id: z.id, name: z.name, canonicalId: z.canonicalId, code: z.code })) });
         const z = CUSTOMER_PRICE_ZONES.find((x) => String(x.id) === String(url.searchParams.get('zoneId')));
-        return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee })) });
+        return sendJson(res, 200, { subzones: (z?.subzones || []).map((x) => ({ id: x.id, name: x.name, fee: x.fee, canonicalId: x.canonicalId, code: x.code, averageFee: x.averageFee })) });
       }
       if (path === '/api/delivery/fees' && req.method === 'POST') {
         if (isConfirmation(user)) return fail(res, 403, 'أسعار الشحن للمدير فقط');
@@ -6268,7 +6339,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 398,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 399,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
