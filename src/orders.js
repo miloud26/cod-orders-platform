@@ -903,6 +903,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
   let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0, testSkipped = 0;
   const insertedIds = [];
+  const statusChangedIds = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
@@ -1009,6 +1010,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     existing.confirmed_at = existing.confirmed_at || at;
     existing.sheet_status = o.sheet_status || o.status || 'مؤكدة';
     statusChanged++;
+    statusChangedIds.push(existing.id);
     return true;
   };
   db.exec('BEGIN');
@@ -1115,7 +1117,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     if (insertedIds.length || statusChanged) refreshPhoneProfiles(db);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, statusChanged, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, statusChanged, insertedIds, statusChangedIds, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

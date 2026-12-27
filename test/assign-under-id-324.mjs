@@ -12,7 +12,7 @@ check('بلا بوب أب تأكيد وبلا select قديم', !app.includes('�
 check('تحت المعرف في جدول الطلبات', app.includes('class="dorvilo-sel-wrap"') && app.includes('</div>${assignBoxHtml(o, en)}</div>'));
 check('ليس في خلية الإجراءات', !app.includes('${assignBoxHtml(o, en)}\n    </div>`'));
 check('في الطلبات والتتبع تحت زري حذف وتتبع', (app.match(/تتبع<\/span><span class="track-btn-arrow" aria-hidden="true">↗<\/span><\/a>` : ''\}\$\{shipAssignHtml\(x\)\}<\/div><\/td>/g) || []).length === 2
-  && app.includes("${shipAssignHtml(x) : ''}\n    </article>`")
+  && app.includes("${shipAssignHtml(x)}\n    </article>`")
   && !app.includes('${shipAssignHtml(x)}</td>'));
 check('الاختيار يحفظ فورًا عبر نقطة الإسناد', app.includes('api(`/api/orders/${id}/assign`') && app.includes('body: { workerId }') && app.includes('is-current'));
 check('إغلاق بالضغط خارجها وEscape', app.includes("if (!e.target.closest('.assign-box')) closeAll()") && app.includes("e.key === 'Escape'"));
