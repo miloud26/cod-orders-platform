@@ -2360,6 +2360,7 @@ body.dark .catalog-list .catalog-card{box-shadow:0 10px 28px rgba(0,0,0,.28)}
 .delivery-company-card:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
 .delivery-company-logo{display:grid;place-items:center;width:100%;height:96px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:10px;overflow:hidden}
 .delivery-company-logo img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.delivery-company-logo.logo-dark{background:#0B1526;border-color:#0B1526}
 .delivery-company-name{font-size:17px;font-weight:800;color:var(--ink)}
 .delivery-company-latin{font-size:11px;font-weight:700;letter-spacing:1.5px;color:var(--muted)}
 .delivery-company-badge{font-size:12px;font-weight:800;border-radius:99px;padding:4px 12px}
