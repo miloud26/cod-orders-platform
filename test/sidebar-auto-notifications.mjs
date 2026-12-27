@@ -9,8 +9,8 @@ const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (
 check('لا إيقاف/تجربة/تفعيل إشعارات في الواجهة', !/إيقاف الإشعارات|إشعار تجريبي|تفعيل الإشعارات|pwa-off|pwa-test|pwa-on/.test(app));
 check('لا خروج في الشريط الجانبي', !index.includes('id="logout"') && !index.includes('تسجيل الخروج'));
 check('الخروج باقٍ أسفل الإعدادات فقط', app.includes('settings-logout-card') && app.includes('data-logout'));
-check('الإشعارات تُفعّل تلقائيًا عند الدخول', app.includes('renderNav(); renderPwaActions(); void enableNotificationsAutomatically();'));
-check('طلب إذن واشتراك Push تلقائيًا', app.includes('Notification.requestPermission()') && app.includes("api('/api/push/subscribe'") && app.includes('pushManager.subscribe'));
-check('اشتراك حساب سابق ينتقل للداخل الآن', app.includes('err.status !== 409') && app.includes('subscription.unsubscribe()'));
+check('الإشعارات داخل المنصة فقط عند الدخول', app.includes('renderNav(); renderPwaActions(); void enableNotificationsAutomatically();') && app.includes('الإشعارات داخل المنصة فقط'));
+check('لا طلب إذن ولا اشتراك Push جديد', app.includes('sub.unsubscribe()') && app.indexOf('return false;') < app.indexOf('Notification.requestPermission()'));
+check('اشتراك قديم يُلغى من الجهاز', app.includes('getSubscription') && app.includes('sub.unsubscribe()'));
 check('الشريط الجانبي بلا فراغ عند غياب التثبيت', app.includes("foot.hidden = !deferredInstallPrompt"));
 if (fails) process.exit(1);

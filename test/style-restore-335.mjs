@@ -1,0 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const css = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
+const src = readFileSync(join(ROOT, 'frontend-src', 'styles.css'), 'utf8');
+let fails = 0;
+const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
+check('جدول الطلبات القديم مستعاد في المصدر والمنشور', src.includes('.dorvilo-work-table{table-layout:fixed;min-width:1340px') && css.includes('.dorvilo-work-table{table-layout:fixed;min-width:1340px'));
+check('عروض أعمدة wc-* موجودة', css.includes('.wc-customer{width:150px}') && css.includes('.wc-phone{width:104px}'));
+check('شريط الحالات والتمرير الأفقي موجودان', css.includes('.order-status-bar') && css.includes('.orders-scroll{overflow-x:auto'));
+check('تعديلات أحدث باقية بعد الكتلة المستعادة', css.indexOf('.member-notebook{') > css.indexOf('.dorvilo-work-table{') && css.includes('#event-banner-root'));
+if (fails) process.exit(1);

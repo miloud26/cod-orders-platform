@@ -827,14 +827,14 @@ function runCrmAutomations(force=false){
     const inventory=computeCatalogInventory(catalog,enriched,ordersForLink(),{enriched:true});
     const result=runAutomations(db,{inventory});
     for(const a of result.actions||[]){
-      if(a.rule==='callback_due') notifyPushLater({title:'حان وقت إعادة الاتصال',body:`طلبية #${a.orderId}`,url:'/orders',tag:`callback-${a.orderId}`,roles:['confirmation','admin']});
+      // تنبيه إعادة الاتصال إشعار داخل المنصة أصلًا (crm.js)؛ لا Push للحاسوب.
     }
     return result;
   }catch(e){console.warn('تعذرت أتمتة CRM:',e.message);return null;}
 }
 async function notifyAllChannels(event){
   createNotification(db,{userId:event.userId||null,role:event.role||'',type:event.type||'info',title:event.title,body:event.body||'',url:event.url||'/overview',entity:event.entity||'',entityId:event.entityId||'',dedupeKey:event.dedupeKey||''});
-  notifyPushLater({title:event.title,body:event.body||'',url:event.url||'/overview',tag:event.tag||event.type||'dorvilo',roles:event.roles||null,userIds:event.userId?[event.userId]:null});
+  // الإشعارات داخل المنصة فقط بأمر ميلود: لا Push على الحاسوب أبدًا.
   if(event.telegram && activeWorkspaceId===1) await sendTelegramNotification(`${event.title}
 ${event.body||''}`);
 }
@@ -857,17 +857,25 @@ function notifyEvent(event) {
           entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:u${w.id}` }).created || createdAny;
       }
     }
-    // حدث مكرر بمفتاح ثابت لم يُنشئ أي إشعار: لا Push ولا صوت ثانية
     if (event.dedupeKey && !createdAny) return;
-    notifyPushLater({ title: event.title, body: event.body || '', url: event.url || '/orders',
-      tag: event.tag || event.type || 'korvex-event', roles });
+    // حدث مكرر بمفتاح ثابت لم يُنشئ أي إشعار: لا بانر ولا صوت ثانية.
+    // والإشعار داخل المنصة فقط (بانر + جرس + صوت) بأمر ميلود
+    // 2026-12-27: لا إشعارات على الحاسوب كله أبدًا، فلا Push هنا.
   } catch (e) { console.warn('تعذّر إشعار الحدث:', e.message); }
 }
 // إشعار واحد لكل طلبية جديدة/مؤكدة من الشيت بمفتاح ثابت: إعادة
 // المزامنة مهما تكررت لا تُظهر نفس الطلبية «جديدة» عشر مرات.
 function notifySheetOrders(result, sourceLabel) {
   for (const id of result.insertedIds || []) {
-    const o = db.prepare('SELECT customer_name, product FROM orders WHERE id=?').get(id);
+    const o = db.prepare('SELECT customer_name, product, phone, day FROM orders WHERE id=?').get(id);
+    // طلب وهمي لا يُشعِر (ميلود 2026-12-27): صف ناقص بلا هاتف ليبي
+    // صحيح أو بلا منتج، أو صف قديم دخل عند إعادة سحب/ترميم، يدخل
+    // قاعدة البيانات بصمت ولا يظهر «طلب جديد». الجديد الحقيقي وحده
+    // (هاتف + منتج + يوم شيت حديث) يرنّ ويظهر بانرًا.
+    const realPhone = /^09\d{8}$/.test(String(o?.phone || '')) || /^9\d{8}$/.test(String(o?.phone || ''));
+    if (!o || !realPhone || !String(o.product || '').trim()) continue;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || ''))
+      && (Date.now() - Date.parse(`${o.day}T12:00:00Z`)) > 2 * 864e5) continue;
     notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
       body: `طلبية #${id}${o?.customer_name ? ' — ' + o.customer_name : ''}${o?.product ? ' · ' + o.product : ''} (${sourceLabel})`,
       url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
@@ -2048,7 +2056,7 @@ function recordDetectedCompanyPayout(candidates) {
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId);
-  if (payout) notifyPushLater({ title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, roles: ['admin'] });
+  if (payout) notifyEvent({ type: 'payout', title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}`, roles: ['admin'] });
   return payout;
 }
 function processPendingCompanyPayouts() {
@@ -3269,7 +3277,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 334 });
+      return sendJson(res, 200, { ok: true, version: 335 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3843,10 +3851,8 @@ const server = createServer(async (req, res) => {
       }
       if (whCode && body.notes) {
         const linkedOrder=db.prepare('SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.id WHERE s.code=? OR o.id=?').get(whCode,Number(/^ORD-([1-9]\d*)$/.exec(String(body.refNumber||''))?.[1] || 0)||-1);
-        if(notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder}).created){
-          notifyPushLater({title:'ملاحظة ساعي جديدة',body:`${whCode}: ${String(body.notes).slice(0,120)}`,url:'/shipments',tag:`courier-note-${whCode}`,roles:['admin','confirmation']});
-          if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
-        }
+        // ملاحظة الساعي إشعار داخل المنصة فقط، لا Push ولا خارجها.
+        notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder});
       }
       if (whCode && body.shipmentStatusCode && !replayRegression) {
         const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode);

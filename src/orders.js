@@ -922,9 +922,16 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   // طلبية تدخل في هذه الدفعة نفسها فلا تمر نسختها الثانية داخلها.
   const identityPool = new Map();
   const fpPool = new Map();
+  // صف ناقص (هاتف غير صالح أو منتج فارغ) لا هوية هاتف+منتج له،
+  // فكان انزياح صفه في الشيت يعيد إدخاله طلبًا وهميًا جديدًا كل مرة.
+  // بصمة ناقصة ثابتة بلا رقم صف تمنع عودته مهما تحرك موضعه.
+  const incompleteKey = (o) => 'inc:' + createHash('sha256').update(
+    `${String(o.phone || '').replace(/\D/g, '')}|${String(o.product || '').trim()}|${String(o.customer_name || '').trim()}|${String(o.date_raw || '').trim()}`).digest('hex');
+  const incompletePool = new Set();
   for (const e of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
     const pp = phoneProductKey(e);
     if (pp && !identityPool.has(pp)) identityPool.set(pp, e);
+    if (!pp) incompletePool.add(incompleteKey(e));
     const fp = orderFingerprint(e);
     if (!fp) continue;
     if (!fpPool.has(fp)) fpPool.set(fp, []);
@@ -1067,6 +1074,9 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // بلا هوية هاتف+منتج كاملة (هاتف أو منتج فارغ): بصمة
       // هاتف+منتج+تاريخ تمنع تكرار نفس الصف المنزاح من الشيت،
       // وموجودها لا يُعدَّل من سحب الشيت أيضًا.
+      if (sheetPull && !pp && incompletePool.has(incompleteKey(o))) {
+        duplicateSkipped++; skipped++; continue;
+      }
       const pool = fp ? fpPool.get(fp) : null;
       if (pool?.length) {
         const sameRow = pool.findIndex((e) => Number(e.sheet_row) === Number(o.sheet_row));
@@ -1106,6 +1116,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         note: source === 'sheet' || source === 'channel' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
       });
       if (pp && !identityPool.has(pp)) identityPool.set(pp, { ...o, id: newId });
+      if (!pp) incompletePool.add(incompleteKey(o));
       if (fp) {
         if (!fpPool.has(fp)) fpPool.set(fp, []);
         fpPool.get(fp).push({ ...o, id: newId, dedupe_key: key });
