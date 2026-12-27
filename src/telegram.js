@@ -25,7 +25,6 @@ export const TELEGRAM_FEATURE_DEFS = Object.freeze({
   shipment_progress: { enabled: false, params: {} },
   // ٣ · أخبار عامة
   new_orders: { enabled: false, params: {} },
-  status_changes: { enabled: false, params: {} },
   courier_notes: { enabled: false, params: {} },
   payouts: { enabled: false, params: {} },
   low_stock: { enabled: false, params: { maxQty: P(1, 0, 100000) } },

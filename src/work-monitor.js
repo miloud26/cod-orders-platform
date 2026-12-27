@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from './db.js';
-import { canonicalOrderStatus, createNotification, ensureCrmTables } from './crm.js';
+import { canonicalOrderStatus, createNotificationBothRoles, ensureCrmTables } from './crm.js';
 import { escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './telegram.js';
 
 export const WORK_MONITOR_DEFAULTS = Object.freeze({
@@ -265,37 +265,30 @@ export function evaluateWorkMonitor(db, {
     row.confirmed_by_id, row.attributed_worker_id]
     .map(Number).filter((id) => id > 0))];
   const visibleCount = (rows) => rows.filter((row) => visibleToUser(row.o || row)).length;
+  // أمر ميلود 2026-12-27 (v389): إشعارات الأدمن والعامل متساوية —
+  // نفس الإشعار بنفس النص يُسجَّل في القاعدة نسخةً لكل دور، وبطلبية
+  // غير مسندة يصل كل عمال التأكيد فلا يبقى عند الأدمن وحده.
   const platform = (event) => {
     if (!createPlatformNotifications || !trk.platformNotifications) return;
-    createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
-      entityId: event.orderId || '', ...event, entityId: event.orderId || event.entityId || '' });
     const workerIds = event.workerIds || (event.workerId ? [event.workerId] : []);
-    for (const workerId of workerIds) createNotification(db, { userId: workerId, url: '/orders',
-      entity: 'order', entityId: event.orderId || '', type: event.type, title: event.title,
-      body: event.body, dedupeKey: `${event.dedupeKey}:worker:${workerId}` });
+    createNotificationBothRoles(db, { workerIds: workerIds.length ? workerIds : null,
+      url: '/orders', entity: 'order', entityId: event.orderId || event.entityId || '',
+      type: event.type, title: event.title, body: event.body, dedupeKey: event.dedupeKey });
   };
-  // إشعار جماعي: المدير يرى المجموع كله، وكل عامل تأكيد يرى إشعاره
-  // هو بعدد طلبياته/شحناته وحدها وأول طلبية له، لا إشعار أول عامل
-  // في المجموعة وحده ولا عدد طلبيات غيره (فحص حساب عامل 2026-12-27).
+  // إشعار جماعي بنفس النص والعدد للأدمن والعامل حرفيًا (v389):
+  // كان الأدمن يرى المجموع والعامل عدد طلبياته وحده فاختلف الجرسان
+  // رغم وجود عامل واحد. العمال المعنيون أصحاب الصفوف، وبصفوف غير
+  // مسندة يصل كل عمال التأكيد.
   const platformGroup = (event) => {
     if (!createPlatformNotifications || !trk.platformNotifications || !event.rows?.length) return;
     const rows = event.rows.map((row) => row.o || row);
-    createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
+    const workerIds = [...new Set(rows.flatMap((row) => ownerIds(row)))];
+    createNotificationBothRoles(db, { workerIds: workerIds.length ? workerIds : null,
+      url: '/orders', entity: 'order',
       entityId: rows.find((row) => row.order_id || row.id)?.order_id
         || rows.find((row) => row.order_id || row.id)?.id || '',
       type: event.type, title: event.title, body: event.body(rows),
       dedupeKey: event.dedupeKey });
-    const byWorker = new Map();
-    for (const row of rows) for (const workerId of ownerIds(row)) {
-      if (!byWorker.has(workerId)) byWorker.set(workerId, []);
-      byWorker.get(workerId).push(row);
-    }
-    for (const [workerId, ownRows] of byWorker) createNotification(db, {
-      userId: workerId, url: '/orders', entity: 'order',
-      entityId: ownRows.find((row) => row.order_id || row.id)?.order_id
-        || ownRows.find((row) => row.order_id || row.id)?.id || '',
-      type: event.type, title: event.title, body: event.body(ownRows),
-      dedupeKey: `${event.dedupeKey}:worker:${workerId}` });
   };
   const bubble = (status, order) => {
     if (!visibleToUser(order)) return;

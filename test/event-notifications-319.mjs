@@ -13,13 +13,13 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-check('health v365', serverJs.includes('version: 388'));
+check('health v365', serverJs.includes('version: 390'));
 check('إشعار طلب جديد من الشيت', serverJs.includes("type: 'new_order'") && serverJs.includes('طلب جديد من الشيت'));
 check('إشعار معلومة شركة التوصيل', serverJs.includes('carrierStatusEvent') && serverJs.includes("carrier_progress: 'shipment_progress'"));
-check('إشعار تغيّر الحالة مفرد وجماعي', (serverJs.match(/type: 'order_status'/g) || []).length >= 3);
+check('تغيير الحالة بلا إشعار أبدًا (v390)', !serverJs.includes("type: 'order_status'"));
 check('بانر علوي مع علامة إخفاء', appJs.includes('showEventBanner') && appJs.includes('event-banner-close') && css.includes('#event-banner-root'));
 check('شارة عدد غير المقروء على الجرس', appJs.includes('notif-badge') && appJs.includes('unreadNotifs') && css.includes('.notif-badge'));
-check('صوتان مختلفان خبر/حالة', appJs.includes("playEventSound(fresh.some") && appJs.includes('1567.98') && appJs.includes('659.25'));
+check('صوت خبر خارجي ونفس صوت كل تغيير حالة (v390)', appJs.includes("playEventSound('news')") && appJs.includes('playStatusChangeSound') && appJs.includes('1567.98') && appJs.includes('659.25'));
 async function call(path, { method = 'GET', body, cookie } = {}) {
   const r = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, data: await r.json().catch(() => ({})), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
@@ -39,8 +39,8 @@ try {
   r = await call(`/api/orders/${order.id}`, { method: 'PATCH', cookie: admin, body: { status: 'مؤكدة' } });
   check('تغيير حالة ناجح', r.status === 200, `status=${r.status}`);
   r = await call('/api/bootstrap', { cookie: admin });
-  const notif = (r.data.notifications || []).find((n) => n.type === 'order_status' && !n.read_at);
-  check('إشعار تغيّر حالة غير مقروء وصل', !!notif && notif.title.includes('تغيّرت حالة'), JSON.stringify(r.data.notifications));
+  const notif = (r.data.notifications || []).find((n) => n.type === 'order_status');
+  check('تغيير الحالة لم يصنع أي إشعار (v390)', !notif, JSON.stringify(r.data.notifications));
 } finally { server.kill('SIGTERM'); }
 console.log(failures ? `\n❌ ${failures} فشل` : '\n✅ كل فحوص v319 ناجحة');
 process.exit(failures ? 1 : 0);

@@ -13,7 +13,7 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-check('health v365', serverJs.includes('version: 388'));
+check('health v365', serverJs.includes('version: 390'));
 check('فشل النسخ بلا إشعار ولا Push', !serverJs.includes("tag: 'db-backup-failed'")
   && !serverJs.includes("type: 'db_backup_failed',\n        title:"));
 check('الاعلانات بلا قائمة تنبيهات المنصة', !appJs.includes('تنبيهات المنصة')
@@ -42,8 +42,9 @@ check('القائمة تحجب القديم وتُبقي خبر الشيت', row
   JSON.stringify(rows.map((r) => r.type)));
 markNotificationsRead(db, admin);
 const after = db.prepare('SELECT type, read_at FROM notifications ORDER BY id').all();
-check('تعليم الكل لا يمس تنبيه النظام المحجوب',
-  after[0].read_at === null && !!after[1].read_at, JSON.stringify(after));
+check('قراءة الكل تحذف المقروء من القاعدة (v389) ولا تمس تنبيه النظام المحجوب',
+  after.length === 1 && after[0].type === 'db_backup_failed' && after[0].read_at === null,
+  JSON.stringify(after));
 
 console.log(failures ? `\n❌ ${failures} فشل` : '\n✅ كل فحوص v323 ناجحة');
 process.exit(failures ? 1 : 0);

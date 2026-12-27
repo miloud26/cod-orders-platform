@@ -116,12 +116,12 @@ try {
   r = await call('/api/delivery/shipment?code=N704MAN336', { cookie: workerA.cookie });
   check('تفاصيل اليدوية لصاحبها', r.status === 200, `status=${r.status}`);
 
-  // إشعار حالة طلبيته يصل صاحبها وحده لا كل العمال
+  // تغيير حالة الطلبية لا يصنع إشعارًا لأي عامل (v390)
   r = await call('/api/orders/1', { method: 'PATCH', cookie: admin, body: { status: 'مؤكدة' } });
   const notifA = await call('/api/crm/notifications', { cookie: workerA.cookie });
   const notifB = await call('/api/crm/notifications', { cookie: workerB.cookie });
   const hasOrder1 = (d) => (d.data.notifications || []).some((n) => String(n.body || '').includes('#1'));
-  check('إشعار الطلبية لصاحبها فقط', hasOrder1(notifA) && !hasOrder1(notifB),
+  check('تغيير الحالة بلا إشعار لأي عامل (v390)', !hasOrder1(notifA) && !hasOrder1(notifB),
     `A=${hasOrder1(notifA)} B=${hasOrder1(notifB)}`);
   // إرجاعها مرفوعة يدويًا لفحص الحذف
   const db1 = new DatabaseSync(dbPath);

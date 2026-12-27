@@ -61,6 +61,71 @@ export function ensureCrmTables(db){
         .run('notifDupPurge20261227',JSON.stringify({purged,at:new Date().toISOString()}));
     }
   }catch{/* التنظيف لا يكسر الإقلاع */}
+  // أمر ميلود 2026-12-27 (v390): تغيير حالة الطلب لا يُرسل إشعارًا
+  // أبدًا؛ الإشعارات من الخارج أو خصائص التتبع فقط. إشعارات
+  // «تغيّرت حالة طلب» القديمة تُحذف من قاعدة البيانات مرة واحدة
+  // في كل قاعدة حتى يفرغ الجرس منها ولا تعود.
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const doneStatus=db.prepare('SELECT value FROM settings WHERE key=?').get('notifOrderStatusPurge390');
+    if(!doneStatus){
+      const purged=db.prepare(`DELETE FROM notifications WHERE type='order_status'`).run().changes;
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('notifOrderStatusPurge390',JSON.stringify({purged,at:new Date().toISOString()}));
+    }
+  }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
+  // أمر ميلود 2026-12-27 (v389): الإشعارات في حساب العامل والأدمن
+  // ليست متساوية رغم وجود عامل واحد، والإشعار يُسجَّل في قاعدة
+  // البيانات وعند قراءته يُحذف منها حتى لا يظهر مرة أخرى، في
+  // الدورين. الحذف وحده كان سيحرّر مفتاح منع التكرار فيعيد تقييم
+  // المراقبة إنشاء نفس الإشعار، فمفتاح المقروء يبقى شاهدًا في
+  // جدول صغير وحده والإشعار نفسه يُحذف من القاعدة حرفيًا.
+  db.exec(`CREATE TABLE IF NOT EXISTS notification_read_keys(
+    dedupe_key TEXT PRIMARY KEY, deleted_at TEXT NOT NULL)`);
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const doneEq=db.prepare('SELECT value FROM settings WHERE key=?').get('notifEqualDeleteRead389');
+    if(!doneEq){
+      // المقروء القديم يُحذف من القاعدة ومفاتيحه شواهد لا تعود.
+      db.prepare(`INSERT OR IGNORE INTO notification_read_keys(dedupe_key,deleted_at)
+        SELECT dedupe_key,? FROM notifications WHERE read_at IS NOT NULL AND dedupe_key<>''`)
+        .run(new Date().toISOString());
+      const purgedRead=db.prepare('DELETE FROM notifications WHERE read_at IS NOT NULL').run().changes;
+      // موازنة الموجود غير المقروء: كل إشعار مشترك تنقصه نسخة
+      // الأدمن أو نسخة عامل تأكيد تُنشأ له بنفس النص ووقت الإنشاء
+      // الأصلي، فيتساوى الجرسان من أول دخول بعد التحديث. الأنواع
+      // الخاصة بالمدير وحده (دفعة مالية/مخزون/عامل متوقف) لا تُنسخ
+      // للعامل: مال البزنس ومخزونه ليسا من إشعارات التأكيد.
+      let workers=[];try{workers=db.prepare(`SELECT id,username,created_at FROM users
+        WHERE role='confirmation' AND COALESCE(active,1)=1`).all();}catch{}
+      const rows=db.prepare(`SELECT * FROM notifications WHERE read_at IS NULL
+        AND type NOT IN ('payout','low_stock','stale_worker','db_backup_failed')
+        ORDER BY id ASC`).all();
+      const baseOf=(r)=>r.dedupe_key
+        ? r.dedupe_key.replace(/:(admin|u\d+|worker:\d+)$/,'')
+        : `txt:${r.type}|${r.title}|${r.body}`;
+      const groups=new Map();
+      for(const r of rows){const b=baseOf(r);
+        if(!groups.has(b))groups.set(b,{tpl:r,admin:false,workerIds:new Set()});
+        const g=groups.get(b);
+        if(r.user_id==null&&(r.role===''||r.role==='admin'))g.admin=true;
+        else if(r.user_id!=null)g.workerIds.add(Number(r.user_id));}
+      let mirrored=0;
+      const ins=db.prepare(`INSERT OR IGNORE INTO notifications
+        (user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+      for(const [base,g] of groups){
+        const t=g.tpl, keyBase=base.startsWith('txt:')?'':base;
+        if(!g.admin)mirrored+=ins.run(null,null,'admin',t.type,t.title,t.body,t.url,
+          t.entity,t.entity_id,keyBase?`${keyBase}:admin`:'',t.created_at).changes;
+        for(const w of workers)if(!g.workerIds.has(Number(w.id)))
+          mirrored+=ins.run(w.id,`${w.username}|${w.created_at}`,'',t.type,t.title,t.body,t.url,
+            t.entity,t.entity_id,keyBase?`${keyBase}:u${w.id}`:'',t.created_at).changes;
+      }
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('notifEqualDeleteRead389',JSON.stringify({purgedRead,mirrored,at:new Date().toISOString()}));
+    }
+  }catch{/* الموازنة لا تكسر الإقلاع؛ تعاد في المحاولة التالية */}
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,
@@ -116,17 +181,48 @@ const notificationScope=(db,user)=>{
 // مكانها سجل الخادم فقط، فلا تُنشأ هنا أصلًا، والقديم منها يُحجب
 // من القائمة حتى لا يظهر بعد التحديث.
 export const SYSTEM_NOTIFICATION_TYPES = new Set(['db_backup_failed']);
+// أنواع خاصة بالمدير وحده لا تُنسخ لعامل التأكيد أبدًا: دفعة
+// مالية بمبلغها، مخزون البزنس، وعامل متوقف أُعيد توزيع طلباته.
+export const ADMIN_ONLY_NOTIFICATION_TYPES = new Set(['payout','low_stock','stale_worker']);
 export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
+  // v390: تغيير حالة الطلب ليس إشعارًا أبدًا، من أي مسار جاء.
+  if (type === 'order_status') return { created: false, id: null };
   ensureCrmTables(db);
+  // إشعار قُرئ وحُذف من القاعدة لا يُعاد إنشاؤه أبدًا بنفس المفتاح،
+  // ولو أعاد تقييم المراقبة طلبه في الدقيقة التالية.
+  if(dedupeKey&&db.prepare('SELECT 1 FROM notification_read_keys WHERE dedupe_key=?').get(dedupeKey))
+    return {created:false,id:null};
   const identity=userId?userIdentityOf(db,userId):null;
   const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(userId,identity,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
   return {created:info.changes>0,id:info.changes?Number(info.lastInsertRowid):null};
 }
+// إشعار مشترك واحد يُسجَّل في قاعدة البيانات نسخةً للأدمن ونسخةً
+// لكل عامل تأكيد معني بنفس العنوان والنص حرفيًا، فيتساوى حسابا
+// الأدمن والعامل (بعامل واحد: نفس الإشعارات ونفس العدد). بلا
+// عامل معني محدد يصل كل عمال التأكيد النشطين، فلا يضيع إشعار
+// طلبية غير مسندة عن العامل ولا يبقى عند الأدمن وحده.
+export function createNotificationBothRoles(db,{workerIds=null,type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
+  if (SYSTEM_NOTIFICATION_TYPES.has(type) || type === 'order_status') return { created: false, id: null };
+  const base=String(dedupeKey||'').replace(/:(admin|u\d+|worker:\d+)$/,'')
+    || `notif:${Date.now()}:${Math.random().toString(36).slice(2,8)}`;
+  const admin=createNotification(db,{role:'admin',type,title,body,url,entity,entityId,dedupeKey:`${base}:admin`});
+  let created=admin.created;
+  if(!ADMIN_ONLY_NOTIFICATION_TYPES.has(type)){
+    let ids=Array.isArray(workerIds)?[...new Set(workerIds.map(Number).filter(Boolean))]:[];
+    if(!ids.length){ensureCrmTables(db);
+      try{ids=db.prepare(`SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1`)
+        .all().map((r)=>Number(r.id));}catch{ids=[];}}
+    for(const wid of ids)
+      created=createNotification(db,{userId:wid,type,title,body,url,entity,entityId,
+        dedupeKey:`${base}:u${wid}`}).created||created;
+  }
+  return {created,id:admin.id};
+}
 export function listNotifications(db,user,limit=100){
   ensureCrmTables(db); const scope=notificationScope(db,user);
-  const hidden=[...SYSTEM_NOTIFICATION_TYPES];
+  const hidden=[...SYSTEM_NOTIFICATION_TYPES,'order_status'];
   const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
   // أمر ميلود 2026-12-27: أي إشعار يُقرأ يختفي وينقص من جرس
   // الإشعارات. القائمة لغير المقروء فقط، فالمقروء لا يعود في
@@ -136,27 +232,41 @@ export function listNotifications(db,user,limit=100){
 }
 export function markNotificationsRead(db,user,ids=null){
   ensureCrmTables(db); const scope=notificationScope(db,user);
-  // تنبيهات النظام محجوبة أصلًا؛ تعليم الكل كمقروء لا يمسّها ولا
-  // تُحسب في أي عدّاد ظاهر.
+  // تنبيهات النظام محجوبة أصلًا؛ قراءة الكل لا تمسّها ولا تُحسب
+  // في أي عدّاد ظاهر.
   const hidden=[...SYSTEM_NOTIFICATION_TYPES];
   const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
+  // أمر ميلود 2026-12-27 (v389): الإشعار المقروء يُحذف من قاعدة
+  // البيانات نفسها حتى نتأكد أنه لن يظهر مرة أخرى، في حساب الأدمن
+  // وحساب العامل معًا. مفتاحه يبقى شاهدًا صغيرًا حتى لا يعيد تقييم
+  // المراقبة إنشاءه، ونسخة الدور الآخر لا تُمسّ بقراءة صاحبه.
+  const deleteRows=(rows)=>{
+    if(!rows.length)return 0;
+    const tomb=db.prepare('INSERT OR IGNORE INTO notification_read_keys(dedupe_key,deleted_at) VALUES(?,?)');
+    for(const r of rows)if(r.dedupe_key)tomb.run(r.dedupe_key,nowIso());
+    const q=rows.map(()=>'?').join(',');
+    return db.prepare(`DELETE FROM notifications WHERE id IN (${q})`)
+      .run(...rows.map((r)=>r.id)).changes;
+  };
   if(Array.isArray(ids)&&ids.length){
     const q=ids.map(()=>'?').join(',');
     // اللوحة تعرض المكرر حرفيًا (نوع+عنوان+نص) سطرًا واحدًا،
-    // فقراءة السطر تعلّم كل نسخه مقروءة معه؛ وإلا طفت نسخة
-    // أخرى مكانه ولم يختفِ الإشعار ولم ينقص عدّاد الجرس.
+    // فقراءة السطر تحذف كل نسخه معه؛ وإلا طفت نسخة أخرى مكانه
+    // ولم يختفِ الإشعار ولم ينقص عدّاد الجرس.
     const targets=db.prepare(`SELECT DISTINCT type,title,body FROM notifications
       WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
       .all(...ids.map(Number),...scope.args,...hidden);
     if(!targets.length)return 0;
     const dupSql=targets.map(()=>' (type=? AND title=? AND body=?)').join(' OR');
     const dupArgs=targets.flatMap((t)=>[t.type,t.title,t.body]);
-    return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?)
+    const rows=db.prepare(`SELECT id,dedupe_key FROM notifications
       WHERE ${scope.sql}${hiddenSql} AND (id IN (${q}) OR (${dupSql}))`)
-      .run(nowIso(),...scope.args,...hidden,...ids.map(Number),...dupArgs).changes;
+      .all(...scope.args,...hidden,...ids.map(Number),...dupArgs);
+    return deleteRows(rows);
   }
-  return db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE ${scope.sql}${hiddenSql}`)
-    .run(nowIso(),...scope.args,...hidden).changes;
+  const rows=db.prepare(`SELECT id,dedupe_key FROM notifications WHERE ${scope.sql}${hiddenSql}`)
+    .all(...scope.args,...hidden);
+  return deleteRows(rows);
 }
 export async function sendTelegramNotification(text,env=process.env,chatIdOverride=''){
   const token=env.TELEGRAM_BOT_TOKEN||'', chatId=String(chatIdOverride||env.TELEGRAM_CHAT_ID||'');
@@ -369,7 +479,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
   if(enabled('callback_due')){
     for(const c of dueCallbacks(db,null,now)){
       const key=`callback:${c.id}:${c.due_at}`;
-      if(createNotification(db,{userId:c.assignee_id,role:c.assignee_id?'':'admin',type:'callback_due',title:'حان وقت إعادة الاتصال',
+      if(createNotificationBothRoles(db,{workerIds:c.assignee_id?[c.assignee_id]:null,type:'callback_due',title:'حان وقت إعادة الاتصال',
         body:`طلبية #${c.order_id} · ${c.customer_name||''} · ${c.phone||''} · ${c.status}`,url:'/orders',entity:'order',entityId:c.order_id,dedupeKey:key}).created){
         db.prepare('UPDATE callback_reminders SET notified_at=?,updated_at=? WHERE id=?').run(nowIso(),nowIso(),c.id);
         automationLog(db,'callback_due','order',c.order_id,'تنبيه إعادة اتصال',c.status,key);actions.push({rule:'callback_due',orderId:c.order_id});
@@ -385,8 +495,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
       // تنبّه المسؤول فقط، والحالة لا تتغير إلا بفعل عضو مخوّل.
       const key=`no-answer:${o.id}:${o.calls}:${o.updated_at}`;
       if(automationLog(db,'no_answer_postpone','order',o.id,'تنبيه عدم رد بلا تغيير حالة',`${attempts} محاولات`,key)){
-        createNotification(db,{userId:o.assigned_to_id||o.worked_by_id||null,
-          role:o.assigned_to_id||o.worked_by_id?'':'admin',type:'no_answer',
+        createNotificationBothRoles(db,{workerIds:[o.assigned_to_id,o.worked_by_id].filter(Boolean),type:'no_answer',
           title:'طلبية بلا رد تحتاج قرارك',body:`طلبية #${o.id} · ${o.customer_name||''} · ${o.phone||''} · ${o.calls||''} — حالتها كما هي (${o.status})`,
           url:'/orders',entity:'order',entityId:o.id,dedupeKey:key+':notify'});
         actions.push({rule:'no_answer_postpone',orderId:o.id});
@@ -399,7 +508,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
       AND COALESCE(o.confirmed_at,o.updated_at)<? AND NOT EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id)
       AND NOT EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id)`).all(cutoff);
     for(const o of rows){const key=`confirmed-no-upload:${o.id}:${String(o.confirmed_at||o.updated_at).slice(0,10)}`;
-      if(createNotification(db,{role:'admin',type:'confirmed_no_upload',title:'مؤكدة بلا رفع',body:`طلبية #${o.id} مؤكدة منذ أكثر من ${hours} ساعة ولم تُرفع`,url:'/orders',entity:'order',entityId:o.id,dedupeKey:key}).created){
+      if(createNotificationBothRoles(db,{workerIds:[o.assigned_to_id,o.worked_by_id,o.confirmed_by_id].filter(Boolean),type:'confirmed_no_upload',title:'مؤكدة بلا رفع',body:`طلبية #${o.id} مؤكدة منذ أكثر من ${hours} ساعة ولم تُرفع`,url:'/orders',entity:'order',entityId:o.id,dedupeKey:key}).created){
         automationLog(db,'confirmed_no_upload','order',o.id,'تنبيه مؤكدة بلا رفع',`${hours} ساعة`,key);actions.push({rule:'confirmed_no_upload',orderId:o.id});}}
   }
   if(enabled('stuck_shipment_task')){
@@ -413,7 +522,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
       if(automationLog(db,'stuck_shipment_task','shipment',s.code,'إنشاء مهمة متابعة طرد متعثر',`${s.status_name||s.status_code} · محاولات ${s.attempts||0}`,key)){
         db.prepare(`INSERT INTO crm_tasks(title,type,status,due_at,assignee_id,assignee_name,order_id,phone,customer_name,note,created_by,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(`متابعة طرد متعثر ${s.code}`,'متابعة توصيل','مفتوحة',nowIso(),s.assigned_to_id||null,'',s.order_id||null,s.phone||s.recipient_mobile||'',s.customer_name||s.recipient_name||'',s.company_notes||'','النظام',nowIso(),nowIso());
-        createNotification(db,{userId:s.assigned_to_id||null,role:s.assigned_to_id?'':'admin',type:'stuck_shipment',title:'طرد متعثر يحتاج متابعة',body:`${s.code} · ${s.status_name||s.status_code}`,url:'/shipments',entity:'shipment',entityId:s.code,dedupeKey:key+':notify'});
+        createNotificationBothRoles(db,{workerIds:s.assigned_to_id?[s.assigned_to_id]:null,type:'stuck_shipment',title:'طرد متعثر يحتاج متابعة',body:`${s.code} · ${s.status_name||s.status_code}`,url:'/shipments',entity:'shipment',entityId:s.code,dedupeKey:key+':notify'});
         actions.push({rule:'stuck_shipment_task',code:s.code});}}
   }
   if(enabled('low_stock')){
@@ -447,7 +556,6 @@ export function notifyCourierNote(db,{code,note,order=null}){
   // جانبيًا بمعلومات الطلب، لا قاعدة أتمتة بمفتاح.
   ensureCrmTables(db);
   const key=`courier-note:${code}:${Buffer.from(String(note)).toString('base64url').slice(0,80)}`;
-  return createNotification(db,{userId:order?.assigned_to_id||order?.worked_by_id||null,
-    role:order?.assigned_to_id||order?.worked_by_id?'':'admin',type:'courier_note',title:'ملاحظة ساعي جديدة',
+  return createNotificationBothRoles(db,{workerIds:[order?.assigned_to_id,order?.worked_by_id].filter(Boolean),type:'courier_note',title:'ملاحظة ساعي جديدة',
     body:`${code}: ${String(note).slice(0,300)}`,url:'/shipments',entity:'shipment',entityId:code,dedupeKey:key});
 }

@@ -13,6 +13,6 @@ check('دخول منزلق من اليسار', css.includes('@keyframes event-ba
 check('أيقونة SVG لا إيموجي', appJs.includes('event-banner-icon') && appJs.includes('<svg viewBox="0 0 24 24"') && !appJs.includes("icon.textContent = n.type"));
 check('شارة نوع الحدث وشريط تقدم', appJs.includes('event-banner-kicker') && appJs.includes('event-banner-progress') && css.includes('@keyframes event-banner-progress'));
 check('علامة إخفاء موجودة', appJs.includes('event-banner-close') && appJs.includes("setAttribute('aria-label', 'إخفاء')"));
-check('صوت عند الظهور مع استئناف السياق', appJs.includes("playEventSound(fresh.some") && appJs.includes("notifAudioCtx.state === 'suspended') notifAudioCtx.resume()"));
+check('صوت عند الظهور مع استئناف السياق', appJs.includes("playEventSound('news')") && appJs.includes("notifAudioCtx.state === 'suspended') notifAudioCtx.resume()"));
 console.log(`${n - bad}/${n} event-banner-left`);
 process.exit(bad ? 1 : 0);

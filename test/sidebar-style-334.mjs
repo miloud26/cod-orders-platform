@@ -11,7 +11,7 @@ const pubIndex = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
 let pass = 0, fail = 0;
 const check = (name, ok) => { ok ? pass++ : fail++; console.log(`${ok ? '✅' : '❌'} ${name}`); };
 const layer = css.slice(css.indexOf('إصلاح ستايل الشريط الجانبي على العموم'));
-check('health v365', server.includes('version: 388'));
+check('health v365', server.includes('version: 390'));
 check('طبقة الجانب موجودة وكاملة', layer.length > 1500 && css.trimEnd().endsWith('}'));
 check('عناصر التنقل بمسافات وارتفاع موحدين', layer.includes('.nav-item,.nav-dropdown summary{min-height:44px') && layer.includes('border-radius:12px'));
 check('النشط بمؤشر برتقالي واضح', layer.includes('box-shadow:inset -3px 0 0 #FE5905'));
@@ -21,6 +21,6 @@ check('الطي أيقونات فقط بلا تسميات مضغوطة', layer.i
 check('الهاتف بعرض وارتفاع لمس مناسبين', layer.includes('@media(max-width:820px)') && layer.includes('width:min(84vw,280px)'));
 check('الأسفل الفارغ مخفي تمامًا', layer.includes('.sidebar-foot[hidden]{display:none}') && layer.includes('#user-box:empty{display:none}'));
 check('الطبقة وصلت الحزمة المنشورة', pubCss.includes('.dorvilo-pwa-actions') && pubCss.includes('min(84vw,280px)'));
-check('styles.css المنشور بإصدار الخادم', pubIndex.includes('/styles.css?v=388'));
+check('styles.css المنشور بإصدار الخادم', pubIndex.includes('/styles.css?v=390'));
 console.log(`sidebar-style-334: ${pass} ✅ ${fail} ❌`);
 process.exit(fail ? 1 : 0);

@@ -16,7 +16,7 @@ const ordersJs = readFileSync(join(ROOT, 'src/orders.js'), 'utf8');
 const accuratessJs = readFileSync(join(ROOT, 'src/accuratess.js'), 'utf8');
 
 check('إشعار جديد بمفتاح ثابت لكل طلبية', serverJs.includes("dedupeKey: `new-order:${id}`"));
-check('تأكيد الشيت بمفتاح ثابت لكل طلبية', serverJs.includes("dedupeKey: `sheet-confirmed:${id}`"));
+check('تأكيد الشيت بلا إشعار حالة (v390)', !serverJs.includes('sheet-confirmed:'));
 check('حالة الشركة بمفتاح انتقال لا يتكرر بنفس المزامنة', serverJs.includes('existingCompany.status_code || \'\'')
   && serverJs.includes('whPrevCode !== body.shipmentStatusCode')
   && !serverJs.includes('carrier-wh:'));
@@ -60,7 +60,7 @@ ensureCrmTables(db);
 const unread = db.prepare("SELECT COUNT(*) c FROM notifications WHERE read_at IS NULL").get().c;
 check('العشر المكررة صارت واحدة', unread === 1, `unread=${unread}`);
 const read = db.prepare("SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL").get().c;
-check('المقروءة بقيت سجلًا', read === 1, `read=${read}`);
+check('المقروءة حُذفت من القاعدة (v389)', read === 0, `read=${read}`);
 // مفتاح ثابت: نفس الحدث مرتين = إشعار واحد
 const a = createNotification(db, { role: 'admin', type: 'new_order', title: 'طلب جديد من الشيت', body: 'طلبية #5', dedupeKey: 'new-order:5:admin' });
 const b = createNotification(db, { role: 'admin', type: 'new_order', title: 'طلب جديد من الشيت', body: 'طلبية #5', dedupeKey: 'new-order:5:admin' });

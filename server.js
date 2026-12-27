@@ -16,7 +16,7 @@ import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
+import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
@@ -927,38 +927,48 @@ function notifyEvent(event) {
     // حدث تيليغرام فقط (حالة إنشاء الشحنة عند الرفع): صاحب البزنس
     // فعّله بنفسه، ولا بانر داخل المنصة لفعل قام به هو للتو.
     let createdAny = !!event.telegramOnly;
-    if (!event.telegramOnly && roles.includes('admin')) createdAny = createNotification(db, { role: 'admin', type: event.type || 'info',
-      title: event.title, body: event.body || '', url: event.url || '/orders',
-      entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` }).created || createdAny;
-    // حصر العمال بطلبياتهم: لا بث لكل عمال التأكيد بنصوص فيها اسم
-    // زبون/منتج/حالة طلبيات الغير. الطلبية من orderIds أو entity،
-    // وشحنة الشركة تُحلّ بترتيب الربط نفسه؛ بلا طلبية محددة لا عامل.
-    let scopedWorkerIds = [];
-    if (!event.telegramOnly && roles.includes('confirmation')) {
-      let orderIds = Array.isArray(event.orderIds) ? event.orderIds.map(Number).filter(Boolean) : [];
-      if (!orderIds.length && event.entity === 'order' && Number(event.entityId)) orderIds = [Number(event.entityId)];
-      if (!orderIds.length && event.entity === 'shipment' && event.entityId) {
-        const linked = resolveShipmentOrder(String(event.entityId));
-        if (linked) orderIds = [linked.id];
-      }
-      if (orderIds.length) {
-        // طلبية جديدة من الشيت قد لا تكون مسندة بعد لحظة الإشعار
-        try { assignUnassignedOrders(db); } catch { /* الإشعار لا يكسر الإسناد */ }
-        const owners = new Set();
-        for (const oid of orderIds) {
-          const o = db.prepare('SELECT assigned_to_id, worked_by_id, confirmed_by_id FROM orders WHERE id=?').get(oid);
-          for (const uid of [o?.assigned_to_id, o?.worked_by_id, o?.confirmed_by_id])
-            if (uid && Number(uid) !== Number(event.actorId || 0)) owners.add(Number(uid));
+    // أمر ميلود 2026-12-27 (v389): إشعارات الأدمن والعامل متساوية
+    // رغم وجود عامل واحد — نفس الإشعار بنفس النص يُسجَّل في قاعدة
+    // البيانات نسخةً لكل دور. كان صاحب الإجراء يُستبعد فتصل أخبار
+    // عمل العامل للأدمن وحده، وطلبية غير مسندة لا تصل العامل أصلًا.
+    // حصر العمال بطلبياتهم يبقى: لا بث بنصوص طلبيات الغير، وبطلبية
+    // بلا صاحب محدد يصل كل عمال التأكيد فلا يضيع عنهم.
+    if (!event.telegramOnly) {
+      let scopedWorkerIds = [];
+      if (roles.includes('confirmation')) {
+        let orderIds = Array.isArray(event.orderIds) ? event.orderIds.map(Number).filter(Boolean) : [];
+        if (!orderIds.length && event.entity === 'order' && Number(event.entityId)) orderIds = [Number(event.entityId)];
+        if (!orderIds.length && event.entity === 'shipment' && event.entityId) {
+          const linked = resolveShipmentOrder(String(event.entityId));
+          if (linked) orderIds = [linked.id];
         }
-        scopedWorkerIds = [...owners];
+        if (orderIds.length) {
+          // طلبية جديدة من الشيت قد لا تكون مسندة بعد لحظة الإشعار
+          try { assignUnassignedOrders(db); } catch { /* الإشعار لا يكسر الإسناد */ }
+          const owners = new Set();
+          for (const oid of orderIds) {
+            const o = db.prepare('SELECT assigned_to_id, worked_by_id, confirmed_by_id FROM orders WHERE id=?').get(oid);
+            for (const uid of [o?.assigned_to_id, o?.worked_by_id, o?.confirmed_by_id])
+              if (uid) owners.add(Number(uid));
+          }
+          // صاحب قد يكون الأدمن نفسه؛ نسخة العامل لعمال التأكيد فقط
+          scopedWorkerIds = [...owners].filter((id) => {
+            try { return db.prepare("SELECT role FROM users WHERE id=?").get(id)?.role === 'confirmation'; }
+            catch { return false; }
+          });
+        }
       }
-      for (const w of db.prepare("SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").all()
-        .filter((w) => scopedWorkerIds.includes(Number(w.id)))) {
-        if (event.actorId && Number(w.id) === Number(event.actorId)) continue;
-        createdAny = createNotification(db, { userId: w.id, type: event.type || 'info',
-          title: event.title, body: event.body || '', url: event.url || '/orders',
-          entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:u${w.id}` }).created || createdAny;
-      }
+      const payload = { type: event.type || 'info', title: event.title, body: event.body || '',
+        url: event.url || '/orders', entity: event.entity || '', entityId: event.entityId || '',
+        dedupeKey: base };
+      if (roles.includes('admin') && roles.includes('confirmation'))
+        createdAny = createNotificationBothRoles(db,
+          { ...payload, workerIds: scopedWorkerIds.length ? scopedWorkerIds : null }).created || createdAny;
+      else if (roles.includes('admin'))
+        createdAny = createNotification(db, { ...payload, role: 'admin', dedupeKey: `${base}:admin` }).created || createdAny;
+      else if (roles.includes('confirmation'))
+        createdAny = createNotificationBothRoles(db,
+          { ...payload, workerIds: scopedWorkerIds.length ? scopedWorkerIds : null }).created || createdAny;
     }
     if (event.dedupeKey && !createdAny) return;
     // تيليغرام حسب خصائص صاحب البزنس المحفوظة في قاعدة البيانات:
@@ -970,7 +980,6 @@ function notifyEvent(event) {
       carrier_delivered: 'shipment_delivered', carrier_returned: 'shipment_returned',
       carrier_failed: 'shipment_failed', carrier_out: 'shipment_out_for_delivery',
       carrier_progress: 'shipment_progress',
-      order_status: 'status_changes',
       payout: 'payouts', deferred_due: 'deferred_confirmed' }[event.type];
     if (telegramFeature && telegramFeatureEnabled(mainDb, activeWorkspaceId, telegramFeature)) {
       const ids = (Array.isArray(event.orderIds) && event.orderIds.length ? event.orderIds
@@ -997,7 +1006,7 @@ function notifyEvent(event) {
         const refLines = refs.map((r) => telegramRefCard({ id: r.id || null, phone: r.phone || '', trackingCode: r.tracking_code || '' }));
         const icon = { new_orders: '🆕', shipment_delivered: '✅', shipment_returned: '↩️',
           shipment_failed: '❌', shipment_out_for_delivery: '🚚', shipment_progress: '📦',
-          status_changes: '🔄', payouts: '💰', deferred_confirmed: '⏰' }[telegramFeature] || '🔔';
+          payouts: '💰', deferred_confirmed: '⏰' }[telegramFeature] || '🔔';
         const hint = { shipment_failed: 'اتصل بالزبون أو صحّح العنوان ثم اطلب إعادة التوصيل.',
           shipment_returned: 'تابع رجوعها للمخزن وحدّث المخزون عند وصولها.',
           new_orders: 'أكّدها مع الزبون في أقرب وقت.',
@@ -1057,12 +1066,11 @@ function notifySheetOrders(result, sourceLabel) {
       url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
       dedupeKey: `new-order:${id}` });
   }
-  for (const id of result.statusChangedIds || []) {
-    notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-      body: `طلبية #${id} صارت «مؤكدة» من الشيت`,
-      url: '/orders', tag: `sheet-confirmed-${id}`, entity: 'order', entityId: id,
-      dedupeKey: `sheet-confirmed:${id}` });
-  }
+  // أمر ميلود 2026-12-27 (v390): تغيير حالة الطلب لا يُرسل إشعارًا
+  // أبدًا — لا مفردًا ولا جماعيًا ولا تأكيدًا من الشيت. الإشعارات
+  // هي التي تأتي من الخارج (طلب جديد/شركة توصيل/دفعة/ملاحظة ساعي)
+  // أو خصائص التتبع ومراقبة العمل فقط، وكل تغيير حالة له نفس
+  // الصوت في واجهة من غيّره وحده.
 }
 function sheetConfig() {
   return {
@@ -3662,7 +3670,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 388 });
+      return sendJson(res, 200, { ok: true, version: 390 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5106,11 +5114,7 @@ const server = createServer(async (req, res) => {
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
-      if (count > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-        body: count === 1 ? `طلبية #${changed[0].id} صارت «${status || 'بدون حالة'}»` : `${count} طلبية صارت «${status || 'بدون حالة'}»`,
-        url: '/orders', tag: 'order-status', actorId: user.id,
-        entity: count === 1 ? 'order' : '', entityId: count === 1 ? changed[0].id : '', orderIds: changed.map((c) => c.id),
-        dedupeKey: `bulk-status:${status}:${changed.map((c) => c.id).join(',')}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE type='status'").get().m}` });
+      // v390: تغيير الحالة الجماعي بلا إشعار (انظر notifySheetOrders).
       // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
       pushOrdersToSheet(changed);
       return sendJson(res, 200, { ok: true, count, skipped });
@@ -5337,11 +5341,7 @@ const server = createServer(async (req, res) => {
       markWorked(db, order.id, user, status, confirmTransition); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status);
       db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
-      if (status !== order.status) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-        body: `طلبية #${order.id}: «${order.status || 'بدون حالة'}» ← «${status || 'بدون حالة'}»`,
-        url: '/orders', tag: `order-status-${order.id}`, entity: 'order', entityId: order.id,
-        dedupeKey: `order-status:${order.id}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE order_id=? AND type='status'").get(order.id).m}`,
-        actorId: user.id });
+      // v390: تغيير الحالة المفرد بلا إشعار (انظر notifySheetOrders).
       refreshPhoneProfiles(db);
       const sheetWarning = pushOrdersToSheet([{ ...order, status, calls, notes }]);
       return sendJson(res, 200, { order: attachPhoneProfiles([db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id)], user)[0], sheetWarning });
@@ -5856,7 +5856,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 388,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 390,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

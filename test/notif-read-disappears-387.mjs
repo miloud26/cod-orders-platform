@@ -20,7 +20,7 @@ const worker = { id: 2, role: 'confirmation' };
 // إشعاران مكرران حرفيًا للمدير + واحد مختلف + واحد للعامل
 createNotification(db, { role: 'admin', type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
 createNotification(db, { role: 'admin', type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
-createNotification(db, { role: 'admin', type: 'order_status', title: 'تغيّرت حالة', body: 'طلبية #2' });
+createNotification(db, { role: 'admin', type: 'carrier_failed', title: 'تعذر التسليم', body: 'طلبية #2' });
 createNotification(db, { userId: 2, type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
 
 let rows = listNotifications(db, admin, 50);
@@ -29,19 +29,20 @@ const dup = rows.find((r) => r.type === 'new_order');
 const changed = markNotificationsRead(db, admin, [dup.id]);
 ok(changed === 2, 'قراءة السطر تعلّم نسخته المكررة حرفيًا مقروءة معه');
 rows = listNotifications(db, admin, 50);
-ok(rows.length === 1 && rows[0].type === 'order_status',
+ok(rows.length === 1 && rows[0].type === 'carrier_failed',
   'المقروء اختفى من قائمة الخادم ولم تطفُ نسخته، والعدّاد نقص');
 ok(listNotifications(db, worker, 50).length === 1,
   'إشعار العامل المطابق نصًا لم يُمسّ بقراءة المدير');
 markNotificationsRead(db, admin, [rows[0].id]);
 ok(listNotifications(db, admin, 50).length === 0,
   'قراءة آخر إشعار تصفّر القائمة فيختفي عدّاد الجرس');
-ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').get().c === 3,
-  'المقروء يبقى سجلًا في القاعدة، يختفي من العرض فقط');
+ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').get().c === 0
+  && db.prepare('SELECT COUNT(*) c FROM notifications').get().c === 1,
+  'المقروء يُحذف من قاعدة البيانات نفسها (v389) ويبقى إشعار العامل وحده');
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(server.includes('version: 388'), 'health v387');
+ok(server.includes('version: 390'), 'health v387');
 ok(app.includes('state.notifications = (state.notifications || []).filter((x) =>')
   && app.includes("x.id !== n.id && `${x.type}|${x.title}|${x.body}` !== dupKey"),
   'الواجهة تحذف المقروء ونسخه من الحالة فورًا');

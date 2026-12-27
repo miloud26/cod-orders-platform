@@ -37,9 +37,9 @@ ins.run('company_announcement', 'اعلان شركة حقيقي', null);
 
 ensureCrmTables(db);
 const left = db.prepare('SELECT type, read_at FROM notifications ORDER BY id').all();
-check('الـ50 غير المقروءة حُذفت من القاعدة', left.length === 2, JSON.stringify(left));
-check('المقروءة واعلان الشركة بقيا',
-  left.some((r) => r.type === 'new_order' && r.read_at)
+check('الـ50 غير المقروءة حُذفت من القاعدة', left.length === 1, JSON.stringify(left));
+check('المقروءة حُذفت من القاعدة (v389) واعلان الشركة بقي',
+  !left.some((r) => r.read_at)
   && left.some((r) => r.type === 'company_announcement' && !r.read_at),
   JSON.stringify(left));
 const flag = db.prepare('SELECT value FROM settings WHERE key=?')

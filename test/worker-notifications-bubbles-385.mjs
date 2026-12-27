@@ -46,14 +46,14 @@ const mine = db.prepare('SELECT type,title,body,entity_id FROM notifications WHE
 ok(mine.some((x) => x.type === 'work_monitor_new' && x.entity_id === '4'),
   'إشعار الطلبية الجديدة بلا عمل يصل العامل ب');
 ok(mine.filter((x) => x.type === 'work_monitor_confirmed').length === 2
-  && mine.every((x) => x.type !== 'work_monitor_confirmed' || (x.entity_id === '2' && x.body.includes('يوجد 1'))),
-  'إشعارا المؤكدة يصلان العامل ب بعدد طلبيته وحدها، لا أول عامل فقط');
+  && mine.every((x) => x.type !== 'work_monitor_confirmed' || x.body.includes('يوجد 2')),
+  'إشعارا المؤكدة يصلان العامل ب بنفس نص وعدد الأدمن حرفيًا (v389)');
 ok(mine.some((x) => x.type === 'work_monitor_stuck' && x.entity_id === '5')
   && mine.some((x) => x.type === 'work_monitor_no_update' && x.entity_id === '5'),
   'إشعارا الشحنة العالقة وبلا تحديث يصلان عاملها، لا المدير وحده');
 const admin = db.prepare("SELECT type,body FROM notifications WHERE role='admin'").all();
 ok(admin.some((x) => x.type === 'work_monitor_confirmed' && x.body.includes('يوجد 2')),
-  'المدير يبقى يرى المجموع الكلي في إشعاره');
+  'المدير والعامل يريان المجموع نفسه في الإشعار (v389)');
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
@@ -64,5 +64,5 @@ ok(server.includes('notifications: listNotifications(db, user, 50), callbacksDue
   && app.includes('applyPresenceNotifications(r.notifications, r.callbacksDue)')
   && app.includes('dingNewNotifications(rows);'),
   'نبضة الحضور تحمل الإشعارات والواجهة تعرض البانر والصوت والجرس لحظيًا');
-ok(server.includes('version: 388'), 'health v387');
+ok(server.includes('version: 390'), 'health v387');
 console.log(`\n${n} فحصًا ناجحًا`);
