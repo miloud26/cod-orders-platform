@@ -2585,7 +2585,7 @@ try {
       && deliveryCreateInputs[1].shipmentProducts?.[0]?.price === 200
       && deliveryCreateInputs[1].shipmentProducts?.[0]?.quantity === 2
       && !('typeCode' in deliveryCreateInputs[1].shipmentProducts[0])
-      && deliveryCreateInputs[1].notes === 'كافٍ'
+      && deliveryCreateInputs[1].description === 'منتج منع الرفع × 2 — كافٍ' && !('notes' in deliveryCreateInputs[1])
       && deliveryCreateInputs[1].refNumber === `ORD-${gateOrders['زبون كافٍ'].id}`
       && String(r.data.shipment?.sku) === '603',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
@@ -2603,8 +2603,8 @@ try {
       && deliveryCreateInputs[2].price === 500
       && deliveryCreateInputs[2].piecesCount === 5
       && deliveryCreateInputs[2].weight >= 1
-      && deliveryCreateAttempts[3].notes === 'غير معروف'
-      && deliveryCreateInputs[2].notes === 'غير معروف'
+      && deliveryCreateAttempts[3].description === 'منتج منع الرفع × 5 — غير معروف' && !('notes' in deliveryCreateAttempts[3])
+      && deliveryCreateInputs[2].description === 'منتج منع الرفع × 5 — غير معروف' && !('notes' in deliveryCreateInputs[2])
       && String(r.data.shipment?.sku) === '604',
     `status=${r.status} code=${r.data.shipment?.code} created=${deliveryCreateInputs.length}`);
   // جماعي أ وب يرفعان (الشركة تحكم بمخزونها)، والنافد صفرًا مدخلًا
@@ -2623,7 +2623,7 @@ try {
       && deliveryCreateInputs.length === 5
       && deliveryCreateAttempts.length === 7
       && deliveryCreateInputs[4].shipmentProducts?.[0]?.productId === 603
-      && deliveryCreateInputs[4].notes === 'كافٍ'
+      && deliveryCreateInputs[4].description === 'منتج منع الرفع × 2 — كافٍ' && !('notes' in deliveryCreateInputs[4])
       && appJs.includes('toast(`طلب ${x.orderId}: ${x.error}`, true)')
       && appJs.includes('catch (e) { toast(e.message, true);'),
     JSON.stringify({ results: r.data.results, created: deliveryCreateInputs.length }));
