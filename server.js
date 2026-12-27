@@ -6,7 +6,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -1337,6 +1337,9 @@ async function shipOrder(order, params, actor) {
   // فعلية فخ قديم لا يمنع الرفع الحقيقي؛ الممنوع شحنة/مرجع شركة موجود.
   if (!isConfirmedStatus(order.status)) {
     throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  }
+  if (order.status === MANUAL_UPLOADED_STATUS) {
+    throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
   }
   if (orderCarrierShipment(order.id)) {
     throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
@@ -3199,7 +3202,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 309 });
+      return sendJson(res, 200, { ok: true, version: 310 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4924,6 +4927,50 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/delivery/services') { if (!need('admin')) return; return sendJson(res, 200, { services: await client.services() }); }
       if (path === '/api/delivery/dropdowns') { if (!need('admin')) return; return sendJson(res, 200, await client.dropdowns()); }
+      // v310: حذف الطلب من شركة التوصيل مباشرة (زر أحمر أمام التتبع
+      // في تاب الطلبات والتتبع، للمدير فقط). الشركة هي الحكم: تُجلب
+      // الشحنة أولًا، فإن قالت deletable=false لا يُرسل حذف أصلًا
+      // وتظهر حالتها، وإن حذفت تُنظَّف نسخنا المحلية وترجع الطلبية
+      // المرتبطة «مؤكدة» بانتظار الرفع. لقطات الدفع لا تُمس أبدًا.
+      if (path === '/api/delivery/shipment/delete' && req.method === 'POST') {
+        if (!need('admin')) return;
+        const code = String(body.code || '').trim();
+        if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
+        const detail = await client.shipmentDetail(code);
+        if (!detail) return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
+        if (detail.deletable === false) {
+          return fail(res, 400,
+            `شركة التوصيل لا تسمح بحذف الشحنة ${code} في حالتها الحالية (${detail.status?.name || detail.status?.code || 'غير معروفة'})`);
+        }
+        const companyId = Number(detail.id);
+        if (!Number.isInteger(companyId) || companyId <= 0) {
+          return fail(res, 502, `لم ترجع شركة التوصيل معرف الشحنة ${code} الرقمي، فتعذر حذفها`);
+        }
+        const deleted = await client.deleteShipment(companyId);
+        if (!deleted) return fail(res, 502, `رفضت شركة التوصيل حذف الشحنة ${code}`);
+        const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
+        const comp = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
+        const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(detail.refNumber || comp?.ref_number || ''))?.[1] || 0);
+        const orderId = linked?.order_id || refId || null;
+        db.prepare('DELETE FROM company_shipments WHERE code=?').run(code);
+        db.prepare('DELETE FROM shipments WHERE code=?').run(code);
+        try { db.prepare('DELETE FROM company_shipment_history WHERE code=?').run(code); } catch { /* جدول اختياري */ }
+        let order = null;
+        if (orderId) {
+          order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId) || null;
+          try { db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(orderId); } catch { /* جدول اختياري */ }
+          if (order && order.status === UPLOADED_STATUS) {
+            db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), orderId);
+            addEvent(db, orderId, { type: 'status', from: UPLOADED_STATUS, to: 'مؤكدة',
+              source: 'delivery-company-delete', actor: user,
+              note: `حُذفت الشحنة ${code} من شركة التوصيل مباشرة` });
+          }
+        }
+        logAudit(user, 'حذف من شركة التوصيل', 'shipment', code,
+          `حُذفت الشحنة ${code} من شركة التوصيل${orderId ? `، الطلبية #${orderId} رجعت مؤكدة بانتظار الرفع` : ''}`);
+        return sendJson(res, 200, { ok: true, code, orderId,
+          orderStatus: orderId ? 'مؤكدة' : null });
+      }
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');

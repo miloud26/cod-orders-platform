@@ -143,6 +143,15 @@ export class Accuratess {
       { input }, { mutation: true });
     return d.saveShipment;
   }
+  // حذف شحنة من شركة التوصيل مباشرة (v310): العملية موجودة في مخطط
+  // الشركة deleteShipment(id: Int!): Boolean! وإن لم تكن في وثائق
+  // التاجر؛ الحذف بمعرف الشحنة الرقمي عند الشركة لا بكود التتبع.
+  async deleteShipment(id) {
+    const d = await this.gql(
+      'mutation DeleteShipment($id: Int!) { deleteShipment(id: $id) }',
+      { id: Number(id) }, { mutation: true });
+    return d.deleteShipment === true;
+  }
   async shipmentDetail(code) {
     const d = await this.gql(`query Detail($code: String) { shipment(code: $code) {
       id code refNumber status { code name } returnStatus { code name } type { code name } openable { code name }

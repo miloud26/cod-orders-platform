@@ -5,7 +5,10 @@ import { assignOrder, refreshPhoneProfiles, normalizePhone } from './workers.js'
 // الحالات القابلة للتعيين يدويًا/جماعيًا فقط. «مرفوعة لشركة التوصيل»
 // ليست منها: لا تُضبط إلا برفع فعلي عند الشركة أو مزامنة شحنة حقيقية،
 // وإلا حُبست الطلبية مؤكدة مخفية بلا شحنة ولا يمكن رفعها بعدها.
-export const MANUAL_ORDER_STATUSES = ['مؤكدة', 'خارج التغطية', 'مؤجلة', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
+// «تم الرفع إلى شركة التوصيل يدويًا» حالة مستقلة بأمر ميلود: تعني أن
+// الرفع تم خارج المنصة، فلا تخلط بشحنة شركة حقيقية ولا تبقى بانتظار الرفع.
+export const MANUAL_UPLOADED_STATUS = 'تم الرفع إلى شركة التوصيل يدويًا';
+export const MANUAL_ORDER_STATUSES = ['مؤكدة', MANUAL_UPLOADED_STATUS, 'خارج التغطية', 'مؤجلة', 'مغلق', 'ملغاة', 'لم يتم الرد', 'مكرر', 'مزال يتشاور', 'تحويل', 'خارج الخدمة'];
 export const PRE_SHIPMENT_STATUSES = MANUAL_ORDER_STATUSES;
 export const UPLOADED_STATUS = 'مرفوعة لشركة التوصيل';
 export const CALL_OPTIONS = ['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'];
@@ -25,7 +28,7 @@ const normStatus = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u03
 export function isConfirmedStatus(status) {
   const st = normStatus(status);
   if (!st) return false;
-  if (['مرفوعه لشركه التوصيل', 'مرفوعه', 'تم رفعها', 'تم الرفع', 'تم التسليم', 'مسلمه'].includes(st)) return true;
+  if (['مرفوعه لشركه التوصيل', 'مرفوعه', 'تم رفعها', 'تم الرفع', 'تم الرفع الي شركه التوصيل يدويا', 'تم التسليم', 'مسلمه'].includes(st)) return true;
   if (/(^| )(غير|ليس|ليست|لم|لن|لا|بدون|بانتظار|في انتظار|قيد|يحتاج|اعاده)( |$)/.test(st)) return false;
   if (/(^| )(not|unconfirmed|pending|awaiting|waiting|later|to confirm)( |$)/.test(st)) return false;
   if (st.includes('ملغ') || st.includes('الغاء') || st.includes('cancel')) return false;
@@ -37,6 +40,7 @@ export function isConfirmedStatus(status) {
 export function canonicalStatus(status) {
   const raw = String(status ?? '').trim();
   if (!raw) return raw;
+  if (normStatus(raw) === 'تم الرفع الي شركه التوصيل يدويا') return MANUAL_UPLOADED_STATUS;
   if (['مرفوعه لشركه التوصيل', 'مرفوعه', 'تم رفعها', 'تم الرفع'].includes(normStatus(raw))) return 'مرفوعة لشركة التوصيل';
   return isConfirmedStatus(raw) ? 'مؤكدة' : raw;
 }
@@ -992,7 +996,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         .get(`ORD-${existing.id}`);
     } catch { return false; } })();
     const target = (hasShipment.get(existing.id) || hasCompanyRef)
-      ? UPLOADED_STATUS : 'مؤكدة';
+      ? UPLOADED_STATUS
+      : (canonicalStatus(o.status) === MANUAL_UPLOADED_STATUS ? MANUAL_UPLOADED_STATUS : 'مؤكدة');
     db.prepare(`UPDATE orders SET status=?, sheet_status=?,
       confirmed_at=COALESCE(confirmed_at, ?), confirmed_by_id=NULL,
       cancelled_at=NULL, updated_at=? WHERE id=?`)

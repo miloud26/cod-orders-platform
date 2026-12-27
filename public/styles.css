@@ -2275,3 +2275,12 @@ body.dark.worker-view .earnings-coming-soon{background:#13263F;border-color:#2A3
 .subs-cta{margin-top:auto;text-align:center}
 .subs-note{margin-top:16px}
 @media(max-width:560px){.subs-grid{grid-template-columns:1fr}.subs-plan-name{font-size:22px}}
+
+.ship-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.delete-ship-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 14px;border:1px solid #B91C1C;border-radius:999px;background:#DC2626;color:#fff;font-size:12.5px;font-weight:900;line-height:1;white-space:nowrap;cursor:pointer;box-shadow:0 4px 12px rgba(220,38,38,.25);transition:background .15s ease,transform .15s ease}
+.delete-ship-btn:hover{background:#B91C1C;transform:translateY(-1px)}
+.delete-ship-btn:active{transform:scale(.97)}
+.delete-ship-btn:focus-visible{outline:2px solid #7F1D1D;outline-offset:2px}
+.delete-ship-btn:disabled{opacity:.65;cursor:wait}
+.ship-card-foot .delete-ship-btn{min-height:40px;padding:8px 16px}
+@media(prefers-reduced-motion:reduce){.delete-ship-btn{transition:none}.delete-ship-btn:hover,.delete-ship-btn:active{transform:none}}
