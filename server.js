@@ -2268,6 +2268,10 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       for (const r of remote?.data || []) {
         if (!r.code || seenCodes.has(r.code)) continue;
         seenCodes.add(r.code);
+        // v364: شحنة حُذفت من الشركة بزر الحذف لا تعود بالمزامنة أبدًا
+        try {
+          if (db.prepare('SELECT code FROM deleted_company_shipments WHERE code=?').get(r.code)) continue;
+        } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
         checked++;
         const statusCode = r.status?.code || '';
         statusCounts[statusCode] = (statusCounts[statusCode] || 0) + 1;
@@ -2550,6 +2554,11 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
 // ولا تغيير لحالة طلبية المنصة اليدوية: المكتوب بيانات الشركة فقط.
 function saveCompanyShipmentFullDetail(code, detail) {
   if (!code || !detail) return { historyCount: 0, historyInserted: 0 };
+  // v364: المحذوفة من الشركة لا تعود بتفاصيلها إلى اللوحات
+  try {
+    if (db.prepare('SELECT code FROM deleted_company_shipments WHERE code=?').get(code))
+      return { historyCount: 0, historyInserted: 0 };
+  } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
   if (detail.code && detail.code !== code) {
     throw httpError(502, `تفاصيل شركة التوصيل لكود آخر (${detail.code}) غير المطلوب (${code})`);
   }
@@ -3372,7 +3381,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 363 });
+      return sendJson(res, 200, { ok: true, version: 364 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5171,97 +5180,112 @@ const server = createServer(async (req, res) => {
       }
       if (path === '/api/delivery/services') { if (!need('admin')) return; return sendJson(res, 200, { services: await client.services() }); }
       if (path === '/api/delivery/dropdowns') { if (!need('admin')) return; return sendJson(res, 200, await client.dropdowns()); }
-      // v310: حذف الطلب من شركة التوصيل مباشرة (زر أحمر أمام التتبع
-      // في تاب الطلبات والتتبع، للمدير فقط). الشركة هي الحكم: تُجلب
-      // الشحنة أولًا، فإن قالت deletable=false لا يُرسل حذف أصلًا
-      // وتظهر حالتها، وإن حذفت تُنظَّف نسخنا المحلية وترجع الطلبية
-      // المرتبطة «مؤكدة» بانتظار الرفع. لقطات الدفع لا تُمس أبدًا.
+      // v310/v364: حذف الطلبية من شركة التوصيل فعليًا عبر الزر
+      // مباشرة (للمدير فقط). ميلود 2026-12-27: لا رجوع إلى «مؤكدة»
+      // أبدًا، وعند محوها من الشركة لا تظهر عنده مجددًا. لذلك:
+      // الحذف عند الشركة أولًا بمعرفها الرقمي، وبعد نجاحه (أو ثبوت
+      // أنها محذوفة عندها أصلًا) تُحذف الطلبية المرتبطة نهائيًا من
+      // KORVEX بشواهد تمنع عودتها من الشيت، وشاهد بكود الشحنة يمنع
+      // عودتها بالمزامنة. إن رفضت الشركة الحذف وهي موجودة عندها،
+      // لا يُحذف شيء محليًا ولا يُخترع نجاح. لقطات الدفع لا تُمس.
       if (path === '/api/delivery/shipment/delete' && req.method === 'POST') {
         if (!need('admin')) return; // v342: حذف من الشركة للمدير فقط
         const code = String(body.code || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
-        // v362: شحنة حُذفت عند شركة التوصيل فعليًا (من تطبيقها مثلًا)
-        // وبقيت نسختها عندنا تظهر في اللوحات: جلب تفاصيلها يرجع
-        // NOT AUTHORIZED أو لا يرجع شيئًا، فكان الحذف يتوقف قبل تنظيف
-        // النسخة المحلية ويبقى الشبح. الآن: إن قالت الشركة إنها غير
-        // موجودة/غير مصرح بها وعندنا نسخة محلية، فهي محذوفة عندها
-        // أصلًا — ننظّف محليًا فقط ونرجع الطلبية «مؤكدة». بلا نسخة
-        // محلية لا نخترع حذفًا، والخطأ يظهر كما هو.
-        const localExists = !!(db.prepare(
-          'SELECT code FROM company_shipments WHERE code=?').get(code)
-          || db.prepare('SELECT code FROM shipments WHERE code=?').get(code));
+        const localCompany = db.prepare(
+          'SELECT code, ref_number, raw_json FROM company_shipments WHERE code=?').get(code);
+        const localShipment = db.prepare(
+          'SELECT code, ref_number, raw_json FROM shipments WHERE code=?').get(code);
+        const localExists = !!(localCompany || localShipment);
         const goneAtCarrier = (e) => /not authorized|unauthorized|غير مصرح|not found|غير موجود/i
           .test(String(e?.message || ''));
-        const cleanupLocal = (linkedOrder, alreadyDeleted) => {
+        // المعرف الرقمي عند الشركة: من الجلب الخفيف، وإلا من raw_json
+        // المحفوظ عند المزامنة/الرفع، حتى يُرسل الحذف فعليًا حتى لو
+        // رجعت التفاصيل الكاملة NOT AUTHORIZED لحقل غير مصرح به.
+        const localCompanyId = () => {
+          for (const row of [localCompany, localShipment]) {
+            try {
+              const id = Number(JSON.parse(row?.raw_json || '{}')?.id);
+              if (Number.isInteger(id) && id > 0) return id;
+            } catch { /* raw_json غير صالح */ }
+          }
+          return 0;
+        };
+        const finishDeleted = (linkedOrder, alreadyDeleted) => {
           const orderId = linkedOrder?.id || null;
+          try {
+            db.exec(`CREATE TABLE IF NOT EXISTS deleted_company_shipments (
+              code TEXT PRIMARY KEY, deleted_by TEXT NOT NULL DEFAULT '',
+              deleted_at TEXT NOT NULL)`);
+            db.prepare(`INSERT INTO deleted_company_shipments(code, deleted_by, deleted_at)
+              VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET
+              deleted_by=excluded.deleted_by, deleted_at=excluded.deleted_at`)
+              .run(code, user?.username || '', nowIso());
+          } catch { /* الشاهد حماية إضافية، الحذف نفسه تم عند الشركة */ }
           db.prepare('DELETE FROM company_shipments WHERE code=?').run(code);
           db.prepare('DELETE FROM shipments WHERE code=?').run(code);
           try { db.prepare('DELETE FROM company_shipment_history WHERE code=?').run(code); } catch { /* جدول اختياري */ }
-          let order = null;
+          try { db.prepare('DELETE FROM company_payout_pending WHERE code=?').run(code); } catch { /* جدول اختياري */ }
+          let orderDeleted = false;
           if (orderId) {
-            order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId) || null;
             try { db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(orderId); } catch { /* جدول اختياري */ }
-            if (order && [UPLOADED_STATUS, MANUAL_UPLOADED_STATUS].includes(order.status)) {
-              db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), orderId);
-              addEvent(db, orderId, { type: 'status', from: order.status, to: 'مؤكدة',
-                source: 'delivery-company-delete', actor: user,
-                note: alreadyDeleted
-                  ? `الشحنة ${code} محذوفة عند شركة التوصيل أصلًا، نُظّفت نسختها من KORVEX`
-                  : `حُذفت الشحنة ${code} من شركة التوصيل مباشرة` });
-            }
+            // حذف نهائي بشواهد dedupe/هاتف+منتج: لا رجوع مؤكدة،
+            // ولا عودة من سحب الشيت، ولقطة الدفع تبقى منفصلة الرابط.
+            orderDeleted = deleteOrders(db, [orderId], user) > 0;
           }
           logAudit(user, 'حذف من شركة التوصيل', 'shipment', code,
             alreadyDeleted
-              ? `الشحنة ${code} محذوفة عند شركة التوصيل أصلًا، نُظّفت من KORVEX${orderId ? `، الطلبية #${orderId} رجعت مؤكدة بانتظار الرفع` : ''}`
-              : `حُذفت الشحنة ${code} من شركة التوصيل${orderId ? `، الطلبية #${orderId} رجعت مؤكدة بانتظار الرفع` : ''}`);
+              ? `الشحنة ${code} محذوفة عند شركة التوصيل أصلًا، حُذفت من KORVEX نهائيًا${orderId ? ` مع الطلبية #${orderId}` : ''} ولن تظهر مجددًا`
+              : `حُذفت الشحنة ${code} من شركة التوصيل مباشرة وحُذفت من KORVEX نهائيًا${orderId ? ` مع الطلبية #${orderId}` : ''} ولن تظهر مجددًا`);
           return sendJson(res, 200, { ok: true, code, orderId, alreadyDeleted,
-            orderStatus: orderId ? 'مؤكدة' : null,
+            orderDeleted, orderStatus: null,
             message: alreadyDeleted
-              ? `الشحنة ${code} محذوفة عند شركة التوصيل أصلًا، وحُذفت الآن من KORVEX${orderId ? ` والطلبية #${orderId} رجعت مؤكدة بانتظار الرفع` : ''}`
-              : `حُذفت الشحنة ${code} من شركة التوصيل${orderId ? `، والطلبية #${orderId} رجعت مؤكدة بانتظار الرفع` : ''}` });
+              ? `الشحنة ${code} محذوفة عند شركة التوصيل أصلًا، وحُذفت الآن من KORVEX نهائيًا${orderId ? ` مع الطلبية #${orderId}` : ''} ولن تظهر مجددًا`
+              : `حُذفت الشحنة ${code} من شركة التوصيل مباشرة، وحُذفت من KORVEX نهائيًا${orderId ? ` مع الطلبية #${orderId}` : ''} ولن تظهر مجددًا` });
         };
-        let detail = null;
-        try { detail = await client.shipmentDetail(code); }
-        catch (e) {
-          if (localExists && goneAtCarrier(e)) {
-            return cleanupLocal(resolveShipmentOrder(code), true);
-          }
-          throw e;
+        // جلب خفيف أولًا: المعرف وقابلية الحذف فقط
+        let basic = null, basicError = null;
+        try { basic = await client.shipmentBasic(code); }
+        catch (e) { basicError = e; }
+        if (basicError && !goneAtCarrier(basicError)) throw basicError;
+        if (!basic && !basicError && !localExists)
+          return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
+        const linkedOrder = resolveShipmentOrder(code, {
+          refNumber: basic?.refNumber || localCompany?.ref_number || localShipment?.ref_number,
+          recipientMobile: basic?.recipientMobile });
+        if (basic?.deletable === false) {
+          return fail(res, 400,
+            `شركة التوصيل لا تسمح بحذف الشحنة ${code} في حالتها الحالية (${basic.status?.name || basic.status?.code || 'غير معروفة'})`);
         }
-        if (!detail) {
-          if (localExists) return cleanupLocal(resolveShipmentOrder(code), true);
+        const companyId = Number(basic?.id) || localCompanyId();
+        if (!companyId) {
+          // لا معرف ولا وجود عند الشركة: محذوفة عندها أصلًا
+          if (localExists) return finishDeleted(linkedOrder, true);
           return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
         }
-        const linkedOrder0 = resolveShipmentOrder(code, {
-          refNumber: detail.refNumber, recipientMobile: detail.recipientMobile });
-        if (detail.deletable === false) {
-          return fail(res, 400,
-            `شركة التوصيل لا تسمح بحذف الشحنة ${code} في حالتها الحالية (${detail.status?.name || detail.status?.code || 'غير معروفة'})`);
-        }
-        const companyId = Number(detail.id);
-        if (!Number.isInteger(companyId) || companyId <= 0) {
-          return fail(res, 502, `لم ترجع شركة التوصيل معرف الشحنة ${code} الرقمي، فتعذر حذفها`);
-        }
+        // الحذف الفعلي عند الشركة عبر الزر مباشرة
         let deleted = false;
         try { deleted = await client.deleteShipment(companyId); }
         catch (e) {
           if (!goneAtCarrier(e)) throw e;
-          // NOT AUTHORIZED من الحذف نفسه: نتحقق هل اختفت عند الشركة
-          // فعلًا؛ إن اختفت ننظّف محليًا، وإن بقيت فالحساب بلا صلاحية
-          // حذف عبر API ولا نحذف محليًا حتى لا تعود بالمزامنة.
+          // NOT AUTHORIZED من الحذف نفسه: إن بقيت ظاهرة عند الشركة
+          // بالجلب الخفيف فهي موجودة والحساب بلا صلاحية حذف — لا
+          // حذف محلي ولا نجاح مخترع. وإن لم تعد ظاهرة فهي محذوفة
+          // عندها أصلًا وتُمحى عندنا نهائيًا.
           let stillThere = null;
-          try { stillThere = await client.shipmentDetail(code); } catch { stillThere = null; }
-          if (!stillThere && localExists) return cleanupLocal(linkedOrder0, true);
-          return fail(res, 403,
-            `حساب شركة التوصيل لا يملك صلاحية حذف الشحنة ${code} من المنصة (NOT AUTHORIZED). احذفها من تطبيق شركة التوصيل ثم اضغط الحذف هنا مجددًا وستُحذف من KORVEX مباشرة`);
+          try { stillThere = await client.shipmentBasic(code); } catch { stillThere = null; }
+          if (stillThere) return fail(res, 403,
+            `شركة التوصيل رفضت حذف الشحنة ${code} من المنصة (NOT AUTHORIZED) وهي ما تزال موجودة عندها، فلم يُحذف شيء عندك. صلاحية الحذف ناقصة في حساب الشركة`);
+          if (localExists) return finishDeleted(linkedOrder, true);
+          throw e;
         }
         if (!deleted) {
           let stillThere = null;
-          try { stillThere = await client.shipmentDetail(code); } catch { stillThere = null; }
-          if (!stillThere && localExists) return cleanupLocal(linkedOrder0, true);
+          try { stillThere = await client.shipmentBasic(code); } catch { stillThere = null; }
+          if (!stillThere && localExists) return finishDeleted(linkedOrder, true);
           return fail(res, 502, `رفضت شركة التوصيل حذف الشحنة ${code}`);
         }
-        return cleanupLocal(linkedOrder0, false);
+        return finishDeleted(linkedOrder, false);
       }
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();

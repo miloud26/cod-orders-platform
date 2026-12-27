@@ -1,7 +1,7 @@
-// v310/v336: زر أحمر أمام التتبع لحذف الطلب من شركة التوصيل
-// مباشرة (المدير والعامل صاحب الطلبية الحالي، بتأكيد). الشركة هي الحكم:
-// deletable=false يعني لا حذف يُرسل، والحذف الناجح ينظّف النسخ
-// المحلية ويرجع الطلبية «مؤكدة» بانتظار الرفع.
+// v310/v364: زر أحمر أمام التتبع لحذف الطلبية من شركة التوصيل
+// فعليًا مباشرة (للمدير فقط، بتأكيد). الشركة هي الحكم:
+// deletable=false يعني لا حذف يُرسل، والحذف الناجح عند الشركة
+// يحذف الطلبية نهائيًا من KORVEX — لا رجوع «مؤكدة» ولا ظهور مجددًا.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -71,7 +71,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v363', r.data.version === 363, JSON.stringify(r.data));
+  check('health v364', r.data.version === 364, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'delete-admin-310', password: 'Admin-pass-310', fullName: 'مدير حذف' } });
   const admin = r.cookie;
@@ -130,7 +130,7 @@ try {
     r.status === 400 && deletedIds.length === 0 && /خارجة للتوصيل/.test(r.data.error || ''),
     `status=${r.status} ${JSON.stringify(r.data)}`);
 
-  // حذف ناجح: الشركة تحذف بالمعرف الرقمي، المحلي يُنظَّف، الطلبية مؤكدة
+  // حذف ناجح: الشركة تحذف بالمعرف الرقمي، والطلبية تُحذف نهائيًا
   r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerB.cookie,
     body: { code: 'N704DEL310' } });
   check('العامل صاحب الطلبية ممنوع من الحذف v342', r.status === 403 && deletedIds.length === 0,
@@ -139,18 +139,19 @@ try {
     body: { code: 'N704DEL310' } });
   check('المدير يحذف من الشركة بالمعرف الرقمي',
     r.status === 200 && r.data.ok === true && deletedIds.join() === '111'
-      && r.data.orderId === 1 && r.data.orderStatus === 'مؤكدة',
+      && r.data.orderId === 1 && r.data.orderDeleted === true && r.data.orderStatus === null,
     `status=${r.status} ${JSON.stringify(r.data)} deleted=${deletedIds}`);
   const db2 = new DatabaseSync(dbPath);
   const order = db2.prepare('SELECT status FROM orders WHERE id=1').get();
+  const tomb = db2.prepare("SELECT code FROM deleted_company_shipments WHERE code='N704DEL310'").get();
   const left = db2.prepare(`SELECT (SELECT COUNT(*) FROM shipments WHERE code='N704DEL310')
     + (SELECT COUNT(*) FROM company_shipments WHERE code='N704DEL310') AS c`).get();
   const lockedLeft = db2.prepare(
     "SELECT COUNT(*) c FROM company_shipments WHERE code='N704LOCKED310'").get();
   db2.close();
-  check('الطلبية رجعت مؤكدة والنسخ المحلية حُذفت والمقفلة بقيت',
-    order.status === 'مؤكدة' && left.c === 0 && lockedLeft.c === 1,
-    JSON.stringify({ order, left, lockedLeft }));
+  check('الطلبية حُذفت نهائيًا لا مؤكدة، والنسخ المحلية حُذفت بشاهد، والمقفلة بقيت',
+    !order && tomb && left.c === 0 && lockedLeft.c === 1,
+    JSON.stringify({ order, tomb, left, lockedLeft }));
 
   // الواجهة: زر أحمر أمام التتبع مع تأكيد قبل الحذف
   const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');

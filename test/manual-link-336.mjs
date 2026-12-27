@@ -1,6 +1,6 @@
 // v336: شحنة يدوية عند الشركة بلا ORD تُربط بهاتف+منتج وحيد لا لبس
 // فيه فقط: تظهر للعامل صاحبها بإسنادها، تفاصيلها وحذفها له وللمدير،
-// والحذف يرجع الطلبية «مؤكدة». عند اللبس (طلبيتان نفس الهاتف+المنتج)
+// والحذف يحذف الطلبية نهائيًا لا يرجعها «مؤكدة» (v364). عند اللبس (طلبيتان نفس الهاتف+المنتج)
 // لا ربط ولا إسناد خاطئ. وإشعارات العامل محصورة بطلبياته.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { encryptSecret } from '../src/auth.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 3362, MOCK = 3362, BASE = `http://localhost:${PORT}`;
+const PORT = 3362, MOCK = 3363, BASE = `http://localhost:${PORT}`;
 const SECRET = 'manual336-secret-0123456789abcdef0123456';
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-manual336-'));
 const dbPath = join(tmp, 'main.db');
@@ -61,7 +61,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v363', r.data.version === 363, JSON.stringify(r.data));
+  check('health v364', r.data.version === 364, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'manual-admin-336', password: 'Admin-pass-336', fullName: 'مدير ربط' } });
   const admin = r.cookie;
@@ -128,7 +128,7 @@ try {
   db1.prepare("UPDATE orders SET status='تم الرفع إلى شركة التوصيل يدويًا' WHERE id=1").run();
   db1.close();
 
-  // الحذف: غير صاحبها 403، صاحبها يحذف وترجع مؤكدة
+  // الحذف: غير صاحبها 403، والمدير يحذف نهائيًا
   r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerB.cookie,
     body: { code: 'N704MAN336' } });
   check('حذف اليدوية ممنوع لغير صاحبها', r.status === 403, `status=${r.status}`);
@@ -137,8 +137,8 @@ try {
   check('صاحبها ممنوع من حذف اليدوية v342', r.status === 403, `status=${r.status}`);
   r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: admin,
     body: { code: 'N704MAN336' } });
-  check('المدير يحذف اليدوية وترجع مؤكدة',
-    r.status === 200 && Number(r.data.orderId) === 1 && r.data.orderStatus === 'مؤكدة',
+  check('المدير يحذف اليدوية نهائيًا لا مؤكدة',
+    r.status === 200 && Number(r.data.orderId) === 1 && r.data.orderDeleted === true && r.data.orderStatus === null,
     `status=${r.status} ${JSON.stringify(r.data)}`);
 
   // الملتبسة: حذف المدير لا ينسبها لأي طلبية ولا يغيّر حالتيهما
@@ -151,7 +151,7 @@ try {
   check('اللبس: لا ربط ولا تغيير حالة عند الحذف',
     r.status === 200 && !r.data.orderId
       && amb.every((o) => o.status === 'مرفوعة لشركة التوصيل')
-      && order1.status === 'مؤكدة',
+      && !order1,
     `status=${r.status} ${JSON.stringify(r.data)} ${JSON.stringify(amb)}`);
 } finally {
   server.kill('SIGTERM');

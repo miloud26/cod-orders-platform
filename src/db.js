@@ -133,6 +133,13 @@ export function openDb(dbPath) {
       raw_json TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
+    -- شاهد شحنة حُذفت من شركة التوصيل بزر الحذف (v364): لا تعود
+    -- بالمزامنة ولا بتفاصيلها إلى اللوحات مجددًا أبدًا.
+    CREATE TABLE IF NOT EXISTS deleted_company_shipments (
+      code TEXT PRIMARY KEY,
+      deleted_by TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sales_channels (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,

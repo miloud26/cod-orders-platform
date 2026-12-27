@@ -86,7 +86,10 @@ export class Accuratess {
     } catch (e) {
       // Unauthenticated تعني رفضًا قبل تنفيذ العملية أصلًا، فإعادة الدخول
       // وإعادة المحاولة مرة واحدة آمنة حتى للـmutation ولا تنشئ شحنة مكررة.
-      if (/unauthenticated/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
+      // NOT AUTHORIZED قد تعني جلسة قديمة بصلاحيات منتهية لا رفضًا
+      // فعليًا (حذف شحنة 2026-12-27): العملية لم تُنفَّذ، فدخول جديد
+      // وإعادة محاولة واحدة آمنة حتى للـmutation.
+      if (/unauthenticated|not authorized/i.test(e.message)) { await this.login(); return this.raw(query, variables); }
       throw e;
     }
   }
@@ -151,6 +154,16 @@ export class Accuratess {
       'mutation DeleteShipment($id: Int!) { deleteShipment(id: $id) }',
       { id: Number(id) }, { mutation: true });
     return d.deleteShipment === true;
+  }
+  // جلب خفيف بأقل الحقول: التفاصيل الكاملة قد ترجع NOT AUTHORIZED
+  // لحقل واحد غير مصرح به فتضيع الشحنة كلها، بينما الحذف يحتاج
+  // المعرف الرقمي وقابلية الحذف فقط (ميلود 2026-12-27: الحذف من
+  // الزر مباشرة فعليًا عند الشركة).
+  async shipmentBasic(code) {
+    const d = await this.gql(`query Basic($code: String) { shipment(code: $code) {
+      id code refNumber deletable cancellable status { code name }
+      recipientMobile recipientName } }`, { code });
+    return d.shipment;
   }
   async shipmentDetail(code) {
     const d = await this.gql(`query Detail($code: String) { shipment(code: $code) {

@@ -8,7 +8,7 @@ const css = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let fails = 0;
 const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
-check('health v363', server.includes('version: 363'));
+check('health v364', server.includes('version: 364'));
 check('فقاعات عمال التتبع في المصدر', app.includes('عمال التتبع:') && app.includes('data-ship-worker'));
 check('كل العمال وبلا إسناد', app.includes("'كل العمال'") && app.includes("'بلا إسناد'"));
 check('الفلتر يعمل مع الحالة والبحث للمدير فقط v342', app.includes('const aShownAll = aBase.filter(shipWorkerHit)')

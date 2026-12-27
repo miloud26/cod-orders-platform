@@ -9,7 +9,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v363+', /version: 3[5-9]\d|version: [4-9]\d\d/.test(server));
+check('health v364+', /version: 3[5-9]\d|version: [4-9]\d\d/.test(server));
 check('لا مستمع controllerchange يعيد التحميل', !app.includes("addEventListener('controllerchange'"));
 check('لا swReloaded', !app.includes('swReloaded'));
 check('تسجيل Service Worker باقٍ', app.includes("navigator.serviceWorker.register('/sw.js')"));
