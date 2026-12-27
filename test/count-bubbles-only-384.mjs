@@ -82,9 +82,10 @@ ok(app.includes("const represented = !value ? base")
   && app.includes('workCountBubbleAlert(represented)'),
   'فقاعات الطلبيات/المنتج: الكل والحالة والمؤكدة كل واحدة بعددها وطلباتها');
 ok(app.includes('workShipmentCountBubbleAlert(value === \'in-transit\' ? cs : cs.filter((x) => x.status_code === value))')
-  && app.includes('workShipmentCountBubbleAlert(rows)')
-  && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))'),
-  'فقاعات التتبع وعماله كل واحدة حسب الشحنات داخل عددها حرفيًا');
+  && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))')
+  && !app.slice(app.indexOf('const aWorkerBubble'), app.indexOf('const aWorkerBubbles'))
+    .includes('work-monitor-pulse'),
+  'فقاعات حالات التتبع حسب شحنات عددها، وفقاعات العمال بلا أنيميشن (v388)');
 ok(!app.includes('workStatusChipAlert')
   && !app.includes('workBubbleAlert')
   && !app.includes('workShipmentBubbleAlert')
@@ -98,5 +99,5 @@ ok(css.includes('.status-pill.work-monitor-pulse,.nav-count.work-monitor-pulse')
   && !css.includes('.order-status-chip.work-monitor-pulse')
   && !css.includes('.deferred-due-pulse'),
   'CSS الأنيميشن لفقاعات العدد فقط');
-ok(server.includes('version: 387'), 'health v384');
+ok(server.includes('version: 388'), 'health v384');
 console.log(`\n${n} فحصًا ناجحًا`);

@@ -53,9 +53,8 @@ ok(st.shipmentBubbleAlerts.all && st.shipmentBubbleAlerts.PKR
 ok(!st.shipmentBubbleAlerts.PRP && !st.shipmentBubbleAlerts.RTS
   && !st.shipmentBubbleAlerts.DTR,
   'الطبيعية والمرتجعة والمسلمة بلا أنيميشن فقاعة');
-ok(st.shipmentWorkerBubbleAlerts.all && st.shipmentWorkerBubbleAlerts['2']
-  && st.shipmentWorkerBubbleAlerts['3'] && st.shipmentWorkerBubbleAlerts['0'],
-  'فقاعات عمال التتبع: الكل وسارة والعامل الآخر وبلا إسناد');
+ok(!Object.keys(st.shipmentWorkerBubbleAlerts).length,
+  'فقاعات عمال التتبع والإسناد غير معنية بالأنيميشن (v388)');
 ok(['N1', 'N2', 'N3'].every((c) => st.animatedShipmentCodes.includes(c))
   && !st.animatedShipmentCodes.includes('N4')
   && st.counts.shipmentAttention === 3,
@@ -83,12 +82,13 @@ ok(app.includes("workShipmentCountBubbleAlert(value === 'in-transit' ? cs : cs.f
   && app.includes('workShipmentCountBubbleAlert(cs)')
   && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))'),
   'فقاعات التتبع للمدير والعامل مربوطة بالأنيميشن حسب شحنات عددها');
-ok(app.includes('workShipmentCountBubbleAlert(rows)')
+ok(!app.slice(app.indexOf('const aWorkerBubble'), app.indexOf('const aWorkerBubbles'))
+    .includes('work-monitor-pulse')
   && app.includes('workAnimatedShipment(x)'),
-  'فقاعة عامل التتبع وصف/بطاقة الشحنة مربوطتان');
+  'فقاعة عامل التتبع بلا أنيميشن وصف/بطاقة الشحنة مربوطان (v388)');
 ok(app.includes("['orders', 'product', 'overview', 'shipments']"),
   'نبضة الحضور تحدّث صفحة التتبع في مكانها عند تغيّر الأنيميشن');
 ok(css.includes('.status-pill.work-monitor-pulse') && css.includes('opacity: 1'),
   'الفقاعة المحتاجة انتباهًا واضحة ولو غير مختارة');
-ok(server.includes('version: 387'), 'health v381');
+ok(server.includes('version: 388'), 'health v381');
 console.log(`\n${n} فحصًا ناجحًا`);

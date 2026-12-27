@@ -10,7 +10,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.error('FAIL', name); } else console.log('ok', name); };
 
-check('health v381', server.includes('version: 387'));
+check('health v381', server.includes('version: 388'));
 
 // بطاقات التحكم في الإعدادات للمدير فقط في الواجهة، وبطاقة واحدة
 // لخصائص التتبع لا مكررة.

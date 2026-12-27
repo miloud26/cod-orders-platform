@@ -569,8 +569,8 @@ export function evaluateWorkMonitor(db, {
     if (trk.bubbleAnimation) {
       result.shipmentBubbleAlerts.all = true;
       result.shipmentBubbleAlerts[s.status_code] = true;
-      result.shipmentWorkerBubbleAlerts.all = true;
-      result.shipmentWorkerBubbleAlerts[String(Number(s.assigned_to_id) || 0)] = true;
+      // v388 (ميلود 2026-12-27): فقاعات العمال والإسناد غير معنية
+      // بالأنيميشن؛ تبقى shipmentWorkerBubbleAlerts فارغة دائمًا.
       if (!result.bubbleAttentionShipmentCodes.includes(s.code))
         result.bubbleAttentionShipmentCodes.push(s.code);
     }
