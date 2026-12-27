@@ -107,7 +107,11 @@ function senderZoneForShipment() {
 function isZoneRejection(e) {
   const keys = (e?.graphqlErrors || []).flatMap((g) =>
     Object.keys(g?.extensions?.validation || {})).join(' ');
-  return e?.status === 400
+  // v309: رفض المنطقة قد يصل بلا extensions.validation فيصير 502،
+  // فكان يُرمى من أول زوج بلا تجربة باقي الأزواج وبلا أزواج ظاهرة
+  // (899 بعد v308). رفض GraphQL صريح بنص المنطقة = قبل الإنشاء حتمًا.
+  return (e?.status === 400 || e?.status === 502)
+    && Array.isArray(e?.graphqlErrors) && e.graphqlErrors.length > 0
     && /قائمة أسعار|المنطقة المحددة|recipientZone|recipientSubzone|senderZone|senderSubzone/.test(`${keys} ${e.message || ''}`);
 }
 function recipientZoneCandidates(order, params, resolved) {
@@ -1465,25 +1469,37 @@ async function shipOrder(order, params, actor) {
   const senderCandidates = [];
   {
     const seenSender = new Set();
-    for (const cand of [senderZone, { zone: { id: 1 }, subzone: { id: 1 } }]) {
+    for (const cand of [senderZone, { zone: { id: 1 }, subzone: { id: 1 } }, { zone: { id: 0 }, subzone: { id: 0 } }]) {
       const key = `${cand.zone.id}/${cand.subzone.id}`;
       if (!seenSender.has(key)) { seenSender.add(key); senderCandidates.push(cand); }
     }
   }
   const recipientCandidates = recipientZoneCandidates(order, params, resolvedZone);
+  // v309: قائمة أسعار العميل مربوطة بالخدمة؛ خدمة 1 المفروضة قد لا
+  // تكون خدمة الحساب النشطة فترفض الشركة كل منطقة. خدمات الحساب
+  // النشطة مرشحة عند رفض منطقة صريح (قبل الإنشاء، لا تكرار).
+  const serviceCandidates = [Number(serviceId)];
+  try {
+    for (const svc of await client.services()) {
+      const id = Number(svc?.id);
+      if (Number.isInteger(id) && id > 0 && !serviceCandidates.includes(id)
+        && serviceCandidates.length < 5) serviceCandidates.push(id);
+    }
+  } catch { /* الخدمة الحالية وحدها */ }
   let pricedPair = null;
   probe:
+  for (const svcId of serviceCandidates)
   for (const senderCand of senderCandidates) {
     for (const cand of recipientCandidates) {
       try {
-        const fees = await client.fees({ serviceId, weight, price: productPrice,
+        const fees = await client.fees({ serviceId: svcId, weight, price: productPrice,
           recipientZoneId: Number(cand.zone.id),
           recipientSubzoneId: Number(cand.subzone.id),
           senderZoneId: Number(senderCand.zone.id),
           senderSubzoneId: Number(senderCand.subzone.id) });
         // رد رسوم فارغ ليس نجاحًا مسعّرًا (v308): لا يُختار به زوج.
         if (!fees || typeof fees !== 'object') continue;
-        pricedPair = { senderCand, cand }; break probe;
+        pricedPair = { svcId, senderCand, cand }; break probe;
       } catch (e) {
         if (isZoneRejection(e)) continue;
         // خطأ غير منطقة في الفحص لا يحجب ولا يختار: الإنشاء هو الحكم.
@@ -1494,18 +1510,19 @@ async function shipOrder(order, params, actor) {
   const pairAttempts = [];
   {
     const seenPair = new Set();
-    const addPair = (senderCand, cand) => {
-      const key = `${senderCand.zone.id}/${senderCand.subzone.id}->${cand.zone.id}/${cand.subzone.id}`;
-      if (!seenPair.has(key)) { seenPair.add(key); pairAttempts.push({ senderCand, cand }); }
+    const addPair = (svcId, senderCand, cand) => {
+      const key = `${svcId}:${senderCand.zone.id}/${senderCand.subzone.id}->${cand.zone.id}/${cand.subzone.id}`;
+      if (!seenPair.has(key)) { seenPair.add(key); pairAttempts.push({ svcId, senderCand, cand }); }
     };
-    if (pricedPair) addPair(pricedPair.senderCand, pricedPair.cand);
-    for (const senderCand of senderCandidates)
-      for (const cand of recipientCandidates) addPair(senderCand, cand);
+    if (pricedPair) addPair(pricedPair.svcId, pricedPair.senderCand, pricedPair.cand);
+    for (const svcId of serviceCandidates)
+      for (const senderCand of senderCandidates)
+        for (const cand of recipientCandidates) addPair(svcId, senderCand, cand);
   }
-  const buildInputsFor = (senderCand, cand) => buildShipmentInputs({
-    serviceId: Number(serviceId),
-    senderZoneId: Number(senderCand.zone.id),
-    senderSubzoneId: Number(senderCand.subzone.id),
+  const buildInputsFor = (svcId, senderCand, cand) => buildShipmentInputs({
+    serviceId: Number(svcId),
+    senderZoneId: Number(senderCand.zone.id) || undefined,
+    senderSubzoneId: Number(senderCand.subzone.id) || undefined,
     recipientZoneId: Number(cand.zone.id),
     recipientSubzoneId: Number(cand.subzone.id),
     recipientName: order.customer_name,
@@ -1527,10 +1544,10 @@ async function shipOrder(order, params, actor) {
   });
   db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
     VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
-  let created = null; let lastErr = null;
+  let created = null; let lastErr = null; let createdServiceId = Number(serviceId);
   const triedPairs = []; let zoneRejection = null;
-  for (const { senderCand, cand } of pairAttempts) {
-    const shipmentInputs = buildInputsFor(senderCand, cand);
+  for (const { svcId, senderCand, cand } of pairAttempts) {
+    const shipmentInputs = buildInputsFor(svcId, senderCand, cand);
     try {
       try {
         created = await client.createShipment({
@@ -1546,7 +1563,7 @@ async function shipOrder(order, params, actor) {
       lastErr = e;
       if (isZoneRejection(e)) {
         zoneRejection = e;
-        triedPairs.push(`مرسل ${senderCand.zone.id}/${senderCand.subzone.id} ← ${cand.zone.name}/${cand.subzone.name} (${cand.zone.id}/${cand.subzone.id})`);
+        triedPairs.push(`خدمة ${svcId} مرسل ${senderCand.zone.id}/${senderCand.subzone.id} ← ${cand.zone.name}/${cand.subzone.name} (${cand.zone.id}/${cand.subzone.id})`);
         continue;
       }
       if (e.status === 400 || e.phase === 'login') {
@@ -1562,6 +1579,7 @@ async function shipOrder(order, params, actor) {
       throw e;
     }
     if (created) {
+      createdServiceId = svcId;
       senderZone = senderCand;
       zoneObj = cand.zone; subzoneObj = cand.subzone;
       zoneId = Number(cand.zone.id); subzoneId = Number(cand.subzone.id);
@@ -1592,7 +1610,7 @@ async function shipOrder(order, params, actor) {
   let shippingFee = deliveryFee;
   try {
     const fees = await client.fees({
-      serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
+      serviceId: createdServiceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
       senderZoneId: senderZone.zone.id, senderSubzoneId: senderZone.subzone.id,
     });
     if (fees) {
@@ -1607,7 +1625,7 @@ async function shipOrder(order, params, actor) {
   db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
     subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, created?.code || '', `ORD-${order.id}`,
-    Number(serviceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
+    Number(createdServiceId), Number(zoneId), Number(subzoneId), zoneName, subzoneName, statusCode,
     created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
     safeTrackingUrl(created?.trackingUrl), resolvedVariant?.variant?.sku || '',
     resolvedVariant?.product?.sheet_name || order.product || '', JSON.stringify(created || {}), nowIso(), nowIso());
@@ -3181,7 +3199,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 308 });
+      return sendJson(res, 200, { ok: true, version: 309 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');

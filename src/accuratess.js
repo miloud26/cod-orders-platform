@@ -51,7 +51,9 @@ export class Accuratess {
       const err = new Error(gqlErrors.map((e) =>
         validationText(e?.extensions?.validation) || String(e?.message || 'رفضت شركة التوصيل الطلب')).join('؛ '));
       // رفض تحقق من مدخلاتنا خطأ طلب واضح، وباقي أخطاء الشركة بوابة 502 لا 500
-      err.status = gqlErrors.some((e) => e?.extensions?.validation) ? 400 : 502;
+      err.status = gqlErrors.some((e) => e?.extensions?.validation
+        || /validation/i.test(String(e?.extensions?.category || ''))
+        || /قائمة أسعار|المنطقة المحددة/.test(String(e?.message || ''))) ? 400 : 502;
       // تشخيص في لوق الخادم فقط: نص خطأ الشركة وحقول التحقق، بلا أسرار
       console.error('خطأ GraphQL من شركة التوصيل:', err.message);
       err.graphqlErrors = gqlErrors;
