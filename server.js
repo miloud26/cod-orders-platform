@@ -3240,7 +3240,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 320 });
+      return sendJson(res, 200, { ok: true, version: 321 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4504,8 +4504,16 @@ const server = createServer(async (req, res) => {
       }
       const shipmentOut = shipmentRow ? { ...shipmentRow } : null;
       if (shipmentOut) delete shipmentOut.raw_json;
+      const assignedRow = evOrder.assigned_to_id
+        ? db.prepare('SELECT id, username, full_name, person_code, worker_code FROM users WHERE id=?').get(evOrder.assigned_to_id)
+        : null;
+      const assignedWorker = assignedRow ? {
+        name: assignedRow.full_name || assignedRow.username || '',
+        code: assignedRow.person_code || assignedRow.worker_code || '',
+        assignedAt: evOrder.assigned_at || null,
+      } : null;
       return sendJson(res, 200, {
-        order: orderOut, events, audit, tasks, payoutShipments,
+        order: orderOut, events, audit, tasks, payoutShipments, assignedWorker,
         shipment: isConfirmation(user) ? confirmationShipment(shipmentOut) : shipmentOut,
         shipmentRaw: isConfirmation(user) ? confirmationShipmentDetail(shipmentRaw) : shipmentRaw,
         companyShipment: isConfirmation(user) ? confirmationShipment(companyOut) : companyOut,

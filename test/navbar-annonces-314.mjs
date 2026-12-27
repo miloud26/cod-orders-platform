@@ -1,5 +1,5 @@
 // v314: جرس «اعلانات» يفتح صفحة annonces، الدعم بوب أب واتساب،
-// اللوغو يرجع لأعلى الصفحة العامة، والفوتر باسم الزبون المسجل.
+// اللوغو داخل اللوحة يرجع إلى overview، والفوتر باسم الزبون المسجل.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v320', r.data.version === 320, JSON.stringify(r.data));
+  check('health v321', r.data.version === 321, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
   r = await call('/api/setup', { method: 'POST', body: {
@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=320'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=321'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=320'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=321'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });
@@ -60,8 +60,9 @@ try {
     app.includes('support-popup') && app.includes('https://wa.me/213777651022')
       && app.includes('<bdi dir="ltr">+213777651022</bdi>')
       && app.includes('للدعم، تواصل معنا عبر الواتساب'));
-  check('اللوغو يرجع لأعلى الصفحة العامة وزر الجانب باقٍ',
-    app.includes('class="drovia-brand" id="admin-brand-btn" href="/#top"')
+  check('اللوغو يرجع إلى overview وزر الجانب باقٍ',
+    app.includes('class="drovia-brand" id="admin-brand-btn" href="${state.user.role === \'admin\' ? routeFor(\'overview\') : routeFor(\'orders\')}"')
+      && app.includes('drovia-footer-brand"><a href="${routeFor(\'overview\')}"')
       && app.includes('class="drovia-sidebar-btn"')
       && landing.includes('id="top"') && landing.includes('href="/#top"'));
   check('الفوتر Algeria والرقم التجاري واسم الزبون المسجل',
@@ -78,6 +79,8 @@ try {
       && rewriteIndex('/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/annonces') < catchAllIndex
       && vercel.includes('/api/app-page?view=annonces')
       && vercel.includes('/api/tenant-page?tenant=:tenant&view=annonces'));
+  check('عنوان اعلانات الشركة أبيض فوق الخلفية الملونة',
+    css.includes('.annonces-hero h2{margin:0 0 6px;font-size:26px;color:#fff}'));
   check('التنسيقات والحزمة المنشورة فيها الجديد',
     css.includes('.drovia-annonces-btn') && css.includes('.support-popup')
       && bundle.includes('اعلانات') && bundle.includes('+213777651022')
