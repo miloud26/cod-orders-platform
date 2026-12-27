@@ -267,7 +267,8 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
     return false;
   };
   const idQuery=arabicDigitsToWestern(query).replace(/^#/,'');
-  let orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all()
+  const allOrders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
+  let orders=allOrders
     .filter((o)=>!orderIds||orderIds.has(o.id))
     .filter((o)=>!fromDay||String(o.day||String(o.created_at||'').slice(0,10))>=fromDay)
     .filter((o)=>String(o.id)===idQuery
@@ -283,9 +284,49 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
     .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
     .slice(0,100);}catch{}
   const byId=new Map(orders.map(o=>[o.id,o]));
-  for(const s of company){const id=Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number||''))?.[1] || 0);if(id&&!byId.has(id)&&(!orderIds||orderIds.has(id))){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(o)byId.set(id,o);}}
+  // نفس الطلب حرفيًا نتيجة واحدة سطر واحد: شحنة الشركة المربوطة
+  // بطلبية (مرجع ORD، أو كود شحنة محلية، أو هاتف+منتج وحيد لا لبس
+  // فيه للشحنة اليدوية بلا مرجع) تندمج في سطر طلبيتها بكودها وحالة
+  // الشركة، ولا تظهر سطرًا ثانيًا. عند اللبس تبقى منفصلة.
+  const localCodeOrder=new Map();
+  try{for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
+    if(r.code&&r.order_id)localCodeOrder.set(String(r.code).toUpperCase(),Number(r.order_id));}catch{}
+  const productMatch=(a,b)=>{const x=norm(a),y=norm(b);
+    return !!x&&!!y&&(x===y||(Math.min(x.length,y.length)>=4&&(x.includes(y)||y.includes(x))));};
+  const linkedOrderId=(s)=>{
+    const refId=Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number||''))?.[1]||0);
+    if(refId)return refId;
+    const localId=localCodeOrder.get(String(s.code||'').toUpperCase());
+    if(localId)return localId;
+    const coreS=phoneCore(s.recipient_mobile);
+    if(coreS.length<9)return 0;
+    const candidates=allOrders.filter((o)=>phoneCore(o.phone)===coreS
+      &&productMatch(o.product,s.sheet_product_name||s.description));
+    return candidates.length===1?candidates[0].id:0;
+  };
+  const seenCodes=new Set();
+  const standalone=[];
+  for(const s of company){
+    const codeKey=String(s.code||'').toUpperCase();
+    if(codeKey&&seenCodes.has(codeKey))continue;
+    if(codeKey)seenCodes.add(codeKey);
+    const id=linkedOrderId(s);
+    if(id&&(!orderIds||orderIds.has(id))){
+      let o=byId.get(id);
+      if(!o){o=allOrders.find((x)=>x.id===id);if(o)byId.set(id,o);}
+      if(o){
+        if(!o.code)o.code=s.code;
+        if(!o.tracking_code)o.tracking_code=s.code;
+        if(!o.carrier_status_name)o.carrier_status_name=s.status_name||s.status_code||'';
+        if(!o.carrier_status_code)o.carrier_status_code=s.status_code||'';
+        continue;
+      }
+    }
+    if(id&&orderIds&&!orderIds.has(id))continue;
+    standalone.push(s);
+  }
   let result=[...byId.values()].slice(0,100);
-  return {orders:result,companyShipments:company};
+  return {orders:result,companyShipments:standalone};
 }
 
 function automationLog(db,ruleKey,entity,entityId,action,details,dedupeKey){

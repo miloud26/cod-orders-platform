@@ -1,5 +1,5 @@
-// v310: زر أحمر أمام التتبع في تاب الطلبات والتتبع لحذف الطلب من
-// شركة التوصيل مباشرة (للمدير فقط، بتأكيد). الشركة هي الحكم:
+// v310/v336: زر أحمر أمام التتبع لحذف الطلب من شركة التوصيل
+// مباشرة (المدير والعامل صاحب الطلبية الحالي، بتأكيد). الشركة هي الحكم:
 // deletable=false يعني لا حذف يُرسل، والحذف الناجح ينظّف النسخ
 // المحلية ويرجع الطلبية «مؤكدة» بانتظار الرفع.
 import { spawn } from 'node:child_process';
@@ -71,7 +71,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v335', r.data.version === 335, JSON.stringify(r.data));
+  check('health v337', r.data.version === 337, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'delete-admin-310', password: 'Admin-pass-310', fullName: 'مدير حذف' } });
   const admin = r.cookie;
@@ -97,16 +97,30 @@ try {
   }
   db.close();
 
-  // عامل تأكيد لا يحذف من الشركة (للمدير فقط)
-  r = await call('/api/users', { method: 'POST', cookie: admin, body: {
-    fullName: 'عامل حذف', username: 'delete-worker-310',
-    password: 'Worker-pass-310', role: 'confirmation' } });
-  r = await call('/api/login', { method: 'POST', body: {
-    username: 'delete-worker-310', password: 'Worker-pass-310' } });
-  const worker = r.cookie;
-  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: worker,
+  // ميلود: التحديثات في حسابات العمال أيضًا — العامل صاحب الطلبية
+  // الحالي يحذف شحنتها، وغيره والسابق بعد إعادة الإسناد ممنوعان.
+  const mkWorker = async (username) => {
+    const created = await call('/api/users', { method: 'POST', cookie: admin, body: {
+      fullName: username, username, password: 'Worker-pass-310', role: 'confirmation' } });
+    const login = await call('/api/login', { method: 'POST', body: {
+      username, password: 'Worker-pass-310' } });
+    return { id: created.data.user?.id || created.data.id, cookie: login.cookie };
+  };
+  const workerA = await mkWorker('delete-worker-a-310');
+  const workerB = await mkWorker('delete-worker-b-310');
+  // إسناد الطلبية 1 للعامل A: B ممنوع
+  r = await call('/api/orders/1/assign', { method: 'POST', cookie: admin,
+    body: { workerId: workerA.id } });
+  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerB.cookie,
     body: { code: 'N704DEL310' } });
-  check('عامل التأكيد ممنوع من الحذف', r.status === 403 && deletedIds.length === 0,
+  check('عامل غير صاحب الطلبية ممنوع من الحذف', r.status === 403 && deletedIds.length === 0,
+    `status=${r.status} deleted=${deletedIds}`);
+  // إعادة الإسناد إلى B: السابق A ممنوع رغم تاريخه معها
+  r = await call('/api/orders/1/assign', { method: 'POST', cookie: admin,
+    body: { workerId: workerB.id } });
+  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerA.cookie,
+    body: { code: 'N704DEL310' } });
+  check('العامل السابق بعد إعادة الإسناد ممنوع من الحذف', r.status === 403 && deletedIds.length === 0,
     `status=${r.status} deleted=${deletedIds}`);
 
   // deletable=false: لا حذف يُرسل والرسالة بحالة الشحنة
@@ -117,9 +131,9 @@ try {
     `status=${r.status} ${JSON.stringify(r.data)}`);
 
   // حذف ناجح: الشركة تحذف بالمعرف الرقمي، المحلي يُنظَّف، الطلبية مؤكدة
-  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: admin,
+  r = await call('/api/delivery/shipment/delete', { method: 'POST', cookie: workerB.cookie,
     body: { code: 'N704DEL310' } });
-  check('حذف ناجح من شركة التوصيل بالمعرف الرقمي',
+  check('العامل صاحب الطلبية يحذف من الشركة بالمعرف الرقمي',
     r.status === 200 && r.data.ok === true && deletedIds.join() === '111'
       && r.data.orderId === 1 && r.data.orderStatus === 'مؤكدة',
     `status=${r.status} ${JSON.stringify(r.data)} deleted=${deletedIds}`);

@@ -43,8 +43,10 @@ check('قفل القاعدة بأولوية: مستخدم 1 وخلفية -1 مع
 check('فحص Turso للقراءة كل 30 ثانية لا 10', server.includes("else if (req.method === 'GET') await syncDbFromTurso(30000)"));
 
 const sw = readFileSync(join(ROOT, 'frontend-src/sw.js'), 'utf8');
-check('SW: هيكل فوري لنفس رابط التطبيق الموافق عليه + تحقق خلفي',
-  sw.includes('isAppRoute') && sw.includes('cache.match(e.request)') && sw.includes('e.waitUntil(network'));
+check('SW: الشبكة أولًا فلا ستايل قديم بعد النشر، والكاش للانقطاع فقط',
+  sw.includes('isAppRoute') && sw.includes('الشبكة أولًا دائمًا')
+    && sw.includes('await fetch(e.request)') && sw.includes('cache.match(e.request)')
+    && !sw.includes('e.waitUntil(network'));
 check('SW: البيانات لا تُخزَّن أبدًا', sw.includes("url.pathname.startsWith('/api/')"));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ أداء الرفراش v301 ناجح');

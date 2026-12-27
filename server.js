@@ -849,8 +849,30 @@ function notifyEvent(event) {
     if (roles.includes('admin')) createdAny = createNotification(db, { role: 'admin', type: event.type || 'info',
       title: event.title, body: event.body || '', url: event.url || '/orders',
       entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` }).created || createdAny;
+    // حصر العمال بطلبياتهم: لا بث لكل عمال التأكيد بنصوص فيها اسم
+    // زبون/منتج/حالة طلبيات الغير. الطلبية من orderIds أو entity،
+    // وشحنة الشركة تُحلّ بترتيب الربط نفسه؛ بلا طلبية محددة لا عامل.
+    let scopedWorkerIds = [];
     if (roles.includes('confirmation')) {
-      for (const w of db.prepare("SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").all()) {
+      let orderIds = Array.isArray(event.orderIds) ? event.orderIds.map(Number).filter(Boolean) : [];
+      if (!orderIds.length && event.entity === 'order' && Number(event.entityId)) orderIds = [Number(event.entityId)];
+      if (!orderIds.length && event.entity === 'shipment' && event.entityId) {
+        const linked = resolveShipmentOrder(String(event.entityId));
+        if (linked) orderIds = [linked.id];
+      }
+      if (orderIds.length) {
+        // طلبية جديدة من الشيت قد لا تكون مسندة بعد لحظة الإشعار
+        try { assignUnassignedOrders(db); } catch { /* الإشعار لا يكسر الإسناد */ }
+        const owners = new Set();
+        for (const oid of orderIds) {
+          const o = db.prepare('SELECT assigned_to_id, worked_by_id, confirmed_by_id FROM orders WHERE id=?').get(oid);
+          for (const uid of [o?.assigned_to_id, o?.worked_by_id, o?.confirmed_by_id])
+            if (uid && Number(uid) !== Number(event.actorId || 0)) owners.add(Number(uid));
+        }
+        scopedWorkerIds = [...owners];
+      }
+      for (const w of db.prepare("SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").all()
+        .filter((w) => scopedWorkerIds.includes(Number(w.id)))) {
         if (event.actorId && Number(w.id) === Number(event.actorId)) continue;
         createdAny = createNotification(db, { userId: w.id, type: event.type || 'info',
           title: event.title, body: event.body || '', url: event.url || '/orders',
@@ -964,7 +986,7 @@ const isConfirmation = (user) => user?.role === 'confirmation';
 const pickFields = (row, fields) => Object.fromEntries(
   fields.filter((f) => row && row[f] !== undefined).map((f) => [f, row[f]]));
 const CONFIRMATION_SHIPMENT_FIELDS = [
-  'id', 'order_id', 'code', 'ref_number', 'service_id', 'service_name',
+  'id', 'order_id', 'assigned_to_id', 'code', 'ref_number', 'service_id', 'service_name',
   'zone_id', 'subzone_id', 'zone_name', 'subzone_name', 'status_code',
   'status_name', 'tracking_url', 'sku', 'sheet_product_name', 'variant_name',
   'variant_sku', 'variant_partial', 'description', 'recipient_name',
@@ -1271,10 +1293,14 @@ const attachShipmentOrderLink = (rows, orders, localShipments) => {
   const byId = new Map((orders || []).map((o) => [o.id, o]));
   return (rows || []).map((x) => {
     let orderId = byCode.get(x.code) || Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number || ''))?.[1] || 0) || null;
-    if (!orderId && x.recipient_mobile) {
+    if (!orderId && x.recipient_mobile && x.sheet_product_name) {
+      // هاتف+منتج وحيد لا لبس فيه فقط: بلا اسم منتج لا ربط،
+      // وتكرار صف الطلبية من JOIN الشحنات لا يصنع لبسًا وهميًا.
       const phone = normalizePhone(x.recipient_mobile);
-      const cands = (orders || []).filter((o) => normalizePhone(o.phone) === phone
-        && (!x.sheet_product_name || o.product === x.sheet_product_name));
+      const cands = [...new Map((orders || [])
+        .filter((o) => normalizePhone(o.phone) === phone
+          && o.product === x.sheet_product_name)
+        .map((o) => [o.id, o])).values()];
       if (cands.length === 1) orderId = cands[0].id;
     }
     const order = orderId ? byId.get(orderId) : null;
@@ -1285,6 +1311,22 @@ const visibleCompanyShipments = (user, rows, orders, shipments) => { if (!isConf
   const ids = new Set(orders.map((o) => o.id));
   const refs = new Set(orders.map((o) => `ORD-${o.id}`)); const codes = new Set((shipments||[]).map((x)=>x.code).filter(Boolean));
   return (rows || []).filter((x) => ids.has(x.order_id) || refs.has(x.ref_number) || codes.has(x.code)); };
+// حلّ طلبية شحنة شركة واحدة بنفس ترتيب الربط: كود الشحنة المحلية،
+// ثم مرجع ORD-<id>، ثم هاتف+منتج وحيد لا لبس فيه. يُستعمل لصلاحية
+// الحذف/التفاصيل ولإرجاع الطلبية «مؤكدة» بعد حذف شحنة يدوية بلا ORD.
+const resolveShipmentOrder = (code, extra = {}) => {
+  const local = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
+  const comp = db.prepare('SELECT ref_number, recipient_mobile, sheet_product_name FROM company_shipments WHERE code=?').get(code);
+  const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(extra.refNumber || comp?.ref_number || ''))?.[1] || 0);
+  const orderId = local?.order_id || refId || null;
+  if (orderId) return db.prepare('SELECT * FROM orders WHERE id=?').get(orderId) || null;
+  const phone = normalizePhone(extra.recipientMobile || comp?.recipient_mobile || '');
+  const product = extra.sheetProductName || comp?.sheet_product_name || '';
+  if (!phone || !product) return null;
+  const cands = db.prepare('SELECT * FROM orders WHERE product=?').all(product)
+    .filter((o) => normalizePhone(o.phone) === phone);
+  return cands.length === 1 ? cands[0] : null;
+};
 const attachPhoneProfiles = (orders, user = null) => { const profiles = refreshPhoneProfiles(db, { workerId: isConfirmation(user) ? user.id : null });
   // bootstrap يحمل ملخص الشارة فقط؛ تاريخ الهاتف الكامل يُجلب عند الضغط،
   // فلا يتكرر تاريخ كل هاتف داخل كل طلبية عند كل تحميل.
@@ -1300,7 +1342,7 @@ const stripNulls = (row) => Object.fromEntries(
 // طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
 // لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
 // لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
-const ordersForLink = () => db.prepare(`SELECT o.id, o.product, o.quantity, o.variant, o.notes,
+const ordersForLink = () => db.prepare(`SELECT o.id, o.product, o.phone, o.assigned_to_id, o.quantity, o.variant, o.notes,
     o.sheet_notes, o.status, o.day, o.created_at,
     CASE WHEN COALESCE(o.variant,'')='' THEN o.sheet_data ELSE '' END AS sheet_data,
     s.sku AS shipment_sku, s.code AS shipment_code,
@@ -3277,7 +3319,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 335 });
+      return sendJson(res, 200, { ok: true, version: 337 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4604,7 +4646,7 @@ const server = createServer(async (req, res) => {
       if (count > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
         body: count === 1 ? `طلبية #${changed[0].id} صارت «${status || 'بدون حالة'}»` : `${count} طلبية صارت «${status || 'بدون حالة'}»`,
         url: '/orders', tag: 'order-status', actorId: user.id,
-        entity: count === 1 ? 'order' : '', entityId: count === 1 ? changed[0].id : '',
+        entity: count === 1 ? 'order' : '', entityId: count === 1 ? changed[0].id : '', orderIds: changed.map((c) => c.id),
         dedupeKey: `bulk-status:${status}:${changed.map((c) => c.id).join(',')}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE type='status'").get().m}` });
       // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
       pushOrdersToSheet(changed);
@@ -5041,15 +5083,16 @@ const server = createServer(async (req, res) => {
         if (!need('read')) return;
         const code = String(body.code || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
-        if (isConfirmation(user)) {
-          const ownIds = new Set(visibleOrders(user).map((o) => o.id));
-          const linked0 = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
-          const comp0 = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
-          const ref0 = Number(/^ORD-([1-9]\d*)$/.exec(String(comp0?.ref_number || ''))?.[1] || 0);
-          if (!ownIds.has(linked0?.order_id) && !ownIds.has(ref0)) return fail(res, 403, 'هذه الشحنة ليست من عملك');
-        }
         const detail = await client.shipmentDetail(code);
         if (!detail) return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
+        // صلاحية العامل: صاحب الطلبية الحالي وحده (orderWritableByWorker
+        // لا visibleOrders — السابق بعد إعادة الإسناد لا يحذف)، والربط
+        // يشمل اليدوية بلا ORD بهاتف+منتج وحيد. المدير دائمًا.
+        const linkedOrder0 = resolveShipmentOrder(code, {
+          refNumber: detail.refNumber, recipientMobile: detail.recipientMobile });
+        if (isConfirmation(user)
+          && (!linkedOrder0 || !orderWritableByWorker(linkedOrder0, user.id)))
+          return fail(res, 403, 'هذه الشحنة ليست من عملك');
         if (detail.deletable === false) {
           return fail(res, 400,
             `شركة التوصيل لا تسمح بحذف الشحنة ${code} في حالتها الحالية (${detail.status?.name || detail.status?.code || 'غير معروفة'})`);
@@ -5060,10 +5103,7 @@ const server = createServer(async (req, res) => {
         }
         const deleted = await client.deleteShipment(companyId);
         if (!deleted) return fail(res, 502, `رفضت شركة التوصيل حذف الشحنة ${code}`);
-        const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
-        const comp = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
-        const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(detail.refNumber || comp?.ref_number || ''))?.[1] || 0);
-        const orderId = linked?.order_id || refId || null;
+        const orderId = linkedOrder0?.id || null;
         db.prepare('DELETE FROM company_shipments WHERE code=?').run(code);
         db.prepare('DELETE FROM shipments WHERE code=?').run(code);
         try { db.prepare('DELETE FROM company_shipment_history WHERE code=?').run(code); } catch { /* جدول اختياري */ }
@@ -5071,9 +5111,9 @@ const server = createServer(async (req, res) => {
         if (orderId) {
           order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId) || null;
           try { db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(orderId); } catch { /* جدول اختياري */ }
-          if (order && order.status === UPLOADED_STATUS) {
+          if (order && [UPLOADED_STATUS, MANUAL_UPLOADED_STATUS].includes(order.status)) {
             db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), orderId);
-            addEvent(db, orderId, { type: 'status', from: UPLOADED_STATUS, to: 'مؤكدة',
+            addEvent(db, orderId, { type: 'status', from: order.status, to: 'مؤكدة',
               source: 'delivery-company-delete', actor: user,
               note: `حُذفت الشحنة ${code} من شركة التوصيل مباشرة` });
           }
@@ -5086,14 +5126,13 @@ const server = createServer(async (req, res) => {
       if (path === '/api/delivery/shipment') {
         const code = String(url.searchParams.get('code') || '').trim();
         if (!code || code.length > 64) return fail(res, 400, 'أدخل كود الشحنة الصحيح');
-        if (isConfirmation(user)) {
-          const own = visibleOrders(user); const ownIds = new Set(own.map((o)=>o.id));
-          const linked = db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code);
-          const comp = db.prepare('SELECT ref_number FROM company_shipments WHERE code=?').get(code);
-          const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(comp?.ref_number || ''))?.[1] || 0);
-          if (!ownIds.has(linked?.order_id) && !ownIds.has(refId)) return fail(res, 403, 'هذه الشحنة ليست من عملك');
-        }
         const detail = await client.shipmentFullDetail(code);
+        if (isConfirmation(user)) {
+          const linkedOrder = resolveShipmentOrder(code, {
+            refNumber: detail?.refNumber, recipientMobile: detail?.recipientMobile });
+          if (!linkedOrder || !orderBelongsToWorker(linkedOrder, user.id))
+            return fail(res, 403, 'هذه الشحنة ليست من عملك');
+        }
         saveCompanyShipmentFullDetail(code, detail);
         const notes = courierNotesOf(detail);
         if (notes.courier) detail.notes = notes.courier;

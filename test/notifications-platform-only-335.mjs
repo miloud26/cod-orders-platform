@@ -1,7 +1,9 @@
 // إشعارات طلبات وهمية + داخل المنصة فقط (ميلود 2026-12-27):
 // صف ناقص/قديم لا يظهر «طلب جديد»، ولا Push على الحاسوب أبدًا.
 import { openDb } from '../src/db.js';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { upsertOrders } from '../src/orders.js';
@@ -21,7 +23,7 @@ check('لا إشعار حاسوب في Service Worker', !swJs.includes('showNoti
 check('إلغاء اشتراك Push القديم عند الدخول', appJs.includes('sub.unsubscribe()'));
 
 // صف ناقص منزاح: يدخل مرة واحدة ولا يعود وهميًا عند تحرك صفه
-const db = openDb(':memory:');
+const db = openDb(join(mkdtempSync(join(tmpdir(), 'korvex-notif335-')), 'test.db'));
 const incomplete = { sheet_row: 50, date_raw: '27/12 - 09H : 00M', day: '2026-12-27', hour: 9,
   product: '', customer_name: 'زبون', phone: '123', wilaya: '', commune: '', quantity: 1,
   variant: '', offer: '', price: null, delevery: null, total: 0, status: '', calls: '',
