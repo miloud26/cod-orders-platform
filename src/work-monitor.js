@@ -53,6 +53,56 @@ export function saveWorkMonitorConfig(db, input) {
   return cfg;
 }
 
+// بطاقة «خصائص التتبع» في الإعدادات (ميلود 2026-12-27): التحكم في
+// خصائص التتبع والإشعارات والوقت وأنيميشن الفقاعات من مكان واحد.
+// هذه العتبات تحكم المنصة نفسها (أنيميشن/أولوية/إشعار عادي)،
+// وعتبات تيليغرام في بوب أب الربط تحكم رسالة تيليغرام وحدها.
+export const TRACKING_DEFAULTS = Object.freeze({
+  enabled: true, bubbleAnimation: true, rowAnimation: true,
+  priorityFirst: true, platformNotifications: true, notificationSound: true,
+  thresholds: Object.freeze({
+    newIdleMinutes: 60, confirmedMinutes: 30, deferredMinutes: 30,
+    otherHours: 3, stuckHours: 48, stuckAttempts: 3, noUpdateHours: 24,
+  }),
+});
+const TRACKING_RANGES = {
+  newIdleMinutes: [5, 1440], confirmedMinutes: [5, 1440],
+  deferredMinutes: [5, 1440], otherHours: [1, 168],
+  stuckHours: [1, 720], stuckAttempts: [1, 20], noUpdateHours: [1, 720],
+};
+export function normalizeTrackingConfig(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { error: 'خصائص التتبع غير صالحة' };
+  const out = { thresholds: { ...TRACKING_DEFAULTS.thresholds } };
+  for (const key of ['enabled', 'bubbleAnimation', 'rowAnimation',
+    'priorityFirst', 'platformNotifications', 'notificationSound']) {
+    if (input[key] === undefined) out[key] = TRACKING_DEFAULTS[key];
+    else if (typeof input[key] === 'boolean') out[key] = input[key];
+    else return { error: `خاصية التتبع ${key} يجب أن تكون مفعّلة أو معطّلة` };
+  }
+  const th = input.thresholds && typeof input.thresholds === 'object' ? input.thresholds : {};
+  for (const [key, [min, max]] of Object.entries(TRACKING_RANGES)) {
+    if (th[key] === undefined) continue;
+    const v = Number(th[key]);
+    if (!Number.isFinite(v) || v < min || v > max)
+      return { error: `عتبة التتبع ${key} يجب أن تكون بين ${min} و${max}` };
+    out.thresholds[key] = Math.round(v);
+  }
+  return out;
+}
+export function getTrackingConfig(db) {
+  let raw = {};
+  try { raw = JSON.parse(getSetting(db, 'trackingFeatures', '{}')) || {}; } catch { raw = {}; }
+  const cfg = normalizeTrackingConfig(raw);
+  return cfg.error ? normalizeTrackingConfig({}) : cfg;
+}
+export function saveTrackingConfig(db, input) {
+  const cfg = normalizeTrackingConfig(input);
+  if (cfg.error) return cfg;
+  setSetting(db, 'trackingFeatures', JSON.stringify(cfg));
+  return cfg;
+}
+
 const dtfCache = new Map();
 function formatter(timezone) {
   if (!dtfCache.has(timezone)) dtfCache.set(timezone, new Intl.DateTimeFormat('en-CA', {
@@ -141,8 +191,9 @@ const refsText = (rows) => rows.map(orderRefLine).join('\n');
 
 export function evaluateWorkMonitor(db, {
   now = new Date(), user = null, presence = new Map(), workspaceId = 1,
-  createPlatformNotifications = true, conditions = {},
+  createPlatformNotifications = true, conditions = {}, tracking = null,
 } = {}) {
+  const trk = tracking ? (normalizeTrackingConfig(tracking).error ? getTrackingConfig(db) : normalizeTrackingConfig(tracking)) : getTrackingConfig(db);
   // شروط ديناميكية يملؤها صاحب البزنس في بوب أب تيليغرام؛ بلا ضبط
   // تبقى العتبات المتفق عليها (ساعة/نصف ساعة/3-4-6 ساعات/48 ساعة).
   const cond = (feature, param, fallback) => {
@@ -153,10 +204,11 @@ export function evaluateWorkMonitor(db, {
   try { db.exec('ALTER TABLE orders ADD COLUMN callback_at TEXT'); } catch { /* موجود */ }
   const cfg = getWorkMonitorConfig(db);
   const active = isWorkTime(now, cfg);
-  const empty = { config: cfg, active, serverNow: now.toISOString(),
+  const empty = { config: cfg, tracking: trk, active: active && trk.enabled,
+    workTimeActive: active, serverNow: now.toISOString(),
     priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {},
     telegramEvents: [], counts: {} };
-  if (!active) return empty;
+  if (!active || !trk.enabled) return empty;
 
   const orders = db.prepare(`SELECT o.*,
       (SELECT MAX(e.created_at) FROM order_events e
@@ -184,7 +236,7 @@ export function evaluateWorkMonitor(db, {
   const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],
     bubbleAlerts: {}, telegramEvents: [], counts: {} };
   const platform = (event) => {
-    if (!createPlatformNotifications) return;
+    if (!createPlatformNotifications || !trk.platformNotifications) return;
     createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
       entityId: event.orderId || '', ...event, entityId: event.orderId || event.entityId || '' });
     if (event.workerId) createNotification(db, { userId: event.workerId, url: '/orders',
@@ -193,8 +245,8 @@ export function evaluateWorkMonitor(db, {
   };
   const bubble = (status, order) => {
     if (!visibleToUser(order)) return;
-    result.bubbleAlerts[status] = true;
-    if (!result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
+    if (trk.bubbleAnimation) result.bubbleAlerts[status] = true;
+    if (trk.rowAnimation && !result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
   };
 
   // 1) الجديدة بلا عمل: ساعة كاملة من وقت العمل الفعلي.
@@ -207,7 +259,8 @@ export function evaluateWorkMonitor(db, {
     if (statusOf(o) !== 'بدون حالة' || o.worked_at || uploaded(o)) continue;
     const age = workAgeMinutes(o.created_at, now, cfg);
     const idleMinutes = cond('new_idle', 'minutes', 60);
-    if (age < idleMinutes) continue;
+    const trackMinutes = trk.thresholds.newIdleMinutes;
+    if (age < Math.min(idleMinutes, trackMinutes)) continue;
     newUntouched.push(o);
     const wid = ownerId(o);
     const onlineAt = wid ? Math.max(presence.get(`${workspaceId}:${wid}`) || 0,
@@ -215,15 +268,15 @@ export function evaluateWorkMonitor(db, {
     const online = onlineAt && now.getTime() - onlineAt <= 60000;
     const busyOnNewer = !!wid && online && recentWorkerEvents.some((e) =>
       Number(e.actor_id) === wid && Date.parse(e.order_created_at) > Date.parse(o.created_at));
-    if (visibleToUser(o)) {
-      if (!result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
-      if (!result.animatedOrderIds.includes(o.id)) result.animatedOrderIds.push(o.id);
+    if (age >= trackMinutes && visibleToUser(o)) {
+      if (trk.priorityFirst && !result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
+      if (trk.rowAnimation && !result.animatedOrderIds.includes(o.id)) result.animatedOrderIds.push(o.id);
     }
-    platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
-      title: `طلبية جديدة بلا عمل منذ ${idleMinutes} دقيقة`,
+    if (age >= trackMinutes) platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
+      title: `طلبية جديدة بلا عمل منذ ${trackMinutes} دقيقة`,
       body: `${orderLabel(o)} · العامل: ${workerName(wid)} · عمرها في وقت العمل ${Math.floor(age)} دقيقة ولم يتم العمل عليها`,
-      dedupeKey: `work-monitor:new${idleMinutes}:${o.id}:${iso(o.created_at)}` });
-    if (!busyOnNewer) {
+      dedupeKey: `work-monitor:new${trackMinutes}:${o.id}:${iso(o.created_at)}` });
+    if (age >= idleMinutes && !busyOnNewer) {
       result.telegramEvents.push({ feature: 'new_idle', key: `work-monitor:telegram:new${idleMinutes}:${o.id}:${iso(o.created_at)}`,
         refs: orderRefs([o]),
         title: '⚠️ عامل لا يعمل الآن على طلبية جديدة',
@@ -231,23 +284,23 @@ export function evaluateWorkMonitor(db, {
     }
     // لا بوب أب وسط الشاشة (ميلود 2026-12-27): عند ضعف العتبة
     // إشعار عادي فقط، وتيليغرام كما كان.
-    if (age >= idleMinutes * 2) platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
+    if (age >= trackMinutes * 2) platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
       title: 'يرجى العمل على هذه الطلبية',
-      body: `${orderLabel(o)} · عمرها أكثر من ${idleMinutes * 2} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`,
-      dedupeKey: `work-monitor:new${idleMinutes * 2}:${o.id}:${iso(o.created_at)}` });
+      body: `${orderLabel(o)} · عمرها أكثر من ${trackMinutes * 2} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`,
+      dedupeKey: `work-monitor:new${trackMinutes * 2}:${o.id}:${iso(o.created_at)}` });
   }
   result.counts.newUntouchedOverHour = newUntouched.length;
 
   // 2) المؤكدة غير المرفوعة: نصف ساعة أنيميشن، ساعة تيليغرام بالعدد.
   const confirmed = orders.filter((o) => statusOf(o) === 'مؤكدة' && !uploaded(o));
   const confirmedMinutes = cond('confirmed_unuploaded', 'minutes', 60);
-  const confirmed30 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= confirmedMinutes / 2);
+  const confirmed30 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= trk.thresholds.confirmedMinutes);
   const confirmed60 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= confirmedMinutes);
   confirmed30.forEach((o) => bubble('مؤكدة', o));
   if (confirmed30.length) platform({ type: 'work_monitor_confirmed', orderId: confirmed30[0].id,
-    workerId: ownerId(confirmed30[0]), title: 'مؤكدة لم تُرفع منذ نصف ساعة',
-    body: `يوجد ${confirmed30.length} طلبية مؤكدة عمر أقدمها أكثر من نصف ساعة ولم تُرفع بعد`,
-    dedupeKey: `work-monitor:confirmed30:${confirmed30.map((o) => o.id).join(',')}` });
+    workerId: ownerId(confirmed30[0]), title: `مؤكدة لم تُرفع منذ ${trk.thresholds.confirmedMinutes} دقيقة`,
+    body: `يوجد ${confirmed30.length} طلبية مؤكدة عمر أقدمها أكثر من ${trk.thresholds.confirmedMinutes} دقيقة ولم تُرفع بعد`,
+    dedupeKey: `work-monitor:confirmed${trk.thresholds.confirmedMinutes}:${confirmed30.map((o) => o.id).join(',')}` });
   if (confirmed60.length) {
     result.telegramEvents.push({ feature: 'confirmed_unuploaded', key: `work-monitor:telegram:confirmed${confirmedMinutes}:${confirmed60.map((o) => o.id).join(',')}`,
       refs: orderRefs(confirmed60),
@@ -271,13 +324,13 @@ export function evaluateWorkMonitor(db, {
   ];
   for (const group of deferredGroups) {
     const groupMinutes = cond(group.feature, 'minutes', 60);
-    const over30 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= groupMinutes / 2);
+    const over30 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= trk.thresholds.deferredMinutes);
     const over60 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= groupMinutes);
     over30.forEach((o) => bubble(group.status, o));
     if (over30.length) platform({ type: 'work_monitor_deferred', orderId: over30[0].id,
       workerId: ownerId(over30[0]), title: `${group.label} تحتاج انتباهًا`,
-      body: `يوجد ${over30.length} طلبية ${group.label} مرّ على موعدها أكثر من نصف ساعة في وقت العمل`,
-      dedupeKey: `work-monitor:${group.status}:30:${over30.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
+      body: `يوجد ${over30.length} طلبية ${group.label} مرّ على موعدها أكثر من ${trk.thresholds.deferredMinutes} دقيقة في وقت العمل`,
+      dedupeKey: `work-monitor:${group.status}:${trk.thresholds.deferredMinutes}:${over30.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
     if (over60.length) {
       result.telegramEvents.push({ feature: group.feature, key: `work-monitor:telegram:${group.status}:${groupMinutes}:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}`,
         refs: orderRefs(over60),
@@ -297,14 +350,14 @@ export function evaluateWorkMonitor(db, {
     const rows = orders.filter((o) => statusOf(o) === status && !uploaded(o))
       .map((o) => ({ o, age: workAgeMinutes(statusSince(o), now, cfg) }));
     const otherMinutes = cond('other_statuses', 'hours', 6) * 60;
-    const over3 = rows.filter((x) => x.age >= otherMinutes / 2);
+    const over3 = rows.filter((x) => x.age >= trk.thresholds.otherHours * 60);
     const over4 = rows.filter((x) => x.age >= otherMinutes * 2 / 3);
     const over6 = rows.filter((x) => x.age >= otherMinutes);
     over3.forEach(({ o }) => bubble(status, o));
     if (over3.length) platform({ type: 'work_monitor_other', orderId: over3[0].o.id,
-      workerId: ownerId(over3[0].o), title: `طلبيات «${status}» منذ 3 ساعات`,
-      body: `يوجد ${over3.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 3 ساعات في وقت العمل`,
-      dedupeKey: `work-monitor:${status}:180:${over3.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
+      workerId: ownerId(over3[0].o), title: `طلبيات «${status}» منذ ${trk.thresholds.otherHours} ساعات`,
+      body: `يوجد ${over3.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من ${trk.thresholds.otherHours} ساعات في وقت العمل`,
+      dedupeKey: `work-monitor:${status}:${trk.thresholds.otherHours * 60}:${over3.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
     if (over4.length) platform({ type: 'work_monitor_other', orderId: over4[0].o.id,
       workerId: ownerId(over4[0].o), title: `طلبيات «${status}» تحتاج عملًا الآن`,
       body: `يوجد ${over4.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 4 ساعات في وقت العمل. يرجى العمل عليها.`,
@@ -353,11 +406,19 @@ export function evaluateWorkMonitor(db, {
       refs: orderRefs(stuck.map(shipRef)),
       title: '⚠️ شحنات عالقة لم يتم تسليمها',
       body: `يوجد ${stuck.length} شحنة لم يتم تسليمها (${stuckAny ? 'أكثر من' : 'أكثر من'} ${stuckHours} ساعة ${stuckAny ? 'أو' : 'و'} ${stuckAttempts} محاولات اتصال فأكثر).\n${stuck.map((s) => `${shipLine(s)} · ${s.status_name || s.status_code} · محاولات: ${s.attempts || 0}`).join('\n')}` });
-    platform({ type: 'work_monitor_stuck', orderId: stuck.find((s) => s.order_id)?.order_id || '',
-      title: 'شحنات عالقة لم يتم تسليمها',
-      body: `يوجد ${stuck.length} شحنة عالقة أكثر من ${stuckHours} ساعة أو ${stuckAttempts} محاولات ولم يتم تسليمها`,
-      dedupeKey: `work-monitor:stuck:${stuck.map((s) => s.code).join(',')}` });
   }
+  // إشعار المنصة للعالقة بعتبات بطاقة خصائص التتبع وحدها.
+  const stuckPlatform = companyRows.filter((s) => {
+    const created = Date.parse(s.company_created_at || '');
+    const ageHours = Number.isFinite(created) ? (now.getTime() - created) / 3600000 : 0;
+    return ageHours >= trk.thresholds.stuckHours
+      || Number(s.attempts || 0) >= trk.thresholds.stuckAttempts;
+  });
+  if (stuckPlatform.length) platform({ type: 'work_monitor_stuck',
+    orderId: stuckPlatform.find((s) => s.order_id)?.order_id || '',
+    title: 'شحنات عالقة لم يتم تسليمها',
+    body: `يوجد ${stuckPlatform.length} شحنة عالقة أكثر من ${trk.thresholds.stuckHours} ساعة أو ${trk.thresholds.stuckAttempts} محاولات ولم يتم تسليمها`,
+    dedupeKey: `work-monitor:stuck:${trk.thresholds.stuckHours}h:${trk.thresholds.stuckAttempts}a:${stuckPlatform.map((s) => s.code).join(',')}` });
   result.counts.shipmentStuck = stuck.length;
   const noUpdateHours = cond('shipment_no_update', 'hours', 24);
   const noUpdate = companyRows.filter((s) => {
@@ -372,6 +433,15 @@ export function evaluateWorkMonitor(db, {
       body: `يوجد ${noUpdate.length} شحنة بلا أي تحديث منذ أكثر من ${noUpdateHours} ساعة.\n${noUpdate.map((s) => `${shipLine(s)} · ${s.status_name || s.status_code}`).join('\n')}` });
   }
   result.counts.shipmentNoUpdate = noUpdate.length;
+  const noUpdatePlatform = companyRows.filter((s) => {
+    const updated = Date.parse(s.company_updated_at || s.updated_at || '');
+    return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= trk.thresholds.noUpdateHours;
+  });
+  if (noUpdatePlatform.length) platform({ type: 'work_monitor_no_update',
+    orderId: noUpdatePlatform.find((s) => s.order_id)?.order_id || '',
+    title: 'شحنات بلا تحديث من شركة التوصيل',
+    body: `يوجد ${noUpdatePlatform.length} شحنة بلا أي تحديث منذ أكثر من ${trk.thresholds.noUpdateHours} ساعة`,
+    dedupeKey: `work-monitor:no-update:${trk.thresholds.noUpdateHours}h:${noUpdatePlatform.map((s) => s.code).join(',')}` });
 
   // 6) مخزون قليل: الكمية المدخلة للمتغير عند حدّ يضبطه صاحب البزنس.
   const lowStockMax = cond('low_stock', 'maxQty', 1);

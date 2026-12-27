@@ -18,7 +18,7 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
-import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES } from './src/work-monitor.js';
+import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -1103,6 +1103,7 @@ function publicSettings() {
     metaApps,
     workMonitor: getWorkMonitorConfig(db),
     workMonitorTimezones: WORK_MONITOR_TIMEZONES,
+    tracking: getTrackingConfig(db),
     telegram: publicTelegramStatus(mainDb, activeWorkspaceId),
     metaConfigured: !!((activeWorkspaceId === 1 && (process.env.MetaToken || process.env.META_ACCESS_TOKEN))
       || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
@@ -1150,7 +1151,7 @@ function confirmationSettings() {
     sheetName: full.sheetName, sheetConfigured: full.sheetConfigured,
     deliveryConfigured: full.deliveryConfigured,
     linkedDeliveryCompanies: full.linkedDeliveryCompanies,
-    workMonitor: full.workMonitor, workMonitorTimezones: full.workMonitorTimezones, telegram: full.telegram,
+    workMonitor: full.workMonitor, workMonitorTimezones: full.workMonitorTimezones, telegram: full.telegram, tracking: full.tracking,
     // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
     // بلا جملة ولا مخزون ولا كلمات إعلانات.
     studies: [],
@@ -3621,7 +3622,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 379 });
+      return sendJson(res, 200, { ok: true, version: 380 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5780,7 +5781,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 379, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 380, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---
@@ -6146,6 +6147,12 @@ const server = createServer(async (req, res) => {
         workMonitorCfg = normalizeWorkMonitorConfig(body.workMonitor);
         if (workMonitorCfg.error) return fail(res, 400, workMonitorCfg.error);
       }
+      let trackingCfg = null;
+      if (body.tracking !== undefined) {
+        if (!isPlainObject(body.tracking)) return fail(res, 400, 'خصائص التتبع غير صالحة');
+        trackingCfg = normalizeTrackingConfig(body.tracking);
+        if (trackingCfg.error) return fail(res, 400, trackingCfg.error);
+      }
       if (body.webhookSecret && String(body.webhookSecret).length < 32) {
         return fail(res, 400, 'سر webhook يجب أن يكون 32 حرفًا على الأقل');
       }
@@ -6178,6 +6185,7 @@ const server = createServer(async (req, res) => {
       }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (workMonitorCfg) saveWorkMonitorConfig(db, workMonitorCfg);
+      if (trackingCfg) saveTrackingConfig(db, trackingCfg);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
         if (body[key] !== undefined) { setSetting(db, key + 'Enc', encryptSecret(APP_SECRET, body[key])); setSetting(db, key, ''); }
       }
@@ -6193,7 +6201,7 @@ const server = createServer(async (req, res) => {
       }
       const changedSettingKeys = Object.keys(body).filter((k) => [
         ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
-        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor',
+        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
       ].includes(k));
       if (changedSettingKeys.length) {
         logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));
