@@ -845,20 +845,40 @@ function notifyEvent(event) {
   try {
     const base = event.dedupeKey || `${event.type || 'event'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const roles = event.roles || ['admin', 'confirmation'];
-    if (roles.includes('admin')) createNotification(db, { role: 'admin', type: event.type || 'info',
+    let createdAny = false;
+    if (roles.includes('admin')) createdAny = createNotification(db, { role: 'admin', type: event.type || 'info',
       title: event.title, body: event.body || '', url: event.url || '/orders',
-      entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` });
+      entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:admin` }).created || createdAny;
     if (roles.includes('confirmation')) {
       for (const w of db.prepare("SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").all()) {
         if (event.actorId && Number(w.id) === Number(event.actorId)) continue;
-        createNotification(db, { userId: w.id, type: event.type || 'info',
+        createdAny = createNotification(db, { userId: w.id, type: event.type || 'info',
           title: event.title, body: event.body || '', url: event.url || '/orders',
-          entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:u${w.id}` });
+          entity: event.entity || '', entityId: event.entityId || '', dedupeKey: `${base}:u${w.id}` }).created || createdAny;
       }
     }
+    // حدث مكرر بمفتاح ثابت لم يُنشئ أي إشعار: لا Push ولا صوت ثانية
+    if (event.dedupeKey && !createdAny) return;
     notifyPushLater({ title: event.title, body: event.body || '', url: event.url || '/orders',
       tag: event.tag || event.type || 'korvex-event', roles });
   } catch (e) { console.warn('تعذّر إشعار الحدث:', e.message); }
+}
+// إشعار واحد لكل طلبية جديدة/مؤكدة من الشيت بمفتاح ثابت: إعادة
+// المزامنة مهما تكررت لا تُظهر نفس الطلبية «جديدة» عشر مرات.
+function notifySheetOrders(result, sourceLabel) {
+  for (const id of result.insertedIds || []) {
+    const o = db.prepare('SELECT customer_name, product FROM orders WHERE id=?').get(id);
+    notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
+      body: `طلبية #${id}${o?.customer_name ? ' — ' + o.customer_name : ''}${o?.product ? ' · ' + o.product : ''} (${sourceLabel})`,
+      url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
+      dedupeKey: `new-order:${id}` });
+  }
+  for (const id of result.statusChangedIds || []) {
+    notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
+      body: `طلبية #${id} صارت «مؤكدة» من الشيت`,
+      url: '/orders', tag: `sheet-confirmed-${id}`, entity: 'order', entityId: id,
+      dedupeKey: `sheet-confirmed:${id}` });
+  }
 }
 function sheetConfig() {
   return {
@@ -2197,13 +2217,15 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
         if (existingCompany && r.status?.code && existingCompany.status_code !== r.status.code) {
           const failed = r.status.code === 'DEX';
           const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(r.status.code);
+          const delivered = r.status.code === 'DTR';
+          const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
           notifyEvent({
-            type: 'carrier_update',
-            title: failed ? 'فشل توصيل' : returned ? 'مرتجع جديد' : 'معلومة جديدة من شركة التوصيل',
-            body: `${r.code}: ${r.status?.name || r.status.code}${r.recipientName ? ' — ' + r.recipientName : ''}`,
+            type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : failed ? 'carrier_failed' : 'carrier_update',
+            title: delivered ? 'تم التسليم' : failed ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
+            body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${r.status?.name || r.status.code}${r.recipientName ? ' — ' + r.recipientName : ''}`,
             url: '/shipments', tag: `shipment-${r.code}-${r.status.code}`,
-            entity: 'shipment', entityId: r.code,
-            dedupeKey: `carrier:${r.code}:${r.status.code}:${r.updatedAt || ''}`,
+            entity: ordId ? 'order' : 'shipment', entityId: ordId || r.code,
+            dedupeKey: `carrier:${r.code}:${r.status.code}`,
             roles: ['admin', 'confirmation'],
           });
         }
@@ -2724,10 +2746,7 @@ async function syncChannel(channel, actor = 'auto', yieldLock = null) {
     + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
-  if (result.inserted > 0) notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
-    body: `دخلت ${result.inserted} طلبية جديدة من ${channel.name}`, url: '/orders', tag: 'new-orders' });
-  if (result.statusChanged > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-    body: `${result.statusChanged} طلبية صارت مؤكدة من الشيت`, url: '/orders', tag: 'sheet-confirmed' });
+  notifySheetOrders(result, channel.name);
   return { ...result, message: `قناة ${channel.name}: ${msg}` };
 }
 async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = null } = {}) {
@@ -3250,7 +3269,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 329 });
+      return sendJson(res, 200, { ok: true, version: 332 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -3829,15 +3848,17 @@ const server = createServer(async (req, res) => {
           if(activeWorkspaceId===1) void sendTelegramNotification(`ملاحظة ساعي ${whCode}: ${String(body.notes).slice(0,300)}`);
         }
       }
-      if (whCode && body.shipmentStatusCode) {
+      if (whCode && body.shipmentStatusCode && !replayRegression) {
         const returned = ['RTS', 'OTR', 'RCV', 'RTRN'].includes(body.shipmentStatusCode);
+        const delivered = body.shipmentStatusCode === 'DTR';
+        const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
         notifyEvent({
-          type: 'carrier_update',
-          title: body.shipmentStatusCode === 'DEX' ? 'فشل توصيل' : returned ? 'مرتجع جديد' : 'معلومة جديدة من شركة التوصيل',
-          body: `${whCode}: ${body.shipmentStatusCode}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
+          type: delivered ? 'carrier_delivered' : returned ? 'carrier_returned' : body.shipmentStatusCode === 'DEX' ? 'carrier_failed' : 'carrier_update',
+          title: delivered ? 'تم التسليم' : body.shipmentStatusCode === 'DEX' ? 'تعذر التسليم' : returned ? 'مرتجع' : 'معلومة جديدة من شركة التوصيل',
+          body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[body.shipmentStatusCode] || body.shipmentStatusCode}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
           url: '/shipments', tag: `shipment-${whCode}-${body.shipmentStatusCode}`,
-          entity: 'shipment', entityId: whCode,
-          dedupeKey: `carrier-wh:${whCode}:${body.shipmentStatusCode}:${Math.floor(Date.now() / 600000)}`,
+          entity: whOrderId ? 'order' : 'shipment', entityId: whOrderId || whCode,
+          dedupeKey: `carrier:${whCode}:${body.shipmentStatusCode}`,
           roles: ['admin', 'confirmation'],
         });
       }
@@ -4575,8 +4596,10 @@ const server = createServer(async (req, res) => {
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
       if (count > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-        body: `${count} طلبية صارت «${status || 'بدون حالة'}»`, url: '/orders',
-        tag: 'order-status', actorId: user.id });
+        body: count === 1 ? `طلبية #${changed[0].id} صارت «${status || 'بدون حالة'}»` : `${count} طلبية صارت «${status || 'بدون حالة'}»`,
+        url: '/orders', tag: 'order-status', actorId: user.id,
+        entity: count === 1 ? 'order' : '', entityId: count === 1 ? changed[0].id : '',
+        dedupeKey: `bulk-status:${status}:${changed.map((c) => c.id).join(',')}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE type='status'").get().m}` });
       // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
       pushOrdersToSheet(changed);
       return sendJson(res, 200, { ok: true, count, skipped });
@@ -4755,6 +4778,7 @@ const server = createServer(async (req, res) => {
       if (status !== order.status) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
         body: `طلبية #${order.id}: «${order.status || 'بدون حالة'}» ← «${status || 'بدون حالة'}»`,
         url: '/orders', tag: `order-status-${order.id}`, entity: 'order', entityId: order.id,
+        dedupeKey: `order-status:${order.id}:${db.prepare("SELECT COALESCE(MAX(id),0) AS m FROM order_events WHERE order_id=? AND type='status'").get(order.id).m}`,
         actorId: user.id });
       runCrmAutomations(true);
       refreshPhoneProfiles(db);
@@ -4887,10 +4911,7 @@ const server = createServer(async (req, res) => {
       }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
-      if (result.inserted > 0) notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
-        body: `دخلت ${result.inserted} طلبية جديدة من الشيت`, url: '/orders', tag: 'new-orders' });
-      if (result.statusChanged > 0) notifyEvent({ type: 'order_status', title: 'تغيّرت حالة طلب',
-        body: `${result.statusChanged} طلبية صارت مؤكدة من الشيت`, url: '/orders', tag: 'sheet-confirmed' });
+      notifySheetOrders(result, 'الشيت');
       setSetting(db, 'directSheetLastSyncAt', nowIso());
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
       return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد`

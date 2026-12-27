@@ -41,7 +41,7 @@ const index = html['index.html'];
 const requiredIds = ['boot', 'boot-title', 'boot-skeleton', 'auth', 'auth-title',
   'auth-subtitle', 'auth-roles', 'auth-form', 'auth-full-name', 'auth-username',
   'auth-password', 'auth-error', 'auth-submit', 'app', 'sidebar', 'nav',
-  'user-box', 'logout', 'scrim', 'main', 'dorvilo-bar', 'current-page',
+  'scrim', 'main', 'dorvilo-bar', 'current-page',
   'page-title', 'content', 'modal-root', 'toast-root'];
 const missingIds = requiredIds.filter((id) => !index.includes(`id="${id}"`));
 check('index.html: كل معرفات الإقلاع والدخول موجودة', missingIds.length === 0,

@@ -48,4 +48,12 @@ check('أدوات العامل باقية داخل بطاقته',
   && seg.includes('worker-details') && seg.includes('toggle-user')
   && seg.includes('pass-user') && seg.includes('del-user'));
 
+check('ستايل التاب كامل: إضافة وبطاقات وحقول وقائمة منتجات وأزرار متناسقة',
+  css.includes('.dorvilo-members{display:grid')
+  && css.includes('.member-add-grid{display:grid')
+  && css.includes('.member-cards{display:grid')
+  && css.includes('.member-work-grid{display:grid')
+  && css.includes('.prod-dropdown-menu{position:absolute')
+  && css.includes('.member-actions{display:flex;flex-wrap:wrap')
+  && css.includes('.member-notebook-cover{margin:-18px -18px 14px'));
 console.log(`members-notebooks: ${checks} checks passed`);

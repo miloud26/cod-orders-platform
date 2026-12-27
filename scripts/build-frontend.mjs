@@ -21,7 +21,7 @@ const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
 if (!VERSION) throw new Error('server version not found');
 const stampAssets = (s) => s
   .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup)\.js\?v=)\d+/g, `$1${VERSION}`)
-  .replace(/(styles\.css\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/((?:styles|brand|brand-dark)\.css\?v=)\d+/g, `$1${VERSION}`)
   .replace(/korvex-shell-v\d+/g, `korvex-shell-v${VERSION}`);
 
 // إزالة تعليقات CSS مع احترام السلاسل النصية

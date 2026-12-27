@@ -1,0 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
+const index = readFileSync(join(ROOT, 'frontend-src/index.html'), 'utf8');
+let fails = 0;
+const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
+check('لا إيقاف/تجربة/تفعيل إشعارات في الواجهة', !/إيقاف الإشعارات|إشعار تجريبي|تفعيل الإشعارات|pwa-off|pwa-test|pwa-on/.test(app));
+check('لا خروج في الشريط الجانبي', !index.includes('id="logout"') && !index.includes('تسجيل الخروج'));
+check('الخروج باقٍ أسفل الإعدادات فقط', app.includes('settings-logout-card') && app.includes('data-logout'));
+check('الإشعارات تُفعّل تلقائيًا عند الدخول', app.includes('renderNav(); renderPwaActions(); void enableNotificationsAutomatically();'));
+check('طلب إذن واشتراك Push تلقائيًا', app.includes('Notification.requestPermission()') && app.includes("api('/api/push/subscribe'") && app.includes('pushManager.subscribe'));
+check('اشتراك حساب سابق ينتقل للداخل الآن', app.includes('err.status !== 409') && app.includes('subscription.unsubscribe()'));
+check('الشريط الجانبي بلا فراغ عند غياب التثبيت', app.includes("foot.hidden = !deferredInstallPrompt"));
+if (fails) process.exit(1);

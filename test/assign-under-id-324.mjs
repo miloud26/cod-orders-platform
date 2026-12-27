@@ -16,6 +16,6 @@ check('في الطلبات والتتبع تحت زري حذف وتتبع', (app
   && !app.includes('${shipAssignHtml(x)}</td>'));
 check('الاختيار يحفظ فورًا عبر نقطة الإسناد', app.includes('api(`/api/orders/${id}/assign`') && app.includes('body: { workerId }') && app.includes('is-current'));
 check('إغلاق بالضغط خارجها وEscape', app.includes("if (!e.target.closest('.assign-box')) closeAll()") && app.includes("e.key === 'Escape'"));
-check('الاسم فقط بلا مربع محيط وبلا زر واضح', css.includes('.assign-box{width:100%;min-width:168px}') && css.includes('.assign-opt{width:100%;min-height:42px') && css.includes('.ship-actions .assign-box{flex-basis:100%') && css.includes('.assign-name{display:inline-flex;align-items:center;padding:2px 0;border:0;border-radius:0;background:transparent;box-shadow:none') && !css.includes('.assign-chev') && !app.includes('assign-chev') && !css.includes('.assign-sel'));
+check('الاسم فقط بلا مربع محيط وبلا زر واضح', css.includes('.assign-box{width:auto;min-width:0;text-align:center}') && css.includes('.assign-opt{width:100%;min-height:42px') && css.includes('.ship-actions .assign-box{flex-basis:100%') && css.includes('.assign-name{display:inline-flex;align-items:center;padding:2px 0;border:0;border-radius:0;background:transparent;box-shadow:none') && !css.includes('.assign-chev') && !app.includes('assign-chev') && !css.includes('.assign-sel'));
 console.log(`${n - bad}/${n} assign-under-id-324`);
 process.exit(bad ? 1 : 0);

@@ -1,0 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
+const index = readFileSync(join(ROOT, 'frontend-src/index.html'), 'utf8');
+const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
+let fails = 0;
+const check = (name, ok) => { console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) fails++; };
+check('health v331+', /version: 33\d/.test(server));
+check('لا اسم/معرف/بروفيل ولا خروج في الجانب', !index.includes('id="user-box"') && !index.includes('id="logout"') && !app.includes('user-avatar-letter'));
+check('الخروج أسفل الإعدادات', app.includes('settings-logout-card') && app.includes('data-logout'));
+check('جرس الإشعارات 🔔 بعدد غير المقروء في الأعلى', app.includes('data-notif-bell') && app.includes('🔔') && app.includes('unreadNotificationRows().length'));
+check('اعلانات الشركة 📢 لا جرس', app.includes('data-annonces-link') && app.includes('📢'));
+check('الضغط على الجرس يفتح قائمة الإشعارات', app.includes('openNotificationsPanel'));
+if (fails) process.exit(1);

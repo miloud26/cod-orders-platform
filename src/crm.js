@@ -45,6 +45,21 @@ export function ensureCrmTables(db){
         .run('annoncesBadgePurge20261227',JSON.stringify({purged,at:new Date().toISOString()}));
     }
   }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
+  // تنظيف مرة واحدة (2026-12-27): نفس الطلبية ظهرت «جديدة» عشر مرات
+  // لأن إشعارات الشيت/الحالة كانت بلا مفتاح ثابت. تُحذف النسخ غير
+  // المقروءة المكررة حرفيًا (نفس صاحبها ونوعها وعنوانها ونصها)
+  // ويبقى أحدثها واحدًا فقط.
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const doneDup=db.prepare('SELECT value FROM settings WHERE key=?').get('notifDupPurge20261227');
+    if(!doneDup){
+      const purged=db.prepare(`DELETE FROM notifications WHERE read_at IS NULL AND id NOT IN (
+        SELECT MAX(id) FROM notifications WHERE read_at IS NULL
+        GROUP BY COALESCE(user_id,-1), role, type, title, body)`).run().changes;
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('notifDupPurge20261227',JSON.stringify({purged,at:new Date().toISOString()}));
+    }
+  }catch{/* التنظيف لا يكسر الإقلاع */}
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,
