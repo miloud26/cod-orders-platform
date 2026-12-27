@@ -734,6 +734,63 @@ export function zeroConf004DeliveredBeforeToday(db) {
 // غير موثوق إن مرتجعات>=2 ونسبة الاستلام<50% أو ملغاة>=3؛
 // وفي إن مستلمة>=3 ونسبة الاستلام>=80%.
 const phoneProfileCache = new WeakMap();
+// سجل نتائج التوصيل الدائم لكل رقم (v391): المستلمة DTR والمرتجعة
+// RTS/OTR/RCV/RTRN/RJCT تُسجَّل في phone_outcome_history بمفتاح
+// الشحنة مرة واحدة، من الشحنات المحلية وشحنات الشركة معًا، فلا
+// تتكرر الشحنة الواحدة ولا تضيع نتيجتها إن حُذفت لاحقًا. يُزامَن
+// عند كل حساب ملفات، فما كان موجودًا في القاعدة يُبنى عليه من الآن.
+export const RETURNED_SHIP_CODES = ['RTS', 'OTR', 'RCV', 'RTRN', 'RJCT'];
+export const shipOutcome = (code) => code === 'DTR' ? 'delivered'
+  : RETURNED_SHIP_CODES.includes(code || '') ? 'returned' : '';
+export function ensurePhoneOutcomeHistory(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_outcome_history (
+    outcome_key TEXT PRIMARY KEY, phone TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL, status_code TEXT NOT NULL DEFAULT '',
+    shipment_code TEXT NOT NULL DEFAULT '', order_id INTEGER,
+    attributed_worker_id INTEGER, event_at TEXT,
+    recorded_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_phone ON phone_outcome_history(phone)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_order ON phone_outcome_history(order_id)');
+}
+export function syncPhoneOutcomeHistory(db) {
+  ensurePhoneOutcomeHistory(db);
+  const now = nowIso();
+  const up = db.prepare(`INSERT INTO phone_outcome_history
+    (outcome_key,phone,outcome,status_code,shipment_code,order_id,attributed_worker_id,event_at,recorded_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(outcome_key) DO UPDATE SET
+      phone=CASE WHEN excluded.phone<>'' THEN excluded.phone ELSE phone_outcome_history.phone END,
+      outcome=excluded.outcome, status_code=excluded.status_code,
+      order_id=COALESCE(excluded.order_id, phone_outcome_history.order_id),
+      attributed_worker_id=COALESCE(excluded.attributed_worker_id, phone_outcome_history.attributed_worker_id),
+      event_at=COALESCE(excluded.event_at, phone_outcome_history.event_at),
+      updated_at=excluded.updated_at
+    WHERE phone_outcome_history.outcome<>excluded.outcome
+       OR phone_outcome_history.status_code<>excluded.status_code
+       OR (excluded.phone<>'' AND phone_outcome_history.phone<>excluded.phone)`);
+  let recorded = 0;
+  try {
+    for (const s of db.prepare(`SELECT s.code, s.order_id, s.status_code, s.updated_at, o.phone
+      FROM shipments s LEFT JOIN orders o ON o.id=s.order_id`).all()) {
+      const outcome = shipOutcome(s.status_code); if (!outcome) continue;
+      const phone = normalizePhone(s.phone); if (!phone && !s.code) continue;
+      recorded += up.run(s.code ? `ship:${s.code}` : `order:${s.order_id}`, phone, outcome,
+        s.status_code, s.code || '', s.order_id || null, null, s.updated_at || null, now, now).changes;
+    }
+  } catch { /* لا جدول شحنات في قاعدة قديمة */ }
+  try {
+    try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
+    for (const s of db.prepare(`SELECT code, ref_number, status_code, recipient_mobile,
+      attributed_worker_id, delivered_or_returned_date, updated_at FROM company_shipments`).all()) {
+      const outcome = shipOutcome(s.status_code); if (!outcome || !s.code) continue;
+      const phone = normalizePhone(s.recipient_mobile);
+      const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number || ''))?.[1] || 0) || null;
+      recorded += up.run(`ship:${s.code}`, phone, outcome, s.status_code, s.code, refId,
+        s.attributed_worker_id || null, s.delivered_or_returned_date || s.updated_at || null, now, now).changes;
+    }
+  } catch { /* لا جدول شركة في قاعدة قديمة */ }
+  return recorded;
+}
 function phoneProfileSignature(db) {
   try {
     const o = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(id),0) ids, COALESCE(MAX(updated_at),'') maxu,
@@ -748,7 +805,10 @@ function phoneProfileSignature(db) {
         +LENGTH(COALESCE(description,''))+LENGTH(COALESCE(company_created_at,''))),0) lens
       FROM company_shipments`).get();
     const changes = db.prepare('SELECT total_changes() AS n').get().n;
-    return [changes,o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens].join('|');
+    let ledger = '';
+    try { const l = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') maxu FROM phone_outcome_history`).get();
+      ledger = `${l.n}|${l.maxu}`; } catch { /* الجدول يُنشأ عند أول مزامنة */ }
+    return [changes,o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens,ledger].join('|');
   } catch { return ''; }
 }
 export function refreshPhoneProfiles(db, { workerId = null } = {}) {
@@ -760,6 +820,9 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
   const signature = scoped ? '' : phoneProfileSignature(db);
   const cached = phoneProfileCache.get(db);
   if (signature && cached?.signature === signature) return cached.profiles;
+  // تتبع النتائج من الآن: كل مستلمة/مرتجعة تُسجَّل في سجل الرقم
+  // الدائم قبل الحساب، والنسبة تُحسب من السجل وحده فلا تتكرر ولا تضيع.
+  syncPhoneOutcomeHistory(db);
   const orders = db.prepare(`SELECT id, phone, customer_name, product, status, day, created_at, wilaya, commune,
       assigned_to_id, worked_by_id, confirmed_by_id
     FROM orders ORDER BY id ASC`).all()
@@ -778,10 +841,6 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
     const c = get(phone); c.total++;
     if (o.customer_name) c.names.add(o.customer_name);
     const ship = shipByOrder.get(o.id);
-    const delivered = ship?.status_code === 'DTR';
-    const returned = ['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '');
-    if (delivered) c.delivered++;
-    if (returned) c.returned++;
     if (String(o.status || '').includes('ملغ')) c.cancelled++;
     if (isConfirmedStatus(o.status)) c.confirmed++;
     c.products[o.product] = (c.products[o.product] || 0) + 1;
@@ -796,17 +855,25 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
       if (!s.code || shipCodes.has(s.code)) continue;
       if (scoped && Number(s.attributed_worker_id) !== Number(workerId)) continue;
       const phone = normalizePhone(s.recipient_mobile); if (!phone) continue;
-      const delivered = s.status_code === 'DTR';
-      const returned = ['RTS','OTR','RCV','RTRN','RJCT'].includes(s.status_code || '');
-      if (!delivered && !returned) continue;
+      if (!shipOutcome(s.status_code)) continue;
       const c = get(phone);
       if (s.recipient_name) c.names.add(s.recipient_name);
-      if (delivered) c.delivered++; else c.returned++;
       c.history.push({ id: null, product: s.sheet_product_name || s.description || '', status: '',
         day: String(s.company_created_at || '').slice(0, 10), wilaya: '', commune: '',
         shipStatus: s.status_code, code: s.code });
     }
   } catch { /* جدول شركة غير موجود في قاعدة قديمة */ }
+  // المستلمة/المرتجعة من سجل الرقم الدائم وحده: كل نتيجة مسجلة مرة
+  // واحدة، والعامل يرى نتائج طلبياته/شحناته وحده بلا تسريب غيره.
+  const workerOrderIds = scoped ? new Set(orders.map((o) => o.id)) : null;
+  for (const r of db.prepare('SELECT phone, outcome, order_id, attributed_worker_id FROM phone_outcome_history').all()) {
+    const phone = normalizePhone(r.phone); if (!phone) continue;
+    if (scoped && Number(r.attributed_worker_id) !== Number(workerId)
+      && !(r.order_id && workerOrderIds.has(r.order_id))) continue;
+    const c = get(phone);
+    if (r.outcome === 'delivered') c.delivered++;
+    else if (r.outcome === 'returned') c.returned++;
+  }
   const up = db.prepare(`INSERT INTO phone_profiles(phone,names,total_orders,delivered,returned,cancelled,confirmed,delivery_rate,flag,duplicates,history,last_order_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET names=excluded.names,total_orders=excluded.total_orders,
     delivered=excluded.delivered,returned=excluded.returned,cancelled=excluded.cancelled,confirmed=excluded.confirmed,

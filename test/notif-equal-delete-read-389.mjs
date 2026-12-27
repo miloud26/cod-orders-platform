@@ -97,7 +97,7 @@ ok(db2.prepare("SELECT COUNT(*) c FROM notifications WHERE body='طلبية #21'
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const monitor = readFileSync(new URL('../src/work-monitor.js', import.meta.url), 'utf8');
-ok(server.includes('version: 390'), 'health v389');
+ok(server.includes('version: 391'), 'health v389');
 ok(server.includes('createNotificationBothRoles(db,')
   && !server.includes('Number(uid) !== Number(event.actorId'),
   'الخادم يسجل النسختين ولا يستبعد صاحب الإجراء');

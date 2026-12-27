@@ -591,6 +591,19 @@ db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
   delivery_rate REAL, flag TEXT NOT NULL DEFAULT '', duplicates TEXT NOT NULL DEFAULT '[]',
   history TEXT NOT NULL DEFAULT '[]', last_order_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
 )`);
+// سجل دائم لنتائج التوصيل لكل رقم هاتف (v391): كل طلبية/شحنة وصلت
+// «مستلمة» أو «مرتجعة» تُسجَّل هنا مرة واحدة بمفتاح شحنتها، فتبقى
+// نسبة موثوقية الرقم محفوظة حتى لو حُذفت الشحنة أو الطلبية لاحقًا،
+// ويبدأ التتبع من الآن ويُبنى عليه ما يأتي.
+db.exec(`CREATE TABLE IF NOT EXISTS phone_outcome_history (
+  outcome_key TEXT PRIMARY KEY, phone TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL, status_code TEXT NOT NULL DEFAULT '',
+  shipment_code TEXT NOT NULL DEFAULT '', order_id INTEGER,
+  attributed_worker_id INTEGER, event_at TEXT,
+  recorded_at TEXT NOT NULL, updated_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_phone ON phone_outcome_history(phone)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_phone_outcome_order ON phone_outcome_history(order_id)');
 db.exec(`CREATE TABLE IF NOT EXISTS worker_account_resets (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
   user_code TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '',
