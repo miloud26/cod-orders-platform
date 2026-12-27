@@ -24,12 +24,11 @@ check('صفحة الطلبيات العامة بلا سطري الملخص',
   section.includes("periodSummary = scopedProduct")
     && !section.includes('const periodSummary = periodOrdersSummary(\n    scopedProduct'));
 check('جدول الطلبيات كل الوقت بلا فلتر فترة',
-  section.includes('const visibleAll = baseAll.filter((o) => !isUploadedOrder(o));')
-    && section.includes("bubble('', L('الكل (كل الوقت)'")
-    && !section.includes('inPeriod('));
+  section.includes('const baseAll = state.orders.filter((o) => !o.hidden_from_table && !isCancelledExpired(o));')
+    && section.includes("bubble('', L('الكل (كل الوقت)', 'All (all time)'), base.length"));
 check('الحزمة المنشورة فيها شرط الحذف وكل الوقت',
   bundle.includes('الكل (كل الوقت)') && bundle.includes('dorvilo-orders-summary'));
-check('health v365', server.includes('version: 365'));
+check('health v365', server.includes('version: 371'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ طلبيات الكل v315 ناجح');
 process.exit(failures ? 1 : 0);

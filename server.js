@@ -18,6 +18,7 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, automationRules, updateAutomationRule, runAutomations, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
+import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES } from './src/work-monitor.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
 // في تعديل منطقة الطلبية ولا تُقبل عند الحفظ أو الرفع.
@@ -832,6 +833,34 @@ function runCrmAutomations(force=false){
     return result;
   }catch(e){console.warn('تعذرت أتمتة CRM:',e.message);return null;}
 }
+// مراقبة العمل لحظة بلحظة (ميلود 2026-12-27): تُقيَّم كل دقيقة
+// بمؤقت الأتمتة ومع نبضة الحضور/bootstrap. إشعارات المنصة تُنشأ
+// بمفاتيح ثابتة، وتيليغرام لا يُختم مرسلًا إلا بعد نجاح إرساله فعلًا
+// حتى لا يضيع إن لم يكن مربوطًا بعد؛ وبعد نهاية العمل لا شيء منها.
+const workMonitorTelegramAttempts = new Map();
+function workMonitorState(user = null) {
+  try {
+    autoHideCancelledOrders(db);
+    const state = evaluateWorkMonitor(db, { user, presence: presenceSeen, workspaceId: activeWorkspaceId });
+    for (const event of state.telegramEvents || []) {
+      if (activeWorkspaceId !== 1 || workMonitorTelegramSent(db, event.key)) continue;
+      const last = workMonitorTelegramAttempts.get(event.key) || 0;
+      if (Date.now() - last < 5 * 60 * 1000) continue;
+      workMonitorTelegramAttempts.set(event.key, Date.now());
+      void sendTelegramNotification(`${event.title}\n${event.body}`).then((r) => {
+        if (r.sent) claimWorkMonitorTelegram(db, event);
+      }).catch(() => {});
+    }
+    const { telegramEvents, ...safe } = state;
+    return { ...safe, telegramConfigured: activeWorkspaceId === 1
+      && !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) };
+  } catch (e) {
+    console.warn('تعذّرت مراقبة العمل:', e.message);
+    return { config: getWorkMonitorConfig(db), active: false, serverNow: nowIso(),
+      priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, popups: [], counts: {},
+      telegramConfigured: false };
+  }
+}
 async function notifyAllChannels(event){
   createNotification(db,{userId:event.userId||null,role:event.role||'',type:event.type||'info',title:event.title,body:event.body||'',url:event.url||'/overview',entity:event.entity||'',entityId:event.entityId||'',dedupeKey:event.dedupeKey||''});
   // الإشعارات داخل المنصة فقط بأمر ميلود: لا Push على الحاسوب أبدًا.
@@ -1000,6 +1029,8 @@ function publicSettings() {
     // وحسابات التطبيقات تُدار من قسم التطبيقات حتى لا تختلط القائمتان
     legacyAdAccounts: [...new Set(adAccounts.map((a) => String(a).replace(/^act_/, '')))],
     metaApps,
+    workMonitor: getWorkMonitorConfig(db),
+    workMonitorTimezones: WORK_MONITOR_TIMEZONES,
     metaConfigured: !!((activeWorkspaceId === 1 && (process.env.MetaToken || process.env.META_ACCESS_TOKEN))
       || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
   };
@@ -1046,6 +1077,7 @@ function confirmationSettings() {
     sheetName: full.sheetName, sheetConfigured: full.sheetConfigured,
     deliveryConfigured: full.deliveryConfigured,
     linkedDeliveryCompanies: full.linkedDeliveryCompanies,
+    workMonitor: full.workMonitor, workMonitorTimezones: full.workMonitorTimezones,
     // الدراسات بما يحتاجه جدول الطلبات فقط: الاسم والكلمات والمقاسات/الألوان،
     // بلا جملة ولا مخزون ولا كلمات إعلانات.
     studies: [],
@@ -3057,6 +3089,7 @@ async function runAutomaticCrmAutomations() {
     await syncDbFromTurso(30000);
     const before = totalChanges(db);
     runCrmAutomations();
+    workMonitorState(null);
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
       await backupDb();
@@ -3503,7 +3536,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 370 });
+      return sendJson(res, 200, { ok: true, version: 371 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4477,7 +4510,7 @@ const server = createServer(async (req, res) => {
       // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
       checkDeferredDueNotifications();
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}`;
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}|wm${Math.floor(Date.now()/60000)}`;
       const bootHit = bootstrapCache.get(bootKey);
       // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
       // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
@@ -4523,6 +4556,7 @@ const server = createServer(async (req, res) => {
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
         workers: ['admin','confirmation'].includes(user.role) ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id").all().map((w) => isConfirmation(user) ? publicPerson({ id: w.id, username: w.username, full_name: w.full_name, person_code: w.person_code, worker_code: w.worker_code, active: w.active }) : publicPerson(w)) : [],
         notifications: listNotifications(db,user,50), callbacksDue: dueCallbacks(db,user),
+        workMonitor: workMonitorState(user),
         // فروقات المالية حُذفت من الواجهة، فلا تُحسب ولا تُرسل مع كل تحميل
         financeDiscrepancies: [],
       };
@@ -4813,13 +4847,17 @@ const server = createServer(async (req, res) => {
       if (status === CONFIRMED_DEFERRED_STATUS && !bulkDeferredAt) {
         return fail(res, 400, 'اختر متى تُرفع الطلبية المؤكدة المؤجلة إلى شركة التوصيل');
       }
+      const bulkCallbackAt = status === 'مؤجلة' ? parseDeferredUploadAt(body.callback_at) : null;
+      if (status === 'مؤجلة' && !bulkCallbackAt) {
+        return fail(res, 400, 'اختر تاريخ إعادة الاتصال المتفق عليه مع الزبون');
+      }
       let count = 0; const skipped = []; const changed = [];
       db.exec('BEGIN');
       try { for (const id of ids) {
         const before = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
         // ذات شحنة فعلية مجمّدة عند مرفوعة: لا خروج جماعي منها.
         // مؤكدة مؤجلة بنفس الحالة تُحدَّث بموعدها الجديد فقط.
-        if (!before || (before.status === status && status !== CONFIRMED_DEFERRED_STATUS) || orderCarrierShipment(id)) { skipped.push(id); continue; }
+        if (!before || (before.status === status && status !== CONFIRMED_DEFERRED_STATUS && status !== 'مؤجلة') || orderCarrierShipment(id)) { skipped.push(id); continue; }
         const at = nowIso();
         const confirmTransition = isConfirmedStatus(status) && !isConfirmedStatus(before.status);
         const leavingConfirm = !isConfirmedStatus(status) && isConfirmedStatus(before.status);
@@ -4828,19 +4866,19 @@ const server = createServer(async (req, res) => {
           confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
           cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
           manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
-          deferred_upload_at=?,
+          deferred_upload_at=?, callback_at=?,
           hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
           updated_at=? WHERE id=?`)
           .run(status, (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, at, leavingConfirm ? 1 : 0,
             leavingConfirm ? 1 : 0, isCancelledStatus(status) ? 1 : 0, at,
             status === MANUAL_UPLOADED_STATUS ? 1 : 0, at,
             status !== MANUAL_UPLOADED_STATUS && before.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
-            bulkDeferredAt,
+            bulkDeferredAt, bulkCallbackAt,
             (!isCancelledStatus(status) && isCancelledStatus(before.status)) ? 1 : 0, at, id);
         count++; changed.push({ ...before, status });
         markWorked(db,id,user,status,confirmTransition);
         scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
-        addEvent(db, id, { type: 'status', from: before.status || '', to: status, source: 'bulk', actor: user });
+        addEvent(db, id, { type: 'status', from: before.status || '', to: status, source: 'bulk', actor: user, note: status === 'مؤجلة' && bulkCallbackAt ? `إعادة الاتصال: ${bulkCallbackAt}` : '' });
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
@@ -4943,6 +4981,14 @@ const server = createServer(async (req, res) => {
       if (status === CONFIRMED_DEFERRED_STATUS && !deferredUploadAt) {
         return fail(res, 400, 'اختر متى تُرفع الطلبية المؤكدة المؤجلة إلى شركة التوصيل');
       }
+      // «مؤجلة» غير المؤكدة: بوب أب تاريخ إعادة الاتصال المتفق عليه
+      // مع الزبون إلزامي عند تغيير الحالة إليها، ويُخزن في القاعدة.
+      let callbackAt = status === 'مؤجلة'
+        ? (body.callback_at !== undefined ? parseDeferredUploadAt(body.callback_at) : (order.callback_at || null))
+        : null;
+      if (status === 'مؤجلة' && !callbackAt) {
+        return fail(res, 400, 'اختر تاريخ إعادة الاتصال المتفق عليه مع الزبون');
+      }
       const calls = body.calls !== undefined ? String(body.calls ?? '').slice(0, 100) : order.calls;
       const notes = body.notes !== undefined ? String(body.notes ?? '').slice(0, 500) : order.notes;
       const orderNotes = body.order_notes !== undefined ? String(body.order_notes ?? '').slice(0, 2000) : (order.order_notes || '');
@@ -5024,7 +5070,7 @@ const server = createServer(async (req, res) => {
         confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
         manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
-        deferred_upload_at=?,
+        deferred_upload_at=?, callback_at=?,
         hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
         updated_at=? WHERE id=?`)
         .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId,
@@ -5033,7 +5079,7 @@ const server = createServer(async (req, res) => {
           !isCancelledStatus(status) ? 1 : 0,
           status === MANUAL_UPLOADED_STATUS && status !== order.status ? 1 : 0, patchAt,
           status !== MANUAL_UPLOADED_STATUS && order.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
-          deferredUploadAt,
+          deferredUploadAt, callbackAt,
           (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
           patchAt, order.id);
       if (price !== (order.price ?? null) || zoneDelevery !== (order.delevery ?? null) || zoneTotal !== order.total) {
@@ -5050,7 +5096,11 @@ const server = createServer(async (req, res) => {
       if (quantity !== order.quantity) addEvent(db, order.id, { type: 'quantity', from: String(order.quantity), to: String(quantity), source: 'manual', actor: user });
       if (variant !== (order.variant || '')) addEvent(db, order.id, { type: 'variant', from: order.variant || '', to: variant, source: 'manual', actor: user });
       if (status !== order.status) addEvent(db, order.id, { type: 'status', from: order.status, to: status, source: 'manual', actor: user,
-        note: status === CONFIRMED_DEFERRED_STATUS && deferredUploadAt ? `الرفع إلى شركة التوصيل: ${deferredUploadAt}` : '' });
+        note: status === CONFIRMED_DEFERRED_STATUS && deferredUploadAt ? `الرفع إلى شركة التوصيل: ${deferredUploadAt}` : status === 'مؤجلة' && callbackAt ? `إعادة الاتصال: ${callbackAt}` : '' });
+      else if (status === 'مؤجلة' && callbackAt !== (order.callback_at || null)) {
+        addEvent(db, order.id, { type: 'status', from: status, to: status, source: 'manual', actor: user,
+          note: `تغيّر موعد إعادة الاتصال: ${callbackAt}` });
+      }
       else if (status === CONFIRMED_DEFERRED_STATUS && deferredUploadAt !== (order.deferred_upload_at || null)) {
         addEvent(db, order.id, { type: 'status', from: status, to: status, source: 'manual', actor: user,
           note: `تغيّر موعد الرفع إلى شركة التوصيل: ${deferredUploadAt}` });
@@ -5579,7 +5629,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 370, forceRefresh: forceRefreshSignal() });
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 371, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---
@@ -5939,6 +5989,12 @@ const server = createServer(async (req, res) => {
       if (activeWorkspaceId > 1 && body.serviceAccountPath !== undefined) {
         return fail(res, 403, 'حساب خدمة Google للمنصة الرئيسية فقط، استعمل Apps Script الخاص بك');
       }
+      let workMonitorCfg = null;
+      if (body.workMonitor !== undefined) {
+        if (!isPlainObject(body.workMonitor)) return fail(res, 400, 'إعدادات وقت العمل غير صالحة');
+        workMonitorCfg = normalizeWorkMonitorConfig(body.workMonitor);
+        if (workMonitorCfg.error) return fail(res, 400, workMonitorCfg.error);
+      }
       if (body.webhookSecret && String(body.webhookSecret).length < 32) {
         return fail(res, 400, 'سر webhook يجب أن يكون 32 حرفًا على الأقل');
       }
@@ -5970,6 +6026,7 @@ const server = createServer(async (req, res) => {
         await testClient.login();
       }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
+      if (workMonitorCfg) saveWorkMonitorConfig(db, workMonitorCfg);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
         if (body[key] !== undefined) { setSetting(db, key + 'Enc', encryptSecret(APP_SECRET, body[key])); setSetting(db, key, ''); }
       }
@@ -5985,7 +6042,7 @@ const server = createServer(async (req, res) => {
       }
       const changedSettingKeys = Object.keys(body).filter((k) => [
         ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
-        'accuratessPassword', 'productWeights', 'studies', 'adAccounts',
+        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor',
       ].includes(k));
       if (changedSettingKeys.length) {
         logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));

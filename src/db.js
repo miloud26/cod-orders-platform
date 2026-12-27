@@ -341,7 +341,9 @@ for (const [col, type] of [['channel_id','INTEGER'],['channel_name',"TEXT NOT NU
   // لحظة تعليم «تم الرفع يدويًا»: تُحسب بها في المرفوعة بتاريخ رفعها كالرفع الفعلي
   ['manual_uploaded_at','TEXT'],
   // موعد رفع «مؤكدة مؤجلة» إلى شركة التوصيل كما اختاره المستخدم
-  ['deferred_upload_at','TEXT']]) {
+  ['deferred_upload_at','TEXT'],
+  // موعد إعادة الاتصال المتفق عليه عند حالة «مؤجلة» غير المؤكدة
+  ['callback_at','TEXT']]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`); } catch { /* موجود */ }
 }
 try { db.exec("ALTER TABLE payouts ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); } catch { /* موجود */ }

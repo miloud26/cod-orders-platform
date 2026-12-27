@@ -1,0 +1,313 @@
+import { getSetting, setSetting } from './db.js';
+import { canonicalOrderStatus, createNotification, ensureCrmTables } from './crm.js';
+
+export const WORK_MONITOR_DEFAULTS = Object.freeze({
+  start: '09:00', end: '19:00', timezone: 'Africa/Algiers',
+});
+export const WORK_MONITOR_TIMEZONES = [
+  'Africa/Algiers','Africa/Tripoli','Africa/Tunis','Africa/Casablanca','Africa/Cairo',
+  'Europe/Paris','Europe/London','Europe/Berlin','Europe/Madrid','Europe/Rome',
+  'Asia/Dubai','Asia/Riyadh','Asia/Qatar','Asia/Kuwait','Asia/Baghdad','Asia/Beirut',
+  'America/New_York','America/Chicago','America/Denver','America/Los_Angeles','UTC',
+];
+const OTHER_STATUSES = ['خارج التغطية','مغلق','خارج الخدمة','لم يتم الرد'];
+const parseTime = (v) => {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v || '').trim());
+  return m ? { text: `${m[1]}:${m[2]}`, minutes: Number(m[1]) * 60 + Number(m[2]) } : null;
+};
+export function validWorkTimezone(v) {
+  try { new Intl.DateTimeFormat('en', { timeZone: String(v || '') }).format(); return true; }
+  catch { return false; }
+}
+export function normalizeWorkMonitorConfig(input = {}) {
+  const start = parseTime(input.start ?? input.workStart);
+  const end = parseTime(input.end ?? input.workEnd);
+  const timezone = String(input.timezone ?? input.workTimezone ?? '').trim();
+  if (!start || !end) return { error: 'وقت بداية العمل ونهايته يجب أن يكونا بصيغة HH:MM' };
+  if (end.minutes <= start.minutes) return { error: 'نهاية وقت العمل يجب أن تكون بعد بدايته في اليوم نفسه' };
+  if (!validWorkTimezone(timezone)) return { error: 'المنطقة الزمنية غير صالحة' };
+  return { start: start.text, end: end.text, timezone };
+}
+export function getWorkMonitorConfig(db) {
+  const raw = {
+    start: getSetting(db, 'workMonitorStart', WORK_MONITOR_DEFAULTS.start),
+    end: getSetting(db, 'workMonitorEnd', WORK_MONITOR_DEFAULTS.end),
+    timezone: getSetting(db, 'workMonitorTimezone', WORK_MONITOR_DEFAULTS.timezone),
+  };
+  const cfg = normalizeWorkMonitorConfig(raw);
+  return cfg.error ? { ...WORK_MONITOR_DEFAULTS } : cfg;
+}
+export function saveWorkMonitorConfig(db, input) {
+  const cfg = normalizeWorkMonitorConfig(input);
+  if (cfg.error) return cfg;
+  setSetting(db, 'workMonitorStart', cfg.start);
+  setSetting(db, 'workMonitorEnd', cfg.end);
+  setSetting(db, 'workMonitorTimezone', cfg.timezone);
+  return cfg;
+}
+
+const dtfCache = new Map();
+function formatter(timezone) {
+  if (!dtfCache.has(timezone)) dtfCache.set(timezone, new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }));
+  return dtfCache.get(timezone);
+}
+export function zonedParts(date, timezone) {
+  const parts = Object.fromEntries(formatter(timezone).formatToParts(date)
+    .filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+  return { year: parts.year, month: parts.month, day: parts.day,
+    hour: parts.hour % 24, minute: parts.minute, second: parts.second || 0 };
+}
+function zonedToUtc({ year, month, day, hour = 0, minute = 0, second = 0 }, timezone) {
+  let guess = Date.UTC(year, month - 1, day, hour, minute, second);
+  for (let i = 0; i < 3; i++) {
+    const p = zonedParts(new Date(guess), timezone);
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    const diff = Date.UTC(year, month - 1, day, hour, minute, second) - asUtc;
+    if (!diff) break;
+    guess += diff;
+  }
+  return new Date(guess);
+}
+const addLocalDays = ({ year, month, day }, days) => {
+  const d = new Date(Date.UTC(year, month - 1, day + days));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+};
+function workWindow(localDay, cfg) {
+  const s = parseTime(cfg.start), e = parseTime(cfg.end);
+  return {
+    start: zonedToUtc({ ...localDay, hour: Math.floor(s.minutes / 60), minute: s.minutes % 60 }, cfg.timezone),
+    end: zonedToUtc({ ...localDay, hour: Math.floor(e.minutes / 60), minute: e.minutes % 60 }, cfg.timezone),
+  };
+}
+export function isWorkTime(now, cfg) {
+  const p = zonedParts(now, cfg.timezone);
+  const mins = p.hour * 60 + p.minute + p.second / 60;
+  return mins >= parseTime(cfg.start).minutes && mins < parseTime(cfg.end).minutes;
+}
+// أول لحظة عمل تُحتسب منها الطلبية: داخل العمل لحظتها نفسها، قبل
+// البداية بداية اليوم نفسه، وبعد النهاية بداية اليوم الموالي. وقت
+// الطلبية الأصلي لا يتغير أبدًا، هذا حساب افتراضي للمراقبة فقط.
+export function effectiveWorkStart(value, cfg) {
+  const at = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(at.getTime())) return null;
+  const p = zonedParts(at, cfg.timezone);
+  const mins = p.hour * 60 + p.minute + p.second / 60;
+  if (mins < parseTime(cfg.start).minutes) return workWindow(p, cfg).start;
+  if (mins >= parseTime(cfg.end).minutes) return workWindow(addLocalDays(p, 1), cfg).start;
+  return at;
+}
+// عمر العمل بالدقائق: لا يُحتسب الليل ولا ما بعد النهاية، فيتجمد
+// العمر عند نهاية اليوم ويستأنف من بداية اليوم الموالي تلقائيًا.
+export function workAgeMinutes(value, now, cfg) {
+  const from = effectiveWorkStart(value, cfg);
+  if (!from || now <= from) return 0;
+  let total = 0;
+  let day = zonedParts(from, cfg.timezone);
+  for (let i = 0; i < 370; i++) {
+    const w = workWindow(day, cfg);
+    const a = Math.max(from.getTime(), w.start.getTime());
+    const b = Math.min(now.getTime(), w.end.getTime());
+    if (b > a) total += b - a;
+    if (w.end >= now) break;
+    day = addLocalDays(day, 1);
+  }
+  return total / 60000;
+}
+
+const iso = (v) => {
+  const t = Date.parse(v || '');
+  return Number.isFinite(t) ? new Date(t).toISOString() : '';
+};
+const ownerId = (o) => Number(o.assigned_to_id || o.worked_by_id || o.confirmed_by_id || 0) || null;
+const orderLabel = (o) => `طلبية #${o.id}${o.customer_name ? ` — ${o.customer_name}` : ''}${o.product ? ` · ${o.product}` : ''}`;
+
+export function evaluateWorkMonitor(db, {
+  now = new Date(), user = null, presence = new Map(), workspaceId = 1,
+  createPlatformNotifications = true,
+} = {}) {
+  ensureCrmTables(db);
+  try { db.exec('ALTER TABLE orders ADD COLUMN callback_at TEXT'); } catch { /* موجود */ }
+  const cfg = getWorkMonitorConfig(db);
+  const active = isWorkTime(now, cfg);
+  const empty = { config: cfg, active, serverNow: now.toISOString(),
+    priorityOrderIds: [], animatedOrderIds: [], bubbleAlerts: {}, popups: [],
+    telegramEvents: [], counts: {} };
+  if (!active) return empty;
+
+  const orders = db.prepare(`SELECT o.*,
+      (SELECT MAX(e.created_at) FROM order_events e
+        WHERE e.order_id=o.id AND e.type='status' AND e.to_value=o.status) AS status_since_event,
+      EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id) AS has_shipment,
+      EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id) AS has_company_shipment
+    FROM orders o WHERE COALESCE(o.hidden_from_table,0)=0 ORDER BY o.id ASC`).all();
+  const users = new Map(db.prepare(`SELECT id,username,full_name,person_code,worker_code,role,active,last_seen_at
+    FROM users WHERE workspace_id IS NULL OR workspace_id=1`).all().map((u) => [u.id, u]));
+  const workerName = (id) => {
+    const u = users.get(Number(id));
+    return u ? (u.full_name || u.username || `#${id}`) : 'غير مسندة لعامل';
+  };
+  const statusOf = (o) => canonicalOrderStatus(o.status) || 'بدون حالة';
+  const statusSince = (o) => iso(o.status_since_event)
+    || (statusOf(o) === 'مؤكدة' || statusOf(o) === 'مؤكدة مؤجلة' ? iso(o.confirmed_at) : '')
+    || (statusOf(o) === 'ملغاة' ? iso(o.cancelled_at) : '')
+    || iso(o.updated_at) || iso(o.created_at);
+  const uploaded = (o) => statusOf(o) === 'مرفوعة لشركة التوصيل'
+    || o.status === 'تم الرفع إلى شركة التوصيل يدويًا' || o.has_shipment || o.has_company_shipment;
+  const visibleToUser = (o) => !user || user.role === 'admin'
+    || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => Number(id) === Number(user.id));
+  const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],
+    bubbleAlerts: {}, popups: [], telegramEvents: [], counts: {} };
+  const platform = (event) => {
+    if (!createPlatformNotifications) return;
+    createNotification(db, { role: 'admin', url: '/orders', entity: 'order',
+      entityId: event.orderId || '', ...event, entityId: event.orderId || event.entityId || '' });
+    if (event.workerId) createNotification(db, { userId: event.workerId, url: '/orders',
+      entity: 'order', entityId: event.orderId || '', type: event.type, title: event.title,
+      body: event.body, dedupeKey: `${event.dedupeKey}:worker:${event.workerId}` });
+  };
+  const bubble = (status, order) => {
+    if (!visibleToUser(order)) return;
+    result.bubbleAlerts[status] = true;
+    if (!result.animatedOrderIds.includes(order.id)) result.animatedOrderIds.push(order.id);
+  };
+  const popup = (order, kind, title, body, age) => {
+    if (!visibleToUser(order)) return;
+    result.popups.push({ key: `${kind}:${order.id}:${statusSince(order)}`,
+      orderId: order.id, kind, title, body, ageMinutes: Math.floor(age),
+      customerName: order.customer_name || '', phone: order.phone || '',
+      product: order.product || '', status: statusOf(order) });
+  };
+
+  // 1) الجديدة بلا عمل: ساعة كاملة من وقت العمل الفعلي.
+  const recentWorkerEvents = db.prepare(`SELECT e.actor_id,e.created_at,o.created_at AS order_created_at
+    FROM order_events e JOIN orders o ON o.id=e.order_id
+    WHERE e.actor_id IS NOT NULL AND e.type IN ('status','calls','notes','order_notes','quantity','variant','zone')
+      AND e.created_at>=?`).all(new Date(now.getTime() - 30 * 60000).toISOString());
+  const newUntouched = [];
+  for (const o of orders) {
+    if (statusOf(o) !== 'بدون حالة' || o.worked_at || uploaded(o)) continue;
+    const age = workAgeMinutes(o.created_at, now, cfg);
+    if (age < 60) continue;
+    newUntouched.push(o);
+    const wid = ownerId(o);
+    const onlineAt = wid ? Math.max(presence.get(`${workspaceId}:${wid}`) || 0,
+      Date.parse(users.get(wid)?.last_seen_at || '') || 0) : 0;
+    const online = onlineAt && now.getTime() - onlineAt <= 60000;
+    const busyOnNewer = !!wid && online && recentWorkerEvents.some((e) =>
+      Number(e.actor_id) === wid && Date.parse(e.order_created_at) > Date.parse(o.created_at));
+    if (visibleToUser(o)) {
+      if (!result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
+      if (!result.animatedOrderIds.includes(o.id)) result.animatedOrderIds.push(o.id);
+    }
+    platform({ type: 'work_monitor_new', orderId: o.id, workerId: wid,
+      title: 'طلبية جديدة بلا عمل منذ ساعة',
+      body: `${orderLabel(o)} · العامل: ${workerName(wid)} · عمرها في وقت العمل ${Math.floor(age)} دقيقة ولم يتم العمل عليها`,
+      dedupeKey: `work-monitor:new60:${o.id}:${iso(o.created_at)}` });
+    if (!busyOnNewer) {
+      result.telegramEvents.push({ key: `work-monitor:telegram:new60:${o.id}:${iso(o.created_at)}`,
+        title: '⚠️ عامل لا يعمل الآن على طلبية جديدة',
+        body: `العامل الموكلة إليه الطلبية لا يعمل الآن.\n${orderLabel(o)}\nالعامل: ${workerName(wid)}\nالسبب: عمر الطلبية أكثر من ساعة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم التعامل معها.` });
+    }
+    if (age >= 120) popup(o, 'new120', 'يرجى العمل على هذه الطلبية',
+      `${orderLabel(o)} · عمرها أكثر من ساعتين في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`, age);
+  }
+  result.counts.newUntouchedOverHour = newUntouched.length;
+
+  // 2) المؤكدة غير المرفوعة: نصف ساعة أنيميشن، ساعة تيليغرام بالعدد.
+  const confirmed = orders.filter((o) => statusOf(o) === 'مؤكدة' && !uploaded(o));
+  const confirmed30 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= 30);
+  const confirmed60 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= 60);
+  confirmed30.forEach((o) => bubble('مؤكدة', o));
+  if (confirmed30.length) platform({ type: 'work_monitor_confirmed', orderId: confirmed30[0].id,
+    workerId: ownerId(confirmed30[0]), title: 'مؤكدة لم تُرفع منذ نصف ساعة',
+    body: `يوجد ${confirmed30.length} طلبية مؤكدة عمر أقدمها أكثر من نصف ساعة ولم تُرفع بعد`,
+    dedupeKey: `work-monitor:confirmed30:${confirmed30.map((o) => o.id).join(',')}` });
+  if (confirmed60.length) {
+    result.telegramEvents.push({ key: `work-monitor:telegram:confirmed60:${confirmed60.map((o) => o.id).join(',')}`,
+      title: '⚠️ طلبيات مؤكدة لم تُرفع بعد',
+      body: `يوجد ${confirmed60.length} طلبية مؤكدة لم يتم رفعها بعد، وعمر أقدمها أكثر من ساعة في وقت العمل.\nالأرقام: ${confirmed60.map((o) => `#${o.id}`).join('، ')}` });
+    platform({ type: 'work_monitor_confirmed', orderId: confirmed60[0].id,
+      workerId: ownerId(confirmed60[0]), title: 'مؤكدة لم تُرفع منذ ساعة',
+      body: `يوجد ${confirmed60.length} طلبية مؤكدة لم يتم رفعها بعد`,
+      dedupeKey: `work-monitor:confirmed60:${confirmed60.map((o) => o.id).join(',')}` });
+  }
+  result.counts.confirmedOver30 = confirmed30.length;
+  result.counts.confirmedOver60 = confirmed60.length;
+
+  // 3) مؤكدة مؤجلة من تاريخ رفعها، والمؤجلة غير المؤكدة من تاريخ
+  // إعادة الاتصال المتفق عليه: نصف ساعة أنيميشن، ساعة تيليغرام.
+  const deferredGroups = [
+    { status: 'مؤكدة مؤجلة', label: 'مؤكدة مؤجلة', at: (o) => o.deferred_upload_at,
+      rows: orders.filter((o) => statusOf(o) === 'مؤكدة مؤجلة' && !uploaded(o)) },
+    { status: 'مؤجلة', label: 'مؤجلة لإعادة الاتصال', at: (o) => o.callback_at,
+      rows: orders.filter((o) => statusOf(o) === 'مؤجلة' && !uploaded(o)) },
+  ];
+  for (const group of deferredGroups) {
+    const over30 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= 30);
+    const over60 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= 60);
+    over30.forEach((o) => bubble(group.status, o));
+    if (over30.length) platform({ type: 'work_monitor_deferred', orderId: over30[0].id,
+      workerId: ownerId(over30[0]), title: `${group.label} تحتاج انتباهًا`,
+      body: `يوجد ${over30.length} طلبية ${group.label} مرّ على موعدها أكثر من نصف ساعة في وقت العمل`,
+      dedupeKey: `work-monitor:${group.status}:30:${over30.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
+    if (over60.length) {
+      result.telegramEvents.push({ key: `work-monitor:telegram:${group.status}:60:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}`,
+        title: `⚠️ طلبيات ${group.label} لم يتم التعامل معها`,
+        body: `يوجد ${over60.length} طلبية ${group.label} مرّ على موعدها أكثر من ساعة في وقت العمل.\nالأرقام: ${over60.map((o) => `#${o.id}`).join('، ')}` });
+      platform({ type: 'work_monitor_deferred', orderId: over60[0].id,
+        workerId: ownerId(over60[0]), title: `${group.label} منذ ساعة`,
+        body: `يوجد ${over60.length} طلبية ${group.label} لم يتم التعامل معها منذ أكثر من ساعة`,
+        dedupeKey: `work-monitor:${group.status}:60:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
+    }
+    result.counts[group.status] = { over30: over30.length, over60: over60.length };
+  }
+
+  // 4) الحالات الأخرى: 3 ساعات أنيميشن، 4 بوب أب، 6 تيليغرام.
+  for (const status of OTHER_STATUSES) {
+    const rows = orders.filter((o) => statusOf(o) === status && !uploaded(o))
+      .map((o) => ({ o, age: workAgeMinutes(statusSince(o), now, cfg) }));
+    const over3 = rows.filter((x) => x.age >= 180);
+    const over4 = rows.filter((x) => x.age >= 240);
+    const over6 = rows.filter((x) => x.age >= 360);
+    over3.forEach(({ o }) => bubble(status, o));
+    if (over3.length) platform({ type: 'work_monitor_other', orderId: over3[0].o.id,
+      workerId: ownerId(over3[0].o), title: `طلبيات «${status}» منذ 3 ساعات`,
+      body: `يوجد ${over3.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 3 ساعات في وقت العمل`,
+      dedupeKey: `work-monitor:${status}:180:${over3.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
+    over4.forEach(({ o, age }) => popup(o, `other240:${status}`,
+      `طلبية «${status}» تحتاج عملًا الآن`,
+      `${orderLabel(o)} · حالتها «${status}» منذ أكثر من 4 ساعات في وقت العمل (${Math.floor(age)} دقيقة). يرجى العمل عليها.`, age));
+    if (over6.length) {
+      result.telegramEvents.push({ key: `work-monitor:telegram:${status}:360:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}`,
+        title: `⚠️ طلبيات «${status}» بلا انتباه منذ 6 ساعات`,
+        body: `يوجد ${over6.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 6 ساعات في وقت العمل ولم ينتبه لها العامل.\nالأرقام: ${over6.map(({ o }) => `#${o.id}`).join('، ')}` });
+      platform({ type: 'work_monitor_other', orderId: over6[0].o.id,
+        workerId: ownerId(over6[0].o), title: `طلبيات «${status}» منذ 6 ساعات`,
+        body: `يوجد ${over6.length} طلبية «${status}» بلا انتباه منذ أكثر من 6 ساعات`,
+        dedupeKey: `work-monitor:${status}:360:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
+    }
+    result.counts[status] = { over3h: over3.length, over4h: over4.length, over6h: over6.length };
+  }
+
+  result.priorityOrderIds.sort((a, b) => {
+    const oa = orders.find((o) => o.id === a), ob = orders.find((o) => o.id === b);
+    return Date.parse(oa?.created_at || 0) - Date.parse(ob?.created_at || 0) || a - b;
+  });
+  return result;
+}
+
+export function claimWorkMonitorTelegram(db, event) {
+  ensureCrmTables(db);
+  const info = db.prepare(`INSERT OR IGNORE INTO automation_runs
+    (rule_key,entity,entity_id,action,details,dedupe_key,created_at)
+    VALUES('work_monitor','telegram','',?,?,?,?)`)
+    .run(event.title, event.body, event.key, new Date().toISOString());
+  return info.changes > 0;
+}
+export function workMonitorTelegramSent(db, key) {
+  ensureCrmTables(db);
+  return !!db.prepare('SELECT 1 FROM automation_runs WHERE dedupe_key=?').get(key);
+}

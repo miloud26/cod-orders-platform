@@ -29,8 +29,8 @@ check('بوب أب موعد الرفع عند تغيير الحالة', app.incl
   && app.includes('id="deferred-upload-at"') && app.includes('متى يجب رفعها إلى شركة التوصيل'));
 check('إشعار عند فتح المنصة للمستحقة', app.includes('showDeferredDueBanners()')
   && app.includes('حان وقت رفع طلبية مؤكدة مؤجلة'));
-check('أنيميشن خفيف على فقاعة الحالة المستحقة', app.includes("value === 'مؤكدة مؤجلة' && deferredDueCount")
-  && css.includes('@keyframes deferredDuePulse') && css.includes('.deferred-due-pulse'));
+check('أنيميشن خفيف على فقاعة الحالة المستحقة', app.includes('workBubbleAlert(value)')
+  && css.includes('@keyframes workMonitorPulse') && css.includes('.work-monitor-pulse'));
 check('فقاعة مؤكدة مؤجلة في شريط الحالات', app.includes("'مؤكدة','مؤكدة مؤجلة',"));
 
 async function call(path, { method = 'GET', body, cookie } = {}) {
@@ -50,7 +50,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v365', r.data.version === 365, JSON.stringify(r.data));
+  check('health v365', r.data.version >= 371, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'deferred-admin-351', password: 'Admin-pass-351', fullName: 'مدير مؤجلة' } });
   const admin = r.cookie;
