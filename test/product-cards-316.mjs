@@ -15,6 +15,6 @@ check('عنوان وعدد متغيرات وملخص لكل منتج', app.inclu
 check('SKU لا يلتف واسم المتغير واضح', app.includes('catalog-sku') && app.includes('catalog-variant-name') && css.includes('.catalog-sku{white-space:nowrap'));
 check('مسافات وفصل واضح بين البطاقات', css.includes('.catalog-list{display:grid;gap:22px') && css.includes('.catalog-list .catalog-card{margin:0;padding:20px'));
 check('الحزمة المنشورة فيها البطاقات الجديدة', bundle.includes('catalog-list') && bundle.includes('catalog-card-summary') && pubCss.includes('.catalog-list{display:grid;gap:22px'));
-check('health v319', server.includes('version: 319'));
+check('health v320', server.includes('version: 320'));
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ بطاقات المنتجات v316 ناجح');
 process.exit(failures ? 1 : 0);
