@@ -21,7 +21,7 @@ check('حالة الشركة بمفتاح ثابت بلا وقت', serverJs.incl
   && !serverJs.includes('carrier-wh:'));
 check('المكرر لا Push ثانية', serverJs.includes('if (event.dedupeKey && !createdAny) return;'));
 check('upsert يرجع معرفات الجديد والمؤكد', ordersJs.includes('insertedIds, statusChangedIds'));
-check('اختفاء 15 ثانية لقراءة معلومات الطلب', appJs.includes('15000 + index * 160') && appJs.includes("animationDuration = '15s'"));
+check('اختفاء 8 ثوانٍ والعنوان فقط', appJs.includes('8000 + index * 160') && appJs.includes("animationDuration = '8s'"));
 check('الضغط يوصل للطلبية', appJs.includes('openNotification(n)') && appJs.includes('openOrderDetail(orderId)'));
 check('غير المقروء في لوحة الجرس لا في الاعلانات', appJs.includes('openNotificationsPanel')
   && !appJs.includes('unreadNotificationsHtml') && !appJs.includes('إشعارات غير مقروءة'));

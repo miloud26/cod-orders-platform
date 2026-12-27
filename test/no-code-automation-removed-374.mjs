@@ -19,6 +19,6 @@ ok(!server.includes('/api/crm/automation') && !server.includes('runCrmAutomation
 ok(app.includes('وقت العمل ومراقبة العمل') && app.includes('ربط تيليغرام')
   && server.includes('workMonitorState') && server.includes('/api/telegram/link'),
   'مراقبة العمل وربط تيليغرام باقيان كما اتفقنا');
-ok(server.includes('version: 374'), 'health v374');
+ok(server.includes('version: 375'), 'health v374');
 console.log(`\n${pass} ناجح، ${fail} فاشل`);
 process.exit(fail ? 1 : 0);
