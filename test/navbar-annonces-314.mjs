@@ -32,7 +32,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v323', r.data.version === 323, JSON.stringify(r.data));
+  check('health v325', r.data.version === 325, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
   r = await call('/api/setup', { method: 'POST', body: {
@@ -40,9 +40,9 @@ try {
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/annonces', { cookie: admin });
-  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=323'), `status=${r.status}`);
+  check('annonces العام يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=325'), `status=${r.status}`);
   r = await call('/navbar-admin-314/annonces', { cookie: admin });
-  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=323'), `status=${r.status}`);
+  check('annonces الشخصي يفتح للمدير', r.status === 200 && r.text.includes('/app.js?v=325'), `status=${r.status}`);
   r = await call('/api/app-page?view=annonces', { cookie: admin });
   check('app-page annonces', r.status === 200, `status=${r.status}`);
   r = await call('/api/tenant-page?tenant=navbar-admin-314&view=annonces', { cookie: admin });
@@ -60,10 +60,10 @@ try {
     app.includes('support-popup') && app.includes('https://wa.me/213777651022')
       && app.includes('<bdi dir="ltr">+213777651022</bdi>')
       && app.includes('للدعم، تواصل معنا عبر الواتساب'));
-  check('اللوغو يرجع إلى overview وزر الجانب باقٍ',
+  check('اللوغو يرجع إلى overview وبلا أيقونة هامبرغر أمامه',
     app.includes('class="drovia-brand" id="admin-brand-btn" href="${state.user.role === \'admin\' ? routeFor(\'overview\') : routeFor(\'orders\')}"')
       && app.includes('drovia-footer-brand"><a href="${routeFor(\'overview\')}"')
-      && app.includes('class="drovia-sidebar-btn"')
+      && !app.includes('drovia-sidebar-btn')
       && landing.includes('id="top"') && landing.includes('href="/#top"'));
   check('الفوتر Algeria والرقم التجاري واسم الزبون المسجل',
     app.includes('Algeria · COMMERCIAL : <bdi dir="ltr">+213777651022</bdi>')

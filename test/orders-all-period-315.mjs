@@ -29,7 +29,7 @@ check('جدول الطلبيات كل الوقت بلا فلتر فترة',
     && !section.includes('inPeriod('));
 check('الحزمة المنشورة فيها شرط الحذف وكل الوقت',
   bundle.includes('الكل (كل الوقت)') && bundle.includes('dorvilo-orders-summary'));
-check('health v323', server.includes('version: 323'));
+check('health v325', server.includes('version: 325'));
 
 console.log(failures ? `\n❌ فشل ${failures}` : '\n✅ طلبيات الكل v315 ناجح');
 process.exit(failures ? 1 : 0);

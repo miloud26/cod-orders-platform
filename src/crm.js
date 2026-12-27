@@ -30,6 +30,21 @@ export function ensureCrmTables(db){
     WHERE user_id IS NOT NULL AND (user_identity IS NULL OR user_identity='')`)}catch{}
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key) WHERE dedupe_key<>''`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at)`);
+  // أمر ميلود 2026-12-27: شارة «اعلانات» أظهرت 50 والاعلانات لم تُدرج
+  // بعد، فتُحذف الإشعارات غير المقروءة الموجودة من قاعدة البيانات
+  // نفسها مرة واحدة في كل قاعدة (رئيسية وكل شركة)، لا تُخفى فقط.
+  // المقروءة تبقى سجلًا، واعلان شركة حقيقي إن وُجد لا يُمس. أخبار
+  // الشيت/الشركة/الحالة بعدها تبقى بانرًا وصوتًا بلا شارة اعلانات.
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const done=db.prepare('SELECT value FROM settings WHERE key=?').get('annoncesBadgePurge20261227');
+    if(!done){
+      const purged=db.prepare(`DELETE FROM notifications
+        WHERE read_at IS NULL AND type<>'company_announcement'`).run().changes;
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('annoncesBadgePurge20261227',JSON.stringify({purged,at:new Date().toISOString()}));
+    }
+  }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,

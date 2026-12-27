@@ -840,7 +840,7 @@ ${event.body||''}`);
 }
 // خبر جديد داخل المنصة (طلب جديد/معلومة شركة/تغيّر حالة): إشعار
 // داخلي يراه المدير وعمال التأكيد (عدا صاحب الإجراء) فيرنّ صوته
-// ويظهر بانرًا علويًا وشارة غير مقروء، زائد Push للجهاز.
+// ويظهر بانرًا علويًا، زائد Push للجهاز. شارة الاعلانات ليست له.
 function notifyEvent(event) {
   try {
     const base = event.dedupeKey || `${event.type || 'event'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
@@ -3231,7 +3231,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 323 });
+      return sendJson(res, 200, { ok: true, version: 325 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
