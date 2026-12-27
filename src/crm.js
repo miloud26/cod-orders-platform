@@ -274,20 +274,6 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
     .filter((o)=>String(o.id)===idQuery
       ||hit(o.customer_name,o.phone,o.product,o.status,o.wilaya,o.commune,o.subzone_name,o.notes,o.order_notes,o.variant))
     .slice(0,100);
-  let scopedCodes=null;
-  if(orderIds){scopedCodes=new Set();try{
-    for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
-      if(orderIds.has(r.order_id)&&r.code)scopedCodes.add(r.code);}catch{}}
-  let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
-    FROM company_shipments ORDER BY updated_at DESC`).all()
-    .filter((x)=>!orderIds||orderIds.has(Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number||''))?.[1] || 0))||scopedCodes.has(x.code))
-    .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
-    .slice(0,100);}catch{}
-  const byId=new Map(orders.map(o=>[o.id,o]));
-  // نفس الطلب حرفيًا نتيجة واحدة سطر واحد: شحنة الشركة المربوطة
-  // بطلبية (مرجع ORD، أو كود شحنة محلية، أو هاتف+منتج وحيد لا لبس
-  // فيه للشحنة اليدوية بلا مرجع) تندمج في سطر طلبيتها بكودها وحالة
-  // الشركة، ولا تظهر سطرًا ثانيًا. عند اللبس تبقى منفصلة.
   const localCodeOrder=new Map();
   try{for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
     if(r.code&&r.order_id)localCodeOrder.set(String(r.code).toUpperCase(),Number(r.order_id));}catch{}
@@ -304,6 +290,20 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
       &&productMatch(o.product,s.sheet_product_name||s.description));
     return candidates.length===1?candidates[0].id:0;
   };
+  let scopedCodes=null;
+  if(orderIds){scopedCodes=new Set();try{
+    for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
+      if(orderIds.has(r.order_id)&&r.code)scopedCodes.add(r.code);}catch{}}
+  let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
+    FROM company_shipments ORDER BY updated_at DESC`).all()
+    .filter((x)=>!orderIds||orderIds.has(Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number||''))?.[1] || 0))||scopedCodes.has(x.code)||orderIds.has(linkedOrderId(x)))
+    .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
+    .slice(0,100);}catch{}
+  const byId=new Map(orders.map(o=>[o.id,o]));
+  // نفس الطلب حرفيًا نتيجة واحدة سطر واحد: شحنة الشركة المربوطة
+  // بطلبية (مرجع ORD، أو كود شحنة محلية، أو هاتف+منتج وحيد لا لبس
+  // فيه للشحنة اليدوية بلا مرجع) تندمج في سطر طلبيتها بكودها وحالة
+  // الشركة، ولا تظهر سطرًا ثانيًا. عند اللبس تبقى منفصلة.
   const seenCodes=new Set();
   const standalone=[];
   for(const s of company){
