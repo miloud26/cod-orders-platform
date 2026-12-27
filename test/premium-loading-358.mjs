@@ -22,5 +22,5 @@ ok(!app.includes('route-loading" aria-label="جارٍ تحميل الصفحة"')
 ok(css.includes('.korvex-loading{position:fixed;inset:0') && css.includes('@keyframes korvexLogoIn'), 'styles carry premium loading');
 ok(!css.includes('.boot-head{') && !css.includes('.boot-spin{'), 'old boot shapes deleted');
 ok(boot.includes('15000') && !boot.includes('boot-title') && !boot.includes('boot-sub'), 'retry only after slow load');
-ok(server.includes('version: 358'), 'health v358');
-console.log(`premium-loading-358: ${n}/${n}`);
+ok(server.includes('version: 359'), 'health v359');
+console.log(`premium-loading-359: ${n}/${n}`);

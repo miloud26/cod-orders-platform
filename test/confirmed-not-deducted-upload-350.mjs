@@ -20,12 +20,14 @@ const orders = [
 ];
 const isConfirmed = (st) => ['مؤكدة', 'مرفوعة لشركة التوصيل', 'تم الرفع إلى شركة التوصيل يدويًا'].includes(st);
 check('المؤكدة تبقى 5 بعد رفع 3', orders.filter((o) => isConfirmed(o.status)).length === 5);
-check('فقاعة طلبيات تعدّ المرفوعة', app.includes("statusCounts.set('مؤكدة', confirmedAllCount)"));
-check('عدّادات من كل الطلبيات لا الظاهرة فقط', app.includes('for (const o of countBase)'));
+// v359 (ميلود 2026-12-27): فقاعة المؤكدة تعرض المتوفر في الجدول فقط،
+// وكل المؤكدة داخل خانة العامل الشاملة؛ خانة المؤكدة لا تنقص بالرفع.
+check('فقاعة طلبيات تعدّ المتوفر في الجدول فقط', app.includes("statusCounts.set('مؤكدة', confirmedInTableCount)"));
+check('عدّادات الفقاعات من قاعدة الجدول الظاهرة', app.includes('for (const o of base)'));
 // v357 (ميلود 2026-12-27): المرفوعة محذوفة افتراضيًا من الجدول ولا
 // فقاعات لها، وعدّها داخل المؤكدة باقٍ كما هو.
 check('المرفوعة محذوفة افتراضيًا من الجدول', app.includes('if (isUploadedOrder(o)) return false;') && !app.includes('wantUploaded'));
-check('شريط الرئيسية مؤكدته شاملة المرفوعة', app.includes("stripByStatus['مؤكدة'] = stripBase.filter"));
+check('شريط الرئيسية فقاعته للمتوفر في الجدول', app.includes('stripConfirmedInTable'));
 check('لا فقاعة مرفوعة/يدويًا', app.includes("st !== 'مرفوعة لشركة التوصيل' && st !== MANUAL_UPLOADED_STATUS"));
 check('لا تسمية مؤكدة بانتظار الرفع للفقاعة', !app.includes("st === 'مؤكدة' ? L('مؤكدة بانتظار الرفع'"));
 check('الرفع لا يختم confirmed_at بلحظة الرفع',

@@ -9,7 +9,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v358', /version: 35\d|version: [4-9]\d\d/.test(server));
+check('health v359', /version: 35\d|version: [4-9]\d\d/.test(server));
 check('إخفاء كل scrollbar أفقي وعمودي', css.includes('scrollbar-width:none!important')
   && css.includes('*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}'));
 check('لا فراغ محجوز لشريط التمرير', css.includes('html{scrollbar-gutter:auto}'));

@@ -75,7 +75,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  check('health v358', r.data.version === 357, JSON.stringify(r.data));
+  check('health v359', r.data.version === 359, JSON.stringify(r.data));
   r = await call('/api/setup', { method: 'POST', body: {
     username: 'zone-admin-306', password: 'Admin-pass-306', fullName: 'مدير منطقة' } });
   const admin = r.cookie;

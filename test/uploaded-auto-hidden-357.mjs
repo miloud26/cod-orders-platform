@@ -20,7 +20,9 @@ check('لا فقاعة مرفوعة/يدويًا في شريط الرئيسية'
   app.includes("s2 !== 'مرفوعة لشركة التوصيل' && s2 !== MANUAL_UPLOADED_STATUS"));
 check('فلتر قديم على الرفع يُصفَّر', app.includes("state.workStatus = '';") && app.includes("f.status = '';"));
 // الحذف افتراضي لا نهائي: العدّ والحسابات باقية
-check('عدّ المؤكدة شامل المرفوعة باقٍ', app.includes("statusCounts.set('مؤكدة', confirmedAllCount)"));
+// v359: فقاعة المؤكدة للمتوفر في الجدول، وكل المؤكدة في خانة العامل.
+check('فقاعة المؤكدة للمتوفر في الجدول', app.includes("statusCounts.set('مؤكدة', confirmedInTableCount)"));
+check('خانة مؤكدة العامل شاملة المرفوعة', app.includes('state.orders.filter((o) => isConfirmedStatus(o.status)).length'));
 check('خانة المرفوعة في الرئيسية باقية', app.includes('الطلبات المرفوعة إلى شركة التوصيل'));
 check('تعليم الرفع اليدوي باقٍ كإجراء', app.includes("data-status=\"${esc(v)}\"") && app.includes('MANUAL_UPLOADED_STATUS'));
 console.log(fails ? `${fails} فشل` : 'الكل ناجح');
