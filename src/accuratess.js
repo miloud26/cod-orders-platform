@@ -26,15 +26,30 @@ export class Accuratess {
     let res;
     try { res = await safeFetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) }, { label: 'رابط شركة التوصيل', maxBytes: 20 * 1024 * 1024 }); }
     catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'شركة التوصيل لم ترد خلال 20 ثانية، حاول مجددًا' : 'تعذر الاتصال بشركة التوصيل: ' + e.message), { status: 502 }); }
-    const data = await res.json().catch(() => ({}));
+    const parsed = await res.json().catch(() => null);
+    // رد JSON بقيمة null أو نص أو مصفوفة ليس رد GraphQL صالحًا: خطأ
+    // بوابة واضح 502 لا TypeError يصير «خطأ داخلي» عند الرفع (v304،
+    // طلب 899). نتيجة mutation عندها غامضة فتبقى محاولتها مانعة.
+    const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    if (!data) {
+      throw Object.assign(new Error('رد شركة التوصيل غير صالح (ليس كائن GraphQL)'), { status: 502 });
+    }
     // نجاح جزئي: الشحنة أُنشئت ورجع خطأ مصاحب — الكود إثبات إنشاء،
     // فلا رمي ولا fallback ينشئ شحنة ثانية لنفس الطلبية.
-    if (data?.data?.saveShipment?.code) return data.data;
-    if (data.errors?.length) {
-      const err = new Error(data.errors.map((e) => { const v = e.extensions?.validation; return v ? Object.values(v).flat().join('؛ ') : e.message; }).join('؛ '));
+    if (data.data?.saveShipment?.code) return data.data;
+    const gqlErrors = Array.isArray(data.errors) ? data.errors : [];
+    if (gqlErrors.length) {
+      const validationText = (v) => {
+        if (!v || typeof v !== 'object') return '';
+        return Object.values(v).flatMap((m) => (Array.isArray(m) ? m : [m]))
+          .map((m) => (m && typeof m === 'object' ? (m.message || JSON.stringify(m)) : String(m ?? '')))
+          .filter(Boolean).join('؛ ');
+      };
+      const err = new Error(gqlErrors.map((e) =>
+        validationText(e?.extensions?.validation) || String(e?.message || 'رفضت شركة التوصيل الطلب')).join('؛ '));
       // رفض تحقق من مدخلاتنا خطأ طلب واضح، وباقي أخطاء الشركة بوابة 502 لا 500
-      err.status = data.errors.some((e) => e.extensions?.validation) ? 400 : 502;
-      err.graphqlErrors = data.errors;
+      err.status = gqlErrors.some((e) => e?.extensions?.validation) ? 400 : 502;
+      err.graphqlErrors = gqlErrors;
       throw err;
     }
     if (!res.ok) throw Object.assign(new Error(`شركة التوصيل: HTTP ${res.status}`), { status: 502 });

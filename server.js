@@ -760,6 +760,11 @@ function publicSettings() {
   try { studies = JSON.parse(getSetting(db, 'studies', '[]')); } catch { /* */ }
   try { adAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
   try { productWeights = JSON.parse(getSetting(db, 'productWeights', '{}')); } catch { /* ignore */ }
+  // قيمة JSON صالحة الشكل لكن خاطئة النوع (null مثلًا) لا تكسر الرفع
+  // بـTypeError يظهر «خطأ داخلي» (v304).
+  if (!Array.isArray(studies)) studies = [];
+  if (!Array.isArray(adAccounts)) adAccounts = [];
+  if (!productWeights || typeof productWeights !== 'object' || Array.isArray(productWeights)) productWeights = {};
   // قسم «التطبيقات»: اتصالات Meta Ads (توكن + حسابات متعددة لنفس التوكن)
   // محفوظة في قاعدة البيانات، ولا يرجع التوكن للواجهة أبدًا — «محفوظ» فقط.
   const metaApps = listMetaConnections(db).map(publicMetaConnection);
@@ -1238,7 +1243,15 @@ async function shipOrder(order, params, actor) {
     if (!deliveryClient().configured) {
       throw httpError(400, `الطلب ${order.id}: بيانات حساب شركة التوصيل غير مضبوطة في الإعدادات`);
     }
-    await syncCompanyShipments(actor);
+    try {
+      await syncCompanyShipments(actor);
+    } catch (e) {
+      // فشل الحسم لا يفتح باب رفع مكرر ولا يظهر «خطأ داخلي» مجهولًا:
+      // المحاولة تبقى، والرسالة تقول إن الحسم نفسه تعذر (v304).
+      console.error(`تعذر حسم محاولة رفع الطلب ${order.id} بمزامنة الشركة:`, e);
+      if (e.status) throw e;
+      throw httpError(502, `الطلب ${order.id}: تعذر حسم محاولة الرفع السابقة بمزامنة شركة التوصيل — لا تعيد الرفع حتى تنجح المزامنة بمرجع ORD-${order.id}`);
+    }
     if (orderCarrierShipment(order.id)) {
       throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
     }
@@ -1320,7 +1333,8 @@ async function shipOrder(order, params, actor) {
     allCompanyShipmentsLight(), ordersForLink(), order, resolvedVariant);
   const shipmentDescription = `${resolvedVariant?.product?.sheet_name || (/^(?:SKU\s*\d+|variant:\d+)$/i.test(String(order.notes || '').trim()) ? order.product : (order.notes || order.product))} × ${order.quantity}`;
   const weights = publicSettings().productWeights;
-  const weight = Number(params.weight || weights[order.product] || 1);
+  const weightRaw = Number(params.weight || weights[order.product] || 1);
+  const weight = Number.isFinite(weightRaw) && weightRaw > 0 ? weightRaw : 1;
   const client = deliveryClient();
   const address = params.address || [order.subzone_name, order.commune].filter(Boolean).join(' - ') || order.commune;
   const phoneFormats = (() => {
@@ -1382,6 +1396,12 @@ async function shipOrder(order, params, actor) {
         db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
           .run(String(e.message || '').slice(0, 500), nowIso(), order.id);
       }
+      // خطأ بلا status من عميل الشركة لا يظهر «خطأ داخلي» مجهولًا:
+      // النتيجة غامضة، المحاولة باقية مانعة للتكرار، والرسالة واضحة.
+      if (!e.status) {
+        console.error(`خطأ غير مصنف عند رفع الطلب ${order.id} لشركة التوصيل:`, e);
+        throw httpError(502, `الطلب ${order.id}: تعذر تأكيد نتيجة الرفع عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة لحسم المحاولة بمرجع ORD-${order.id}`);
+      }
       throw e;
     }
   }
@@ -1400,8 +1420,12 @@ async function shipOrder(order, params, actor) {
       serviceId, weight, recipientZoneId: zoneId, recipientSubzoneId: subzoneId, price: productPrice,
       senderZoneId: getSetting(db, 'senderZoneId') || 1, senderSubzoneId: getSetting(db, 'senderSubzoneId') || 1,
     });
-    if (fees) shippingFee = (fees.delivery || 0) + (fees.weight || 0) + (fees.collection || 0);
+    if (fees) {
+      const feeSum = (Number(fees.delivery) || 0) + (Number(fees.weight) || 0) + (Number(fees.collection) || 0);
+      if (Number.isFinite(feeSum)) shippingFee = feeSum;
+    }
   } catch { /* الرسوم اختيارية عند الرفع */ }
+  if (!Number.isFinite(Number(shippingFee))) shippingFee = null;
   const statusCode = created?.status?.code || 'PKR';
   db.exec('BEGIN');
   try {
@@ -1420,7 +1444,7 @@ async function shipOrder(order, params, actor) {
       sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
     .run(created.code, `ORD-${order.id}`, statusCode,
       created?.status?.name || SHIPMENT_STATUS_AR[statusCode] || statusCode, productPrice, shippingFee,
-      safeTrackingUrl(created?.trackingUrl), nowIso(), order.customer_name, phoneFormats[0], zoneName, subzoneName,
+      safeTrackingUrl(created?.trackingUrl), nowIso(), order.customer_name || '', phoneFormats[0], zoneName, subzoneName,
       shipmentDescription, resolvedVariant?.variant?.sku || '',
       resolvedVariant?.product?.sheet_name || order.product || '',
       JSON.stringify(created || {}), nowIso());
@@ -1435,7 +1459,21 @@ async function shipOrder(order, params, actor) {
   });
   db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
   db.exec('COMMIT');
-  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ }
+    // الشحنة أُنشئت عند الشركة فعلًا وكودها معروف: فشل الحفظ المحلي
+    // لا يحوّلها «خطأ داخلي» ولا يفتح رفعًا ثانيًا. المحاولة تبقى
+    // غامضة بكودها، والمزامنة التالية تتبنى شحنة ORD-<id> نفسها.
+    console.error(`أُنشئت شحنة الطلب ${order.id} عند الشركة (${created.code}) وتعذر حفظها محليًا:`, e);
+    try {
+      db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, error, created_at, updated_at)
+        VALUES(?,?,'ambiguous',?,?,?)
+        ON CONFLICT(order_id) DO UPDATE SET state='ambiguous', error=excluded.error, updated_at=excluded.updated_at`)
+        .run(order.id, `ORD-${order.id}`,
+          `code:${created.code} ${String(e.message || '').slice(0, 400)}`, nowIso(), nowIso());
+    } catch (attemptErr) { console.error('تعذر حفظ محاولة الشحنة المنشأة:', attemptErr); }
+    throw httpError(502, `الطلب ${order.id}: أُنشئت الشحنة عند شركة التوصيل بكود ${created.code} لكن تعذر حفظها في المنصة — لا تعيد الرفع، زامِن شركة التوصيل لاعتمادها بمرجع ORD-${order.id}`);
+  }
   // إرسال الطلبية المرفوعة إلى الشيت في الخلفية: فشله لا يلغي الرفع ولا يُبطئ الرد
   let cfg = null;
   try { cfg = sheetConfig(); } catch (e) { console.warn('إعدادات الشيت غير صالحة، لم يُرسل الرفع للشيت:', e.message); }
@@ -2968,7 +3006,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 303 });
+      return sendJson(res, 200, { ok: true, version: 304 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4767,7 +4805,9 @@ const server = createServer(async (req, res) => {
         if (!order) return fail(res, 404, 'الطلب غير موجود');
         if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
         const shipment = await shipOrder(order, body, user);
-        markWorked(db, order.id, user, 'مؤكدة'); refreshPhoneProfiles(db);
+        // نجاح الرفع لا يتحول «خطأ داخلي» بسبب تحديث جانبي بعده.
+        try { markWorked(db, order.id, user, 'مؤكدة'); refreshPhoneProfiles(db); }
+        catch (e) { console.warn('تعذر تحديث جانبي بعد رفع ناجح:', e.message); }
         logAudit(user, 'رفع لشركة التوصيل', 'order', order.id, `كود الشحنة ${shipment.code || ''}`);
         // رد الرفع لعامل التأكيد بلا سعر ولا رسوم ولا raw_json: كود
         // الشحنة وحالتها ومتغيرها فقط، فلا يتسرب مال الشركة إليه.
@@ -4784,9 +4824,14 @@ const server = createServer(async (req, res) => {
             if (!order) throw new Error('الطلب غير موجود');
             if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) throw new Error('هذه الطلبية ليست من عملك');
             const shipment = await shipOrder(order, body, user);
-            markWorked(db, order.id, user, 'مؤكدة');
+            try { markWorked(db, order.id, user, 'مؤكدة'); } catch { /* جانبي */ }
             results.push({ orderId: id, ok: true, code: shipment.code });
-          } catch (e) { results.push({ orderId: id, ok: false, error: e.message }); }
+          } catch (e) {
+            if (!e.status || e.status >= 500 && e.status !== 502) console.error(`خطأ رفع جماعي للطلب ${id}:`, e);
+            results.push({ orderId: id, ok: false,
+              error: (!e.status || e.status === 500)
+                ? 'حدث خطأ داخلي في الخادم، حاول مجددًا بعد لحظات' : e.message });
+          }
         }
         return sendJson(res, 200, { results });
       }
