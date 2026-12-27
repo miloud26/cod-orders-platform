@@ -94,5 +94,5 @@ ok(server.includes('conditions: telegramFeaturesForWorkspace')
 ok(app.includes('data-telegram-param') && app.includes('shipment_stuck')
   && app.includes('تعذّر تسليم شحنة') && app.includes('شحنة تم تسليمها'),
   'بوب أب تيليغرام فيه كل الخصائص وحقول شروطها');
-ok(server.includes('version: 384'), 'health v377');
+ok(server.includes('version: 385'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);

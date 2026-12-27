@@ -18,7 +18,7 @@ import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
-import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
+import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -868,15 +868,19 @@ function workMonitorState(user = null) {
     const telegramChatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
       || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
     for (const event of state.telegramEvents || []) {
-      if (!telegramChatId || workMonitorTelegramSent(db, event.key)) continue;
+      if (!telegramChatId) continue;
       if (event.feature && !telegramFeatureEnabled(mainDb, activeWorkspaceId, event.feature)) continue;
-      const attemptKey = `${activeWorkspaceId}:${event.key}`;
+      // التغييرات فقط: خطة الإرسال تقارن بلقطة آخر مجموعة أُرسلت،
+      // فلا تُعاد قائمة كاملة لتغيّر صغير، وبتهدئة ساعتين للمجموعة.
+      const plan = planWorkMonitorTelegram(db, event);
+      if (!plan.send) continue;
+      const attemptKey = `${activeWorkspaceId}:${event.groupKey || event.key}`;
       const last = workMonitorTelegramAttempts.get(attemptKey) || 0;
       if (Date.now() - last < 5 * 60 * 1000) continue;
       workMonitorTelegramAttempts.set(attemptKey, Date.now());
       const eventDb = db;
-      void sendTelegramNotification(`${event.title}\n${event.body}`, process.env, telegramChatId).then((r) => {
-        if (r.sent) claimWorkMonitorTelegram(eventDb, event);
+      void sendTelegramNotification(plan.text, process.env, telegramChatId).then((r) => {
+        if (r.sent) recordWorkMonitorTelegramSent(eventDb, event, plan.text);
         if (r.blocked) markTelegramChatInactive(mainDb, telegramChatId);
       }).catch(() => {});
     }
@@ -3650,7 +3654,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 384 });
+      return sendJson(res, 200, { ok: true, version: 385 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4696,8 +4700,9 @@ const server = createServer(async (req, res) => {
       // صيانة دورية لا مع كل تحميل: الإخفاء التلقائي له مؤقّته أيضًا،
       // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
       checkDeferredDueNotifications();
-      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p}|wm${Math.floor(Date.now()/60000)}`;
+      ensureCrmTables(db);
+      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p,(SELECT COALESCE(MAX(id),0) FROM notifications) n,(SELECT COUNT(*) FROM notifications WHERE read_at IS NOT NULL) nr").get();
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}|wm${Math.floor(Date.now()/60000)}`;
       const bootHit = bootstrapCache.get(bootKey);
       // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
       // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
@@ -4728,6 +4733,10 @@ const server = createServer(async (req, res) => {
       const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
       const companyShipments = visibleCompanyShipments(user, attachShipmentOrderLink(companyAll, linkedOrders, shipmentsAll), ordersRaw, shipments);
       const stats = computeStats(ordersRaw, shipments);
+      // مراقبة العمل تُقيَّم قبل قراءة الإشعارات: كانت الإشعارات
+      // تُقرأ أولًا ثم تُنشأ إشعارات المراقبة بعدها في نفس الطلب،
+      // فيرجع أول Bootstrap للعامل بلا إشعاراته رغم إنشائها.
+      const bootWorkMonitor = workMonitorState(user);
       const bootPayload = {
         user: ownAccount(user), orders,
         shipments: shipmentsForUser(user, shipments).map(stripNulls),
@@ -4742,7 +4751,7 @@ const server = createServer(async (req, res) => {
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
         workers: ['admin','confirmation'].includes(user.role) ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id").all().map((w) => isConfirmation(user) ? publicPerson({ id: w.id, username: w.username, full_name: w.full_name, person_code: w.person_code, worker_code: w.worker_code, active: w.active }) : publicPerson(w)) : [],
         notifications: listNotifications(db,user,50), callbacksDue: dueCallbacks(db,user),
-        workMonitor: workMonitorState(user),
+        workMonitor: bootWorkMonitor,
         // فروقات المالية حُذفت من الواجهة، فلا تُحسب ولا تُرسل مع كل تحميل
         financeDiscrepancies: [],
       };
@@ -5814,7 +5823,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 384, forceRefresh: forceRefreshSignal(), workMonitor: workMonitorState(user) });
+      // النبضة كل 15 ثانية تحمل الإشعارات نفسها بعد تقييم المراقبة:
+      // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
+      // رغم أن الفقاعات تصل مع النبضة فورًا.
+      const presenceWorkMonitor = workMonitorState(user);
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 385,
+        forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
+        notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
 
     // --- أرباح العامل وإعادة الإسناد ---
