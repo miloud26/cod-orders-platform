@@ -397,8 +397,11 @@ async function generationRequests(gen, buf, historyEntries) {
       requests.push(historyRequest(entry.meta, entry.label || '', gen, chunkCount));
     }
   }
-  for (const hash of fresh) known.add(hash);
-  return { requests, chunkCount, uploadedBytes };
+  // v402: البصمات الجديدة لا تُعلَّم «معروفة» إلا بعد نجاح رحلة
+  // الرفع فعلًا؛ تعليمها قبلها كان يجعل نسخًا لاحقًا في العملية
+  // نفسها يتخطى رفع أجزاء لم تصل، فيشير المؤشر إلى جيل ناقص
+  // لا يُستعاد أبدًا وتظهر المنصة فارغة بلا مستخدمين.
+  return { requests, chunkCount, uploadedBytes, freshHashes: fresh };
 }
 async function preserveSnapshot(snap, label, remoteMeta = null) {
   const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -406,11 +409,12 @@ async function preserveSnapshot(snap, label, remoteMeta = null) {
     gen, sha256: snap.hash, size: snap.buf.length, version: snap.version,
     updatedAt: new Date().toISOString(), label,
   };
-  const { requests, uploadedBytes } = await generationRequests(gen, snap.buf, [
+  const { requests, uploadedBytes, freshHashes } = await generationRequests(gen, snap.buf, [
     remoteMeta ? { meta: remoteMeta, label: '' } : null,
     { meta: entry, label },
   ]);
   await pipeline(requests, transferTimeoutMs(uploadedBytes));
+  if (knownChunkHashes) for (const hash of freshHashes) knownChunkHashes.add(hash);
   return entry;
 }
 
@@ -431,8 +435,53 @@ function schedulePrune(currentGen) {
     exec(`DELETE FROM __db_chunks WHERE created_at <> ''
       AND created_at < datetime('now', '-1 day')
       AND hash NOT IN (SELECT hash FROM __db_gen_chunks)`),
-  ], 5000).catch((e) => console.warn('تعذر تنظيف أجيال Turso الزائدة:', e.message));
+  ], 5000).then(() => { knownChunkHashes = null; })
+    .catch((e) => console.warn('تعذر تنظيف أجيال Turso الزائدة:', e.message));
   return true;
+}
+
+// v402: جيل المؤشر تالف/ناقص الأجزاء (لا يُستعاد أبدًا والمنصة
+// تظهر فارغة): نرجع لأحدث جيل عادي محفوظ سليم فيه مستخدمون،
+// ونصلح المؤشر إليه بحارس CAS على الجيل التالف نفسه، فلا نكتب
+// فوق جيل أحدث سليم وصل في الأثناء. أجيال التعارض/اللقطات
+// الموسومة لا تُستعاد هنا أبدًا.
+async function downloadFallbackGeneration(corruptMeta, dbPath) {
+  const results = await pipeline([
+    exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history ORDER BY updated_at DESC, gen DESC'),
+  ], SMALL_WRITE_TIMEOUT_MS);
+  for (const r of rowsOf(results[0])) {
+    const entry = {
+      gen: cell(r, 0), sha256: cell(r, 1), size: Number(cell(r, 2)),
+      version: Number(cell(r, 3) || 0), updatedAt: cell(r, 4) || '',
+      label: cell(r, 5) || '',
+    };
+    if (entry.gen === corruptMeta.gen || entry.label) continue;
+    let downloaded = null;
+    try {
+      downloaded = await downloadToTmp(entry, dbPath);
+      const check = new DatabaseSync(downloaded.tmp, { readOnly: true });
+      let users = 0;
+      try { users = Number(check.prepare('SELECT COUNT(*) AS n FROM users').get().n); }
+      finally { check.close(); }
+      if (!users) throw tursoError('جيل بلا مستخدمين', 'TURSO_CORRUPT', false);
+    } catch {
+      if (downloaded?.tmp) { try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ } }
+      continue;
+    }
+    const repair = await pipeline([exec(
+      `UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=?
+       WHERE id=1 AND gen=?`,
+      [entry.gen, entry.sha256, entry.size, entry.version,
+        entry.updatedAt || new Date().toISOString(), corruptMeta.gen],
+    )], SMALL_WRITE_TIMEOUT_MS);
+    if (!affected(repair[0])) {
+      try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+      return null; // تحرّك المؤشر لجيل آخر: المزامنة التالية تحسم
+    }
+    console.warn(`جيل Turso الحالي تالف؛ أُصلح المؤشر إلى آخر جيل سليم ${entry.gen}`);
+    return { entry, downloaded };
+  }
+  return null;
 }
 
 // استعادة الأحدث: التنزيل والتحقق والمقبض الحي مفتوح، ولا يُغلق
@@ -450,6 +499,17 @@ async function restoreRemote({
       downloaded = await downloadToTmp(remote, dbPath, attempt === 0 ? preRequests : []);
     } catch (e) {
       lastError = e;
+      if (e?.code === 'TURSO_CORRUPT') {
+        const fallback = await downloadFallbackGeneration(remote, dbPath).catch(() => null);
+        if (fallback) {
+          downloaded = fallback.downloaded;
+          remote = fallback.entry;
+          if (conflict) {
+            conflict = { ...conflict, remoteGen: remote.gen, remoteVersion: remote.version };
+          }
+          break;
+        }
+      }
       const fresh = await readMeta({ force: true }).catch(() => null);
       if (!fresh || fresh.gen === remote.gen) break;
       remote = fresh;
@@ -764,12 +824,13 @@ async function backupOnce(db, dbPath, opts = {}) {
           AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
     [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
       g, chunkCount, g]));
-  const { requests, chunkCount, uploadedBytes } = await generationRequests(gen, snap.buf, [
+  const { requests, chunkCount, uploadedBytes, freshHashes } = await generationRequests(gen, snap.buf, [
     meta ? { meta, label: '' } : null,
     { meta: newEntry, label: '' },
   ]);
   try {
     await pipeline(requests, transferTimeoutMs(uploadedBytes));
+    if (knownChunkHashes) for (const hash of freshHashes) knownChunkHashes.add(hash);
   } catch (e) {
     // فشل رفع الأجزاء: المؤشر لم يُرسل أصلًا، فلا نجاح مُدّعى
     // والمحلي سليم؛ الجيل الناقص غير مسجل في history (حارس العدّ).
@@ -1038,7 +1099,13 @@ export async function tursoRestoreDetailed(dbPath, opts = {}) {
   if (!existsSync(dbPath)) {
     let downloaded;
     try { downloaded = await downloadToTmp(meta, dbPath); }
-    catch (e) { return errorResult(e, { dbReady: false, localIntact: false }); }
+    catch (e) {
+      const fallback = e?.code === 'TURSO_CORRUPT'
+        ? await downloadFallbackGeneration(meta, dbPath).catch(() => null) : null;
+      if (!fallback) return errorResult(e, { dbReady: false, localIntact: false });
+      downloaded = fallback.downloaded;
+      meta = fallback.entry;
+    }
     renameSync(downloaded.tmp, dbPath);
     setBase(meta, dbPath);
     return makeResult({

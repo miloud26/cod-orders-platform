@@ -41,6 +41,7 @@ globalThis.fetch = async (url, opts) => {
       const rows = [...genChunks.entries()]
         .filter(([k]) => k.startsWith(`${vals[0]}:`))
         .sort((a, b) => Number(a[0].split(':')[1]) - Number(b[0].split(':')[1]))
+        .filter(([, h]) => contentChunks.has(h))
         .map(([, h]) => [contentChunks.get(h)]);
       return ok(rows);
     }
@@ -53,7 +54,7 @@ globalThis.fetch = async (url, opts) => {
       meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4] }; return ok([], 1);
     }
     if (sql.startsWith('UPDATE __db_backup_meta')) {
-      if (!meta || meta.gen !== vals[5] || meta.version !== Number(vals[6])) return ok([], 0);
+      if (!meta || meta.gen !== vals[5] || (vals[6] !== undefined && meta.version !== Number(vals[6]))) return ok([], 0);
       meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4] }; return ok([], 1);
     }
     if (sql.startsWith('DELETE FROM __db_backup_v2')) {
@@ -85,7 +86,7 @@ globalThis.fetch = async (url, opts) => {
   return new Response(JSON.stringify({ results }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 
-const { tursoBackupNow, tursoRestore, localDbHasData, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } = await import('../src/turso-backup.js');
+const { tursoBackupNow, tursoRestore, tursoRestoreDetailed, localDbHasData, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } = await import('../src/turso-backup.js');
 const dir = mkdtempSync(join(tmpdir(), 'turso-test-'));
 const dbPath = join(dir, 'app.db');
 
@@ -167,6 +168,28 @@ const empty = new DatabaseSync(emptyPath);
 empty.exec('CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT); CREATE TABLE orders (id INTEGER PRIMARY KEY)');
 empty.close();
 assert.equal(localDbHasData(emptyPath), false, 'بلا مستخدمين = قابلة للاستبدال بالنسخة الدائمة');
+
+// v402: جيل المؤشر ناقص الأجزاء لا يترك المنصة فارغة — تُستعاد
+// آخر نسخة عادية سليمة فيها مستخدمون ويُصلح المؤشر إليها.
+const corruptGen = meta.gen;
+const victimHash = [...genChunks.entries()]
+  .filter(([k]) => k.startsWith(`${corruptGen}:`))
+  .map(([, h]) => h)
+  .find((h) => ![...genChunks.entries()]
+    .some(([k, other]) => !k.startsWith(`${corruptGen}:`) && other === h));
+assert.ok(victimHash && contentChunks.delete(victimHash), 'حذف جزء من جيل المؤشر للمحاكاة');
+const freshPath = join(dir, 'fresh.db');
+const freshDb = new DatabaseSync(freshPath);
+freshDb.exec('CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT); CREATE TABLE orders (id INTEGER PRIMARY KEY); CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+freshDb.close();
+const corruptModule = await import('../src/turso-backup.js?corrupt=1');
+const recovered = await corruptModule.tursoRestoreDetailed(freshPath);
+assert.equal(recovered.status, 'restored', 'الاسترجاع من آخر جيل سليم رغم تلف المؤشر');
+assert.notEqual(meta.gen, corruptGen, 'المؤشر أُصلح بعيدًا عن الجيل التالف');
+const recoveredDb = new DatabaseSync(freshPath, { readOnly: true });
+assert.equal(recoveredDb.prepare('SELECT username FROM users WHERE id = 1').get().username, 'miloud',
+  'المستخدمون رجعوا لا صفحة إعداد أول مدير');
+recoveredDb.close();
 
 rmSync(dir, { recursive: true, force: true });
 console.log('turso-backup: كل الاختبارات ناجحة');
