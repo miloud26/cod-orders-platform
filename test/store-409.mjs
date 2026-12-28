@@ -18,10 +18,11 @@ const navOverview = app.indexOf("view: 'overview'", navStore);
 ok(navStore > 0 && navOverview > navStore, 'تاب المتجر فوق نظرة عامة في الجانب');
 ok(app.includes("renderStore") && app.includes('عرض مباشر للمتجر'),
   'واجهة تحكم المتجر وزر عرض مباشر');
-ok(vercel.crons?.[0]?.path === '/api/cron/tick'
+const cronWf = readFileSync(join(ROOT, '.github/workflows/korvex-cron.yml'), 'utf8');
+ok(cronWf.includes('/api/cron/tick') && vercel.crons?.[0]?.path === '/api/cron/tick'
   && vercel.rewrites.some((r) => r.source === '/store')
   && vercel.rewrites.some((r) => r.source.startsWith('/shop/')),
-  'كرون Vercel كل 5 دقائق وروابط store/shop في النشر');
+  'كرون GitHub Actions كل 5 دقائق وروابط store/shop في النشر');
 ok(serverJs.includes('telegram_sent_keys')
   && !serverJs.includes('->${ev.code}:${Date.now()}'),
   'منع تكرار تيليغرام بمفتاح ثابت لا وقت متغير');
