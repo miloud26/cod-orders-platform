@@ -4142,7 +4142,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 413 });
+      return sendJson(res, 200, { ok: true, version: 414 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4691,8 +4691,8 @@ const server = createServer(async (req, res) => {
         const product = data.products.find((x) => x.code === String(body.productCode || ''));
         if (!product) return fail(res, 404, 'المنتج غير موجود أو مخفي');
         const name = String(body.customerName || '').trim();
-        const phone = String(body.phone || '').replace(/[^\d+]/g, '');
-        if (!name || phone.replace(/\D/g, '').length < 9) {
+        const phone = String(body.phone || '').replace(/\s+/g, '');
+        if (!name || !/^09\d{8}$/.test(phone)) {
           return fail(res, 400, 'أدخل الاسم ورقم هاتف صحيحًا');
         }
         const zone = CANONICAL_ZONES.libya.zones
@@ -4700,14 +4700,17 @@ const server = createServer(async (req, res) => {
         const subzone = zone?.subzones
           .find((sz) => sz.canonicalId === Number(body.subzoneId));
         if (!zone || !subzone) return fail(res, 400, 'اختر منطقة التوصيل');
-        const quantity = Math.min(20, Math.max(1, Number(body.quantity) || 1));
+        const quantity = Math.max(1, Math.floor(Number(body.quantity) || 1));
         const variant = [body.color, body.size].map((x) => String(x || '').trim())
-          .filter(Boolean).join(' / ');
+          .filter(Boolean).join('/');
         const cross = body.crossSell && product.crossSell
           ? data.products.find((x) => x.code === product.crossSellCode) : null;
         const itemsPrice = product.price * quantity + (cross ? cross.price : 0);
+        // فورم libya-store حرفيًا: l-10 رسم ثابت 50 طرابلس/80 خارجها،
+        // وغيره رسم المنطقة الفرعية الموحدة، ومجاني قطعتين أو cross-sell.
         const fee = quantity >= 2 || cross ? 0
-          : (product.delevery != null ? product.delevery : Number(subzone.currentFee) || 0);
+          : product.code === 'l-10' ? (zone.name.trim() === 'طرابلس' ? 50 : 80)
+          : Number(subzone.currentFee) || 0;
         const nowDate = new Date();
         const orderName = cross ? `${product.name} + ${cross.name}` : product.name;
         const result = upsertOrders(db, [{
@@ -4716,9 +4719,11 @@ const server = createServer(async (req, res) => {
           hour: nowDate.toISOString().slice(11, 16),
           product: orderName, customer_name: name, phone,
           wilaya: zone.name, commune: subzone.name, quantity,
-          variant, offer: '', price: itemsPrice, delevery: fee,
+          variant, offer: cross
+            ? `عرض خاص: ${product.name} + ${cross.name}، توصيل مجاني` : '01',
+          price: itemsPrice, delevery: fee,
           total: itemsPrice + fee, status: '', calls: '',
-          notes: String(body.notes || '').slice(0, 500), signals: '',
+          notes: '', signals: '',
           channel_id: null, channel_name: 'المتجر',
         }], { source: 'store', actor: 'storefront' });
         const orderId = result.insertedIds?.[0] || null;
@@ -4751,7 +4756,7 @@ const server = createServer(async (req, res) => {
             }
           } catch (e) { console.warn('تعذر إرسال طلب المتجر للشيت:', e.message); }
         }
-        return sendJson(res, 201, { ok: true, orderId,
+        return sendJson(res, 201, { ok: true, success: true, orderId,
           total: itemsPrice + fee, delevery: fee });
       }
     }
@@ -6664,7 +6669,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 413,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 414,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
