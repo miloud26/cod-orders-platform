@@ -9,7 +9,7 @@ const pub = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; console.log(`${ok ? '✅' : '❌'} ${name}`); if (!ok) bad++; };
-check('health v365', server.includes('version: 404'));
+check('health v365', server.includes('version: 405'));
 check('قالب المدير لكل دور مسجل', app.includes("classList.toggle('dorvilo-admin', !!state.user)"));
 check('لا طبقة worker-view في الواجهة', !app.includes("toggle('worker-view'"));
 check('لا قواعد worker-view مفرّقة في الستايل', !css.includes('body.worker-view') && !pub.includes('body.worker-view'));
