@@ -13,8 +13,8 @@ const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 ok(app.includes('body: { all: true }') && app.includes('r?.remaining'),
   'زر الكل يطلب الكل عند الخادم وينتظر تأكيد المتبقي صفرًا');
-ok(serverJs.includes('body.all === true') && serverJs.includes('version: 410'),
-  'الخادم يحذف كل نسخ صاحب الطلب وحده، health v410');
+ok(serverJs.includes('body.all === true') && serverJs.includes('version: 411'),
+  'الخادم يحذف كل نسخ صاحب الطلب وحده، health v411');
 
 const db = new DatabaseSync(':memory:');
 db.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL DEFAULT '');

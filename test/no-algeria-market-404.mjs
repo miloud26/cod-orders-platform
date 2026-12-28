@@ -13,7 +13,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const signupHtml = readFileSync(join(ROOT, 'frontend-src/signup.html'), 'utf8');
 const signupJs = readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8');
-ok(server.includes('version: 410'), 'health v404');
+ok(server.includes('version: 411'), 'health v404');
 ok(!signupHtml.includes('markets') && !signupHtml.includes('السوق الجزائري')
   && !signupJs.includes('markets'), 'التسجيل بلا اختيار سوق');
 ok(!appJs.includes('data-market') && !appJs.includes('/api/market')

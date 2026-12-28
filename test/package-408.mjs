@@ -14,7 +14,7 @@ const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const pricing = readFileSync(join(ROOT, 'frontend-src/pricing.html'), 'utf8');
 const styles = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-ok(serverJs.includes('version: 410'), 'health v410');
+ok(serverJs.includes('version: 411'), 'health v410');
 ok(pricing.includes('69') && pricing.includes('129') && pricing.includes('219')
   && pricing.includes('د.ل') && !pricing.includes('DZD'), 'أسعار ليبية 69/129/219 د.ل في صفحة الأسعار');
 ok(app.includes('تم الدفع') && app.includes('/api/subscription/pay'),
