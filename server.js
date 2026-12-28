@@ -180,6 +180,11 @@ let activeWorkspaceId = 1;
 let tenantDb = null;
 let tenantDbPath = '';
 const tenantBlobHashes = new Map();
+// v401 ميلود: لا نسخ لقاعدة المستأجر كاملة عند كل تعديل — القاعدة
+// الأساسية (db_blob) تبقى، والصفحات المتغيرة وحدها تُحفظ في
+// workspace_db_pages وتُركَّب فوق الأساسية عند الفتح. آخر نسخة
+// محفوظة في الذاكرة للمقارنة صفحةً صفحة بلا قراءة الأساسية كل مرة.
+const tenantPersistedBuffers = new Map();
 function ensureWorkspaceRegistry() {
   mainDb.exec(`CREATE TABLE IF NOT EXISTS workspaces(
     id INTEGER PRIMARY KEY AUTOINCREMENT, owner_username TEXT NOT NULL UNIQUE,
@@ -215,6 +220,12 @@ function ensureWorkspaceRegistry() {
   // v394: عند التسجيل يُعرض السوق الجزائري أو الليبي أو معًا؛ الحسابات
   // القديمة (ميلود) معًا افتراضيًا كما بُني لها في v393.
   try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN markets TEXT NOT NULL DEFAULT 'BOTH'"); } catch { /* موجود */ }
+  // v401: صفحات قاعدة المستأجر المتغيرة فوق الأساسية + حجم/عدد الصفحات
+  try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_size INTEGER'); } catch { /* موجود */ }
+  try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_count INTEGER'); } catch { /* موجود */ }
+  mainDb.exec(`CREATE TABLE IF NOT EXISTS workspace_db_pages(
+    workspace_id INTEGER NOT NULL, page_no INTEGER NOT NULL, page BLOB NOT NULL,
+    PRIMARY KEY (workspace_id, page_no))`);
   ensureTelegramTables(mainDb);
 }
 function activateMainDb() {
@@ -249,13 +260,74 @@ function createRegistrySession(username, role) {
   if (!registry) return createSession(db, { id: 0, username, role }, APP_SECRET);
   return createSession(mainDb, { id: registry.id, username: registry.username, role: registry.role }, APP_SECRET);
 }
+// تركيب قاعدة المستأجر الحالية: الأساسية + الصفحات المتغيرة فوقها،
+// مقصوصة/ممدودة لعدد الصفحات المحفوظ (انكماش الملف لا يترك ذيلًا).
+function reconstructTenantBuffer(workspaceId) {
+  ensureWorkspaceRegistry();
+  const row = mainDb.prepare(
+    'SELECT db_blob, db_page_size, db_page_count FROM workspaces WHERE id=?').get(workspaceId);
+  if (!row?.db_blob) return null;
+  const base = Buffer.from(row.db_blob);
+  const pageSize = Number(row.db_page_size) || 4096;
+  const pageCount = Number(row.db_page_count) || Math.ceil(base.length / pageSize);
+  const buf = Buffer.alloc(pageCount * pageSize);
+  base.copy(buf, 0, 0, Math.min(base.length, buf.length));
+  for (const p of mainDb.prepare(
+    'SELECT page_no, page FROM workspace_db_pages WHERE workspace_id=? ORDER BY page_no')
+    .all(workspaceId)) {
+    Buffer.from(p.page).copy(buf, Number(p.page_no) * pageSize);
+  }
+  return buf;
+}
 function persistActiveWorkspace() {
   if (activeWorkspaceId <= 1 || !tenantDb) return;
   try { tenantDb.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* بلا WAL */ }
   const blob = readFileSync(tenantDbPath);
   ensureWorkspaceRegistry();
-  mainDb.prepare('UPDATE workspaces SET db_blob=?, updated_at=? WHERE id=?').run(blob, nowIso(), activeWorkspaceId);
-  tenantBlobHashes.set(activeWorkspaceId, createHash('sha256').update(blob).digest('hex'));
+  const id = activeWorkspaceId;
+  let pageSize = 4096;
+  try { pageSize = Number(tenantDb.prepare('PRAGMA page_size').get()?.page_size) || 4096; } catch { /* افتراضي */ }
+  const pageCount = Math.ceil(blob.length / pageSize);
+  const prev = tenantPersistedBuffers.get(id) || reconstructTenantBuffer(id);
+  if (prev && prev.equals(blob)) {
+    tenantPersistedBuffers.set(id, blob);
+    return; // لا تغيير: لا كتابة ولا مزامنة سجل من جديد
+  }
+  const changed = [];
+  if (prev) {
+    for (let i = 0; i < pageCount; i++) {
+      const a = blob.subarray(i * pageSize, (i + 1) * pageSize);
+      const b = prev.subarray(i * pageSize, (i + 1) * pageSize);
+      if (!a.equals(b)) changed.push(i);
+    }
+  }
+  // أساسية جديدة أو تغيير واسع: نسخة أساسية كاملة مرة واحدة وتمسح
+  // الصفحات المتغيرة؛ غير ذلك الصفحات المتغيرة وحدها تُكتب.
+  const fullRewrite = !prev || changed.length > Math.max(256, pageCount * 0.3);
+  mainDb.exec('BEGIN');
+  try {
+    if (fullRewrite) {
+      mainDb.prepare(`UPDATE workspaces SET db_blob=?, db_page_size=?, db_page_count=?,
+        updated_at=? WHERE id=?`).run(blob, pageSize, pageCount, nowIso(), id);
+      mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=?').run(id);
+    } else {
+      const upsert = mainDb.prepare(`INSERT INTO workspace_db_pages(workspace_id, page_no, page)
+        VALUES(?,?,?) ON CONFLICT(workspace_id, page_no) DO UPDATE SET page=excluded.page`);
+      for (const i of changed) {
+        upsert.run(id, i, blob.subarray(i * pageSize, (i + 1) * pageSize));
+      }
+      mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=? AND page_no>=?')
+        .run(id, pageCount);
+      mainDb.prepare(`UPDATE workspaces SET db_page_size=?, db_page_count=?, updated_at=?
+        WHERE id=?`).run(pageSize, pageCount, nowIso(), id);
+    }
+    mainDb.exec('COMMIT');
+  } catch (e) {
+    try { mainDb.exec('ROLLBACK'); } catch { /* لا معاملة */ }
+    throw e;
+  }
+  tenantPersistedBuffers.set(id, blob);
+  tenantBlobHashes.set(id, createHash('sha256').update(blob).digest('hex'));
   syncRegistryUsersFromTenant();
 }
 function activateWorkspace(workspaceId) {
@@ -264,11 +336,11 @@ function activateWorkspace(workspaceId) {
   if (activeWorkspaceId === id && tenantDb) { db = tenantDb; return db; }
   if (tenantDb) { persistActiveWorkspace(); try { tenantDb.close(); } catch { /* مغلقة */ } tenantDb = null; }
   ensureWorkspaceRegistry();
-  const row = mainDb.prepare('SELECT db_blob FROM workspaces WHERE id=?').get(id);
-  if (!row?.db_blob) throw Object.assign(new Error('قاعدة بيانات المستخدم غير موجودة'), { status: 500 });
+  const blob = reconstructTenantBuffer(id);
+  if (!blob) throw Object.assign(new Error('قاعدة بيانات المستخدم غير موجودة'), { status: 500 });
   const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
   tenantDbPath = join(dir, `workspace-${id}.db`);
-  const blob = Buffer.from(row.db_blob);
+  tenantPersistedBuffers.set(id, blob);
   const hash = createHash('sha256').update(blob).digest('hex');
   const localHash = existsSync(tenantDbPath)
     ? createHash('sha256').update(readFileSync(tenantDbPath)).digest('hex') : '';
@@ -295,7 +367,7 @@ function createWorkspaceDatabase({ fullName, phone, username, password, markets 
     try { if (tenantDb) tenantDb.close(); } catch { /* */ }
     tenantDb = null; tenantDbPath = ''; activateMainDb();
     try { mainDb.prepare('DELETE FROM users WHERE lower(username)=lower(?) AND workspace_id=?').run(username, workspaceId); } catch { /* */ }
-    try { mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
+    try { mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=?').run(workspaceId); mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
     const dir = join(DATA_DIR, 'tenants');
     for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(join(dir, `workspace-${workspaceId}.db${suffix}`)); } catch { /* */ } }
     throw e;
@@ -408,7 +480,7 @@ function ensureAlgeriaWorkspace(baseId) {
   } catch (e) {
     try { if (tenantDb) tenantDb.close(); } catch { /* */ }
     tenantDb = null; tenantDbPath = ''; activateMainDb();
-    try { mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
+    try { mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=?').run(workspaceId); mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
     throw e;
   }
 }
@@ -539,6 +611,7 @@ function reopenDb(version = 0) {
   activateMainDb();
   try { mainDb.close(); } catch { /* مغلق أصلًا عند الاستعادة */ }
   tenantBlobHashes.clear();
+  tenantPersistedBuffers.clear();
   mainDb = openDb(DB_PATH); db = mainDb; ensureWorkspaceRegistry();
   ensureDbVersion(db, version);
   invalidateBootstrapCache();
@@ -1591,6 +1664,26 @@ function validAvatarData(v) {
 const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
 const visibleOrders = (user) => { assignUnassignedOrders(db); const rows = allOrders();
   return isConfirmation(user) ? rows.filter((o) => orderBelongsToWorker(o, user.id)) : rows; };
+// v401 ميلود: تحميل الطلبيات بصفحات — bootstrap يحمل الصفحة الأولى
+// فقط (1000) والواجهة تجلب الباقي بالخلفية من /api/orders/page حتى
+// تكتمل البيانات حرفيًا، فلا رد واحد بعشرات الميغابايتات عند 20 ألف
+// طلبية ولا تغيير في أي حساب أو عدّاد بعد اكتمال الصفحات.
+const ORDERS_PAGE_SIZE = 1000;
+const ordersPageWhere = (user) => isConfirmation(user)
+  ? { sql: 'WHERE (assigned_to_id=? OR worked_by_id=? OR confirmed_by_id=?)',
+      args: [user.id, user.id, user.id] }
+  : { sql: '', args: [] };
+const ordersPageTotal = (user) => {
+  const w = ordersPageWhere(user);
+  return Number(db.prepare(`SELECT COUNT(*) AS n FROM orders ${w.sql}`).get(...w.args)?.n || 0);
+};
+const ordersPageRows = (user, offset, limit) => {
+  assignUnassignedOrders(db);
+  const w = ordersPageWhere(user);
+  return db.prepare(`SELECT * FROM orders ${w.sql}
+    ORDER BY day DESC, hour DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...w.args, limit, offset);
+};
 const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) return rows;
   const ids = new Set(orders.map((o) => o.id)); return (rows || []).filter((x) => ids.has(x.order_id)); };
 // ربط شحنة الشركة بطلبيتها لإعادة الإسناد في تاب shipments حتى
@@ -1647,6 +1740,14 @@ const attachPhoneProfiles = (orders, user = null) => { const profiles = refreshP
   }); };
 const stripNulls = (row) => Object.fromEntries(
   Object.entries(row || {}).filter(([, v]) => v !== null));
+// شكل طلبية bootstrap نفسه حرفيًا لكل صفحة، فلا فرق بين الصفحة
+// الأولى وبقية الصفحات في أي حقل أو صلاحية.
+const shapeOrdersForUser = (rows, user) =>
+  attachOrderRisk(db, attachPhoneProfiles(rows, user), user).map((row) => {
+    const { sheet_data, dedupe_key, ...o } = row;
+    if (isConfirmation(user)) for (const f of ['assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
+    return stripNulls(o);
+  });
 // طلبيات مع معرف SKU المحفوظ على شحنتها عند الرفع: مخرجات شركة التوصيل
 // لا تعيد معرفات المنتجات (hasProducts فقط)، فهذا هو ربط المعرف الحقيقي
 // لشحنات الشركة عبر refNumber، ويعمل في الكواليس فقط.
@@ -4104,7 +4205,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 399 });
+      return sendJson(res, 200, { ok: true, version: 401 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5224,11 +5325,12 @@ const server = createServer(async (req, res) => {
       }
       detectStoredCompanyPayoutOnce();
         const ordersRaw = visibleOrders(user);
-      const orders = attachOrderRisk(db,attachPhoneProfiles(ordersRaw, user), user).map((row) => {
-        const { sheet_data, dedupe_key, ...o } = row;
-        if (isConfirmation(user)) for (const f of ['assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
-        return stripNulls(o);
-      });
+      // الصفحة الأولى فقط تُشكَّل وتُرسل؛ الإحصائيات والكتالوج
+      // والشحنات تُحسب من الكل خادميًا كما كانت حرفيًا.
+      const orders = shapeOrdersForUser(ordersRaw.slice(0, ORDERS_PAGE_SIZE), user);
+      const ordersPage = { total: ordersRaw.length, offset: 0,
+        limit: ORDERS_PAGE_SIZE, returned: orders.length,
+        hasMore: ordersRaw.length > orders.length };
       const catalog = listCatalog(db);
       const linkedOrders = ordersForLink();
       const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
@@ -5241,12 +5343,12 @@ const server = createServer(async (req, res) => {
       // فيرجع أول Bootstrap للعامل بلا إشعاراته رغم إنشائها.
       const bootWorkMonitor = workMonitorState(user);
       const bootPayload = {
-        user: ownAccount(user), orders,
+        user: ownAccount(user), orders, ordersPage,
         shipments: shipmentsForUser(user, shipments).map(stripNulls),
         companyShipments: shipmentsForUser(user, companyShipments).map(stripNulls),
         settings: settingsForUser(user),
         productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments, { catalog, linkedOrders, enrichedCompanyShipments: companyShipments })),
-        products: [...new Set(orders.map((o) => o.product).filter(Boolean))],
+        products: [...new Set(ordersRaw.map((o) => o.product).filter(Boolean))],
         stats: isConfirmation(user) ? {} : stats,
         statuses: PRE_SHIPMENT_STATUSES,
         channels: isConfirmation(user) ? [] : publicChannels(),
@@ -5265,6 +5367,19 @@ const server = createServer(async (req, res) => {
       const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...(useGz ? { 'Content-Encoding': 'gzip' } : {}) });
       return res.end(useGz ? bootGz : bootBody);
+    }
+    // v401: بقية صفحات الطلبيات — نفس صلاحية bootstrap ونفس الشكل،
+    // والعامل لا يرى إلا طلبياته في كل صفحة كما في الأولى حرفيًا.
+    if (path === '/api/orders/page' && req.method === 'GET') {
+      if (!need('read')) return;
+      const offset = Math.max(0, Math.floor(Number(url.searchParams.get('offset')) || 0));
+      const limit = Math.min(ORDERS_PAGE_SIZE,
+        Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || ORDERS_PAGE_SIZE)));
+      const total = ordersPageTotal(user);
+      const orders = shapeOrdersForUser(ordersPageRows(user, offset, limit), user);
+      return sendJson(res, 200, { orders,
+        ordersPage: { total, offset, limit, returned: orders.length,
+          hasMore: offset + orders.length < total } });
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
@@ -6339,7 +6454,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 399,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 401,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

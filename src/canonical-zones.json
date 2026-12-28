@@ -1,6 +1,6 @@
 {
- "version": 399,
- "generatedAt": "2026-12-27T17:12:12.531Z",
+ "version": 400,
+ "generatedAt": "2026-12-27T17:36:34.182Z",
  "methodology": {
   "canonicalId": "معرف KORVEX موحّد ثابت للمنطقة والفرعية/الولاية والبلدية؛ الطلبية تُعرّف به، وعند الرفع يُبحث عن معرف/اسم نفس المكان عند شركة الشحن المختارة ولو اختلفت التسمية.",
   "intersection": "التقاطع الأصغر بين قوائم أسعار العميل المتاحة موثقةً: ليبيا اليوم قائمة الفرسان وحدها (133/481) فهي التقاطع؛ قوائم بقية الشركات ليست عامة وتُستخرج عند ربط حساب التاجر، فلا تُخترع مناطقها ولا أسعارها.",
@@ -42,7 +42,7 @@
     "name": "المعيار",
     "latin": "ALMAYAR",
     "apiStatus": "account-only",
-    "api": "ربط برمجي معلن في موقعها وربط منصات باسم المستخدم وكلمة المرور؛ لا وثائق API عامة",
+    "api": "ربط برمجي معلن في موقعها وربط منصات باسم المستخدم وكلمة المرور؛ لا وثائق API عامة، وتوجد حاسبة سعر عامة بالموقع لا قائمة API عامة",
     "docs": "https://almayardelivery.com/",
     "mappingStatus": "pending-account"
    },
@@ -18601,9 +18601,9 @@
     "name": "زد آر إكسبرس",
     "latin": "ZR EXPRESS",
     "apiStatus": "public-docs",
-    "api": "وثائق رسمية docs.zrexpress.app؛ X-Api-Key + X-Tenant",
+    "api": "وثائق رسمية docs.zrexpress.app؛ قاعدة https://api.zrexpress.app/api/v1 وX-Api-Key + X-Tenant؛ POST /parcels وPOST /territories/search وأسعار /delivery-pricing/rates",
     "docs": "https://docs.zrexpress.app",
-    "locationKey": "مناطق ZR الخاصة بمعرفاتها، تقبل الكود الرسمي 1-58 أو الاسم؛ البلدية باسمها عند الشركة",
+    "locationKey": "UUID خاص بـZR للولاية cityTerritoryId وللبلدية districtTerritoryId يُجلب من territories/search؛ الكود الرسمي والاسم للبحث والمطابقة فقط لا للإنشاء مباشرة",
     "mappingStatus": "pending-account"
    },
    {
@@ -18611,7 +18611,7 @@
     "name": "نوست إكسبرس",
     "latin": "NOEST EXPRESS",
     "apiStatus": "account-docs",
-    "api": "API Token + User GUID؛ الإنشاء مسودة حتى valid/order",
+    "api": "Authorization: Bearer API Token + user_guid؛ الإنشاء مسودة حتى valid/order",
     "docs": null,
     "locationKey": "wilaya رسمية + commune باسم NOEST (مثل Bab Azzouar) وcommune_id إن عُرف؛ محطات stop-desk بأكواد مثل 16A",
     "mappingStatus": "pending-account"
@@ -18680,10 +18680,10 @@
     "id": "leopard",
     "name": "ليوبارد إكسبرس",
     "latin": "LEOPARD EXPRESS",
-    "apiStatus": "unverified-public",
-    "api": "لا وثائق API عامة موثقة وُجدت؛ تُراجع عند فتح حساب",
+    "apiStatus": "account-docs",
+    "api": "منصتان بحساب التاجر: Procolis القديمة token + key، والجديدة Clawdya TMS بـ API Key/Secret Key + Tenant ID؛ endpoints الأصلية غير منشورة علنًا",
     "docs": null,
-    "locationKey": "غير موثق علنًا — لا يُخترع",
+    "locationKey": "غير موثق علنًا هل الولاية/البلدية UUID كما في ZR على نفس المنصة؛ تُستخرج قوائمها عند ربط الحساب ولا تُخترع",
     "mappingStatus": "pending-account"
    }
   ],

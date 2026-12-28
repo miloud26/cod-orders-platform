@@ -52,5 +52,5 @@ ok(!app.includes('showWorkMonitorPopups') && !app.includes('workMonitorPopup')
   && !app.includes('العمل عليها الآن'), 'الواجهة بلا دالة بوب أب مراقبة العمل ولا زرها');
 ok(!wm.includes('popups') && !server.includes('popups:'),
   'الخادم لا يولّد ولا يرسل أي بوب أب مراقبة عمل');
-ok(server.includes('version: 399'), 'الإصدار 378');
+ok(server.includes('version: 401'), 'الإصدار 378');
 console.log(`\n${n} فحصًا ناجحًا`);

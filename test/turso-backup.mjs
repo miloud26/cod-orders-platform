@@ -9,7 +9,9 @@ process.env.TURSO_DATABASE_URL = 'libsql://fake.turso.io';
 process.env.TURSO_AUTH_TOKEN = 'test-token';
 
 // مخزن وهمي لجدولي النسخ الاحتياطي
-const chunks = new Map(); // `${gen}:${id}` -> chunk
+const chunks = new Map(); // `${gen}:${id}` -> chunk (أجيال قديمة)
+const contentChunks = new Map(); // hash -> chunk (v401)
+const genChunks = new Map(); // `${gen}:${id}` -> hash (v401)
 let meta = null;
 const history = new Map(); // gen -> row
 let failNextInsert = false;
@@ -23,6 +25,25 @@ globalThis.fetch = async (url, opts) => {
     const vals = args.map((a) => a.value);
     const ok = (rows = [], affected = 0) => ({ type: 'ok', response: { type: 'execute', result: { rows: rows.map((row) => row.map((v) => ({ type: 'text', value: String(v) }))), affected_row_count: affected } } });
     if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE')) return ok();
+    if (sql.startsWith('SELECT hash FROM __db_chunks')) {
+      return ok([...contentChunks.keys()].map((h) => [h]));
+    }
+    if (sql.startsWith('INSERT OR IGNORE INTO __db_chunks')) {
+      if (failNextInsert) { failNextInsert = false; return { type: 'error', error: { message: 'simulated failure' } }; }
+      if (!contentChunks.has(vals[0])) contentChunks.set(vals[0], vals[1]); return ok();
+    }
+    if (sql.startsWith('INSERT INTO __db_gen_chunks')) {
+      genChunks.set(`${vals[0]}:${vals[1]}`, vals[2]); return ok();
+    }
+    if (sql.startsWith('DELETE FROM __db_gen_chunks')) return ok();
+    if (sql.startsWith('DELETE FROM __db_chunks')) return ok();
+    if (sql.startsWith('SELECT c.chunk')) {
+      const rows = [...genChunks.entries()]
+        .filter(([k]) => k.startsWith(`${vals[0]}:`))
+        .sort((a, b) => Number(a[0].split(':')[1]) - Number(b[0].split(':')[1]))
+        .map(([, h]) => [contentChunks.get(h)]);
+      return ok(rows);
+    }
     if (sql.startsWith('INSERT INTO __db_backup_v2')) {
       if (failNextInsert) { failNextInsert = false; return { type: 'error', error: { message: 'simulated failure' } }; }
       chunks.set(`${vals[0]}:${vals[1]}`, vals[2]); return ok();

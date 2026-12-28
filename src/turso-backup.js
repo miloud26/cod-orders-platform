@@ -97,6 +97,11 @@ const exec = (sql, args = []) => ({
 });
 const CREATE = [
   exec('CREATE TABLE IF NOT EXISTS __db_backup_v2 (gen TEXT NOT NULL, id INTEGER NOT NULL, chunk TEXT NOT NULL, PRIMARY KEY (gen, id))'),
+  // v401 ميلود: أجزاء بمحتواها — كل جيل قائمة بصمات، والجزء الذي
+  // لم يتغير لا يُرفع من جديد عند كل تعديل. الأجيال القديمة في
+  // __db_backup_v2 تبقى قابلة للاسترجاع كما هي حرفيًا.
+  exec('CREATE TABLE IF NOT EXISTS __db_chunks (hash TEXT PRIMARY KEY, chunk TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT \'\')'),
+  exec('CREATE TABLE IF NOT EXISTS __db_gen_chunks (gen TEXT NOT NULL, id INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (gen, id))'),
   exec('CREATE TABLE IF NOT EXISTS __db_backup_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gen TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, db_version INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)'),
   // أجيال محفوظة للاسترجاع: نحتفظ بآخر 30 جيلًا، ومنها أجيال التعارض
   // (تعديلات محلية خسرت سباقًا) فلا تضيع بصمت.
@@ -313,9 +318,14 @@ function verifyBackupBuffer(buf, meta) {
 }
 async function downloadGenerationBuffer(meta, preRequests = []) {
   const results = await pipeline(
-    [...preRequests, exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [meta.gen])],
-    transferTimeoutMs(meta.size), { allowErrors: preRequests.length > 0 });
-  const chunkResult = results[preRequests.length]; // آخر نتيجة هي close
+    [...preRequests,
+      exec(`SELECT c.chunk FROM __db_gen_chunks g
+        JOIN __db_chunks c ON c.hash = g.hash WHERE g.gen = ? ORDER BY g.id`, [meta.gen]),
+      exec('SELECT chunk FROM __db_backup_v2 WHERE gen = ? ORDER BY id', [meta.gen])],
+    transferTimeoutMs(meta.size), { allowErrors: true });
+  const manifestResult = results[preRequests.length];
+  const legacyResult = results[preRequests.length + 1];
+  const chunkResult = rowsOf(manifestResult).length ? manifestResult : legacyResult;
   if (chunkResult?.type === 'error') {
     throw tursoError(chunkResult.error?.message || 'Turso error', 'TURSO_SQL', false);
   }
@@ -339,26 +349,56 @@ async function downloadToTmp(meta, dbPath, preRequests = []) {
 // pipeline لا يُسجَّل جيل ناقص كأنه قابل للاسترجاع.
 const historyRequest = (meta, label, guardGen, chunkCount) => exec(
   `INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label)
-   SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen = ?) = ?`,
+   SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen = ?) = ?`,
   [meta.gen, meta.sha256, meta.size, meta.version,
     meta.updatedAt || new Date().toISOString(), label, guardGen, chunkCount]);
 
-// أجزاء الجيل + تسجيله في history في رحلة واحدة. مؤشر CAS رحلة
-// منفصلة بعد نجاحها، فلا يتحرك أبدًا إلى نسخة لم تكتمل أجزاؤها.
-function generationRequests(gen, buf, historyEntries) {
-  const b64 = buf.toString('base64');
+// بصمات الأجزاء المعروفة عند Turso: تُجلب مرة واحدة في العملية،
+// وINSERT OR IGNORE يحرس ما رفعه خادم آخر بعدها.
+let knownChunkHashes = null;
+async function loadKnownChunkHashes() {
+  if (knownChunkHashes) return knownChunkHashes;
+  knownChunkHashes = new Set();
+  try {
+    await ensureTables();
+    const results = await pipeline([exec('SELECT hash FROM __db_chunks')],
+      transferTimeoutMs(1024 * 1024));
+    for (const r of rowsOf(results[0])) knownChunkHashes.add(cell(r, 0));
+  } catch { /* فارغة: OR IGNORE يكفي للسلامة */ }
+  return knownChunkHashes;
+}
+
+// أجزاء الجيل المتغيرة وحدها + قائمة بصماته + تسجيله في history في
+// رحلة واحدة. مؤشر CAS رحلة منفصلة بعد نجاحها، فلا يتحرك أبدًا
+// إلى نسخة لم تكتمل أجزاؤها.
+const CHUNK_BYTES = 131072;
+async function generationRequests(gen, buf, historyEntries) {
+  const known = await loadKnownChunkHashes();
   const requests = [];
+  const now = new Date().toISOString();
   let chunkCount = 0;
-  for (let i = 0; i < b64.length; i += 200000, chunkCount++) {
-    requests.push(exec('INSERT INTO __db_backup_v2(gen, id, chunk) VALUES(?,?,?)',
-      [gen, chunkCount, b64.slice(i, i + 200000)]));
+  let uploadedBytes = 0;
+  const fresh = new Set();
+  for (let i = 0; i < buf.length; i += CHUNK_BYTES, chunkCount++) {
+    const part = buf.subarray(i, i + CHUNK_BYTES);
+    const hash = createHash('sha256').update(part).digest('hex');
+    if (!known.has(hash) && !fresh.has(hash)) {
+      fresh.add(hash);
+      uploadedBytes += part.length;
+      requests.push(exec(
+        'INSERT OR IGNORE INTO __db_chunks(hash, chunk, created_at) VALUES(?,?,?)',
+        [hash, part.toString('base64'), now]));
+    }
+    requests.push(exec('INSERT INTO __db_gen_chunks(gen, id, hash) VALUES(?,?,?)',
+      [gen, chunkCount, hash]));
   }
   for (const entry of historyEntries) {
     if (entry?.meta?.gen) {
       requests.push(historyRequest(entry.meta, entry.label || '', gen, chunkCount));
     }
   }
-  return { requests, chunkCount };
+  for (const hash of fresh) known.add(hash);
+  return { requests, chunkCount, uploadedBytes };
 }
 async function preserveSnapshot(snap, label, remoteMeta = null) {
   const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -366,11 +406,11 @@ async function preserveSnapshot(snap, label, remoteMeta = null) {
     gen, sha256: snap.hash, size: snap.buf.length, version: snap.version,
     updatedAt: new Date().toISOString(), label,
   };
-  const { requests } = generationRequests(gen, snap.buf, [
+  const { requests, uploadedBytes } = await generationRequests(gen, snap.buf, [
     remoteMeta ? { meta: remoteMeta, label: '' } : null,
     { meta: entry, label },
   ]);
-  await pipeline(requests, transferTimeoutMs(snap.buf.length));
+  await pipeline(requests, transferTimeoutMs(uploadedBytes));
   return entry;
 }
 
@@ -385,7 +425,12 @@ function schedulePrune(currentGen) {
     ORDER BY updated_at DESC, gen DESC LIMIT -1 OFFSET ${BACKUP_GENERATIONS_KEPT}`;
   void pipeline([
     exec(`DELETE FROM __db_backup_v2 WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
+    exec(`DELETE FROM __db_gen_chunks WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
     exec(`DELETE FROM __db_backup_history WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
+    // أجزاء يتيمة أقدم من يوم: مهلة تحرس رفع خادم آخر لم يُسجَّل جيله بعد
+    exec(`DELETE FROM __db_chunks WHERE created_at <> ''
+      AND created_at < datetime('now', '-1 day')
+      AND hash NOT IN (SELECT hash FROM __db_gen_chunks)`),
   ], 5000).catch((e) => console.warn('تعذر تنظيف أجيال Turso الزائدة:', e.message));
   return true;
 }
@@ -708,23 +753,23 @@ async function backupOnce(db, dbPath, opts = {}) {
   const pointer = (g, chunkCount) => (meta
     ? exec(`UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=?
         WHERE id=1 AND gen=? AND db_version=?
-          AND (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen=?) = ?
+          AND (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen=?) = ?
           AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
     [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
       meta.gen, meta.version, g, chunkCount, g])
     : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
         SELECT 1,?,?,?,?,?
         WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)
-          AND (SELECT COUNT(*) FROM __db_backup_v2 WHERE gen=?) = ?
+          AND (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen=?) = ?
           AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
     [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
       g, chunkCount, g]));
-  const { requests, chunkCount } = generationRequests(gen, snap.buf, [
+  const { requests, chunkCount, uploadedBytes } = await generationRequests(gen, snap.buf, [
     meta ? { meta, label: '' } : null,
     { meta: newEntry, label: '' },
   ]);
   try {
-    await pipeline(requests, transferTimeoutMs(snap.buf.length));
+    await pipeline(requests, transferTimeoutMs(uploadedBytes));
   } catch (e) {
     // فشل رفع الأجزاء: المؤشر لم يُرسل أصلًا، فلا نجاح مُدّعى
     // والمحلي سليم؛ الجيل الناقص غير مسجل في history (حارس العدّ).

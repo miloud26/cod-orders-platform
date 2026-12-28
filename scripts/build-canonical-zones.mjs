@@ -46,7 +46,7 @@ if (dzCommunes.length !== 1541 || dzWilayas.length !== 58) {
 // التاجر بالشركة لأن قائمتها ليست عامة.
 const LY_COMPANIES = [
   { id: 'forsan', name: 'الفرسان', latin: 'AL FORSAN', apiStatus: 'connected', api: 'Accuratess GraphQL — login ببيانات التاجر، listZonesDropdown للمناطق والفرعيات، calculateShipmentFees للرسوم، saveShipment للإنشاء', docs: 'https://accuratess.github.io/lg-api/', mappingStatus: 'verified' },
-  { id: 'almayar', name: 'المعيار', latin: 'ALMAYAR', apiStatus: 'account-only', api: 'ربط برمجي معلن في موقعها وربط منصات باسم المستخدم وكلمة المرور؛ لا وثائق API عامة', docs: 'https://almayardelivery.com/', mappingStatus: 'pending-account' },
+  { id: 'almayar', name: 'المعيار', latin: 'ALMAYAR', apiStatus: 'account-only', api: 'ربط برمجي معلن في موقعها وربط منصات باسم المستخدم وكلمة المرور؛ لا وثائق API عامة، وتوجد حاسبة سعر عامة بالموقع لا قائمة API عامة', docs: 'https://almayardelivery.com/', mappingStatus: 'pending-account' },
   { id: 'darb-assabil', name: 'درب السبيل', latin: 'DARB ASSABIL', apiStatus: 'partial-public', api: 'صفحة API رسمية جزئية: POST https://v2.sabil.ly/api/shipments بـ Authorization: Bearer ومفتاح يُطلب من الشركة؛ لا قائمة مناطق/أسعار عامة', docs: 'https://sabil.ly/services/shipping-api/', mappingStatus: 'pending-account' },
   { id: 'vanex', name: 'فانكس', latin: 'VANEX', apiStatus: 'public-docs', api: 'وثائق API رسمية عامة كاملة: قاعدة https://app.vanex.ly/api/v1، POST /authenticate لتوكن Bearer، GET /city/all للمدن والمناطق وأسعارها بحساب/إقليم التاجر، POST /customer/package للإنشاء بـ city وaddress_child', docs: 'https://clients.vanex.ly/docs/endpoints', mappingStatus: 'pending-account' },
   { id: 'alnuwras', name: 'النورس', latin: 'ALNUWRAS', apiStatus: 'account-only', api: 'ربط منصات بالبريد وكلمة المرور؛ لا وثائق API عامة', docs: null, mappingStatus: 'pending-account' },
@@ -62,15 +62,15 @@ const LY_COMPANIES = [
 const DZ_COMPANIES = [
   { id: 'ecom', name: 'إيكوم ديليفري', latin: 'E-COM DELIVERY', apiStatus: 'connected', api: 'API v2: X-API-Key + X-API-Token، POST /colis، GET /wilayas و/communes و/tarifs', docs: 'https://www.ecom-dz.com/developpement', locationKey: 'id_wilaya رسمي 1-58 + commune باسمها الحرفي في قائمة الشركة', mappingStatus: 'verified-live-list' },
   { id: 'yalidine', name: 'ياليدين', latin: 'YALIDINE', apiStatus: 'account-docs', api: 'REST api.yalidine.app/v1: X-API-ID + X-API-TOKEN من لوحة التاجر، parcels/histories/centers', docs: null, locationKey: 'to_wilaya_name + to_commune_name بإملاء الشركة الفرنسي؛ معرف الولاية رسمي 1-58 في قوائم المرجع', mappingStatus: 'pending-account' },
-  { id: 'zrexpress', name: 'زد آر إكسبرس', latin: 'ZR EXPRESS', apiStatus: 'public-docs', api: 'وثائق رسمية docs.zrexpress.app؛ X-Api-Key + X-Tenant', docs: 'https://docs.zrexpress.app', locationKey: 'مناطق ZR الخاصة بمعرفاتها، تقبل الكود الرسمي 1-58 أو الاسم؛ البلدية باسمها عند الشركة', mappingStatus: 'pending-account' },
-  { id: 'noest', name: 'نوست إكسبرس', latin: 'NOEST EXPRESS', apiStatus: 'account-docs', api: 'API Token + User GUID؛ الإنشاء مسودة حتى valid/order', docs: null, locationKey: 'wilaya رسمية + commune باسم NOEST (مثل Bab Azzouar) وcommune_id إن عُرف؛ محطات stop-desk بأكواد مثل 16A', mappingStatus: 'pending-account' },
+  { id: 'zrexpress', name: 'زد آر إكسبرس', latin: 'ZR EXPRESS', apiStatus: 'public-docs', api: 'وثائق رسمية docs.zrexpress.app؛ قاعدة https://api.zrexpress.app/api/v1 وX-Api-Key + X-Tenant؛ POST /parcels وPOST /territories/search وأسعار /delivery-pricing/rates', docs: 'https://docs.zrexpress.app', locationKey: 'UUID خاص بـZR للولاية cityTerritoryId وللبلدية districtTerritoryId يُجلب من territories/search؛ الكود الرسمي والاسم للبحث والمطابقة فقط لا للإنشاء مباشرة', mappingStatus: 'pending-account' },
+  { id: 'noest', name: 'نوست إكسبرس', latin: 'NOEST EXPRESS', apiStatus: 'account-docs', api: 'Authorization: Bearer API Token + user_guid؛ الإنشاء مسودة حتى valid/order', docs: null, locationKey: 'wilaya رسمية + commune باسم NOEST (مثل Bab Azzouar) وcommune_id إن عُرف؛ محطات stop-desk بأكواد مثل 16A', mappingStatus: 'pending-account' },
   { id: 'maystro', name: 'مايسترو', latin: 'MAYSTRO', apiStatus: 'account-docs', api: 'Authorization: Token من إعدادات المتجر؛ إنشاء/تتبع/إلغاء/webhook', docs: null, locationKey: 'wilaya id رسمي + commune بمعرفها الرقمي الداخلي عند Maystro لا بالاسم', mappingStatus: 'pending-account' },
   { id: 'dhd', name: 'دي إتش دي', latin: 'DHD', apiStatus: 'ecotrack', api: 'منصة Ecotrack: Bearer token على platform.dhd-dz.com، إنشاء يبقى pending حتى التفعيل', docs: null, locationKey: 'wilaya/commune من قوائم Ecotrack عند الشركة؛ الأسعار لكل ولاية', mappingStatus: 'pending-account' },
   { id: 'guepex', name: 'غيبكس', latin: 'GUEPEX', apiStatus: 'account-docs', api: 'نفس منصة Yalidine: X-API-ID + X-API-TOKEN بقاعدة Guepex', docs: null, locationKey: 'مثل Yalidine: اسم ولاية وبلدية بإملاء الشركة، كود رسمي 1-58 مرجعًا', mappingStatus: 'pending-account' },
   { id: 'anderson', name: 'أندرسون', latin: 'ANDERSON', apiStatus: 'ecotrack', api: 'منصة Ecotrack: Bearer token على anderson-ecommerce.ecotrack.dz', docs: null, locationKey: 'wilaya/commune من قوائم Ecotrack عند الشركة', mappingStatus: 'pending-account' },
   { id: 'conexlog', name: 'كونكسلوغ', latin: 'CONEXLOG', apiStatus: 'ecotrack', api: 'منصة Ecotrack: Bearer token على app.conexlog-dz.com', docs: null, locationKey: 'wilaya/commune من قوائم Ecotrack عند الشركة', mappingStatus: 'pending-account' },
   { id: 'ems', name: 'إي إم إس', latin: 'EMS CHAMPION POST', apiStatus: 'unverified-public', api: 'لا وثائق API عامة موثقة وُجدت للربط التجاري؛ تُراجع عند فتح حساب', docs: null, locationKey: 'غير موثق علنًا — لا يُخترع', mappingStatus: 'pending-account' },
-  { id: 'leopard', name: 'ليوبارد إكسبرس', latin: 'LEOPARD EXPRESS', apiStatus: 'unverified-public', api: 'لا وثائق API عامة موثقة وُجدت؛ تُراجع عند فتح حساب', docs: null, locationKey: 'غير موثق علنًا — لا يُخترع', mappingStatus: 'pending-account' },
+  { id: 'leopard', name: 'ليوبارد إكسبرس', latin: 'LEOPARD EXPRESS', apiStatus: 'account-docs', api: 'منصتان بحساب التاجر: Procolis القديمة token + key، والجديدة Clawdya TMS بـ API Key/Secret Key + Tenant ID؛ endpoints الأصلية غير منشورة علنًا', docs: null, locationKey: 'غير موثق علنًا هل الولاية/البلدية UUID كما في ZR على نفس المنصة؛ تُستخرج قوائمها عند ربط الحساب ولا تُخترع', mappingStatus: 'pending-account' },
 ];
 
 const clean = (s) => String(s || '').trim();
@@ -145,7 +145,7 @@ const dzWilayaRows = dzWilayas.map((w) => {
 if (dzCommuneSeq !== 1541) throw new Error(`DZ communes sequenced ${dzCommuneSeq}`);
 
 const out = {
-  version: 399,
+  version: 400,
   generatedAt: new Date().toISOString(),
   methodology: {
     canonicalId: 'معرف KORVEX موحّد ثابت للمنطقة والفرعية/الولاية والبلدية؛ الطلبية تُعرّف به، وعند الرفع يُبحث عن معرف/اسم نفس المكان عند شركة الشحن المختارة ولو اختلفت التسمية.',

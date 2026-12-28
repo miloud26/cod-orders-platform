@@ -42,7 +42,7 @@ ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(server.includes('version: 399'), 'health v387');
+ok(server.includes('version: 401'), 'health v387');
 ok(app.includes('state.notifications = (state.notifications || []).filter((x) =>')
   && app.includes("x.id !== n.id && `${x.type}|${x.title}|${x.body}` !== dupKey"),
   'الواجهة تحذف المقروء ونسخه من الحالة فورًا');
