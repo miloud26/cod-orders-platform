@@ -73,5 +73,5 @@ ok(workerBubble.includes('dorvilo-worker-bubble')
 ok(app.includes("workShipmentCountBubbleAlert(value === 'in-transit' ? cs : cs.filter((x) => x.status_code === value))")
   && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))'),
   'فقاعة كل حالة تتبع تحكم من شحنات حالتها داخل عددها فقط');
-ok(server.includes('version: 406'), 'health v388');
+ok(server.includes('version: 407'), 'health v388');
 console.log(`\n${n} فحصًا ناجحًا`);

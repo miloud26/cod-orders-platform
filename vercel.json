@@ -146,11 +146,11 @@
     },
     {
       "source": "/signup",
-      "destination": "/signup.html"
+      "destination": "/api/app-page?view=signup"
     },
     {
       "source": "/signup/",
-      "destination": "/signup.html"
+      "destination": "/api/app-page?view=signup"
     },
     {
       "source": "/login",
@@ -447,6 +447,34 @@
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/delivery-companies/",
       "destination": "/api/tenant-page?tenant=:tenant&view=delivery-companies"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/signup",
+      "destination": "/api/tenant-page?tenant=:tenant&view=signup"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/signup/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=signup"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)",
+      "destination": "/api/tenant-page?tenant=:tenant&view=:view&dup=:dup"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=:view&dup=:dup"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/product/:product",
+      "destination": "/api/tenant-page?tenant=:tenant&view=product&dup=:dup&product=:product"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)",
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview&dup=:dup"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=overview&dup=:dup"
     },
     {
       "source": "/:path((?!api/).*)",

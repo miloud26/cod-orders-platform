@@ -484,12 +484,13 @@ function sendStatusPage(res, status, title, message, links = null) {
   return res.end(body);
 }
 function sendRedirect(res, location) {
-  const safe = /^\/[A-Za-z0-9/_-]*$/.test(String(location || '')) ? location : '/login';
+  const raw = String(location || '');
+  const safe = /^\/[A-Za-z0-9/_%\-?=&#.]*$/.test(raw) && !raw.startsWith('//') ? raw : '/login';
   res.writeHead(302, { Location: safe, 'Cache-Control': 'no-store' });
   return res.end();
 }
 function viewAllowedForRole(role, view) {
-  if (view === 'login') return true;
+  if (view === 'login' || view === 'signup') return true;
   if (role === 'admin') return SHARED_VIEWS.includes(view) || ADMIN_VIEWS.includes(view);
   if (role === 'confirmation') return CONFIRMATION_VIEWS.includes(view);
   return false;
@@ -500,7 +501,14 @@ function safeHomeForUser(user) {
 }
 function routeAccess(req, view, workspaceId = null) {
   const sessionUser = sessionUserFromRequest(mainDb, req);
-  if (view === 'login') return { status: 200, user: sessionUser };
+  // v407 ميلود: وهو مسجل الدخول، أي رابط دخول/تسجيل جديد يوجّهه
+  // للوحته مباشرة برابطها النظيف، ولا تظهر فورم الدخول أبدًا.
+  // بعد الخروج وحده تفتح هذه الروابط عاديًا.
+  if (view === 'login' || view === 'signup') {
+    return sessionUser
+      ? { status: 302, location: safeHomeForUser(sessionUser), user: sessionUser }
+      : { status: 200, user: null };
+  }
   if (!sessionUser) return { status: 302, location: '/login' };
   if (workspaceId && Number(sessionUser.workspaceId || 1) !== Number(workspaceId)) {
     return { status: 403, user: sessionUser, title: 'هذا الرابط لبزنس آخر',
@@ -515,6 +523,12 @@ function routeAccess(req, view, workspaceId = null) {
   return { status: 200, user: sessionUser };
 }
 function tenantPageAccess(req, username, view = 'overview') {
+  // رابط دخول/تسجيل ببادئة أي بزنس وهو مسجل: للوحته هو مباشرة،
+  // حتى لو كانت البادئة لبزنس آخر أو غير موجودة.
+  if (view === 'login' || view === 'signup') {
+    const access = routeAccess(req, view);
+    if (access.status === 302) return access;
+  }
   const workspaceId = workspaceIdForOwner(username);
   if (!workspaceId) return { status: 404, title: 'الرابط غير موجود', message: 'هذا الرابط المخصص غير موجود. تأكد من اسم المستخدم أو ادخل من رابطك الشخصي الصحيح.' };
   return { ...routeAccess(req, view, workspaceId), workspaceId };
@@ -3766,10 +3780,44 @@ const server = createServer(async (req, res) => {
       const staticFull = resolve(join(publicDir, staticFile));
       const isStaticFile = !!staticFile && !staticFile.includes('/')
         && staticFull.startsWith(publicDir + sep) && existsSync(staticFull) && statSync(staticFull).isFile();
+      // v407 ميلود: بادئة مكررة /miloud26/miloud26/login لا تبقى
+      // أبدًا؛ تُصحَّح فورًا لرابط واحد نظيف ثم يحسمه منطق المسار.
+      if (decodedSegs.length >= 2 && seg && decodedSegs[1] === seg
+        && !SPA_ROUTES.includes(seg) && !['product', 'pricing', 'signup'].includes(seg)
+        && !seg.includes('.')) {
+        const dupView = decodedSegs[2] || 'overview';
+        const dupUser = (dupView === 'login' || dupView === 'signup')
+          ? sessionUserFromRequest(mainDb, req) : null;
+        if (dupUser) return sendRedirect(res, safeHomeForUser(dupUser));
+        return sendRedirect(res, '/' + decodedSegs.slice(1).map(encodeURIComponent).join('/') + url.search);
+      }
+      // v407: روابط الدخول/التسجيل بكل صيغها (/login و/signup
+      // و/<username>/login و/<username>/signup): مسجل الدخول يُوجَّه
+      // للوحته مباشرة، وبعد الخروج وحده تظهر الفورم عاديًا.
+      const authView = (decodedSegs.length === 1 && ['login', 'signup'].includes(seg)) ? seg
+        : (decodedSegs.length === 2 && ['login', 'signup'].includes(decodedSegs[1]) && seg
+          && !SPA_ROUTES.includes(seg) && seg !== 'product'
+          && !['pricing', 'signup'].includes(seg) && !isStaticFile) ? decodedSegs[1] : '';
+      let authFile = '';
+      if (authView) {
+        const readAccess = () => decodedSegs.length === 2
+          ? tenantPageAccess(req, seg, authView) : routeAccess(req, authView);
+        let access = readAccess();
+        if (access.status !== 302 && tursoConfigured()) {
+          const releaseAuthLock = await acquireDbLock(30000, 1);
+          try {
+            await syncDbFromTurso(access.status === 404 ? 0 : 30000);
+            activateMainDb(); access = readAccess();
+          } finally { releaseAuthLock(); }
+        }
+        if (access.status === 302) return sendRedirect(res, access.location);
+        if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
+        authFile = authView === 'signup' ? 'signup.html' : 'index.html';
+      }
       // رابط مخصص بمسار: /<username>/overview و/<username>/orders…
       // لا يُفتح إلا إن كانت مساحة العمل موجودة فعلًا، ولا يحوّل
       // صاحب جلسة أخرى صامتًا إلى لوحته من رابط غيره أو رابط وهمي.
-      const tenantRoute = !!seg && !SPA_ROUTES.includes(seg) && seg !== 'product'
+      const tenantRoute = !!seg && !authView && !SPA_ROUTES.includes(seg) && seg !== 'product'
         && !['pricing', 'signup'].includes(seg) && !isStaticFile
         && (decodedSegs.length === 1
           || (decodedSegs.length === 2 && SPA_ROUTES.includes(decodedSegs[1]))
@@ -3797,7 +3845,7 @@ const server = createServer(async (req, res) => {
       if (['index.html','landing.html','pricing.html','signup.html'].includes(staticFile)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      const file = path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile;
+      const file = authFile || (path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
@@ -3823,36 +3871,56 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 406 });
+      return sendJson(res, 200, { ok: true, version: 407 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
     }
     if (path === '/api/app-page') {
       const view = String(url.searchParams.get('view') || 'overview');
-      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login'].includes(view)) {
+      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login', 'signup'].includes(view)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
       let access = routeAccess(req, view);
-      if (access.status !== 200 && tursoConfigured()) {
+      // صفحة دخول/تسجيل بلا جلسة محليًا قد تكون الجلسة في جيل أحدث
+      // عند نسخة خادم أخرى: زامِن ثم أعد الفحص قبل عرض الفورم.
+      if ((access.status !== 200 || ((view === 'login' || view === 'signup') && !access.user))
+        && tursoConfigured()) {
         const releasePageLock = await acquireDbLock(30000, 1);
         try { await syncDbFromTurso(30000); activateMainDb(); access = routeAccess(req, view); }
         finally { releasePageLock(); }
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const indexHtml = readFileSync(join(ROOT, 'public', 'index.html'));
+      const pageHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(indexHtml);
+      return res.end(pageHtml);
     }
     if (path === '/api/tenant-page') {
       const tenant = String(url.searchParams.get('tenant') || '').trim();
       const view = String(url.searchParams.get('view') || 'overview');
-      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login'].includes(view)) {
+      if (![...ADMIN_VIEWS, ...CONFIRMATION_VIEWS, 'login', 'signup'].includes(view)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
+      // v407: بادئة مكررة وصلت عبر rewrites ‏(/miloud26/miloud26/login)
+      // تُصحَّح لرابط واحد نظيف؛ مقطع ثانٍ مختلف يبقى 404 كما كان.
+      const dup = String(url.searchParams.get('dup') || '').trim();
+      if (dup) {
+        if (dup.toLowerCase() !== tenant.toLowerCase()) {
+          return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
+        }
+        const dupUser = (view === 'login' || view === 'signup')
+          ? sessionUserFromRequest(mainDb, req) : null;
+        if (dupUser) return sendRedirect(res, safeHomeForUser(dupUser));
+        const product = String(url.searchParams.get('product') || '').trim();
+        const clean = view === 'product' && product
+          ? `/${encodeURIComponent(tenant)}/product/${encodeURIComponent(product)}`
+          : `/${encodeURIComponent(tenant)}/${view}`;
+        return sendRedirect(res, clean);
+      }
       let access = tenantPageAccess(req, tenant, view);
-      if (access.status !== 200 && tursoConfigured()) {
+      if ((access.status !== 200 || ((view === 'login' || view === 'signup') && !access.user))
+        && tursoConfigured()) {
         const releaseTenantLock = await acquireDbLock(30000, 1);
         try {
           await syncDbFromTurso(access.status === 404 ? 0 : 30000);
@@ -3862,9 +3930,9 @@ const server = createServer(async (req, res) => {
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const indexHtml = readFileSync(join(ROOT, 'public', 'index.html'));
+      const tenantHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(indexHtml);
+      return res.end(tenantHtml);
     }
 
     // فحص اسم المستخدم لحظي (هدف ميلود: 0.1 ثانية كحد أقصى): إن كان
@@ -4144,8 +4212,14 @@ const server = createServer(async (req, res) => {
         if (activeWorkspaceId > 1) destroySession(mainDb, token);
       }
       const secure = IS_VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
-      const domain = WILDCARD_DOMAIN_ACTIVE ? `; Domain=.${PUBLIC_BASE_DOMAIN}` : '';
-      res.setHeader('Set-Cookie', `session=; HttpOnly; Path=/${domain}; SameSite=Lax; Max-Age=0${secure}`);
+      // v407: الخروج يمسح كوكي الجلسة بكل صيغه (بلا نطاق وبنطاق
+      // wildcard إن وُجد) والتوكن ملغي في القاعدة أعلاه، فلا جلسة
+      // شبحية توجّه للوحة بعد الخروج.
+      const cleared = [`session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`];
+      if (WILDCARD_DOMAIN_ACTIVE) {
+        cleared.push(`session=; HttpOnly; Path=/; Domain=.${PUBLIC_BASE_DOMAIN}; SameSite=Lax; Max-Age=0${secure}`);
+      }
+      res.setHeader('Set-Cookie', cleared);
       return sendJson(res, 200, { ok: true });
     }
 
@@ -6040,7 +6114,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 406,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 407,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

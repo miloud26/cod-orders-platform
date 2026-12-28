@@ -16,8 +16,11 @@ check('تسجيل Service Worker باقٍ', app.includes("navigator.serviceWorke
 // v365: إعادة تحميل وحيدة عند إصدار واجهة أحدث من المحمّلة
 // (تبويب قديم)، مرة واحدة لكل إصدار — لا رفراش مزدوج عند النشر.
 // v404 حذف السوق الجزائري وتبديله، فبقيت إعادتان مقصودتان فقط.
-check('إعادتان فقط: خروج + إصدار أحدث مرة واحدة',
-  (app.match(/location\.reload\(\)/g) || []).length === 2
+// v407 الخروج صار انتقالًا نظيفًا لصفحة الدخول لا إعادة تحميل،
+// فبقيت إعادة واحدة: إصدار أحدث مرة واحدة.
+check('إعادة واحدة فقط: إصدار أحدث مرة واحدة، والخروج لصفحة الدخول',
+  (app.match(/location\.reload\(\)/g) || []).length === 1
+  && app.includes("location.replace('/login')")
   && app.includes('sessionStorage.getItem(key)'));
 
 console.log(`single-refresh-346: ${n - bad}/${n}`);

@@ -13,7 +13,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const signupHtml = readFileSync(join(ROOT, 'frontend-src/signup.html'), 'utf8');
 const signupJs = readFileSync(join(ROOT, 'frontend-src/signup.js'), 'utf8');
-ok(server.includes('version: 406'), 'health v404');
+ok(server.includes('version: 407'), 'health v404');
 ok(!signupHtml.includes('markets') && !signupHtml.includes('السوق الجزائري')
   && !signupJs.includes('markets'), 'التسجيل بلا اختيار سوق');
 ok(!appJs.includes('data-market') && !appJs.includes('/api/market')
@@ -52,7 +52,7 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
   const health = await (await fetch(BASE + '/api/health')).json();
-  ok(health.version === 406, 'health يرد 406');
+  ok(health.version === 407, 'health يرد 407');
   const me0 = await (await fetch(BASE + '/api/me')).json();
   ok(me0.setupRequired === true && !me0.user, 'قاعدة جديدة فارغة تطلب الإعداد الأول');
   const admin = client();
