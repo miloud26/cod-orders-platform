@@ -168,13 +168,12 @@ export function userFromSession(db, token, secret = '') {
     }
     return { id: row.id, username: row.username, role: row.role, active: !!row.active, workspaceId: Number(row.workspace_id) || 1 };
   }
-  // توكنات v286 تحمل jti عشوائيًا وتشترط صف جلسة حيًا: حذف الصف أو
-  // استعادة قاعدة أقدم لا يُحييها. التوكنات القديمة بلا jti تبقى على
-  // مسار التوقيع حتى انتهائها (14 يومًا كحد أقصى) فلا يُقفل أحد فجأة.
-  try {
-    const data = JSON.parse(Buffer.from(String(token).split('.')[1] || '', 'base64url').toString('utf8'));
-    if (data.j) return null;
-  } catch { /* توكن غير موقّع الصيغة */ }
+  // v406 إصلاح دخول ميلود الحقيقي: صف الجلسة قد يختفي عند استعادة
+  // جيل Turso أقدم أو انتقال الطلب لنسخة خادم أخرى لم يصلها النسخ بعد،
+  // فكان الدخول الصحيح ينجح ثم يرجع «سجّل الدخول أولًا» بلا جلسة.
+  // التوكن الموقّع نفسه هو إثبات الجلسة: التوقيع + هوية الحساب +
+  // session_epoch + الانتهاء + فحص الإلغاء أعلاه، فغياب الصف وحده
+  // لا يطرد صاحب الحساب. حذف الحساب/تغيير كلمته/تعطيله ما زال يبطله.
   return userFromSignedToken(db, token, secret);
 }
 export function destroySession(db, token) {

@@ -9,7 +9,7 @@ import { CANONICAL_ZONES, resolveLyCanonical, lyCanonicalFromCompanyPair,
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
-ok(server.includes('version: 405'), 'health v404');
+ok(server.includes('version: 406'), 'health v404');
 
 const ly = CANONICAL_ZONES.libya;
 ok(ly.zones.length === 133

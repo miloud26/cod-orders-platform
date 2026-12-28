@@ -85,7 +85,12 @@ const s1 = createSession(unitDb, { id: 1, username: 'unit-admin', role: 'admin' 
 const s2 = createSession(unitDb, { id: 1, username: 'unit-admin', role: 'admin' }, SECRET);
 check('jti يجعل كل جلسة فريدة', s1.token !== s2.token && !!userFromSession(unitDb, s1.token, SECRET));
 unitDb.exec('DELETE FROM sessions');
-check('حذف صف جلسة v286 لا يُحيي التوكن الموقّع', userFromSession(unitDb, s1.token, SECRET) === null);
+check('v406: غياب صف الجلسة بعد استعادة/نسخة أخرى لا يطرد الدخول الصحيح', userFromSession(unitDb, s1.token, SECRET)?.username === 'unit-admin');
+unitDb.exec("UPDATE users SET session_epoch=1 WHERE id=1");
+check('v406: رفع session_epoch يبطل التوكن الموقّع', userFromSession(unitDb, s1.token, SECRET) === null);
+unitDb.exec("UPDATE users SET session_epoch=0, active=0 WHERE id=1");
+check('v406: تعطيل الحساب يبطل التوكن الموقّع', userFromSession(unitDb, s1.token, SECRET) === null);
+unitDb.exec("UPDATE users SET active=1 WHERE id=1");
 unitDb.close();
 
 // سر ضعيف: v287 لا يسقط الإنتاج (انهيار v286)، يحذّر ويقلع

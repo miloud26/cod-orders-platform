@@ -42,6 +42,6 @@ ok(app.includes('workTimezoneOptionsHtml(state.settings.workMonitor?.timezone'),
   'بوب أب تعديل وقت العمل يستعمل القائمة المجمّعة والمنطقة المحفوظة مختارة');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(server.includes('workMonitorTimezones: WORK_MONITOR_TIMEZONES')
-  && server.includes('version: 405'),
+  && server.includes('version: 406'),
   'الخادم يرسل القائمة الكاملة في v373');
 console.log(`\n${n} فحصًا ناجحًا`);
