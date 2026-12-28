@@ -8,9 +8,10 @@
 <meta name="theme-color" content="#FFFFFF">
 <link rel="icon" href="/favicon-light.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon-dark.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="/brand.css?v=407">
+<link rel="stylesheet" href="/fonts.css?v=409">
+<link rel="stylesheet" href="/brand.css?v=409">
 <style>
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#F8FAFC;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#F8FAFC;color:#10243E;font-family:'IBM Plex Sans Arabic',system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
 a{color:inherit}.wrap{width:min(1180px,calc(100% - 40px));margin:0 auto}
 .site-strip{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-bottom:1px solid #EEF2F6}
 .site-strip-in{display:flex;align-items:center;gap:18px;min-height:66px}.top-mark{width:38px;height:38px;flex:none;display:block}
@@ -28,7 +29,7 @@ h1{margin:0 auto 14px;max-width:780px;font-size:clamp(34px,5vw,54px);line-height
 .duration{display:inline-flex;gap:4px;margin-top:36px;padding:5px;background:#EEF2F6;border-radius:999px}
 .duration button{border:0;background:transparent;color:#5B6B7F;font:inherit;font-size:13.5px;font-weight:900;padding:9px 22px;border-radius:999px;cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
 .duration button.on{background:#fff;color:#10243E;box-shadow:0 6px 16px rgba(16,36,62,.12)}
-.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:54px 0 86px;align-items:stretch}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:54px 0 86px;align-items:stretch}
 .plan{position:relative;display:flex;flex-direction:column;background:#fff;border:1px solid #E6EDF4;border-radius:18px;padding:30px 26px;box-shadow:0 18px 42px rgba(16,36,62,.07);transition:transform .16s ease,box-shadow .16s ease}
 .plan:hover{transform:translateY(-4px);box-shadow:0 24px 52px rgba(16,36,62,.12)}
 .plan.featured{background:linear-gradient(165deg,#17365C,#10243E 58%,#2A1608);color:#fff;border-color:#10243E;box-shadow:0 28px 62px rgba(16,36,62,.28)}
@@ -70,71 +71,56 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
 <section class="hero"><div class="wrap">
   <p class="eyebrow">الأسعار</p>
   <h1>باقات مرنة على قدر <span class="accent">حجم مشروعك</span></h1>
-  <p>اختر مدة الاشتراك والباقة المناسبة لعملك في التأكيد والتوصيل والحسابات. السعر النهائي يُؤكد معك عبر الواتساب حسب احتياج مشروعك.</p>
+  <p>اختر مدة الاشتراك والباقة المناسبة لعملك في التأكيد والتوصيل والحسابات. الأسعار بالدينار الليبي، والدفع حاليًا تجريبي بلا بطاقة: اضغط اشترك ثم «تم الدفع» فيُفعَّل اشتراكك تلقائيًا.</p>
   <div class="duration" role="group" aria-label="مدة الاشتراك">
-    <button type="button" data-duration="شهر واحد" aria-pressed="false">شهر واحد</button>
-    <button type="button" data-duration="6 أشهر" aria-pressed="false">6 أشهر</button>
-    <button type="button" class="on" data-duration="12 شهرًا" aria-pressed="true">12 شهرًا</button>
+    <button type="button" class="on" data-months="1" aria-pressed="true">شهر واحد</button>
+    <button type="button" data-months="6" aria-pressed="false">6 أشهر</button>
+    <button type="button" data-months="12" aria-pressed="false">12 شهرًا (ادفع 10)</button>
   </div>
 </div></section>
 
 <section><div class="wrap"><div class="plans">
   <article class="plan">
     <h2>الأساسية</h2><p class="for">لبداية منظمة بلا فوضى الشيتات</p>
-    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
-    <a class="btn btn-primary plan-cta" data-plan="الأساسية" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
-    <ul><li>تأكيد الطلبيات وحالات المكالمات</li><li>قنوات البيع وسحب الطلبيات</li><li>بحث شامل وتاريخ كل طلبية</li><li>عامل تأكيد ولوحته الخاصة</li><li>تتبع الشحنات قيد التوصيل</li></ul>
-  </article>
-  <article class="plan">
-    <h2>النمو</h2><p class="for">لفريق تأكيد يكبر وطلبيات أكثر</p>
-    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
-    <a class="btn btn-primary plan-cta" data-plan="النمو" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
-    <ul><li>كل الأساسية</li><li>توزيع دوري على عمال التأكيد</li><li>تخصص العمال بمنتجات محددة</li><li>إعادة اتصال مجدولة وتنبيهات</li><li>ملف ثقة الزبون واحتمال الاستلام</li><li>إحصائيات كل منتج على حدة</li></ul>
+    <div class="price"><b data-price="69">69</b><span>د.ل / شهر واحد</span></div><p class="price-note">حتى 300 طلبية/شهر · عاملا تأكيد · شركة توصيل واحدة</p>
+    <a class="btn btn-primary plan-cta" data-plan="الأساسية" href="/signup">اشترك</a>
+    <ul><li>تأكيد الطلبيات وحالات المكالمات</li><li>قنوات Google Sheet وسحب الطلبيات بلا تكرار</li><li>بحث شامل وتاريخ كل طلبية</li><li>تتبع الشحنات قيد التوصيل</li></ul>
   </article>
   <article class="plan featured">
-    <h2>الاحترافية</h2><p class="for">لإدارة كاملة بالأرقام من الطلب إلى المال</p>
-    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
-    <a class="btn btn-primary plan-cta" data-plan="الاحترافية" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
-    <ul><li>كل النمو</li><li>مخزون لكل متغير وSKU</li><li>حسابات دقيقة وفايدة صافية</li><li>إنفاق Meta وكوست الإعلان والنهائي</li><li>ملاحظات المندوب وسبب الإرجاع</li><li>أتمتة وتنبيهات فورية بصوت رن</li></ul>
+    <span class="tag">الأكثر اختيارًا</span>
+    <h2>النمو</h2><p class="for">لفريق تأكيد يكبر وطلبيات أكثر</p>
+    <div class="price"><b data-price="129">129</b><span>د.ل / شهر واحد</span></div><p class="price-note">حتى 1,000 طلبية/شهر · 5 عمال تأكيد · 3 شركات توصيل</p>
+    <a class="btn btn-primary plan-cta" data-plan="النمو" href="/signup">اشترك</a>
+    <ul><li>كل الأساسية</li><li>توزيع دوري وتخصص العمال بمنتجات</li><li>إعادة اتصال مجدولة وموثوقية رقم الهاتف</li><li>إحصائيات كل منتج على حدة</li></ul>
   </article>
   <article class="plan">
-    <h2>المؤسسات</h2><p class="for">لعمليات كبيرة وفرق متعددة</p>
-    <div class="price"><b>—</b><span>DZD / شهر</span></div><p class="price-note">السعر يُؤكد عبر الواتساب</p>
-    <a class="btn btn-primary plan-cta" data-plan="المؤسسات" href="https://wa.me/213777651022" target="_blank" rel="noopener">ابدأ الآن</a>
-    <ul><li>كل الاحترافية</li><li>سقف يومي لكل عامل تأكيد</li><li>أجور العمال: راتب أو عمولة</li><li>معاملات مالية بتفاصيل كل سحب</li><li>أولوية في الدعم عبر الواتساب</li></ul>
+    <h2>الاحترافية</h2><p class="for">لإدارة كاملة بالأرقام من الطلب إلى المال</p>
+    <div class="price"><b data-price="219">219</b><span>د.ل / شهر واحد</span></div><p class="price-note">حتى 3,000 طلبية/شهر · 10 عمال تأكيد · شركات بلا حد</p>
+    <a class="btn btn-primary plan-cta" data-plan="الاحترافية" href="/signup">اشترك</a>
+    <ul><li>كل النمو</li><li>مخزون لكل متغير وSKU</li><li>حسابات دقيقة وفايدة صافية وإنفاق Meta</li><li>إشعارات حقيقية بأصواتها وتنبيهات تيليغرام</li></ul>
   </article>
 </div></div></section>
 
 <section class="compare"><div class="wrap">
   <div class="center"><p class="eyebrow">المقارنة الكاملة</p><h2>قارن الباقات واختر ما يناسبك</h2><p class="lead">المزايا في حدود خدمات KORVEX الحالية: التأكيد والتوصيل والحسابات.</p></div>
   <div class="table-wrap"><table>
-    <thead><tr><th>المزايا</th><th>الأساسية</th><th>النمو</th><th>الاحترافية</th><th>المؤسسات</th></tr></thead>
+    <thead><tr><th>الحدود والمزايا</th><th>الأساسية</th><th>النمو</th><th>الاحترافية</th></tr></thead>
     <tbody>
-      <tr class="group"><td colspan="5">الطلبيات والتأكيد</td></tr>
-      <tr><td>إدارة الطلبيات وحالات التأكيد</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>قنوات البيع وسحب الطلبيات بلا تكرار</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>بحث شامل وتاريخ الطلبية كاملًا</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>إعادة اتصال مجدولة</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>ملف ثقة الزبون واحتمال الاستلام</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr class="group"><td colspan="5">التوصيل</td></tr>
-      <tr><td>رفع المؤكدة لشركة التوصيل بالـSKU</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>تتبع الشحنات قيد التوصيل</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>ملاحظات المندوب وسبب الإرجاع</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr class="group"><td colspan="5">المنتجات والمخزون</td></tr>
-      <tr><td>إحصائيات كل منتج على حدة</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>مخزون لكل متغير وSKU</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr class="group"><td colspan="5">الحسابات والإعلانات</td></tr>
-      <tr><td>المبلغ المستحق والمحصّل</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>الفايدة الصافية بأدق تفاصيل الحسابية</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>إنفاق Meta وكوست الإعلان والكوست النهائي</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>معاملات مالية بتفاصيل كل سحب</td><td class="no">✕</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
-      <tr class="group"><td colspan="5">الفريق والأتمتة</td></tr>
-      <tr><td>لوحة خاصة لكل عامل تأكيد</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>توزيع دوري وتخصص بالمنتجات</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>سقف يومي وأجور العمال</td><td class="no">✕</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
-      <tr><td>أتمتة وتنبيهات فورية</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr class="group"><td colspan="5">الدعم</td></tr>
-      <tr><td>الدعم عبر الواتساب</td><td class="muted">أساسي</td><td class="muted">أساسي</td><td class="muted">متقدم</td><td class="muted">أولوية</td></tr>
+      <tr><td>السعر الشهري</td><td>69 د.ل</td><td>129 د.ل</td><td>219 د.ل</td></tr>
+      <tr><td>طلبيات/شهر</td><td>300</td><td>1,000</td><td>3,000</td></tr>
+      <tr><td>عمال تأكيد</td><td>2</td><td>5</td><td>10</td></tr>
+      <tr><td>شركات توصيل مربوطة</td><td>1</td><td>3</td><td>بلا حد</td></tr>
+      <tr class="group"><td colspan="4">الطلبيات والتأكيد</td></tr>
+      <tr><td>إدارة الطلبيات وحالات التأكيد</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>قنوات Google Sheet بلا تكرار</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>توزيع دوري وتخصص بالمنتجات</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>موثوقية رقم الهاتف</td><td class="no">✕</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr class="group"><td colspan="4">التوصيل والحسابات</td></tr>
+      <tr><td>رفع المؤكدة وتتبع الشحنات</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>المبلغ المستحق والمحصّل</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>مخزون لكل متغير وSKU</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
+      <tr><td>الفايدة الصافية وإنفاق Meta</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
+      <tr><td>إشعارات وتيليغرام</td><td class="no">✕</td><td class="no">✕</td><td class="yes">✓</td></tr>
     </tbody>
   </table></div>
 </div></section>
@@ -143,10 +129,10 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
   <div class="center"><p class="eyebrow">الأسئلة الشائعة</p><h2>أسئلة تتكرر قبل التسجيل</h2></div>
   <div class="faq-list">
     <details><summary>كيف أختار الباقة المناسبة؟</summary><p>حسب حجم طلبياتك وفريق التأكيد عندك. راسلنا عبر الواتساب وسنقترح عليك الباقة المناسبة بلا التزام.</p></details>
-    <details><summary>هل يمكنني تبديل الباقة لاحقًا؟</summary><p>نعم، يمكنك طلب الترقية أو التخفيض عبر الواتساب، وتُضبط باقتك حسب احتياج مشروعك.</p></details>
-    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>التسجيل من صفحة التسجيل، والدفع والباقة نتفق عليهما عبر الواتساب على الرقم <bdi dir="ltr">+213777651022</bdi>.</p></details>
+    <details><summary>هل يمكنني تبديل الباقة لاحقًا؟</summary><p>نعم، من تاب الاشتراكات في أي وقت، وتُفعَّل الباقة الجديدة فورًا.</p></details>
+    <details><summary>كيف يتم التسجيل والدفع؟</summary><p>سجّل حسابك، ثم من تاب الاشتراكات اضغط «اشترك» فيظهر بوب أب «ادفع»، واضغط «تم الدفع» فيُفعَّل اشتراكك تلقائيًا. الدفع حاليًا تجريبي بلا بطاقة ولا يُخصم أي مبلغ حقيقي.</p></details>
     <details><summary>هل KORVEX متجر إلكتروني؟</summary><p>لا. KORVEX منصة CRM متخصصة في تسيير التأكيد والتوصيل والحسابات، من دخول الطلب إلى شحنه وتسليمه وتحصيل ماله.</p></details>
-    <details><summary>هل يوجد دعم؟</summary><p>نعم، الدعم عبر الواتساب، وأولوية الدعم لباقة المؤسسات.</p></details>
+    <details><summary>هل يوجد دعم؟</summary><p>نعم، الدعم عبر الواتساب، .</p></details>
   </div>
 </div></section>
 
@@ -160,7 +146,7 @@ footer{background:#080D14;color:#8FA3B8;padding:28px 0;text-align:center;font-si
 </div></section>
 </main>
 <footer>KORVEX — CRM التأكيد والتوصيل والحسابات · © 2025 - 2026</footer>
-<script src="/pricing.js?v=407"></script>
-<script defer src="/cache-hourly.js?v=407"></script>
+<script src="/pricing.js?v=409"></script>
+<script defer src="/cache-hourly.js?v=409"></script>
 </body>
 </html>

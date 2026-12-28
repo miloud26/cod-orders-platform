@@ -52,7 +52,7 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
   const health = await (await fetch(BASE + '/api/health')).json();
-  ok(health.version === 407, 'health يرد 407');
+  ok(health.version === 409, 'health يرد 407');
 
   const admin = client();
   const s = await admin('/api/signup', { method: 'POST', body: JSON.stringify({
@@ -93,7 +93,7 @@ try {
     ok(r.status === 302 && r.location === want, `بادئة مكررة ${p} -> ${want}`);
   }
   const dash = await admin('/owner407/overview');
-  ok(dash.status === 200 && dash.text.includes('/app.js?v=407'), 'لوحة المدير تفتح برابطها النظيف');
+  ok(dash.status === 200 && dash.text.includes('/app.js?v=409'), 'لوحة المدير تفتح برابطها النظيف');
 
   // غير مسجل: الفورم عاديًا، والمكرر يُنظَّف أولًا
   const guest = client();

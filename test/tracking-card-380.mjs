@@ -70,5 +70,5 @@ ok(app.includes('data-tracking-toggle') && app.includes('data-tracking-threshold
 ok(app.includes("state.settings?.tracking?.notificationSound === false"),
   'صوت الإشعارات تحت تحكم البطاقة');
 ok(server.includes('tracking: getTrackingConfig(db)') && server.includes('saveTrackingConfig(db, trackingCfg)')
-  && server.includes('version: 407'), 'الخادم يحفظ خصائص التتبع ويعرضها، health v381');
+  && server.includes('version: 409'), 'الخادم يحفظ خصائص التتبع ويعرضها، health v381');
 console.log(`\n${n}/${n} ناجح`);

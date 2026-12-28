@@ -133,6 +133,30 @@
   ],
   "rewrites": [
     {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/store/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=store"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/store",
+      "destination": "/api/tenant-page?tenant=:tenant&view=store"
+    },
+    {
+      "source": "/store/",
+      "destination": "/api/app-page?view=store"
+    },
+    {
+      "source": "/store",
+      "destination": "/api/app-page?view=store"
+    },
+    {
+      "source": "/shop/:tenant/product/:code",
+      "destination": "/storefront.html"
+    },
+    {
+      "source": "/shop/:tenant",
+      "destination": "/storefront.html"
+    },
+    {
       "source": "/",
       "destination": "/landing.html"
     },
@@ -457,11 +481,11 @@
       "destination": "/api/tenant-page?tenant=:tenant&view=signup"
     },
     {
-      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|store|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)",
       "destination": "/api/tenant-page?tenant=:tenant&view=:view&dup=:dup"
     },
     {
-      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)/",
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/:dup([A-Za-z0-9][A-Za-z0-9-]*)/:view(login|signup|store|overview|orders|search|earnings|products|shipments|fees|inventory|payouts|channels|apps|members|subscriptions|delivery-companies|settings|annonces)/",
       "destination": "/api/tenant-page?tenant=:tenant&view=:view&dup=:dup"
     },
     {
@@ -479,6 +503,12 @@
     {
       "source": "/:path((?!api/).*)",
       "destination": "/api/not-found"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/tick",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

@@ -11,9 +11,9 @@ const SRC = join(ROOT, 'frontend-src');
 const OUT = join(ROOT, 'public');
 
 const JS = ['app.js', 'boot-route.js', 'boot-skeleton.js', 'bootstrap-early.js',
-  'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js'];
+  'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js', 'storefront.js'];
 const CSS = ['styles.css', 'brand.css', 'brand-dark.css'];
-const HTML = ['index.html', 'landing.html', 'pricing.html', 'signup.html'];
+const HTML = ['index.html', 'landing.html', 'pricing.html', 'signup.html', 'storefront.html'];
 // v312: إصدار الأصول يتبع إصدار الخادم دائمًا؛ بقاء ?v= قديم مع
 // immutable cache كان يخفي أزرارًا جديدة رغم دفعها (زر حذف الشركة).
 const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
@@ -21,8 +21,8 @@ const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
 if (!VERSION) throw new Error('server version not found');
 const stampAssets = (s) => s
   .replaceAll('__KORVEX_VERSION__', VERSION)
-  .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup|cache-hourly)\.js\?v=)\d+/g, `$1${VERSION}`)
-  .replace(/((?:styles|brand|brand-dark)\.css\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup|cache-hourly|storefront)\.js\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/((?:styles|brand|brand-dark|fonts)\.css\?v=)\d+/g, `$1${VERSION}`)
   .replace(/korvex-shell-v\d+/g, `korvex-shell-v${VERSION}`);
 
 // إزالة تعليقات CSS مع احترام السلاسل النصية
@@ -84,3 +84,21 @@ for (const file of HTML) {
 // الملف العام القديم يبقى فارغًا لأن snapshot push لا يحذف ملفات.
 writeFileSync(join(OUT, 'zones.json'), '{"zones":[]}\n');
 console.log('zones.json: emptied (auth-only via API)');
+
+// v409: خط IBM Plex Sans Arabic مضمّن data URI في fonts.css —
+// دفع GitHub snapshot نصي فقط، فلا ملفات woff2 ثنائية في الريبو.
+{
+  const faces = [];
+  for (const subset of ['arabic', 'latin']) {
+    for (const weight of [400, 600, 700]) {
+      const file = join(SRC, 'fonts', `ibm-plex-sans-arabic-${subset}-${weight}.woff2`);
+      const b64 = readFileSync(file).toString('base64');
+      const range = subset === 'arabic'
+        ? 'U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF'
+        : 'U+0000-00FF,U+0131,U+0152-0153,U+2000-206F,U+20AC';
+      faces.push(`@font-face{font-family:'IBM Plex Sans Arabic';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/woff2;base64,${b64}) format('woff2');unicode-range:${range}}`);
+    }
+  }
+  writeFileSync(join(OUT, 'fonts.css'), faces.join('\n'));
+  console.log('fonts.css:', faces.length, 'faces embedded');
+}

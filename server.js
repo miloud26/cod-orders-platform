@@ -20,6 +20,7 @@ import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, finan
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
+import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, STORE_SETTING_KEYS } from './src/store.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -413,9 +414,87 @@ function baseWorkspaceId(workspaceId) {
 // كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
 // ويفرّغ الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
 const bootstrapCache = new Map();
-const invalidateBootstrapCache = () => bootstrapCache.clear();
+// v408 ميلود (السرعة): تعديل في مساحة يفرّغ كاش مساحته وحدها، لا
+// كاش كل المساحات؛ مفتاح الكاش يبدأ برقم المساحة حرفيًا.
+const invalidateBootstrapCache = (workspaceId = null) => {
+  if (workspaceId == null) { bootstrapCache.clear(); workMonitorCache.clear(); return; }
+  const prefix = `${workspaceId}|`;
+  for (const k of bootstrapCache.keys()) if (k.startsWith(prefix)) bootstrapCache.delete(k);
+  // أي تعديل في المساحة يعيد تقييم مراقبة العمل فورًا (إشعار مؤجلة
+  // مستحقة لا ينتظر انتهاء كاش التقييم)
+  for (const k of workMonitorCache.keys()) if (k.startsWith(prefix)) workMonitorCache.delete(k);
+};
+// v408 ميلود: خطط الاشتراك بأسعار ليبية مقارنة بالسوق (متاجر 85/135
+// د.ل، حصيل Core 199 د.ل — بحث 2026-12-28). الدفع تجريبي بلا بطاقة:
+// «تم الدفع» يفعّل فورًا. حدود كل خطة على مساحة صاحبها وحدها.
+const SUBSCRIPTION_PLANS = [
+  { id: 'basic', name: 'الأساسية', tagline: 'لبداية منظمة بلا فوضى الشيتات', monthlyLyd: 69,
+    limits: { ordersPerMonth: 300, workers: 2, carriers: 1 },
+    features: ['تأكيد الطلبيات وحالات المكالمات','قنوات البيع Google Sheet وسحب الطلبيات بلا تكرار','بحث شامل وتاريخ كل طلبية','حتى 300 طلبية/شهر وعاملا تأكيد','شركة توصيل مربوطة واحدة وتتبع الشحنات'] },
+  { id: 'growth', name: 'النمو', tagline: 'لفريق تأكيد يكبر وطلبيات أكثر', monthlyLyd: 129, featured: true,
+    limits: { ordersPerMonth: 1000, workers: 5, carriers: 3 },
+    features: ['كل الأساسية','حتى 1,000 طلبية/شهر و5 عمال تأكيد','3 شركات توصيل مربوطة','توزيع دوري وتخصص العمال بمنتجات','إعادة اتصال مجدولة وموثوقية رقم الهاتف','إحصائيات كل منتج على حدة'] },
+  { id: 'pro', name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', monthlyLyd: 219,
+    limits: { ordersPerMonth: 3000, workers: 10, carriers: null },
+    features: ['كل النمو','حتى 3,000 طلبية/شهر و10 عمال تأكيد','شركات توصيل مربوطة بلا حد','مخزون لكل متغير وSKU','حسابات دقيقة وفايدة صافية وإنفاق Meta','إشعارات حقيقية بأصواتها وتنبيهات تيليغرام'] },
+];
+const subscriptionPriceLyd = (plan, months) =>
+  plan.monthlyLyd * (months === 12 ? 10 : months);
+function ensureSubscriptionTables() {
+  db.exec(`CREATE TABLE IF NOT EXISTS workspace_subscription (
+    id INTEGER PRIMARY KEY CHECK (id = 1), plan TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending', duration_months INTEGER,
+    started_at TEXT, renews_at TEXT, updated_at TEXT NOT NULL DEFAULT '')`);
+  db.exec(`CREATE TABLE IF NOT EXISTS subscription_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, plan TEXT NOT NULL,
+    duration_months INTEGER NOT NULL, amount_lyd REAL NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'trial-no-card', paid_at TEXT NOT NULL)`);
+}
+function subscriptionState() {
+  ensureSubscriptionTables();
+  const row = db.prepare('SELECT * FROM workspace_subscription WHERE id=1').get();
+  const plan = SUBSCRIPTION_PLANS.find((p) => p.id === row?.plan || p.name === row?.plan) || null;
+  const renewsAt = row?.renews_at || '';
+  const expired = !!(renewsAt && Date.parse(renewsAt) <= Date.now());
+  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
+  let ordersThisMonth = 0, workers = 0;
+  try { ordersThisMonth = Number(db.prepare(
+    'SELECT COUNT(*) n FROM orders WHERE created_at>=?').get(monthStart.toISOString())?.n || 0); } catch {}
+  try { workers = Number(db.prepare(
+    "SELECT COUNT(*) n FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").get()?.n || 0); } catch {}
+  const c = deliveryCredentials();
+  const carriersLinked = (c.username && c.password ? 1 : 0)
+    + (getSetting(db, 'almayarUsername') && getSetting(db, 'almayarPasswordEnc') ? 1 : 0);
+  return {
+    current: { plan: plan?.name || row?.plan || '', planId: plan?.id || '',
+      status: expired ? 'expired' : (row?.status || 'pending'),
+      durationMonths: row?.duration_months ?? null,
+      startedAt: row?.started_at || '', renewsAt,
+      daysLeft: renewsAt ? Math.max(0, Math.ceil((Date.parse(renewsAt) - Date.now()) / 86400000)) : null },
+    usage: { ordersThisMonth, workers, carriersLinked },
+    plans: SUBSCRIPTION_PLANS.map((p) => ({ ...p,
+      prices: { 1: subscriptionPriceLyd(p, 1), 6: subscriptionPriceLyd(p, 6), 12: subscriptionPriceLyd(p, 12) } })),
+    durationsMonths: [1, 6, 12], currency: 'LYD', trialNoCard: true,
+    whatsapp: '+213777651022',
+  };
+}
+// حد الخطة على مساحة صاحبها وحدها، ولا بوابة تقفل العمل: بلا اشتراك
+// مفعّل أو في مساحة ميلود الأصلية لا منع إطلاقًا.
+function planLimitBlock(kind) {
+  if (activeWorkspaceId === 1) return '';
+  const st = subscriptionState();
+  if (st.current.status !== 'active') return '';
+  const plan = SUBSCRIPTION_PLANS.find((p) => p.id === st.current.planId);
+  if (!plan) return '';
+  if (kind === 'workers' && st.usage.workers >= plan.limits.workers)
+    return `وصلت حد باقة ${plan.name}: ${plan.limits.workers} عمال تأكيد. رقِّ الباقة من الاشتراكات لإضافة عامل آخر.`;
+  if (kind === 'carriers' && plan.limits.carriers != null
+      && st.usage.carriersLinked >= plan.limits.carriers)
+    return `وصلت حد باقة ${plan.name}: ${plan.limits.carriers} شركة توصيل مربوطة. رقِّ الباقة من الاشتراكات لربط شركة أخرى.`;
+  return '';
+}
 const httpError = (status, message) => Object.assign(new Error(message), { status });
-const PUBLIC_BASE_DOMAIN = String(process.env.PUBLIC_BASE_DOMAIN || 'cod-orders-platform.vercel.app').toLowerCase();
+const PUBLIC_BASE_DOMAIN = String(process.env.PUBLIC_BASE_DOMAIN || 'korvex-solution.vercel.app').toLowerCase();
 const WILDCARD_DOMAIN_ACTIVE = process.env.WILDCARD_DOMAIN_ACTIVE === '1';
 function workspaceOwnerUsername(workspaceId) {
   const id = Number(workspaceId) || 1;
@@ -435,7 +514,7 @@ function workspaceOwnerUsername(workspaceId) {
   }
 }
 // الرابط الشخصي بصيغة subdomain حرفيًا كما طلب ميلود:
-// https://<username>.cod-orders-platform.vercel.app/overview
+// https://<username>.korvex-solution.vercel.app/overview
 // تنبيه بنية تحتية: Vercel لا يخدم wildcard تحت vercel.app (لا شهادة
 // ولا توجيه لـ*.<project>.vercel.app)، فيعمل الرابط فعليًا فقط عند
 // نطاق خاص مع *.domain وWILDCARD_DOMAIN_ACTIVE=1؛ قبلها personalUrl
@@ -456,7 +535,7 @@ function workspaceIdForOwner(username) {
   // مساحة المنصة الأصلية قد يكون سجلها قديمًا فارغًا؛ صاحبها أول مدير.
   return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
 }
-const ADMIN_VIEWS = ['overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies'];
+const ADMIN_VIEWS = ['store','overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies'];
 const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings','annonces'];
 const SHARED_VIEWS = ['orders','search','shipments','settings','annonces'];
 function escapeHtml(value) {
@@ -550,7 +629,7 @@ function reopenDb(version = 0) {
   tenantPersistedBuffers.clear();
   mainDb = openDb(DB_PATH); db = mainDb; ensureWorkspaceRegistry();
   ensureDbVersion(db, version);
-  invalidateBootstrapCache();
+  invalidateBootstrapCache(requestWorkspaceId);
 }
 // فحص Turso رحلة شبكة تمسك قفل القاعدة: لا يُعاد إن فُحص قبل لحظات.
 // التعديلات تفرض الفحص (maxAgeMs=0) حتى لا تُبنى على نسخة قديمة،
@@ -994,7 +1073,15 @@ async function setupTelegramWebhook() {
   }
 }
 const workMonitorTelegramAttempts = new Map();
+// v408 ميلود (السرعة): تقييم مراقبة العمل يمسح كل الطلبيات، وكان
+// يُعاد مع كل نبضة حضور (15 ثانية) وكل bootstrap فتتكدس النبضات
+// خلف القفل التسلسلي. النتيجة تُحفظ 45 ثانية لكل مساحة/مستخدم/
+// إصدار قاعدة؛ المؤقّت الدقيقي يقيّم من جديد وينشئ الإشعارات.
+const workMonitorCache = new Map();
 function workMonitorState(user = null) {
+  const cacheKey = `${activeWorkspaceId}|${user?.id || 0}|${user?.role || ''}|${getDbVersionSafe()}`;
+  const hit = workMonitorCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 45000) return hit.state;
   try {
     autoHideCancelledOrders(db);
     const state = evaluateWorkMonitor(db, { user, presence: presenceSeen, workspaceId: activeWorkspaceId, conditions: telegramFeaturesForWorkspace(mainDb, activeWorkspaceId) });
@@ -1022,11 +1109,14 @@ function workMonitorState(user = null) {
     // إعدادات التحكم كاملة للمدير وحده حصرًا (ميلود 2026-12-27):
     // العامل يرى ظهور الإشعارات وأنيميشن الفقاعات في لوحته فقط،
     // بلا وقت عمل ولا عتبات تتبع ولا حالة تيليغرام في أي رد.
+    let out;
     if (user && user.role !== 'admin') {
       const { config, tracking, ...appearance } = safe;
-      return appearance;
-    }
-    return { ...safe, telegramConfigured: telegram.botConfigured && telegram.linked, telegram };
+      out = appearance;
+    } else out = { ...safe, telegramConfigured: telegram.botConfigured && telegram.linked, telegram };
+    workMonitorCache.set(cacheKey, { at: Date.now(), state: out });
+    if (workMonitorCache.size > 100) workMonitorCache.delete(workMonitorCache.keys().next().value);
+    return out;
   } catch (e) {
     console.warn('تعذّرت مراقبة العمل:', e.message);
     const fallback = { active: false, workTimeActive: false, serverNow: nowIso(),
@@ -1134,6 +1224,21 @@ function notifyEvent(event) {
         }
       } catch { refs = []; }
       const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
+      // منع تكرار تيليغرام بمفتاح ثابت للحدث: يُحجز المفتاح قبل
+      // الإرسال فلا ترسل نسختا خادم/مزامنتان نفس الرسالة، ويُحرَّر
+      // الحجز إن فشل الإرسال فعلًا حتى لا يضيع التنبيه.
+      let telegramClaimed = false;
+      if (chatId && event.dedupeKey) {
+        try {
+          db.exec(`CREATE TABLE IF NOT EXISTS telegram_sent_keys(
+            dedupe_key TEXT NOT NULL, chat_id TEXT NOT NULL, sent_at TEXT,
+            PRIMARY KEY(dedupe_key, chat_id))`);
+          telegramClaimed = db.prepare(`INSERT OR IGNORE INTO telegram_sent_keys
+            (dedupe_key, chat_id, sent_at) VALUES(?,?,?)`)
+            .run(event.dedupeKey, String(chatId), nowIso()).changes > 0;
+        } catch { telegramClaimed = true; }
+        if (!telegramClaimed) return;
+      }
       if (chatId) {
         // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
@@ -1147,8 +1252,20 @@ function notifyEvent(event) {
           deferred_confirmed: 'ارفعها لشركة التوصيل الآن.' }[telegramFeature] || '';
         const text = formatTelegramMessage({ icon, title: event.title,
           summary: escTelegram(event.body || ''), lines: refLines, hint });
+        const claimDb = db; const claimKey = event.dedupeKey;
         void sendTelegramNotification(text, process.env, chatId)
-          .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
+          .then((r) => {
+            if (r.blocked) markTelegramChatInactive(mainDb, chatId);
+            if (!r.sent && claimKey) {
+              try { claimDb.prepare('DELETE FROM telegram_sent_keys WHERE dedupe_key=? AND chat_id=?')
+                .run(claimKey, String(chatId)); } catch {}
+            }
+          }).catch(() => {
+            if (claimKey) {
+              try { claimDb.prepare('DELETE FROM telegram_sent_keys WHERE dedupe_key=? AND chat_id=?')
+                .run(claimKey, String(chatId)); } catch {}
+            }
+          });
       }
     }
     // حدث مكرر بمفتاح ثابت لم يُنشئ أي إشعار: لا بانر ولا صوت ثانية.
@@ -1167,8 +1284,8 @@ function parseDeferredUploadAt(value) {
 // فتح المنصة (bootstrap) بلا مؤقتات خارجية؛ والواجهة تعرض البانر
 // والأنيميشن ما دامت مستحقة ولم تُرفع.
 let lastDeferredDueCheckAt = 0;
-function checkDeferredDueNotifications() {
-  if (Date.now() - lastDeferredDueCheckAt < 30000) return;
+function checkDeferredDueNotifications(force = false) {
+  if (!force && Date.now() - lastDeferredDueCheckAt < 30000) return;
   lastDeferredDueCheckAt = Date.now();
   try {
     const due = db.prepare(`SELECT id, customer_name, product, deferred_upload_at FROM orders
@@ -1260,7 +1377,20 @@ function publicSettings() {
     // يتعامل مع أكثر من شركة يختار أي واحدة تُرفع لها الطلبية.
     linkedDeliveryCompanies: (() => {
       const c = deliveryCredentials();
-      return (c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []; })(),
+      return [
+        ...((c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []),
+        ...(getSetting(db, 'almayarVerified') === '1' ? [{ id: 'almayar', name: 'المعيار' }] : []),
+      ]; })(),
+    // v409 ميلود: المعيار عندها API رسمي موثق علنًا
+    // (app.almayardelivery.com/developers): مفتاح mk_live_/mk_test_
+    // من لوحة التاجر، Bearer، GET /cities وPOST /shipments. المفتاح
+    // يُحفظ مشفرًا في مساحة صاحبه ويُختبر فعليًا عند الحفظ، ولا
+    // تُعرض للرفع إلا بعد نجاح الاختبار.
+    almayarUsername: getSetting(db, 'almayarUsername', ''),
+    almayarEndpoint: getSetting(db, 'almayarEndpoint', 'https://app.almayardelivery.com/api/integration/v1'),
+    almayarCredentialsSet: !!getSetting(db, 'almayarPasswordEnc'),
+    almayarStatus: getSetting(db, 'almayarVerified') === '1' ? 'linked'
+      : getSetting(db, 'almayarPasswordEnc') ? 'prepared' : 'awaiting-link',
     deliveryUsernameSet: !!deliveryCredentials().username,
     deliveryPasswordSet: !!deliveryCredentials().password,
     senderZoneId: getSetting(db, 'senderZoneId'), senderSubzoneId: getSetting(db, 'senderSubzoneId'),
@@ -1756,10 +1886,140 @@ function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', c
   return true;
 }
 
+// v409 ميلود: رفع المعيار عبر API الرسمي الموثق
+// (app.almayardelivery.com/developers): مفتاح Bearer، مدن/مناطق
+// الشركة تُطابَق بأسماء مناطقنا الموحدة، POST /shipments بمرجع
+// ORD-<id> وIdempotency-Key فلا شحنة مكررة عند إعادة المحاولة.
+// cod_amount هو النهائي شامل الشحن ورسوم التوصيل على التاجر
+// (merchant) حتى لا تُضاف فوق ما يدفعه الزبون مرة ثانية.
+const normalizeArName = (v) => String(v || '').trim()
+  .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/\s+/g, ' ');
+async function almayarRequest(pathname, { method = 'GET', body, idempotencyKey } = {}) {
+  const endpoint = String(getSetting(db, 'almayarEndpoint',
+    'https://app.almayardelivery.com/api/integration/v1')).trim().replace(/\/$/, '');
+  const key = decryptSecret(APP_SECRET, getSetting(db, 'almayarPasswordEnc'));
+  if (!key) throw httpError(400, 'مفتاح API المعيار غير مضبوط — اربط الشركة من شركات التوصيل');
+  await assertSafeOutboundUrl(endpoint + pathname, { label: 'رابط المعيار' });
+  let res;
+  try {
+    res = await fetch(endpoint + pathname, { method, headers: {
+      Authorization: `Bearer ${key}`, 'Accept-Language': 'ar',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    }, body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30000) });
+  } catch { throw httpError(502, 'تعذر الوصول إلى API المعيار'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw httpError(res.status === 401 || res.status === 403 ? 400 : 502,
+      `المعيار رفضت الطلب: ${data?.error?.message || res.status}`);
+  }
+  return data?.data ?? data;
+}
+async function shipOrderAlmayar(order, params, actor) {
+  if (!isConfirmedStatus(order.status)) {
+    throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
+  }
+  if (order.status === MANUAL_UPLOADED_STATUS) {
+    throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
+  }
+  if (orderCarrierShipment(order.id)) {
+    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+  }
+  const resolvedZone = resolveCustomerZone(order, params);
+  if (!resolvedZone) {
+    throw httpError(400, `الطلب ${order.id}: حدّد المنطقة والمنطقة الفرعية من قائمة أسعار العميل أولًا`);
+  }
+  const zoneName = String(resolvedZone.zone.name).trim();
+  const subzoneName = String(resolvedZone.subzone.name).trim();
+  const shippingFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
+    ? Number(order.delevery)
+    : (Number.isFinite(Number(resolvedZone.subzone.fee)) ? Number(resolvedZone.subzone.fee) : null);
+  const productPrice = order.price !== null && order.price !== undefined && order.price !== ''
+    ? Math.max(0, Number(order.price))
+    : (shippingFee === null ? null : Math.max(0, (Number(order.total) || 0) - shippingFee));
+  if (productPrice === null || !Number.isFinite(productPrice)) {
+    throw httpError(400, `الطلب ${order.id}: سعر المنتج أو شحن المنطقة غير معروف`);
+  }
+  const finalPrice = productPrice + (shippingFee || 0);
+  const cities = await almayarRequest('/cities');
+  const cityList = Array.isArray(cities) ? cities : (cities?.items || []);
+  const city = cityList.find((c) => normalizeArName(c.name) === normalizeArName(zoneName))
+    || cityList.find((c) => normalizeArName(c.name).includes(normalizeArName(zoneName))
+      || normalizeArName(zoneName).includes(normalizeArName(c.name)));
+  if (!city) throw httpError(400, `المعيار لا تعرف مدينة «${zoneName}» في قائمتها — لم تُرفع الطلبية`);
+  let areaId = null;
+  const areas = await almayarRequest(`/cities/${city.id}/areas`).catch(() => []);
+  const areaList = Array.isArray(areas) ? areas : (areas?.items || []);
+  if (areaList.length) {
+    const area = areaList.find((a) => normalizeArName(a.name) === normalizeArName(subzoneName))
+      || areaList.find((a) => normalizeArName(a.name).includes(normalizeArName(subzoneName))
+        || normalizeArName(subzoneName).includes(normalizeArName(a.name)));
+    if (!area) throw httpError(400, `المعيار لا تعرف منطقة «${subzoneName}» داخل ${zoneName} — لم تُرفع الطلبية`);
+    areaId = area.id;
+  }
+  const catalog = listCatalog(db);
+  const resolvedVariant = resolveShipmentVariant(catalog, order, params);
+  const description = [resolvedVariant?.product?.sheet_name || order.product,
+    resolvedVariant?.variant?.variant_name].filter(Boolean).join(' — ');
+  const created = await almayarRequest('/shipments', { method: 'POST',
+    idempotencyKey: `korvex-ord-${order.id}`,
+    body: {
+      reference: `ORD-${order.id}`,
+      recipient: { name: order.customer_name || '', phone: String(order.phone || ''),
+        address: [zoneName, subzoneName].join(' / '),
+        city_id: city.id, ...(areaId ? { area_id: areaId } : {}) },
+      cod_amount: finalPrice, delivery_fee_payer: 'merchant',
+      payment_type: 'collect', request_type: 'FDP',
+      package: { description, pieces: Math.max(1, Number(order.quantity) || 1),
+        can_open: true },
+      ...(order.order_notes ? { notes: String(order.order_notes) } : {}),
+    } });
+  const code = String(created?.code || '').trim();
+  if (!code) throw httpError(502, 'المعيار ردّت بلا كود تتبع — لم تُعلَّم الطلبية مرفوعة');
+  const statusName = created?.status_label || created?.status || 'جديدة';
+  db.exec('BEGIN');
+  try {
+    db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
+      subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, code, `ORD-${order.id}`,
+      0, Number(resolvedZone.zone.id), Number(resolvedZone.subzone.id), zoneName, subzoneName,
+      String(created?.stage || created?.status || 'pending'), statusName, finalPrice, shippingFee,
+      '', resolvedVariant?.variant?.sku || '',
+      resolvedVariant?.product?.sheet_name || order.product || '',
+      JSON.stringify(created || {}), nowIso(), nowIso());
+    db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
+      price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
+      recipient_zone, recipient_subzone, description, sku, sheet_product_name, raw_json, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING`)
+      .run(code, `ORD-${order.id}`, String(created?.stage || 'pending'), statusName,
+        finalPrice, shippingFee, '', nowIso(), order.customer_name || '',
+        String(order.phone || ''), zoneName, subzoneName, description,
+        resolvedVariant?.variant?.sku || '',
+        resolvedVariant?.product?.sheet_name || order.product || '',
+        JSON.stringify(created || {}), nowIso());
+    db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?").run(nowIso(), order.id);
+    addEvent(db, order.id, { type: 'shipment', from: order.status || 'بدون حالة',
+      to: `${statusName} (${code})`, source: 'delivery', actor,
+      note: `رُفع للمعيار · ${zoneName} / ${subzoneName}` });
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
+  }
+  return db.prepare('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1').get(order.id);
+}
 async function shipOrder(order, params, actor) {
   params = params && typeof params === 'object' ? params : {};
   // v368: اختيار شركة التوصيل من بوب أب الرفع. المربوطة فعلًا وحدها
   // تُقبل؛ شركة غير مربوطة تُرفض صراحة ولا تُرفع الطلبية لغيرها صامتًا.
+  if (params.deliveryCompanyId === 'almayar') {
+    if (getSetting(db, 'almayarVerified') !== '1') {
+      throw httpError(400, 'المعيار غير مربوطة بعد — أدخل مفتاح API من شركات التوصيل');
+    }
+    return shipOrderAlmayar(order, params, actor);
+  }
   if (params.deliveryCompanyId !== undefined && params.deliveryCompanyId !== null
     && params.deliveryCompanyId !== '' && params.deliveryCompanyId !== 'forsan') {
     throw httpError(400, 'شركة التوصيل المختارة غير مربوطة بعد — اربطها أولًا من شركات التوصيل');
@@ -3743,7 +4003,7 @@ setTimeout(() => { void runAutomaticMetaSync(); },
 setInterval(() => { void runAutomaticMetaSync(); }, META_AUTO_INTERVAL_MS).unref?.();
 
 // ---------- الخادم ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2' };
 
 const staticCache = new Map();
 let lastBootstrapMaintenanceAt = 0;
@@ -3768,7 +4028,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['login','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings','annonces'];
+      const SPA_ROUTES = ['login','store','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings','annonces'];
       const rawSegs = path.replace(/^\//, '').split('/');
       const segs = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '' ? rawSegs.slice(0, -1) : rawSegs;
       let decodedSegs;
@@ -3822,14 +4082,22 @@ const server = createServer(async (req, res) => {
         && (decodedSegs.length === 1
           || (decodedSegs.length === 2 && SPA_ROUTES.includes(decodedSegs[1]))
           || (decodedSegs.length === 3 && decodedSegs[1] === 'product' && !!decodedSegs[2]));
-      if (tenantRoute) {
+      // رابط المتجر subdomain: https://<username>.korvex-solution.vercel.app/
+      // الكود يخدمه فور توفر wildcard (نطاق خاص)؛ تحت vercel.app
+      // المضيف الفرعي لا يُحلّ في DNS فالرابط العامل /shop/<username>.
+      const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase();
+      const subOwner = reqHost.endsWith('.' + PUBLIC_BASE_DOMAIN)
+        ? reqHost.slice(0, -(PUBLIC_BASE_DOMAIN.length + 1)) : '';
+      const isSubShop = !!subOwner && !subOwner.includes('.')
+        && (path === '/' || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1]));
+      if (tenantRoute && !isSubShop) {
         const view = decodedSegs.length === 1 ? 'overview'
           : decodedSegs[1] === 'product' ? 'product' : decodedSegs[1];
         const access = tenantPageAccess(req, seg, view);
         if (access.status === 302) return sendRedirect(res, access.location);
         if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      } else if ((decodedSegs.length === 1 && SPA_ROUTES.includes(seg) && seg !== 'login')
-        || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1])) {
+      } else if (!isSubShop && ((decodedSegs.length === 1 && SPA_ROUTES.includes(seg) && seg !== 'login')
+        || (decodedSegs.length === 2 && seg === 'product' && !!decodedSegs[1]))) {
         const view = seg === 'product' ? 'product' : seg;
         const access = routeAccess(req, view);
         if (access.status === 302) return sendRedirect(res, access.location);
@@ -3842,10 +4110,13 @@ const server = createServer(async (req, res) => {
       if (/\.(map|env|ya?ml|toml|lock|md|mjs|cjs|ts|tsx|jsx)$/i.test(staticFile) || staticFile.startsWith('.')) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      if (['index.html','landing.html','pricing.html','signup.html'].includes(staticFile)) {
+      if (['index.html','landing.html','pricing.html','signup.html','storefront.html'].includes(staticFile)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      const file = authFile || (path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
+      // v409: واجهة متجر الزبائن العامة /shop/<username> وصفحة
+      // منتجه /shop/<username>/product/<code> بلا تسجيل دخول.
+      const isShop = isSubShop || (seg === 'shop' && decodedSegs.length >= 2 && !!decodedSegs[1]);
+      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
@@ -3853,7 +4124,7 @@ const server = createServer(async (req, res) => {
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
-        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'signup.html' ? 'no-cache' : 'public, max-age=3600';
+        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'signup.html' || file === 'storefront.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
       // عند كل فتح، خاصة app.js وbrand.css الكبيرين.
       let entry = staticCache.get(full);
@@ -3871,7 +4142,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 407 });
+      return sendJson(res, 200, { ok: true, version: 409 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4224,23 +4495,261 @@ const server = createServer(async (req, res) => {
     }
 
     // --- الاشتراكات: تاب صاحب البزنس (المدير) وحده ---
+    // v408 ميلود: الدفع تجريبي بلا أي بطاقة لتجربة خوارزمية الدفع:
+    // يضغط اشترك فيظهر بوب أب «ادفع»، يضغط «تم الدفع» فيُشترك
+    // ويُفعَّل تلقائيًا فورًا. لا بوابة تقفل أي حساب أو بيانات.
     if (path === '/api/subscription' && req.method === 'GET') {
       if (!need('admin')) return;
-      const row = db.prepare('SELECT plan, status, duration_months, started_at, renews_at, updated_at FROM workspace_subscription WHERE id=1').get();
-      const plans = [
-        { name: 'الأساسية', tagline: 'لبداية منظمة بلا فوضى الشيتات', features: ['تأكيد الطلبيات وحالات المكالمات', 'قنوات البيع وسحب الطلبيات', 'بحث شامل وتاريخ كل طلبية', 'عامل تأكيد ولوحته الخاصة', 'تتبع الشحنات قيد التوصيل'] },
-        { name: 'النمو', tagline: 'لفريق تأكيد يكبر وطلبيات أكثر', features: ['كل الأساسية', 'توزيع دوري على عمال التأكيد', 'تخصص العمال بمنتجات محددة', 'إعادة اتصال مجدولة وتنبيهات', 'ملف ثقة الزبون واحتمال الاستلام', 'إحصائيات كل منتج على حدة'] },
-        { name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', features: ['كل النمو', 'مخزون لكل متغير وSKU', 'حسابات دقيقة وفايدة صافية', 'إنفاق Meta وكوست الإعلان والنهائي', 'ملاحظات المندوب وسبب الإرجاع', 'أتمتة وتنبيهات فورية بصوت رن'] },
-        { name: 'المؤسسات', tagline: 'لعمليات كبيرة وفرق متعددة', features: ['كل الاحترافية', 'سقف يومي لكل عامل تأكيد', 'أجور العمال: راتب أو عمولة', 'معاملات مالية بتفاصيل كل سحب', 'أولوية في الدعم عبر الواتساب'] },
-      ];
-      return sendJson(res, 200, {
-        current: {
-          plan: row?.plan || '', status: row?.status || 'pending',
-          durationMonths: row?.duration_months ?? null,
-          startedAt: row?.started_at || '', renewsAt: row?.renews_at || '',
-        },
-        plans, durationsMonths: [1, 6, 12], whatsapp: '+213777651022',
-      });
+      return sendJson(res, 200, subscriptionState());
+    }
+    if (path === '/api/subscription/pay' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const plan = SUBSCRIPTION_PLANS.find((p) => p.id === body.plan || p.name === body.plan);
+      const months = Number(body.durationMonths);
+      if (!plan) return fail(res, 400, 'اختر باقة صحيحة');
+      if (![1, 6, 12].includes(months)) return fail(res, 400, 'اختر مدة صحيحة: شهر أو 6 أو 12');
+      ensureSubscriptionTables();
+      const now = new Date();
+      const renews = new Date(now); renews.setMonth(renews.getMonth() + months);
+      const amount = subscriptionPriceLyd(plan, months);
+      db.exec('BEGIN');
+      try {
+        db.prepare(`INSERT INTO workspace_subscription(id,plan,status,duration_months,started_at,renews_at,updated_at)
+          VALUES(1,?,'active',?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET plan=excluded.plan,status='active',
+            duration_months=excluded.duration_months,started_at=excluded.started_at,
+            renews_at=excluded.renews_at,updated_at=excluded.updated_at`)
+          .run(plan.id, months, now.toISOString(), renews.toISOString(), now.toISOString());
+        db.prepare(`INSERT INTO subscription_payments(plan,duration_months,amount_lyd,mode,paid_at)
+          VALUES(?,?,?,'trial-no-card',?)`).run(plan.id, months, amount, now.toISOString());
+        db.exec('COMMIT');
+      } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      logAudit(user, 'تفعيل اشتراك تجريبي بلا بطاقة', 'subscription', plan.id,
+        `${plan.name} · ${months} شهرًا · ${amount} د.ل`);
+      return sendJson(res, 200, { ok: true, paid: amount, currency: 'LYD',
+        trialNoCard: true, ...subscriptionState() });
+    }
+
+    // v409 ميلود: نبضة خادم مستقلة عن أي تبويب مفتوح — Vercel Cron
+    // (vercel.json) يناديها كل 5 دقائق فتُسحب القنوات/الشركة
+    // وتُقيَّم مراقبة العمل وتيليغرام ولو المنصة مغلقة في المتصفح.
+    // الحماية: سر CRON_SECRET إن ضُبط، وإلا ترويسة Vercel Cron،
+    // وبحد نبضة واحدة كل 4 دقائق فلا إساءة استعمال.
+    if (path === '/api/cron/tick' && (req.method === 'GET' || req.method === 'POST')) {
+      const cronSecret = process.env.CRON_SECRET || '';
+      const auth = String(req.headers.authorization || '');
+      const isVercelCron = req.headers['x-vercel-cron'] === '1';
+      if (cronSecret ? auth !== `Bearer ${cronSecret}` : !isVercelCron) {
+        return fail(res, 401, 'غير مصرح');
+      }
+      const lastTick = Number(getSetting(mainDb, 'cronTickAt') || 0);
+      if (Date.now() - lastTick < 4 * 60 * 1000 && !url.searchParams.has('force')) {
+        return sendJson(res, 200, { ok: true, skipped: 'recent-tick' });
+      }
+      setSetting(mainDb, 'cronTickAt', String(Date.now()));
+      // التقييم والإرسال يحدثان داخل هذه النبضة نفسها قبل الرد،
+      // فلا يعتمدان على بقاء نسخة الخادم حية بعدها.
+      const results = {};
+      // نحن داخل قفل الطلب أصلًا: العمل مباشرة بلا مؤقّتات تنتظر قفلًا
+      try {
+        activateMainDb();
+        const ch = await syncAllChannels('cron', { dueOnly: true });
+        results.channels = ch.length;
+      } catch (e) { results.channels = e.message; }
+      try {
+        activateMainDb();
+        if (companySyncDue()) await syncCompanyShipments('cron', { dueOnly: true });
+        results.company = true;
+      } catch (e) { results.company = e.message; }
+      try {
+        activateMainDb();
+        workMonitorState(null);
+        checkDeferredDueNotifications(true);
+        for (const workspaceId of linkedTelegramWorkspaceIds(mainDb)) {
+          if (workspaceId <= 1) continue;
+          try {
+            activateWorkspace(workspaceId);
+            checkDeferredDueNotifications(true);
+            persistActiveWorkspace();
+          } catch { /* مساحة واحدة لا توقف الباقي */ }
+        }
+        activateMainDb();
+        results.automations = true;
+      } catch (e) { results.automations = e.message; }
+      // إرسالات تيليغرام غير متزامنة: ننتظر لحظات قبل الرد حتى
+      // تخرج فعلًا قبل تجميد نسخة الخادم.
+      await new Promise((r) => setTimeout(r, 3000));
+      return sendJson(res, 200, { ok: true, tickAt: nowIso(), results });
+    }
+
+    // --- المتجر v409: تاب فوق نظرة عامة، تحكم المدير وحده ---
+    // فئات/منتجات/تخصيص في قاعدة مساحة صاحبها وحدها، وعرض مباشر
+    // للزبائن على /shop/<username>. طلب الزبون يدخل KORVEX نفسها
+    // بلا تكرار (نفس منطق القنوات) ويُرسل للشيت المرتبط إن وُجد.
+    if (path === '/api/store' && req.method === 'GET') {
+      if (!need('admin')) return;
+      seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
+      const data = storeData(db, getSetting);
+      return sendJson(res, 200, { ...data,
+        ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
+        sheetLinked: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
+          || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
+        stats: {
+          products: data.products.length,
+          activeProducts: data.products.filter((x) => x.active).length,
+          categories: data.categories.length,
+          storeOrders: Number(db.prepare(
+            "SELECT COUNT(*) AS n FROM orders WHERE source='store'").get()?.n || 0),
+        } });
+    }
+    if (path === '/api/store/settings' && req.method === 'PUT') {
+      if (!need('admin')) return;
+      ensureStoreTables(db);
+      for (const key of STORE_SETTING_KEYS) {
+        if (body[key] === undefined) continue;
+        if (typeof body[key] !== 'string' || body[key].length > 2000) {
+          return fail(res, 400, `إعداد ${key} غير صالح`);
+        }
+        setSetting(db, key, body[key].trim());
+      }
+      logAudit(user, 'تخصيص المتجر', 'store', '', '');
+      return sendJson(res, 200, storeData(db, getSetting));
+    }
+    if (path === '/api/store/categories' && req.method === 'POST') {
+      if (!need('admin')) return;
+      ensureStoreTables(db);
+      const name = String(body.name || '').trim();
+      if (!name) return fail(res, 400, 'اسم الفئة مطلوب');
+      const info = db.prepare(`INSERT INTO store_categories(name, sort_order, active, created_at, updated_at)
+        VALUES(?,?,?,?,?)`).run(name, Number(body.sortOrder) || 0,
+        body.active === false ? 0 : 1, nowIso(), nowIso());
+      return sendJson(res, 201, { id: Number(info.lastInsertRowid),
+        ...storeData(db, getSetting) });
+    }
+    const storeCatMatch = path.match(/^\/api\/store\/categories\/(\d+)$/);
+    if (storeCatMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!need('admin')) return;
+      ensureStoreTables(db);
+      const id = Number(storeCatMatch[1]);
+      if (req.method === 'DELETE') {
+        db.prepare('UPDATE store_products SET category_id=NULL WHERE category_id=?').run(id);
+        db.prepare('DELETE FROM store_categories WHERE id=?').run(id);
+      } else {
+        const name = String(body.name || '').trim();
+        if (!name) return fail(res, 400, 'اسم الفئة مطلوب');
+        db.prepare(`UPDATE store_categories SET name=?, sort_order=?, active=?, updated_at=?
+          WHERE id=?`).run(name, Number(body.sortOrder) || 0,
+          body.active === false ? 0 : 1, nowIso(), id);
+        db.prepare('UPDATE store_products SET category_name=? WHERE category_id=?').run(name, id);
+      }
+      return sendJson(res, 200, storeData(db, getSetting));
+    }
+    if (path === '/api/store/products' && req.method === 'POST') {
+      if (!need('admin')) return;
+      seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
+      const product = saveStoreProduct(db, body);
+      logAudit(user, 'إنشاء منتج متجر', 'store-product', product.code, product.name);
+      return sendJson(res, 201, { product, ...storeData(db, getSetting) });
+    }
+    const storeProdMatch = path.match(/^\/api\/store\/products\/(\d+)$/);
+    if (storeProdMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!need('admin')) return;
+      ensureStoreTables(db);
+      const id = Number(storeProdMatch[1]);
+      if (req.method === 'DELETE') {
+        db.prepare('DELETE FROM store_products WHERE id=?').run(id);
+        return sendJson(res, 200, storeData(db, getSetting));
+      }
+      const product = saveStoreProduct(db, body, id);
+      return sendJson(res, 200, { product, ...storeData(db, getSetting) });
+    }
+    // واجهة الزبائن العامة: بلا تسجيل دخول، بيانات المتجر النشطة
+    // ومناطق الشحن الموحدة (ليبيا 133/481) كما في المنصة حرفيًا.
+    const storefrontMatch = path.match(/^\/api\/storefront\/([A-Za-z0-9_.-]+)(\/order)?$/);
+    if (storefrontMatch) {
+      const owner = decodeURIComponent(storefrontMatch[1]);
+      const wsId = workspaceIdForOwner(owner);
+      if (!wsId) return fail(res, 404, 'المتجر غير موجود');
+      activateWorkspace(wsId);
+      seedStoreIfOwner(db, wsId, getSetting, setSetting);
+      if (!storefrontMatch[2] && req.method === 'GET') {
+        const data = storeData(db, getSetting, { publicOnly: true });
+        return sendJson(res, 200, { ...data, ownerUsername: owner,
+          zones: CANONICAL_ZONES.libya.zones.map((z) => ({
+            id: z.canonicalId, name: z.name,
+            subzones: z.subzones.map((sz) => ({ id: sz.canonicalId,
+              name: sz.name, fee: sz.currentFee })) })) });
+      }
+      if (storefrontMatch[2] && req.method === 'POST') {
+        if (!enforceRate(res, `store-order:${clientIp(req)}`, 30, 60 * 60 * 1000)) return;
+        recordRate(`store-order:${clientIp(req)}`, 60 * 60 * 1000);
+        const data = storeData(db, getSetting, { publicOnly: true });
+        const product = data.products.find((x) => x.code === String(body.productCode || ''));
+        if (!product) return fail(res, 404, 'المنتج غير موجود أو مخفي');
+        const name = String(body.customerName || '').trim();
+        const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+        if (!name || phone.replace(/\D/g, '').length < 9) {
+          return fail(res, 400, 'أدخل الاسم ورقم هاتف صحيحًا');
+        }
+        const zone = CANONICAL_ZONES.libya.zones
+          .find((z) => z.canonicalId === Number(body.zoneId));
+        const subzone = zone?.subzones
+          .find((sz) => sz.canonicalId === Number(body.subzoneId));
+        if (!zone || !subzone) return fail(res, 400, 'اختر منطقة التوصيل');
+        const quantity = Math.min(20, Math.max(1, Number(body.quantity) || 1));
+        const variant = [body.color, body.size].map((x) => String(x || '').trim())
+          .filter(Boolean).join(' / ');
+        const cross = body.crossSell && product.crossSell
+          ? data.products.find((x) => x.code === product.crossSellCode) : null;
+        const itemsPrice = product.price * quantity + (cross ? cross.price : 0);
+        const fee = quantity >= 2 || cross ? 0
+          : (product.delevery != null ? product.delevery : Number(subzone.currentFee) || 0);
+        const nowDate = new Date();
+        const orderName = cross ? `${product.name} + ${cross.name}` : product.name;
+        const result = upsertOrders(db, [{
+          sheet_row: null, date_raw: nowDate.toISOString(),
+          day: nowDate.toISOString().slice(0, 10),
+          hour: nowDate.toISOString().slice(11, 16),
+          product: orderName, customer_name: name, phone,
+          wilaya: zone.name, commune: subzone.name, quantity,
+          variant, offer: '', price: itemsPrice, delevery: fee,
+          total: itemsPrice + fee, status: '', calls: '',
+          notes: String(body.notes || '').slice(0, 500), signals: '',
+          channel_id: null, channel_name: 'المتجر',
+        }], { source: 'store', actor: 'storefront' });
+        const orderId = result.insertedIds?.[0] || null;
+        if (orderId) {
+          try {
+            db.prepare(`UPDATE orders SET zone_id=?, subzone_id=?,
+              canonical_zone_id=?, canonical_subzone_id=?, subzone_name=?
+              WHERE id=?`).run(
+              subzone.companies?.forsan?.zoneId || null,
+              subzone.companies?.forsan?.subzoneId || null,
+              zone.canonicalId, subzone.canonicalId, subzone.name, orderId);
+          } catch { /* أعمدة المناطق موجودة في كل القواعد الحالية */ }
+          notifyEvent({ type: 'new_order', title: 'طلب جديد من المتجر',
+            body: `${orderName} · ${name} · ${phone}`,
+            url: '/orders', entity: 'order', entityId: orderId,
+            dedupeKey: `store-order:${orderId}` });
+          // الشيت المرتبط: نفس مسار إرسال الطلبية للشيت في المنصة،
+          // وفشله لا يلغي طلبًا دخل KORVEX فعلًا.
+          try {
+            const sheetUrl = decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
+              || getSetting(db, 'appsScriptUrl')
+              || (wsId === 1 ? process.env.APPS_SCRIPT_URL : '');
+            const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
+              || getSetting(db, 'appsScriptToken')
+              || (wsId === 1 ? process.env.APPS_SCRIPT_TOKEN : '');
+            if (sheetUrl) {
+              const row = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+              await sendOrderToSheet(sheetUrl, sheetToken,
+                getSetting(db, 'sheetName', 'Sheet1'), row, deliveryZonesStatic.zones || []);
+            }
+          } catch (e) { console.warn('تعذر إرسال طلب المتجر للشيت:', e.message); }
+        }
+        return sendJson(res, 201, { ok: true, orderId,
+          total: itemsPrice + fee, delevery: fee });
+      }
     }
 
     // --- حسابي (صفحة الإعدادات للمدير فقط ضمن قاعدة المدير فقط) ---
@@ -4578,7 +5087,7 @@ const server = createServer(async (req, res) => {
           body: `${whOrderId ? 'طلبية #' + whOrderId + ' · ' : ''}${whCode}: ${SHIPMENT_STATUS_AR[whPrevCode] || whPrevCode || '—'} ← ${ev.name} (${ev.code})${body.deliveryTypeCode ? ' · نوع التسليم: ' + body.deliveryTypeCode : ''}${body.returnTypeCode ? ' · نوع الإرجاع: ' + body.returnTypeCode : ''}${body.cancellationReasonId != null ? ' · سبب الإلغاء عند الشركة: رقم ' + body.cancellationReasonId : ''}${body.notes ? ' — ' + String(body.notes).slice(0, 120) : ''}`,
           url: '/shipments', tag: `shipment-${whCode}-${ev.code}`,
           entity: whOrderId ? 'order' : 'shipment', entityId: whOrderId || whCode,
-          dedupeKey: `carrier:${whCode}:${whPrevCode}->${ev.code}:${Date.now()}`,
+          dedupeKey: `carrier:${whCode}:${whPrevCode}->${ev.code}:${body.updatedAt || body.eventId || body.event_id || ''}`,
           roles: ['admin', 'confirmation'],
         });
       }
@@ -4969,7 +5478,7 @@ const server = createServer(async (req, res) => {
       checkDeferredDueNotifications();
       ensureCrmTables(db);
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p,(SELECT COALESCE(MAX(id),0) FROM notifications) n,(SELECT COUNT(*) FROM notifications WHERE read_at IS NOT NULL) nr").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}|wm${Math.floor(Date.now()/60000)}`;
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}`;
       const bootHit = bootstrapCache.get(bootKey);
       // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
       // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
@@ -5007,8 +5516,16 @@ const server = createServer(async (req, res) => {
       const bootWorkMonitor = workMonitorState(user);
       const bootPayload = {
         user: ownAccount(user), orders, ordersPage,
-        shipments: shipmentsForUser(user, shipments).map(stripNulls),
-        companyShipments: shipmentsForUser(user, companyShipments).map(stripNulls),
+        // v408 ميلود: الشحنات بصفحات مثل الطلبيات — أول 1000 فقط
+        // في bootstrap والباقي بالخلفية من /api/shipments/page.
+        shipments: shipmentsForUser(user, shipments.slice(0, ORDERS_PAGE_SIZE)).map(stripNulls),
+        shipmentsPage: { total: shipments.length, offset: 0, limit: ORDERS_PAGE_SIZE,
+          returned: Math.min(shipments.length, ORDERS_PAGE_SIZE),
+          hasMore: shipments.length > ORDERS_PAGE_SIZE },
+        companyShipments: shipmentsForUser(user, companyShipments.slice(0, ORDERS_PAGE_SIZE)).map(stripNulls),
+        companyShipmentsPage: { total: companyShipments.length, offset: 0, limit: ORDERS_PAGE_SIZE,
+          returned: Math.min(companyShipments.length, ORDERS_PAGE_SIZE),
+          hasMore: companyShipments.length > ORDERS_PAGE_SIZE },
         settings: settingsForUser(user),
         productCatalog: catalogForUser(user, catalogWithStats(ordersRaw, companyShipments, { catalog, linkedOrders, enrichedCompanyShipments: companyShipments })),
         products: [...new Set(ordersRaw.map((o) => o.product).filter(Boolean))],
@@ -5043,6 +5560,30 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { orders,
         ordersPage: { total, offset, limit, returned: orders.length,
           hasMore: offset + orders.length < total } });
+    }
+    // v408: بقية صفحات الشحنات (محلية/شركة) بنفس صلاحية bootstrap
+    // وشكله، والعامل لا يرى إلا شحنات طلبياته في كل صفحة.
+    if (path === '/api/shipments/page' && req.method === 'GET') {
+      if (!need('read')) return;
+      const offset = Math.max(0, Math.floor(Number(url.searchParams.get('offset')) || 0));
+      const limit = Math.min(ORDERS_PAGE_SIZE,
+        Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || ORDERS_PAGE_SIZE)));
+      const kind = url.searchParams.get('kind') === 'company' ? 'company' : 'local';
+      const ordersRaw = visibleOrders(user);
+      const catalog = listCatalog(db);
+      const linkedOrders = ordersForLink();
+      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
+      const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
+      let rows;
+      if (kind === 'company') {
+        const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
+        rows = visibleCompanyShipments(user,
+          attachShipmentOrderLink(companyAll, linkedOrders, shipmentsAll), ordersRaw, shipments);
+      } else rows = shipments;
+      const pageRows = shipmentsForUser(user, rows.slice(offset, offset + limit)).map(stripNulls);
+      return sendJson(res, 200, { rows: pageRows,
+        page: { total: rows.length, offset, limit, returned: pageRows.length,
+          hasMore: offset + pageRows.length < rows.length } });
     }
     // --- قسم «المنتجات»: اسم الشيت + كل متغير باسمه ومعرفه وسعر شرائه ---
     if (path === '/api/products' && req.method === 'GET') {
@@ -6114,7 +6655,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 407,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 409,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
@@ -6203,6 +6744,10 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/users' && req.method === 'POST') {
       if (!need('admin')) return;
+      if (body.role === 'confirmation') {
+        const block = planLimitBlock('workers');
+        if (block) return fail(res, 403, block);
+      }
       const { username, password, role } = body;
       const newUsernameError = usernameError(username);
       if (newUsernameError) return fail(res, 400, newUsernameError);
@@ -6422,7 +6967,8 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       // التحقق الكامل قبل أي كتابة حتى لا تُحفظ نصف الإعدادات مع خطأ
       const allowed = ['spreadsheetId', 'sheetName', 'serviceAccountPath', 'accuratessEndpoint',
-        'accuratessUsername', 'senderZoneId', 'senderSubzoneId'];
+        'accuratessUsername', 'senderZoneId', 'senderSubzoneId',
+        'almayarEndpoint', 'almayarUsername'];
       for (const key of allowed) {
         if (body[key] === undefined) continue;
         if (key === 'senderZoneId' || key === 'senderSubzoneId') {
@@ -6434,7 +6980,9 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, `إعداد ${key} يجب أن يكون نصًا`);
         }
       }
-      if (body.accuratessEndpoint && !/^https:\/\//.test(body.accuratessEndpoint.trim())) {
+      if (body.accuratessEndpoint && !/^https:\/\//.test(body.accuratessEndpoint.trim())
+          && !(process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+            && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(body.accuratessEndpoint.trim()))) {
         return fail(res, 400, 'رابط شركة التوصيل يجب أن يبدأ بـ https://');
       }
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
@@ -6450,6 +6998,21 @@ const server = createServer(async (req, res) => {
       if (body.accuratessPassword !== undefined
         && (typeof body.accuratessPassword !== 'string' || body.accuratessPassword.length > 500)) {
         return fail(res, 400, 'كلمة مرور شركة التوصيل غير صالحة');
+      }
+      if (body.almayarPassword !== undefined
+        && (typeof body.almayarPassword !== 'string' || body.almayarPassword.length > 500)) {
+        return fail(res, 400, 'كلمة مرور المعيار غير صالحة');
+      }
+      if (body.almayarEndpoint && !/^https:\/\//.test(body.almayarEndpoint.trim())
+          && !(process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+            && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(body.almayarEndpoint.trim()))) {
+        return fail(res, 400, 'رابط المعيار يجب أن يبدأ بـ https://');
+      }
+      // حد شركات الخطة على مساحة صاحبها وحدها عند ربط شركة جديدة
+      if ((body.almayarUsername || body.almayarPassword)
+          && !getSetting(db, 'almayarPasswordEnc')) {
+        const block = planLimitBlock('carriers');
+        if (block) return fail(res, 403, block);
       }
       if (body.productWeights !== undefined) {
         if (!isPlainObject(body.productWeights)) return fail(res, 400, 'productWeights يجب أن تكون كائنًا');
@@ -6518,6 +7081,22 @@ const server = createServer(async (req, res) => {
         const testClient = new Accuratess({ endpoint, username, password });
         await testClient.login();
       }
+      if (body.almayarPassword) {
+        const endpoint = String(body.almayarEndpoint
+          ?? getSetting(db, 'almayarEndpoint', 'https://app.almayardelivery.com/api/integration/v1'))
+          .trim().replace(/\/$/, '');
+        try { await assertSafeOutboundUrl(endpoint + '/cities', { label: 'رابط المعيار' }); }
+        catch (e) { return fail(res, e.status || 400, e.message); }
+        let citiesRes;
+        try {
+          citiesRes = await fetch(endpoint + '/cities', { headers: {
+            Authorization: `Bearer ${body.almayarPassword.trim()}`,
+            'Accept-Language': 'ar' }, signal: AbortSignal.timeout(20000) });
+        } catch { return fail(res, 502, 'تعذر الوصول إلى API المعيار لاختبار المفتاح'); }
+        if (!citiesRes.ok) {
+          return fail(res, 400, 'مفتاح API المعيار غير مقبول عند الشركة — تأكد منه ومن صلاحيات shipments');
+        }
+      }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
       if (workMonitorCfg) saveWorkMonitorConfig(db, workMonitorCfg);
       if (trackingCfg) saveTrackingConfig(db, trackingCfg);
@@ -6525,6 +7104,10 @@ const server = createServer(async (req, res) => {
         if (body[key] !== undefined) { setSetting(db, key + 'Enc', encryptSecret(APP_SECRET, body[key])); setSetting(db, key, ''); }
       }
       if (body.accuratessPassword) setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, body.accuratessPassword));
+      if (body.almayarPassword) {
+        setSetting(db, 'almayarPasswordEnc', encryptSecret(APP_SECRET, body.almayarPassword.trim()));
+        setSetting(db, 'almayarVerified', '1');
+      }
       if (body.productWeights !== undefined) {
         setSetting(db, 'productWeights', JSON.stringify(body.productWeights));
       }
@@ -6536,7 +7119,7 @@ const server = createServer(async (req, res) => {
       }
       const changedSettingKeys = Object.keys(body).filter((k) => [
         ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
-        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
+        'accuratessPassword', 'almayarPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
       ].includes(k));
       if (changedSettingKeys.length) {
         logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));

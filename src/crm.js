@@ -82,6 +82,13 @@ export function ensureCrmTables(db){
   // جدول صغير وحده والإشعار نفسه يُحذف من القاعدة حرفيًا.
   db.exec(`CREATE TABLE IF NOT EXISTS notification_read_keys(
     dedupe_key TEXT PRIMARY KEY, deleted_at TEXT NOT NULL)`);
+  // v408 ميلود: إشعارات مراقبة العمل الجماعية مفتاحها يحمل قائمة
+  // المعرفات، فتغيّر القائمة قليلًا كان يصنع مفتاحًا جديدًا ويعيد
+  // نفس الإشعار المقروء بعد الرفراش بنفس العدد. شاهد بادئة لكل
+  // صاحب نسخة يمنع عودة نفس مجموعة المراقبة 24 ساعة بعد قراءتها.
+  db.exec(`CREATE TABLE IF NOT EXISTS notification_read_prefixes(
+    scope_key TEXT NOT NULL, prefix TEXT NOT NULL, deleted_at TEXT NOT NULL,
+    PRIMARY KEY(scope_key, prefix))`);
   try{
     db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
     const doneEq=db.prepare('SELECT value FROM settings WHERE key=?').get('notifEqualDeleteRead389');
@@ -214,6 +221,16 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
   if(dedupeKey&&db.prepare('SELECT 1 FROM notification_read_keys WHERE dedupe_key=?').get(dedupeKey))
     return {created:false,id:null};
   const identity=userId?userIdentityOf(db,userId):null;
+  if(dedupeKey && /^(work-monitor|deferred-due):/.test(dedupeKey)){
+    const prefix=dedupeKey.split(':').slice(0,2).join(':');
+    const scopeKey=userId?`u:${identity||userId}`:'admin';
+    try{
+      const seen=db.prepare(`SELECT deleted_at FROM notification_read_prefixes
+        WHERE scope_key=? AND prefix=?`).get(scopeKey,prefix);
+      if(seen && Date.now()-Date.parse(seen.deleted_at)<24*3600*1000)
+        return {created:false,id:null};
+    }catch{/* جدول الشواهد لا يكسر إنشاء إشعار */}
+  }
   const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(userId,identity,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
   return {created:info.changes>0,id:info.changes?Number(info.lastInsertRowid):null};
@@ -264,6 +281,17 @@ export function markNotificationsRead(db,user,ids=null){
     if(!rows.length)return 0;
     const tomb=db.prepare('INSERT OR IGNORE INTO notification_read_keys(dedupe_key,deleted_at) VALUES(?,?)');
     for(const r of rows)if(r.dedupe_key)tomb.run(r.dedupe_key,nowIso());
+    // v408: شاهد بادئة مجموعة المراقبة لصاحب هذه النسخة وحده،
+    // فلا تعود بعد الرفراش بمفتاح قائمة مختلف، ونسخة الدور الآخر
+    // تبقى حتى يقرأها صاحبها.
+    try{
+      const identity=userIdentityOf(db,user.id);
+      const scopeKey=user.role==='admin'?'admin':`u:${identity||user.id}`;
+      const pref=db.prepare(`INSERT INTO notification_read_prefixes(scope_key,prefix,deleted_at)
+        VALUES(?,?,?) ON CONFLICT(scope_key,prefix) DO UPDATE SET deleted_at=excluded.deleted_at`);
+      for(const r of rows)if(r.dedupe_key&&/^(work-monitor|deferred-due):/.test(r.dedupe_key))
+        pref.run(scopeKey,r.dedupe_key.split(':').slice(0,2).join(':'),nowIso());
+    }catch{/* الشاهد لا يكسر القراءة */}
     const q=rows.map(()=>'?').join(',');
     return db.prepare(`DELETE FROM notifications WHERE id IN (${q})`)
       .run(...rows.map((r)=>r.id)).changes;

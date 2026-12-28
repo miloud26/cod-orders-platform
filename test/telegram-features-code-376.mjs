@@ -57,5 +57,5 @@ ok(server.includes('normalizeTelegramFeatures(body.features)')
   'الخادم يحفظ الخصائص ولا يرسل إلا المفعّلة');
 ok(wm.includes("feature: 'new_idle'") && wm.includes("feature: 'other_statuses'"),
   'أحداث مراقبة العمل موسومة بخصائصها');
-ok(server.includes('version: 407'), 'health v377');
+ok(server.includes('version: 409'), 'health v377');
 console.log(`\n${n} فحصًا ناجحًا`);

@@ -1,7 +1,7 @@
 // v289: unauthenticated public-exposure audit. Usage: BASE=https://... node test/source-exposure-289.mjs [--json out.json]
 // A compiled/minified bundle being public is expected; original readable source, maps, config, secrets are failures.
 import { writeFileSync } from 'node:fs';
-const BASE = (process.env.BASE || 'https://cod-orders-platform.vercel.app').replace(/\/$/, '');
+const BASE = (process.env.BASE || 'https://korvex-solution.vercel.app').replace(/\/$/, '');
 const paths = [
   '/', '/api/health', '/login', '/pricing', '/signup',
   '/app.js', '/app.js?v=286', '/app.js?v=287', '/app.js?v=288', '/app.js?v=289',

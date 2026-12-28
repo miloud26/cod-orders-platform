@@ -15,7 +15,7 @@ const build = read('scripts', 'build-frontend.mjs');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v383', server.includes('version: 407'));
+check('health v383', server.includes('version: 409'));
 check('الحذف كل ساعة حرفيًا', hourly.includes('var HOUR_MS = 60 * 60 * 1000;')
   && hourly.includes('Date.now() - lastPurgeAt() >= HOUR_MS'));
 check('فحص كل دقيقة ومع العودة للتبويب والشبكة',
@@ -45,7 +45,7 @@ for (const page of ['index.html', 'landing.html', 'pricing.html', 'signup.html']
   check(`النظام في ${page}`, read('frontend-src', page).includes('/cache-hourly.js?v=312'));
 }
 check('البناء يبني ويختم إصدار السكربت', build.includes("'cache-hourly.js'")
-  && build.includes('cache-hourly)\\.js\\?v='));
+  && build.includes('cache-hourly|storefront)\\.js\\?v='));
 check('الهيكل المخزّن يشمل السكربت', sw.includes("'/cache-hourly.js?v=312'"));
 // إعادة تحميل الإصدار الأحدث: حذف أولًا، وتأجيل عند عمل غير محفوظ
 check('حذف الكاش قبل إعادة تحميل الإصدار الأحدث',
@@ -61,8 +61,8 @@ check('الحقول المخفية لا تمنع التحديث أبدًا',
 check('فحص ثانٍ للعمل الجديد أثناء الحذف',
   app.includes("if ($('#modal-root')?.children.length || hasUnsavedWork()) return;"));
 check('الحزمة المنشورة تحمل النظام', existsSync(join(ROOT, 'public', 'cache-hourly.js'))
-  && read('public', 'index.html').includes('/cache-hourly.js?v=407')
-  && read('public', 'sw.js').includes('korvex-shell-v407'));
+  && read('public', 'index.html').includes('/cache-hourly.js?v=409')
+  && read('public', 'sw.js').includes('korvex-shell-v409'));
 
 console.log(`cache-hourly-383: ${n - bad}/${n}`);
 if (bad) process.exit(1);

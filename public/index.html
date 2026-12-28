@@ -15,10 +15,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<script src="/boot-route.js?v=407"></script>
-<link rel="preload" href="/app.js?v=407" as="script">
-<link rel="stylesheet" href="/styles.css?v=407">
-<link rel="stylesheet" href="/brand.css?v=407">
+<script src="/boot-route.js?v=409"></script>
+<link rel="preload" href="/app.js?v=409" as="script">
+<link rel="stylesheet" href="/fonts.css?v=409">
+<link rel="stylesheet" href="/styles.css?v=409">
+<link rel="stylesheet" href="/brand.css?v=409">
 <style>
 /* v358 ميلود: أثناء التحميل لا شيء إلا لوغو وشعار المنصة بأنيميشن
    premium في وسط الصفحة حرفيًا — لا بطاقة ولا عنوان ولا شريط ولا
@@ -26,7 +27,7 @@
    فوق 15 ثانية (حالة خطأ لا حالة تحميل). */
 *{box-sizing:border-box}
 html{scrollbar-gutter:auto}
-body{margin:0;background:#F3F5F7;color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
+body{margin:0;background:#F3F5F7;color:#10243E;font-family:'IBM Plex Sans Arabic',system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
 html.boot-dark body{background:#031A38;color:#F4F7FA}
 #boot,.korvex-loading{position:fixed;inset:0;z-index:999;display:grid;place-items:center;overflow:hidden;background:radial-gradient(120% 90% at 50% 38%,#FFFFFF 0%,#EDF2F8 55%,#DCE6F1 100%)}
 html.boot-dark #boot,body.dark .korvex-loading{background:radial-gradient(120% 90% at 50% 38%,#0C2B4F 0%,#06203E 55%,#031A38 100%)}
@@ -90,7 +91,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   <button type="button" class="boot-retry" id="boot-retry" hidden>إعادة المحاولة</button>
   <noscript><p class="korvex-loading-slogan">فعّل JavaScript في المتصفح لاستعمال منصة KORVEX.</p></noscript>
 </div></div>
-<script src="/boot-skeleton.js?v=407"></script>
+<script src="/boot-skeleton.js?v=409"></script>
 <div id="auth" class="auth-wrap" hidden>
   <div class="auth-shell">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية">KORVEX</span>
@@ -119,7 +120,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </div>
 </div>
 
-<script src="/login-early.js?v=407"></script>
+<script src="/login-early.js?v=409"></script>
 <div id="app" hidden>
   <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
   <aside id="sidebar" aria-label="الجانب">
@@ -150,8 +151,8 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 <div id="modal-root"></div>
 <div id="event-banner-root" aria-live="assertive"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script src="/bootstrap-early.js?v=407"></script>
-<script defer src="/cache-hourly.js?v=407"></script>
-<script defer src="/app.js?v=407"></script>
+<script src="/bootstrap-early.js?v=409"></script>
+<script defer src="/cache-hourly.js?v=409"></script>
+<script defer src="/app.js?v=409"></script>
 </body>
 </html>

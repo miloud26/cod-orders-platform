@@ -12,7 +12,7 @@ let failures = 0;
 const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? '' : ' — ' + x}`); if (!c) failures++; };
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-check('health v390', serverJs.includes('version: 407'));
+check('health v390', serverJs.includes('version: 409'));
 check('لا إشعار order_status في الخادم', !serverJs.includes("type: 'order_status'"));
 check('لا خاصية تيليغرام لتغيّر حالة طلبية', !TELEGRAM_FEATURES.includes('status_changes')
   && !appJs.includes("'status_changes'") && !serverJs.includes('status_changes'));

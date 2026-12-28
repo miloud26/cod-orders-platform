@@ -14,7 +14,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; }
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const turso = readFileSync(join(ROOT, 'src/turso-backup.js'), 'utf8');
-ok(serverJs.includes('version: 407'), 'health v401');
+ok(serverJs.includes('version: 409'), 'health v401');
 ok(app.includes('loadRemainingOrdersPages') && app.includes('/api/orders/page'),
   'الواجهة تجلب بقية الصفحات بالخلفية');
 ok(turso.includes('__db_gen_chunks') && turso.includes('INSERT OR IGNORE INTO __db_chunks'),
