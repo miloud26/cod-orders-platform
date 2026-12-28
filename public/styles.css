@@ -2969,3 +2969,34 @@ body.korvex-worker .orders-scroll,
 body.korvex-worker .ship-table-scroll{
   max-height:none;overflow-x:auto;overflow-y:hidden;
 }
+
+.store-admin{display:grid;grid-template-columns:230px 1fr;gap:16px;align-items:start}
+.store-side{position:sticky;top:14px;padding:14px}
+.store-brand{display:flex;gap:10px;align-items:center;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:10px}
+.store-brand img{width:44px;height:44px;object-fit:cover;border-radius:10px}
+.store-brand-fallback{width:44px;height:44px;display:grid;place-items:center;font-size:22px;background:rgba(254,89,5,.12);border-radius:10px}
+.store-nav{display:flex;flex-direction:column;gap:4px}
+.store-nav-item{display:flex;align-items:center;gap:8px;width:100%;text-align:right;background:none;border:0;border-radius:9px;padding:10px 12px;font:inherit;font-weight:600;color:var(--body);cursor:pointer}
+.store-nav-item:hover{background:rgba(3,26,56,.06)}
+.store-nav-item.active{background:#031A38;color:#fff}
+.store-nav-item .chip{margin-inline-start:auto}
+.store-live{display:block;text-align:center;margin-top:14px}
+.store-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.store-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.store-kpi-num{font-size:28px;font-weight:800;color:var(--ink)}
+.store-cols{display:grid;grid-template-columns:2fr 1fr;gap:16px;align-items:start}
+.store-cols>div{display:flex;flex-direction:column;gap:16px;min-width:0}
+.store-card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.store-card-head h3{margin:0}
+.store-step{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border)}
+.store-toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.store-toolbar input[type=search]{flex:2;min-width:180px}
+.store-toolbar select{flex:1;min-width:130px;width:auto}
+@media(max-width:900px){.store-admin{grid-template-columns:1fr}.store-side{position:static}
+.store-nav{flex-direction:row;flex-wrap:wrap}.store-nav-item{width:auto}
+.store-kpis{grid-template-columns:repeat(2,1fr)}.store-cols{grid-template-columns:1fr}}
+body.store-dashboard-mode #sidebar,body.store-dashboard-mode #dorvilo-bar,
+body.store-dashboard-mode .drovia-current-page{display:none}
+body.store-dashboard-mode #main{width:100%}
+body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
+.store-account{padding:0 4px 10px}

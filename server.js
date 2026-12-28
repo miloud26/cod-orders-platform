@@ -4142,7 +4142,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 414 });
+      return sendJson(res, 200, { ok: true, version: 415 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4598,13 +4598,28 @@ const server = createServer(async (req, res) => {
         ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
         sheetLinked: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
           || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
-        stats: {
-          products: data.products.length,
-          activeProducts: data.products.filter((x) => x.active).length,
-          categories: data.categories.length,
-          storeOrders: Number(db.prepare(
-            "SELECT COUNT(*) AS n FROM orders WHERE source='store'").get()?.n || 0),
-        } });
+        stats: (() => {
+          const agg = db.prepare(`SELECT COUNT(*) AS n,
+            COALESCE(SUM(total),0) AS revenue,
+            SUM(CASE WHEN substr(created_at,1,10)=date('now') THEN 1 ELSE 0 END) AS today
+            FROM orders WHERE source='store'`).get() || {};
+          const n = Number(agg.n || 0);
+          return {
+            products: data.products.length,
+            activeProducts: data.products.filter((x) => x.active).length,
+            categories: data.categories.length,
+            storeOrders: n,
+            ordersToday: Number(agg.today || 0),
+            revenue: Number(agg.revenue || 0),
+            avgOrder: n ? Math.round(Number(agg.revenue || 0) / n) : 0,
+          };
+        })(),
+        recentOrders: db.prepare(`SELECT id, customer_name, phone, product,
+          quantity, wilaya, commune, total, status, created_at
+          FROM orders WHERE source='store' ORDER BY id DESC LIMIT 50`).all(),
+        topProducts: db.prepare(`SELECT product, COUNT(*) AS orders,
+          COALESCE(SUM(total),0) AS revenue FROM orders WHERE source='store'
+          GROUP BY product ORDER BY orders DESC LIMIT 5`).all() });
     }
     if (path === '/api/store/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
@@ -6669,7 +6684,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 414,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 415,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

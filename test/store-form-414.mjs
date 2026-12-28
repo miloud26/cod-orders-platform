@@ -81,10 +81,8 @@ try {
   }
 } finally { if (proc) proc.kill('SIGKILL'); }
 console.log(`store-form-414: ${n}/${n}`);
-// تاب المتجر داخل نفس الصفحة، والعرض المباشر وحده لواجهة الزبائن
+// v415: تاب المتجر يفتح لوحة تحكم المتجر الخاصة في نافذة جديدة
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-assert.ok(appJs.includes("navItem({ view: 'store'"), 'تاب المتجر تنقل داخلي');
-assert.ok(appJs.includes('data-view="${view}"'), 'روابط التابات بلا target');
-assert.equal((appJs.match(/href="\$\{shopUrl\}" target="_blank"/g) || []).length, 1,
-  'العرض المباشر وحده يفتح واجهة الزبائن');
-console.log('✓ تاب المتجر داخلي والعرض المباشر وحده خارجي');
+assert.ok(appJs.includes('"store" === e'), 'تاب المتجر نافذة جديدة');
+assert.ok(appJs.includes('store-dashboard-mode'), 'لوحة متجر خاصة');
+console.log('✓ تاب المتجر يفتح لوحته الخاصة في نافذة جديدة');
