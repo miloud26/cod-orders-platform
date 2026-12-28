@@ -43,5 +43,5 @@ ok(server.includes('whPrevCode !== body.shipmentStatusCode'),
   'تكرار نفس الحالة في الويبهوك لا يُشعِر ثانية');
 ok(server.includes("->${ev.code}:${r.updatedAt"),
   'مفتاح المزامنة بالانتقال ووقت الشركة: الدورات تُشعِر كل مرة');
-ok(server.includes('version: 401'), 'health v382');
+ok(server.includes('version: 404'), 'health v382');
 console.log(`\n${n} فحصًا ناجحًا`);

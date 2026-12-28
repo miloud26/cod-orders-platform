@@ -5,12 +5,11 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CANONICAL_ZONES, resolveLyCanonical, lyCanonicalFromCompanyPair,
-  lyCompanyMapping, lyAverageFee, resolveDzCanonical, dzCompanyCommuneName,
-  matchLyCompanyZones, matchDzCompanyCommunes } from '../src/canonical-zones.js';
+  lyCompanyMapping, lyAverageFee, matchLyCompanyZones } from '../src/canonical-zones.js';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
-ok(server.includes('version: 401'), 'health v399');
+ok(server.includes('version: 404'), 'health v404');
 
 const ly = CANONICAL_ZONES.libya;
 ok(ly.zones.length === 133
@@ -49,37 +48,8 @@ ok(matched.matched.length === 1
   && matched.unmatched.length === 1,
   'قائمة شركة جديدة تُطابَق بالمعرف الموحّد والمجهول للمراجعة');
 
-const dz = CANONICAL_ZONES.algeria;
-ok(dz.wilayas.length === 58
-  && dz.wilayas.reduce((a, w) => a + w.communes.length, 0) === 1541,
-  'الجزائر: 58 ولاية شحن / 1541 بلدية');
-ok(dz.companies.length === 11
-  && dz.companies.every((c) => c.api && c.locationKey && c.mappingStatus),
-  'الجزائر: 11 شركة لكل واحدة API ومفتاح تعريف المكان حرفيًا');
-const khemis = resolveDzCanonical({ wilaya: 'عين الدفلى', commune: 'خميس مليانة' });
-ok(khemis?.wilaya.canonicalId === 44 && khemis?.commune.nameFr === 'Khemis-Miliana',
-  'خميس مليانة عربيًا تُحسم لمعرف موحّد واسم فرنسي');
-ok(resolveDzCanonical({ wilaya: 'Ain Defla', commune: 'Khemis Miliana' })
-  ?.commune.canonicalId === khemis.commune.canonicalId,
-  'نفس البلدية فرنسيًا بمسافة لا شرطة = نفس المعرف الموحّد');
-ok(dzCompanyCommuneName(khemis.commune.canonicalId,
-  [{ commune: 'Khemis Miliana' }, { commune: 'Miliana' }]) === 'Khemis Miliana',
-  'اسم البلدية الحرفي في قائمة الشركة يُرسل كما هو عندها');
-const bab = resolveDzCanonical({ wilaya: 16, commune: 'باب الزوار' });
-ok(bab && dzCompanyCommuneName(bab.commune.canonicalId,
-  [{ commune: 'Bab Azzouar' }, { commune: 'Bab Ezzouar' }]) === 'Bab Ezzouar',
-  'الإملاء المطابق حرفيًا في قائمة الشركة يفوز على القريب');
-ok(bab && dzCompanyCommuneName(bab.commune.canonicalId,
-  [{ commune: 'Bab Azzouar' }]) === 'Bab Azzouar',
-  'إملاء NOEST المختلف وحيدًا في القائمة يُطابَق بالمعرف الموحّد');
-const dzMatched = matchDzCompanyCommunes(44,
-  [{ id: 777, commune: 'Khemis Miliana' }, { id: 778, commune: 'Nowhere' }]);
-ok(dzMatched.matched.length === 1
-  && dzMatched.matched[0].canonicalCommuneId === khemis.commune.canonicalId
-  && dzMatched.unmatched.length === 1,
-  'بلديات شركة جزائرية جديدة تُطابَق بالمعرف الموحّد');
+ok(!('algeria' in CANONICAL_ZONES), 'لا سجل مناطق جزائري في المنصة v404');
 ok(server.includes('canonical_zone_id') && server.includes('backfillCanonicalOrderIds')
-  && server.includes('/api/delivery/canonical-zones')
-  && server.includes('dzCompanyCommuneName(dzCanonical.commune.canonicalId'),
-  'الخادم يخزن المعرف الموحّد ويعبّئ القديم ويحسم رفع الجزائر به');
+  && server.includes('/api/delivery/canonical-zones'),
+  'الخادم يخزن المعرف الموحّد الليبي ويعبّئ القديم');
 console.log(`canonical-zones-399: ${n}/${n}`);

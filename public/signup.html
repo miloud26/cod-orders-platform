@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#F3F5F7">
 <link rel="icon" href="/favicon-light.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon-dark.svg?v=2" type="image/svg+xml" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="/brand.css?v=403">
+<link rel="stylesheet" href="/brand.css?v=404">
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 20px;background:repeating-linear-gradient(135deg,#F8FAFC 0 150px,#EEF3F7 150px 300px);color:#10243E;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
 .shell{width:min(520px,100%);text-align:center}.logo{width:min(360px,82vw);aspect-ratio:864/234;margin:0 auto;display:block}
@@ -26,7 +26,6 @@ button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 16px 32px rg
 button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3px}
 .error{margin:0 0 16px;padding:12px 14px;border:1px solid #F3B4B4;border-radius:10px;background:#FDECEC;color:#9B1C1C;font-weight:800}
 .plan-note{margin:0 0 16px;padding:10px 14px;border:1px solid #F3C6AC;border-radius:10px;background:#FFF4EC;color:#9A3412;font-weight:850}
-.markets{border:1.5px solid #D7DEE5;border-radius:10px;padding:12px 14px;margin:0 0 16px;display:flex;gap:8px;flex-wrap:wrap}.markets legend{font-weight:850;font-size:14px;padding:0 6px}.market-opt{margin:0;flex:1;min-width:120px;display:flex;align-items:center;gap:7px;border:1.5px solid #D7DEE5;border-radius:9px;padding:10px 12px;cursor:pointer;font-weight:850}.market-opt:has(input:checked){border-color:#F04E02;background:#FFF4EC}.market-opt input{width:auto;min-height:auto;margin:0;accent-color:#F04E02}
 .login{margin:20px 0 0;color:#5B6B7F;font-weight:700}.login a{color:#C2410C;font-weight:950;text-decoration:none}.login a:hover{text-decoration:underline}
 @media(max-width:560px){body{padding:18px 14px}.card{padding:24px 20px}h1{font-size:26px}}
 @media(prefers-reduced-motion:reduce){button,input{transition:none}button:hover{transform:none}}
@@ -42,17 +41,12 @@ button:focus-visible,a:focus-visible{outline:2px solid #D9480F;outline-offset:3p
     <label>رقم الهاتف<input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" required></label>
     <label>اسم المستخدم (سيكون رابطك الشخصي)<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-status" required><span class="username-status" id="username-status" aria-live="polite"></span></label>
     <label>كلمة المرور (10 أحرف على الأقل وفيها حرف ورقم)<input id="password" name="password" type="password" autocomplete="new-password" required></label>
-    <fieldset class="markets"><legend>سوقك</legend>
-      <label class="market-opt"><input type="radio" name="markets" value="DZ"> 🇩🇿 السوق الجزائري</label>
-      <label class="market-opt"><input type="radio" name="markets" value="LY"> 🇱🇾 السوق الليبي</label>
-      <label class="market-opt"><input type="radio" name="markets" value="BOTH" checked> 🇩🇿🇱🇾 معًا</label>
-    </fieldset>
     <p class="error" id="signup-error" role="alert" hidden></p>
     <button type="submit" id="signup-submit">التسجيل والدخول</button>
   </form>
   <p class="login">عندك حساب؟ <a href="/login">تسجيل الدخول</a></p>
 </main>
-<script src="/signup.js?v=403"></script>
-<script defer src="/cache-hourly.js?v=403"></script>
+<script src="/signup.js?v=404"></script>
+<script defer src="/cache-hourly.js?v=404"></script>
 </body>
 </html>

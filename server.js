@@ -12,14 +12,13 @@ import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, save
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
-import { EcomDelivery, normalizeDzPhone, resolveDzWilayaId, resolveDzCommuneName, buildEcomColis, DZ_WILAYAS_AR, ecomStatusCode } from './src/ecom.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
-import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical, resolveDzCanonical, dzCompanyCommuneName } from './src/canonical-zones.js';
+import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
@@ -211,15 +210,10 @@ function ensureWorkspaceRegistry() {
     }
   } catch { /* جدول مستخدمين قديم بلا person_code: workspaceOwnerUsername يرجع للمدير الأول */ }
   try { mainDb.exec('CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))'); } catch { /* موجود */ }
-  // v393 ميلود: لكل صاحب بزنس سوقان بنفس اليوزر — ليبيا (قاعدته
-  // الأصلية ببياناتها) والجزائر (قاعدة مستقلة فارغة تمامًا تُجهَّز
-  // من الآن). السوق الجزائري مساحة مرتبطة بالأصلية parent، لا نسخ
-  // أي بيانات بينهما أبدًا، والتبديل من toggle الناف بار فقط.
-  try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN market TEXT NOT NULL DEFAULT 'LY'"); } catch { /* موجود */ }
+  // v404 ميلود: حذف السوق الجزائري كاملًا والرجوع لليبيا فقط.
+  // أي مساحة فرعية قديمة مخزنة تبقى خامدة في القاعدة بلا حذف بيانات،
+  // وparent_workspace_id وحده يبقى ليرجع صاحبها لمساحته الأصلية.
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN parent_workspace_id INTEGER'); } catch { /* موجود */ }
-  // v394: عند التسجيل يُعرض السوق الجزائري أو الليبي أو معًا؛ الحسابات
-  // القديمة (ميلود) معًا افتراضيًا كما بُني لها في v393.
-  try { mainDb.exec("ALTER TABLE workspaces ADD COLUMN markets TEXT NOT NULL DEFAULT 'BOTH'"); } catch { /* موجود */ }
   // v401: صفحات قاعدة المستأجر المتغيرة فوق الأساسية + حجم/عدد الصفحات
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_size INTEGER'); } catch { /* موجود */ }
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_count INTEGER'); } catch { /* موجود */ }
@@ -354,15 +348,15 @@ function activateWorkspace(workspaceId) {
   try { tenantDb.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_lower_username_unique ON users(lower(username))'); } catch { /* تكرار قديم */ }
   ensureCrmTables(tenantDb); ensurePersonCodes(tenantDb);
   db = tenantDb; activeWorkspaceId = id;
-  backfillCanonicalOrderIds(db, marketOfWorkspace(id));
+  backfillCanonicalOrderIds(db);
   return db;
 }
-function createWorkspaceDatabase({ fullName, phone, username, password, markets = 'BOTH' }) {
+function createWorkspaceDatabase({ fullName, phone, username, password }) {
   ensureWorkspaceRegistry();
-  const info = mainDb.prepare('INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at, market, markets) VALUES(?, NULL, ?, ?, ?, ?)')
-    .run(username, nowIso(), nowIso(), markets === 'DZ' ? 'DZ' : 'LY', markets);
+  const info = mainDb.prepare('INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at) VALUES(?, NULL, ?, ?)')
+    .run(username, nowIso(), nowIso());
   const workspaceId = Number(info.lastInsertRowid);
-  try { return createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId, markets }); }
+  try { return createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }); }
   catch (e) {
     try { if (tenantDb) tenantDb.close(); } catch { /* */ }
     tenantDb = null; tenantDbPath = ''; activateMainDb();
@@ -373,7 +367,7 @@ function createWorkspaceDatabase({ fullName, phone, username, password, markets 
     throw e;
   }
 }
-function createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId, markets = 'BOTH' }) {
+function createWorkspaceDatabaseInner({ fullName, phone, username, password, workspaceId }) {
   const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
   tenantDbPath = join(dir, `workspace-${workspaceId}.db`);
   for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
@@ -383,28 +377,16 @@ function createWorkspaceDatabaseInner({ fullName, phone, username, password, wor
     .run(username, fullName, phone, hashPassword(password), 'admin', 'admin', 1, nowIso());
   ensurePersonCodes(tenantDb);
   setSetting(tenantDb, 'workspaceId', String(workspaceId));
-  setSetting(tenantDb, 'market', markets === 'DZ' ? 'DZ' : 'LY');
-  setSetting(tenantDb, 'country', markets === 'DZ' ? 'DZ' : 'LY');
-  setSetting(tenantDb, 'currency', markets === 'DZ' ? 'DZD' : 'LYD');
   ensureDbVersion(tenantDb, 0);
   db = tenantDb; activeWorkspaceId = workspaceId;
   persistActiveWorkspace();
   return { workspaceId, tenantUserId: Number(userInfo.lastInsertRowid) };
 }
-// v393: سوق الجزائر لنفس صاحب الحساب — قاعدة فارغة بجداول النظام
-// كلها وحساب المدير نفسه (نفس اليوزر وكلمة المرور)، بلا طلبيات ولا
-// منتجات ولا قنوات ولا شركات ولا أي بيانات من السوق الليبي.
-function marketOfWorkspace(workspaceId) {
-  try {
-    return mainDb.prepare('SELECT market FROM workspaces WHERE id=?').get(Number(workspaceId) || 1)?.market || 'LY';
-  } catch { return 'LY'; }
-}
-// v399: تعبئة المعرف الموحّد على الطلبيات الموجودة بلا نقل أي بيانات:
-// ليبيا من زوج الفرسان المخزن أو الأسماء المعروضة، والجزائر من اسم
-// الولاية والبلدية عربيًا/فرنسيًا عبر السجل. ما لم يُحسم يبقى null
-// ويُحسم عند تعديل المنطقة أو الرفع، لا تخمين.
+// v399: تعبئة المعرف الموحّد على طلبيات ليبيا الموجودة بلا نقل أي
+// بيانات: من زوج الفرسان المخزن أو الأسماء المعروضة عبر السجل.
+// ما لم يُحسم يبقى null ويُحسم عند تعديل المنطقة أو الرفع، لا تخمين.
 const canonicalBackfilledDbs = new WeakSet();
-function backfillCanonicalOrderIds(targetDb, market) {
+function backfillCanonicalOrderIds(targetDb) {
   if (!targetDb || canonicalBackfilledDbs.has(targetDb)) return;
   canonicalBackfilledDbs.add(targetDb);
   try { targetDb.exec('ALTER TABLE orders ADD COLUMN canonical_zone_id INTEGER'); } catch { /* موجود */ }
@@ -415,78 +397,18 @@ function backfillCanonicalOrderIds(targetDb, market) {
     const upd = targetDb.prepare('UPDATE orders SET canonical_zone_id=?, canonical_subzone_id=? WHERE id=?');
     for (const o of rows) {
       let cz = null; let cs = null;
-      if (market === 'DZ') {
-        const hit = resolveDzCanonical({ wilaya: o.wilaya, commune: o.commune || o.subzone_name });
-        if (hit) { cz = hit.wilaya.canonicalId; cs = hit.commune.canonicalId; }
-      } else {
-        const hit = lyCanonicalFromCompanyPair('forsan', o.zone_id, o.subzone_id)
-          || resolveLyCanonical({ zoneName: o.wilaya, subzoneName: o.subzone_name || o.commune });
-        if (hit) { cz = hit.zone.canonicalId; cs = hit.subzone.canonicalId; }
-      }
+      const hit = lyCanonicalFromCompanyPair('forsan', o.zone_id, o.subzone_id)
+        || resolveLyCanonical({ zoneName: o.wilaya, subzoneName: o.subzone_name || o.commune });
+      if (hit) { cz = hit.zone.canonicalId; cs = hit.subzone.canonicalId; }
       if (cz && cs) upd.run(cz, cs, o.id);
     }
   } catch (e) { console.warn('تعذرت تعبئة المعرفات الموحدة:', e.message); }
-}
-function marketsOfWorkspace(workspaceId) {
-  try {
-    const row = mainDb.prepare('SELECT market, markets, parent_workspace_id FROM workspaces WHERE id=?')
-      .get(Number(workspaceId) || 1);
-    if (!row) return 'BOTH';
-    if (row.parent_workspace_id) return 'BOTH';
-    return ['DZ', 'LY', 'BOTH'].includes(row.markets) ? row.markets : 'BOTH';
-  } catch { return 'BOTH'; }
 }
 function baseWorkspaceId(workspaceId) {
   try {
     const row = mainDb.prepare('SELECT parent_workspace_id FROM workspaces WHERE id=?').get(Number(workspaceId) || 1);
     return Number(row?.parent_workspace_id) || (Number(workspaceId) || 1);
   } catch { return Number(workspaceId) || 1; }
-}
-function ensureAlgeriaWorkspace(baseId) {
-  ensureWorkspaceRegistry();
-  const base = Number(baseId) || 1;
-  const existing = mainDb.prepare(
-    "SELECT id FROM workspaces WHERE parent_workspace_id=? AND market='DZ'").get(base);
-  if (existing) return Number(existing.id);
-  const owner = workspaceOwnerUsername(base);
-  if (!owner) return 0;
-  const ownerRow = mainDb.prepare(
-    'SELECT username, full_name, phone, password_hash FROM users WHERE lower(username)=lower(?) AND workspace_id=?')
-    .get(owner, base)
-    || mainDb.prepare('SELECT username, full_name, phone, password_hash FROM users WHERE lower(username)=lower(?)').get(owner);
-  if (!ownerRow) return 0;
-  const info = mainDb.prepare(
-    "INSERT INTO workspaces(owner_username, db_blob, created_at, updated_at, market, parent_workspace_id) VALUES(?, NULL, ?, ?, 'DZ', ?)")
-    .run(`${owner}#DZ`, nowIso(), nowIso(), base);
-  const workspaceId = Number(info.lastInsertRowid);
-  try {
-    const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
-    tenantDbPath = join(dir, `workspace-${workspaceId}.db`);
-    for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* جديد */ } }
-    tenantDb = openDb(tenantDbPath);
-    ensureCrmTables(tenantDb);
-    tenantDb.prepare('INSERT INTO users(username, full_name, phone, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?,?)')
-      .run(ownerRow.username, ownerRow.full_name || '', ownerRow.phone || '', ownerRow.password_hash, 'admin', 'admin', 1, nowIso());
-    ensurePersonCodes(tenantDb);
-    setSetting(tenantDb, 'workspaceId', String(workspaceId));
-    setSetting(tenantDb, 'market', 'DZ');
-    setSetting(tenantDb, 'country', 'DZ');
-    setSetting(tenantDb, 'currency', 'DZD');
-    ensureDbVersion(tenantDb, 0);
-    db = tenantDb; activeWorkspaceId = workspaceId;
-    persistActiveWorkspace();
-    activateMainDb();
-    return workspaceId;
-  } catch (e) {
-    try { if (tenantDb) tenantDb.close(); } catch { /* */ }
-    tenantDb = null; tenantDbPath = ''; activateMainDb();
-    try { mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=?').run(workspaceId); mainDb.prepare('DELETE FROM workspaces WHERE id=?').run(workspaceId); } catch { /* */ }
-    throw e;
-  }
-}
-function marketCookie(req) {
-  const m = String(req.headers.cookie || '').match(/(?:^|;\s*)korvex_market=(DZ|LY)(?:;|$)/);
-  return m ? m[1] : 'LY';
 }
 // كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
 // ويفرّغ الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
@@ -1322,13 +1244,7 @@ function publicSettings() {
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
     // v368: الشركات المربوطة فعلًا لاختيارها في بوب أب الرفع؛ تاجر
     // يتعامل مع أكثر من شركة يختار أي واحدة تُرفع لها الطلبية.
-    ecomConfigured: !!(decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc'))
-      && decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc'))),
     linkedDeliveryCompanies: (() => {
-      if (marketOfWorkspace(activeWorkspaceId) === 'DZ')
-        return (decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc'))
-          && decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')))
-          ? [{ id: 'ecom', name: 'E-com Delivery' }] : [];
       const c = deliveryCredentials();
       return (c.username && c.password) ? [{ id: 'forsan', name: 'الفرسان' }] : []; })(),
     deliveryUsernameSet: !!deliveryCredentials().username,
@@ -1620,8 +1536,6 @@ const publicAccount = (row) => row ? {
   displayName: displayName(row), role: row.role, active: !!row.active,
   email: row.email || '', phone: row.phone || '', avatar: row.avatar_data || '', passwordMustChange: !!row.password_must_change, passwordPromptSeen: !!row.password_prompt_seen,
   workspaceId: accountWorkspaceId(row),
-  market: marketOfWorkspace(accountWorkspaceId(row)),
-  markets: marketsOfWorkspace(baseWorkspaceId(accountWorkspaceId(row))),
   personalPath: personalPathForWorkspace(accountWorkspaceId(row)),
   personalUrl: personalUrlForWorkspace(accountWorkspaceId(row)),
   personalUrlActive: WILDCARD_DOMAIN_ACTIVE && !!workspaceOwnerUsername(accountWorkspaceId(row)),
@@ -1828,173 +1742,8 @@ function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', c
   return true;
 }
 
-// v398 ميلود: رفع الطلبية في النسخة الجزائرية كان يمر بمسار ليبيا
-// كاملًا (شركة الفرسان ومناطقها وهاتف 09 وSKU رقمي) فتخرج أخطاء.
-// الآن السوق الجزائري يُرفع لشركته الأولى E-com Delivery حسب
-// API v2 حرفيًا: POST /colis بمصفوفة، id_wilaya برقم الولاية،
-// commune باسمها عند الشركة، total مبلغ COD الكلي بالدينار،
-// confirmee=1 لأن الطلبية مؤكدة عندنا، وid_externe=ORD-<id>.
-function ecomClient() {
-  return new EcomDelivery({
-    apiKey: decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc')),
-    apiToken: decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')),
-  });
-}
-async function shipOrderEcom(order, params, actor) {
-  if (params.deliveryCompanyId && params.deliveryCompanyId !== 'ecom') {
-    throw httpError(400, 'شركة التوصيل المختارة غير مربوطة بعد في السوق الجزائري — المربوطة هي E-com Delivery');
-  }
-  if (!isConfirmedStatus(order.status)) {
-    throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
-  }
-  if (order.status === MANUAL_UPLOADED_STATUS) {
-    throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
-  }
-  if (orderCarrierShipment(order.id)) {
-    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
-  }
-  const client = ecomClient();
-  if (!client.configured) {
-    throw httpError(400, `الطلب ${order.id}: E-com Delivery غير مربوطة — اربط KEY وToken من شركات التوصيل أولًا`);
-  }
-  ensureShipmentAttempts();
-  const priorAttempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?').get(order.id);
-  if (priorAttempt) {
-    throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة عند E-com Delivery نتيجتها غير محسومة — تحقق من حسابك عندها بمرجع ORD-${order.id} قبل أي إعادة رفع حتى لا يتكرر الطرد`);
-  }
-  const phone = normalizeDzPhone(params.phone || order.phone);
-  if (!phone) {
-    throw httpError(400, `الطلب ${order.id}: رقم هاتف الزبون «${order.phone || ''}» غير صالح جزائريًا — يجب أن يكون 05/06/07 متبوعًا بـ 8 أرقام`);
-  }
-  if (!String(order.customer_name || '').trim()) {
-    throw httpError(400, `الطلب ${order.id}: اسم الزبون مفقود — E-com Delivery تفرض nom_complet`);
-  }
-  const quantity = Number(order.quantity) || 1;
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100000) {
-    throw httpError(400, `الطلب ${order.id}: الكمية يجب أن تكون عددًا صحيحًا موجبًا`);
-  }
-  const total = Number(order.total) > 0 ? Number(order.total)
-    : (Number(order.price) || 0) + (Number(order.delevery) || 0);
-  if (!Number.isFinite(total) || total <= 0) {
-    throw httpError(400, `الطلب ${order.id}: المجموع الكلي (سعر المنتج + التوصيل) مفقود أو صفر — E-com Delivery تفرض total مبلغ التحصيل بالدينار`);
-  }
-  // v399: الحسم بالمعرف الموحّد أولًا (ولاية وبلدية عربي/فرنسي من
-  // السجل)، ثم يُبحث عن اسم البلدية الحرفي في قائمة E-com نفسها،
-  // فاختلاف التسمية لا يكسر الرفع. الولاية برقمها الرسمي 1-58.
-  const dzCanonical = resolveDzCanonical({
-    wilaya: params.zoneName || order.wilaya,
-    commune: params.subzoneName || order.commune || order.subzone_name,
-  });
-  let wilayaId = dzCanonical?.wilaya.canonicalId
-    || resolveDzWilayaId(params.zoneName || order.wilaya);
-  if (!wilayaId) {
-    let companyWilayas = [];
-    try { companyWilayas = await client.wilayas(); } catch (e) { throw e; }
-    wilayaId = resolveDzWilayaId(params.zoneName || order.wilaya, companyWilayas);
-  }
-  if (!wilayaId) {
-    throw httpError(400, `الطلب ${order.id}: الولاية «${order.wilaya || ''}» غير معروفة — اكتبها باسمها الرسمي أو رقمها (مثال: عين الدفلى أو 44)`);
-  }
-  const wilayaName = DZ_WILAYAS_AR[wilayaId] || String(order.wilaya || wilayaId);
-  const stopDeskCode = String(params.stopDeskCode || params.code_stopdesk || '').trim();
-  let communeName = '';
-  if (!stopDeskCode) {
-    const communeRaw = String(params.subzoneName || order.commune || order.subzone_name || '').trim();
-    if (!communeRaw) {
-      throw httpError(400, `الطلب ${order.id}: البلدية مفقودة — E-com Delivery تفرض commune للتوصيل للمنزل`);
-    }
-    const companyCommunes = await client.communes(wilayaId);
-    communeName = (dzCanonical
-      ? dzCompanyCommuneName(dzCanonical.commune.canonicalId, companyCommunes) : '')
-      || resolveDzCommuneName(communeRaw, companyCommunes);
-    if (!communeName) {
-      throw httpError(400, `الطلب ${order.id}: البلدية «${communeRaw}» غير موجودة في قائمة E-com Delivery لولاية ${wilayaName} (${wilayaId}) — صحّح اسم البلدية كما هو عند الشركة ثم أعد الرفع`);
-    }
-  }
-  // المنتج والمتغير: اختيار SKU عندنا اختياري في الجزائر (ref_article
-  // نص حر عند الشركة)، ولا يُفرض رقميًا كما في ليبيا.
-  const catalog = listCatalog(db);
-  const resolvedVariant = resolveShipmentVariant(catalog, order, params);
-  const variantName = String(resolvedVariant?.variant?.variant_name || order.variant || '').trim();
-  const productName = String(resolvedVariant?.product?.sheet_name || order.product || '').trim();
-  const article = [productName, variantName && !productName.includes(variantName) ? variantName : '']
-    .filter(Boolean).join(' — ') || 'منتج';
-  const colis = buildEcomColis({
-    order, wilayaId, communeName, phone, article, quantity,
-    refArticle: resolvedVariant?.variant?.sku || '',
-    total,
-    address: params.address || [communeName, wilayaName].filter(Boolean).join(' - '),
-    note: order.order_notes || '',
-    stopDeskCode,
-  });
-  db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, created_at, updated_at)
-    VALUES(?,?,'pending',?,?)`).run(order.id, `ORD-${order.id}`, nowIso(), nowIso());
-  let created;
-  try {
-    created = await client.createParcel(colis);
-  } catch (e) {
-    if (e.ambiguous) {
-      db.prepare("UPDATE shipment_attempts SET state='ambiguous', error=?, updated_at=? WHERE order_id=?")
-        .run(String(e.message || '').slice(0, 500), nowIso(), order.id);
-    } else {
-      // رفض صريح من الشركة = لم يُنشأ طرد، فالمحاولة لا تحجب إعادة الرفع.
-      db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
-    }
-    throw e;
-  }
-  const code = created.tracking;
-  const statusName = 'En Traitement — قيد المعالجة عند E-com Delivery';
-  const shippingFee = Number(order.delevery) >= 0 && order.delevery !== null
-    && order.delevery !== '' ? Number(order.delevery) : null;
-  db.exec('BEGIN');
-  try {
-    db.prepare(`INSERT INTO shipments(order_id, code, ref_number, service_id, zone_id, subzone_id, zone_name,
-      subzone_name, status_code, status_name, price, shipping_fee, tracking_url, sku, sheet_product_name, raw_json, created_at, updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(order.id, code, `ORD-${order.id}`,
-      null, wilayaId, dzCanonical?.commune.canonicalId || null, wilayaName, communeName, 'ECOM', statusName,
-      Math.round(total), shippingFee, '', resolvedVariant?.variant?.sku || '',
-      productName, JSON.stringify(created.raw || {}), nowIso(), nowIso());
-    db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
-      price, delivery_fees, tracking_url, company_created_at, recipient_name, recipient_mobile,
-      recipient_zone, recipient_subzone, description, sku, sheet_product_name, raw_json, updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET
-        sku=CASE WHEN excluded.sku <> '' THEN excluded.sku ELSE company_shipments.sku END,
-        sheet_product_name=CASE WHEN excluded.sheet_product_name <> '' THEN excluded.sheet_product_name ELSE company_shipments.sheet_product_name END`)
-      .run(code, `ORD-${order.id}`, 'ECOM', statusName, Math.round(total), shippingFee,
-        '', nowIso(), order.customer_name || '', phone, wilayaName, communeName,
-        article, resolvedVariant?.variant?.sku || '', productName,
-        JSON.stringify(created.raw || {}), nowIso());
-    db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), canonical_zone_id=COALESCE(?, canonical_zone_id), canonical_subzone_id=COALESCE(?, canonical_subzone_id), updated_at=? WHERE id=?")
-      .run(dzCanonical?.wilaya.canonicalId || null, dzCanonical?.commune.canonicalId || null, nowIso(), order.id);
-    addEvent(db, order.id, {
-      type: 'shipment', from: order.status || 'بدون حالة',
-      to: `${statusName} (${code})`, source: 'delivery', actor,
-      note: ['رُفع إلى E-com Delivery', variantName,
-        resolvedVariant?.variant?.sku ? `SKU ${resolvedVariant.variant.sku}` : '',
-        `${wilayaName} / ${communeName}`].filter(Boolean).join(' · '),
-    });
-    db.prepare('DELETE FROM shipment_attempts WHERE order_id=?').run(order.id);
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* لا معاملة مفتوحة */ }
-    console.error(`أُنشئ طرد الطلب ${order.id} عند E-com Delivery (${code}) وتعذر حفظه محليًا:`, e);
-    try {
-      db.prepare(`INSERT INTO shipment_attempts(order_id, ref_number, state, error, created_at, updated_at)
-        VALUES(?,?,'ambiguous',?,?,?)
-        ON CONFLICT(order_id) DO UPDATE SET state='ambiguous', error=excluded.error, updated_at=excluded.updated_at`)
-        .run(order.id, `ORD-${order.id}`, `code:${code} ${String(e.message || '').slice(0, 400)}`, nowIso(), nowIso());
-    } catch (attemptErr) { console.error('تعذر حفظ محاولة الطرد المنشأ:', attemptErr); }
-    throw httpError(502, `الطلب ${order.id}: أُنشئ الطرد عند E-com Delivery بكود ${code} لكن تعذر حفظه في المنصة — لا تعيد الرفع`);
-  }
-  return db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(order.id);
-}
 async function shipOrder(order, params, actor) {
   params = params && typeof params === 'object' ? params : {};
-  // السوق الجزائري يُرفع لشركته E-com Delivery، لا لمسار ليبيا أبدًا.
-  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
-    || getSetting(db, 'market') === 'DZ') {
-    return shipOrderEcom(order, params, actor);
-  }
   // v368: اختيار شركة التوصيل من بوب أب الرفع. المربوطة فعلًا وحدها
   // تُقبل؛ شركة غير مربوطة تُرفض صراحة ولا تُرفع الطلبية لغيرها صامتًا.
   if (params.deliveryCompanyId !== undefined && params.deliveryCompanyId !== null
@@ -2807,129 +2556,7 @@ function applyCompanyWebhookNotes() {
   return applied;
 }
 
-// v398 ميلود: سحب بيانات E-com Delivery — كان الربط رفعًا فقط فلا
-// تصل الطرود المرفوعة خارج النظام (~200 طرد). الآن GET /colis
-// مرقّمًا حتى آخر صفحة: كل طرد يدخل company_shipments بحالته عند
-// الشركة، ويُربط بطلبية المنصة بمرجع ORD-<id> إن وُجد، وإلا
-// بهاتف+مجموع وحيد لا لبس فيه بين المؤكدة بلا شحنة، فيُعتمد
-// مرفوعًا بكوده الحقيقي بدل بقائه «مؤكدة» ورفعه ثانية.
-async function syncEcomShipments(actor = 'auto', { dueOnly = false } = {}) {
-  if (companySyncRunning) return { skipped: true, reason: 'running' };
-  if (dueOnly && !companySyncDue()) {
-    return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
-  }
-  const client = ecomClient();
-  if (!client.configured) return { skipped: true, reason: 'not-configured' };
-  companySyncRunning = true;
-  let checked = 0, imported = 0, changed = 0, linked = 0, pagesFetched = 0, remoteTotal = 0;
-  try {
-    const items = [];
-    for (let page = 1; page <= 200; page++) {
-      const data = await client.listParcels(page, 100);
-      const pageItems = Array.isArray(data?.items) ? data.items
-        : (Array.isArray(data) ? data : null);
-      if (!pageItems) throw httpError(502, 'E-com Delivery ردّت بلا قائمة طرود صالحة (items)');
-      pagesFetched++;
-      remoteTotal = Number(data?.total) || remoteTotal;
-      items.push(...pageItems);
-      const totalPages = Number(data?.total_pages) || 0;
-      if (totalPages ? page >= totalPages : pageItems.length < 100) break;
-    }
-    const seen = new Set();
-    for (const item of items) {
-      const code = String(item?.tracking || item?.code || '').trim();
-      if (!code || seen.has(code)) continue;
-      seen.add(code);
-      try {
-        if (db.prepare('SELECT code FROM deleted_company_shipments WHERE code=?').get(code)) continue;
-      } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
-      checked++;
-      const situation = String(item.situation || '').trim();
-      const etat = String(item.etat_logistique || '').trim();
-      const statusCode = ecomStatusCode(situation, etat);
-      const statusName = [situation, etat].filter(Boolean).join(' — ') || 'E-com Delivery';
-      const ref = String(item.id_externe || '').trim();
-      const phone = normalizeDzPhone(item.mobile_1 || item.mobile || item.telephone || '')
-        || String(item.mobile_1 || item.mobile || '').trim();
-      const total = Number(item.total ?? item.montant ?? item.prix);
-      const wilayaId = Number(item.id_wilaya) || null;
-      const wilayaName = (wilayaId && DZ_WILAYAS_AR[wilayaId])
-        || String(item.wilaya || '').trim();
-      const communeName = String(item.commune || '').trim();
-      const article = String(item.article || item.produit || '').trim();
-      const createdAt = String(item.date_creation || item.created_at || item.date || '').trim();
-      const existing = db.prepare('SELECT code, status_code, status_name FROM company_shipments WHERE code=?').get(code);
-      db.prepare(`INSERT INTO company_shipments(code, ref_number, status_code, status_name,
-        price, tracking_url, company_created_at, recipient_name, recipient_mobile,
-        recipient_address, recipient_zone, recipient_subzone, description, sku,
-        sheet_product_name, raw_json, updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(code) DO UPDATE SET
-          ref_number=CASE WHEN excluded.ref_number <> '' THEN excluded.ref_number ELSE company_shipments.ref_number END,
-          status_code=excluded.status_code, status_name=excluded.status_name,
-          price=COALESCE(excluded.price, company_shipments.price),
-          company_created_at=COALESCE(excluded.company_created_at, company_shipments.company_created_at),
-          recipient_name=CASE WHEN excluded.recipient_name <> '' THEN excluded.recipient_name ELSE company_shipments.recipient_name END,
-          recipient_mobile=CASE WHEN excluded.recipient_mobile <> '' THEN excluded.recipient_mobile ELSE company_shipments.recipient_mobile END,
-          recipient_zone=CASE WHEN excluded.recipient_zone <> '' THEN excluded.recipient_zone ELSE company_shipments.recipient_zone END,
-          recipient_subzone=CASE WHEN excluded.recipient_subzone <> '' THEN excluded.recipient_subzone ELSE company_shipments.recipient_subzone END,
-          description=CASE WHEN excluded.description <> '' THEN excluded.description ELSE company_shipments.description END,
-          raw_json=excluded.raw_json, updated_at=excluded.updated_at`)
-        .run(code, ref, statusCode, statusName,
-          Number.isFinite(total) ? total : null, '',
-          createdAt && Number.isFinite(Date.parse(createdAt)) ? new Date(createdAt).toISOString() : null,
-          String(item.nom_complet || item.nom || '').trim(), phone,
-          String(item.adresse || '').trim(), wilayaName, communeName, article,
-          String(item.ref_article || '').trim(), article,
-          JSON.stringify(item), nowIso());
-      if (!existing) imported++;
-      else if (existing.status_code !== statusCode || existing.status_name !== statusName) changed++;
-      // الربط بطلبية المنصة: مرجع ORD-<id> أولًا، وإلا هاتف+مجموع وحيد.
-      let order = null;
-      const refMatch = ref.match(/^ORD-(\d+)$/i);
-      if (refMatch) order = db.prepare('SELECT * FROM orders WHERE id=?').get(Number(refMatch[1]));
-      if (!order && phone && Number.isFinite(total)) {
-        const candidates = db.prepare(`SELECT o.* FROM orders o
-          LEFT JOIN shipments sh ON sh.order_id = o.id
-          WHERE sh.id IS NULL AND o.phone LIKE ? AND ABS(o.total - ?) < 1
-          LIMIT 3`).all(`%${phone.slice(-9)}`, total);
-        const exact = candidates.filter((o) => normalizeDzPhone(o.phone) === phone
-          && isConfirmedStatus(o.status));
-        if (exact.length === 1) order = exact[0];
-      }
-      if (order && !orderCarrierShipment(order.id)) {
-        db.prepare(`INSERT INTO shipments(order_id, code, ref_number, zone_id, zone_name,
-          subzone_name, status_code, status_name, price, sku, sheet_product_name,
-          raw_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(order.id, code, ref || `ORD-${order.id}`, wilayaId, wilayaName,
-            communeName, statusCode, statusName,
-            Number.isFinite(total) ? Math.round(total) : Number(order.total) || 0,
-            String(item.ref_article || '').trim(), article,
-            JSON.stringify(item), nowIso(), nowIso());
-        db.prepare("UPDATE orders SET status='مرفوعة لشركة التوصيل', deferred_upload_at=NULL, confirmed_at=COALESCE(confirmed_at, created_at), updated_at=? WHERE id=?")
-          .run(nowIso(), order.id);
-        addEvent(db, order.id, { type: 'shipment', from: order.status || 'بدون حالة',
-          to: `${statusName} (${code})`, source: 'delivery', actor,
-          note: 'اعتُمد من سحب E-com Delivery — طرد موجود عند الشركة' });
-        linked++;
-      } else if (order) {
-        db.prepare('UPDATE shipments SET status_code=?, status_name=?, updated_at=? WHERE order_id=? AND code=?')
-          .run(statusCode, statusName, nowIso(), order.id, code);
-      }
-    }
-    setSetting(db, 'companyShipmentsLastSyncAt', nowIso());
-    return { checked, imported, changed, linked, pagesFetched, remoteTotal,
-      syncComplete: true, lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') };
-  } finally {
-    companySyncRunning = false;
-  }
-}
 async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCodes = false, yieldLock = null, lockHooks = null } = {}) {
-  // السوق الجزائري يُسحب من E-com Delivery، لا من Accuratess ليبيا.
-  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
-    || getSetting(db, 'market') === 'DZ') {
-    return syncEcomShipments(actor, { dueOnly });
-  }
   if (companySyncRunning) return { skipped: true, reason: 'running' };
   if (dueOnly && !companySyncDue()) {
     return { skipped: true, reason: 'not-due', lastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null };
@@ -3473,15 +3100,6 @@ function updateCompanyFullSyncRun(runId, patch = {}) {
   return companyFullSyncProgress(runId);
 }
 async function runCompanyFullSyncBatch(actor, { restart = false, batchSize = 25 } = {}) {
-  // السوق الجزائري: المزامنة الكاملة هي سحب E-com Delivery كله.
-  if (marketOfWorkspace(activeWorkspaceId) === 'DZ'
-    || getSetting(db, 'market') === 'DZ') {
-    const result = await syncEcomShipments(actor);
-    if (result.skipped) return { skipped: true, reason: result.reason, run: null };
-    return { run: { complete: true, status: 'completed', listed: result.checked,
-      pages: result.pagesFetched, done: result.checked, history_entries: 0,
-      errors: 0, imported: result.imported, linked: result.linked } };
-  }
   const client = deliveryClient();
   if (!client.configured) return { skipped: true, reason: 'not-configured', run: companyFullSyncProgress() };
   if (companySyncRunning) return { skipped: true, reason: 'running', run: companyFullSyncProgress() };
@@ -4205,7 +3823,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 403 });
+      return sendJson(res, 200, { ok: true, version: 404 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4344,19 +3962,9 @@ const server = createServer(async (req, res) => {
     activateMainDb(); ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
     requestWorkspaceId = Number(registryUser?.workspaceId) || 1;
-    // v393: toggle السوق — نفس اليوزر ونفس الجلسة؛ الكوكي يختار
-    // السوق فقط والخادم يتحقق أن المسجل صاحب البزنس نفسه، فلا يفتح
-    // عامل ولا غريب قاعدة السوق الجزائري. قاعدة الجزائر تُجهَّز فارغة
-    // عند أول دخول صاحبها حتى قبل أول تبديل.
-    if (registryUser?.role === 'admin'
-        && marketsOfWorkspace(baseWorkspaceId(requestWorkspaceId)) === 'BOTH'
-        && workspaceOwnerUsername(baseWorkspaceId(requestWorkspaceId)).toLowerCase()
-          === String(registryUser.username).toLowerCase()) {
-      const dzId = ensureAlgeriaWorkspace(baseWorkspaceId(requestWorkspaceId));
-      if (dzId && marketCookie(req) === 'DZ' && path !== '/api/login' && path !== '/api/signup') {
-        requestWorkspaceId = dzId;
-      }
-    }
+    // v404: ليبيا فقط؛ أي مساحة فرعية قديمة ترجع لمساحة صاحبها الأصلية
+    // فلا تُفتح بياناتها ولا تُحذف، وكوكي السوق القديم بلا أي أثر.
+    requestWorkspaceId = baseWorkspaceId(requestWorkspaceId);
     const subdomain = hostSubdomain(req);
     if (subdomain && registryUser && workspaceOwnerUsername(requestWorkspaceId) !== subdomain) {
       return fail(res, 403, 'هذا الرابط خاص بصاحب بزنس آخر، ادخل من رابطك الشخصي');
@@ -4408,22 +4016,6 @@ const server = createServer(async (req, res) => {
       const hasUsers = !!db.prepare('SELECT id FROM users LIMIT 1').get();
       return sendJson(res, 200, { setupRequired: !hasUsers, user: ownAccount(user) });
     }
-    if (path === '/api/market' && req.method === 'POST') {
-      if (!need('admin')) return;
-      const market = String(body.market || '').toUpperCase();
-      if (!['DZ', 'LY'].includes(market)) return fail(res, 400, 'سوق غير معروف');
-      const base = baseWorkspaceId(requestWorkspaceId);
-      if (marketsOfWorkspace(base) !== 'BOTH')
-        return fail(res, 403, 'حسابك بسوق واحد كما اخترت عند التسجيل');
-      if (workspaceOwnerUsername(base).toLowerCase() !== String(user.username).toLowerCase())
-        return fail(res, 403, 'تبديل السوق لصاحب البزنس وحده');
-      if (market === 'DZ' && !ensureAlgeriaWorkspace(base))
-        return fail(res, 500, 'تعذر تجهيز قاعدة السوق الجزائري');
-      const secure = IS_VERCEL || (trustProxyHeaders() && req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
-      res.setHeader('Set-Cookie',
-        `korvex_market=${market}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${14 * 86400}${secure}`);
-      return sendJson(res, 200, { ok: true, market });
-    }
     if (path === '/api/setup' && req.method === 'POST') {
       if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
       const { username, password } = body;
@@ -4460,13 +4052,10 @@ const server = createServer(async (req, res) => {
       if (signupFormatError) return fail(res, 400, signupFormatError);
       const signupPwError = passwordPolicyError(password, username);
       if (signupPwError) return fail(res, 400, signupPwError);
-      const markets = String(body.markets || 'BOTH').toUpperCase();
-      if (!['DZ', 'LY', 'BOTH'].includes(markets))
-        return fail(res, 400, 'اختر السوق: الجزائري أو الليبي أو معًا');
       activateMainDb(); ensureWorkspaceRegistry();
       if (mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
         || mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username)) return fail(res, 409, 'اسم المستخدم موجود مسبقًا، اختر اسمًا آخر');
-      const created = createWorkspaceDatabase({ fullName, phone, username, password, markets });
+      const created = createWorkspaceDatabase({ fullName, phone, username, password });
       requestWorkspaceId = created.workspaceId;
       const registry = mainDb.prepare('SELECT id, username, role FROM users WHERE lower(username)=lower(?)').get(username);
       const s = createSession(mainDb, { id: registry.id, username: registry.username, role: registry.role }, APP_SECRET);
@@ -4529,7 +4118,7 @@ const server = createServer(async (req, res) => {
         catch { db.prepare('UPDATE users SET password_must_change=1 WHERE id=?').run(row.id); }
         row.password_must_change = 1; row.password_prompt_seen = 0;
       }
-      const workspaceId = Number(row.workspace_id) || 1;
+      const workspaceId = baseWorkspaceId(Number(row.workspace_id) || 1);
       requestWorkspaceId = workspaceId;
       if (workspaceId > 1) {
         activateWorkspace(workspaceId);
@@ -6135,14 +5724,11 @@ const server = createServer(async (req, res) => {
     // السجل الكامل في src/canonical-zones.json.
     if (path === '/api/delivery/canonical-zones' && req.method === 'GET') {
       if (!need('read')) return;
-      const market = url.searchParams.get('market') === 'DZ' ? 'DZ' : 'LY';
-      const reg = market === 'DZ' ? CANONICAL_ZONES.algeria : CANONICAL_ZONES.libya;
-      return sendJson(res, 200, { version: CANONICAL_ZONES.version, market,
+      const reg = CANONICAL_ZONES.libya;
+      return sendJson(res, 200, { version: CANONICAL_ZONES.version, market: 'LY',
         methodology: CANONICAL_ZONES.methodology, companies: reg.companies,
-        zones: market === 'DZ' ? reg.wilayas.length : reg.zones.length,
-        subzones: market === 'DZ'
-          ? reg.wilayas.reduce((a, w) => a + w.communes.length, 0)
-          : reg.zones.reduce((a, z) => a + z.subzones.length, 0) });
+        zones: reg.zones.length,
+        subzones: reg.zones.reduce((a, z) => a + z.subzones.length, 0) });
     }
     if ((path === '/api/delivery/zones' || path === '/api/delivery/subzones') && req.method === 'GET') {
       if (!need('read')) return;
@@ -6454,7 +6040,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 403,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 404,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }
@@ -6787,12 +6373,6 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'رابط Apps Script يجب أن يبدأ بـ https://');
         }
       }
-      for (const key of ['ecomApiKey', 'ecomApiToken']) {
-        if (body[key] !== undefined
-          && (typeof body[key] !== 'string' || body[key].length > 500)) {
-          return fail(res, 400, 'بيانات ربط E-com Delivery غير صالحة');
-        }
-      }
       if (body.accuratessPassword !== undefined
         && (typeof body.accuratessPassword !== 'string' || body.accuratessPassword.length > 500)) {
         return fail(res, 400, 'كلمة مرور شركة التوصيل غير صالحة');
@@ -6864,26 +6444,7 @@ const server = createServer(async (req, res) => {
         const testClient = new Accuratess({ endpoint, username, password });
         await testClient.login();
       }
-      // v396 ميلود: أول شركة جزائرية E-com Delivery — KEY وToken من
-      // صفحة Développement، يُختبر الاتصال بـ API v2 قبل الحفظ المشفر.
-      if (body.ecomApiKey || body.ecomApiToken) {
-        const apiKey = String(body.ecomApiKey || decryptSecret(APP_SECRET, getSetting(db, 'ecomApiKeyEnc')) || '').trim();
-        const apiToken = String(body.ecomApiToken || decryptSecret(APP_SECRET, getSetting(db, 'ecomApiTokenEnc')) || '').trim();
-        if (!apiKey || !apiToken) return fail(res, 400, 'أدخل KEY وToken من صفحة Développement في E-com Delivery');
-        let testRes;
-        try {
-          testRes = await fetch('https://www.ecom-dz.com/api_v2/colis', {
-            headers: { 'X-API-Key': apiKey, 'X-API-Token': apiToken, Accept: 'application/json' },
-            signal: AbortSignal.timeout(15000), redirect: 'error',
-          });
-        } catch { return fail(res, 502, 'تعذر الوصول إلى E-com Delivery، حاول مجددًا'); }
-        if (testRes.status === 401 || testRes.status === 403)
-          return fail(res, 400, 'KEY أو Token غير صحيح عند E-com Delivery');
-        if (!testRes.ok) return fail(res, 502, `E-com Delivery ردت بخطأ ${testRes.status}`);
-      }
       for (const key of allowed) if (body[key] !== undefined) setSetting(db, key, body[key]);
-      if (body.ecomApiKey) setSetting(db, 'ecomApiKeyEnc', encryptSecret(APP_SECRET, body.ecomApiKey.trim()));
-      if (body.ecomApiToken) setSetting(db, 'ecomApiTokenEnc', encryptSecret(APP_SECRET, body.ecomApiToken.trim()));
       if (workMonitorCfg) saveWorkMonitorConfig(db, workMonitorCfg);
       if (trackingCfg) saveTrackingConfig(db, trackingCfg);
       for (const key of ['appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret']) {
@@ -6901,7 +6462,7 @@ const server = createServer(async (req, res) => {
       }
       const changedSettingKeys = Object.keys(body).filter((k) => [
         ...allowed, 'appsScriptUrl', 'appsScriptPushUrl', 'appsScriptToken', 'webhookSecret',
-        'accuratessPassword', 'ecomApiKey', 'ecomApiToken', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
+        'accuratessPassword', 'productWeights', 'studies', 'adAccounts', 'workMonitor', 'tracking',
       ].includes(k));
       if (changedSettingKeys.length) {
         logAudit(user, 'تغيير إعدادات التكاملات', 'settings', activeWorkspaceId, changedSettingKeys.join(','));

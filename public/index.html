@@ -15,10 +15,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<script src="/boot-route.js?v=403"></script>
-<link rel="preload" href="/app.js?v=403" as="script">
-<link rel="stylesheet" href="/styles.css?v=403">
-<link rel="stylesheet" href="/brand.css?v=403">
+<script src="/boot-route.js?v=404"></script>
+<link rel="preload" href="/app.js?v=404" as="script">
+<link rel="stylesheet" href="/styles.css?v=404">
+<link rel="stylesheet" href="/brand.css?v=404">
 <style>
 /* v358 ميلود: أثناء التحميل لا شيء إلا لوغو وشعار المنصة بأنيميشن
    premium في وسط الصفحة حرفيًا — لا بطاقة ولا عنوان ولا شريط ولا
@@ -54,7 +54,8 @@ html[data-route="login"] #boot{display:none}
    نفس قيم styles.css حرفيًا، فلا قفزة شكل عند وصوله. */
 .auth-wrap{min-height:100dvh;display:grid;place-items:center;padding:20px}
 .auth-shell{width:min(680px,100%);text-align:center}
-.auth-shell .auth-logo-img{width:min(280px,80vw);aspect-ratio:864/234;margin-inline:auto;margin-bottom:16px;display:flex;align-items:center;justify-content:center;color:transparent;font-size:36px;font-weight:950;letter-spacing:1px}
+.auth-shell .auth-logo-img{width:min(280px,80vw);aspect-ratio:864/234;margin-inline:auto;margin-bottom:16px;display:flex;align-items:center;justify-content:center;color:#031A38;font-size:36px;font-weight:950;letter-spacing:1px}
+html.boot-dark .auth-shell .auth-logo-img{color:#E3F2FF}
 .auth-shell h1{font-size:26px;margin:14px 0 4px;color:#10243E}
 html.boot-dark .auth-shell h1{color:#E3F2FF}
 .auth-shell>p{margin:0 0 22px}.muted{color:#5B6B7F}.error{color:#B42318;font-weight:600}
@@ -89,7 +90,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   <button type="button" class="boot-retry" id="boot-retry" hidden>إعادة المحاولة</button>
   <noscript><p class="korvex-loading-slogan">فعّل JavaScript في المتصفح لاستعمال منصة KORVEX.</p></noscript>
 </div></div>
-<script src="/boot-skeleton.js?v=403"></script>
+<script src="/boot-skeleton.js?v=404"></script>
 <div id="auth" class="auth-wrap" hidden>
   <div class="auth-shell">
     <span class="auth-logo-img dorvilo-logo-img" role="img" aria-label="KORVEX — منصة تسيير وتنظيم طلبيات التجارة الإلكترونية">KORVEX</span>
@@ -118,7 +119,7 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
   </div>
 </div>
 
-<script src="/login-early.js?v=403"></script>
+<script src="/login-early.js?v=404"></script>
 <div id="app" hidden>
   <a class="skip-link" href="#content">تخطَّ إلى المحتوى</a>
   <aside id="sidebar" aria-label="الجانب">
@@ -149,8 +150,8 @@ html.boot-dark .auth-card input{background:#0E1B2C;border-color:#2A3D57;color:#E
 <div id="modal-root"></div>
 <div id="event-banner-root" aria-live="assertive"></div>
 <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
-<script src="/bootstrap-early.js?v=403"></script>
-<script defer src="/cache-hourly.js?v=403"></script>
-<script defer src="/app.js?v=403"></script>
+<script src="/bootstrap-early.js?v=404"></script>
+<script defer src="/cache-hourly.js?v=404"></script>
+<script defer src="/app.js?v=404"></script>
 </body>
 </html>

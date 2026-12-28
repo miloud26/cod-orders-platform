@@ -1,5 +1,5 @@
-// سجل المناطق الموحّد v399: معرف واحد داخل KORVEX لكل منطقة وفرعية
-// (ليبيا) وولاية وبلدية (الجزائر)، وخريطة كل شركة توصيل لنفس المكان
+// سجل المناطق الموحّد v399 (ليبيا فقط منذ v404): معرف واحد داخل
+// KORVEX لكل منطقة وفرعية، وخريطة كل شركة توصيل لنفس المكان
 // بمعرفها/اسمها عندها. عند الرفع تُحسم الطلبية بالمعرف الموحّد أولًا
 // ثم يُبحث عن مقابلها عند الشركة المختارة، فاختلاف التسمية بين
 // الشركات لا يكسر الرفع. ما لم تُستخرج قائمته بعد (null) لا يُخمَّن.
@@ -8,9 +8,7 @@ import canonical from './canonical-zones.json' with { type: 'json' };
 export const CANONICAL_ZONES = canonical;
 
 // تطبيع اسم مكان للمطابقة: عربي (همزات/تاء مربوطة/تشكيل) وفرنسي
-// (accents وشرطات وفواصل)، فـ«خميس مليانة» = Khemis-Miliana بعد
-// المرور بالسجل، و«Bab Ezzouar» = «Bab Azzouar» لا تُطابَق إلا إن
-// كانت وحيدة داخل الولاية (انظر resolveDzCommune).
+// (accents وشرطات وفواصل).
 export function normalizePlaceName(value) {
   return String(value || '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -92,100 +90,6 @@ export function lyAverageFee(canonicalSubzoneId) {
   return hit ? Number(hit.subzone.averageFee) : null;
 }
 
-const dzWilayaByCanonical = new Map();
-const dzCommuneByCanonical = new Map();
-for (const wilaya of canonical.algeria.wilayas) {
-  dzWilayaByCanonical.set(wilaya.canonicalId, wilaya);
-  for (const commune of wilaya.communes) {
-    dzCommuneByCanonical.set(commune.canonicalId, { wilaya, commune });
-  }
-}
-
-export function dzCanonicalById(canonicalWilayaId, canonicalCommuneId) {
-  const hit = dzCommuneByCanonical.get(Number(canonicalCommuneId));
-  if (!hit) return null;
-  if (canonicalWilayaId && hit.wilaya.canonicalId !== Number(canonicalWilayaId)) return null;
-  return hit;
-}
-
-// حسم الولاية بالمعرف الموحّد: رقم رسمي، أو اسم عربي، أو فرنسي.
-export function resolveDzWilaya(value) {
-  const raw = String(value || '').trim();
-  if (/^\d{1,2}$/.test(raw)) return dzWilayaByCanonical.get(Number(raw)) || null;
-  const key = normalizePlaceName(raw);
-  if (!key) return null;
-  for (const wilaya of canonical.algeria.wilayas) {
-    const keys = [wilaya.nameAr, wilaya.nameFr, ...(wilaya.aliases || [])]
-      .map(normalizePlaceName);
-    if (keys.includes(key)) return wilaya;
-  }
-  return null;
-}
-
-// حسم البلدية داخل ولايتها بالاسم العربي أو الفرنسي أو بديل مسجل.
-// اختلاف إملاء حرف واحد (Bab Ezzouar عند NOEST: Bab Azzouar) يُقبل
-// فقط إن كان المرشح وحيدًا داخل الولاية بمسافة تحرير 1، فلا تُرسل
-// بلدية خاطئة صامتًا أبدًا.
-function editDistance1(a, b) {
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0; let j = 0; let edits = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { i++; j++; continue; }
-    if (++edits > 1) return false;
-    if (a.length > b.length) i++;
-    else if (b.length > a.length) j++;
-    else { i++; j++; }
-  }
-  return edits + (a.length - i) + (b.length - j) <= 1;
-}
-export function resolveDzCommune(wilaya, value) {
-  if (!wilaya) return null;
-  const key = normalizePlaceName(value);
-  if (!key) return null;
-  for (const commune of wilaya.communes) {
-    const keys = [commune.nameAr, commune.nameFr, ...(commune.aliases || [])]
-      .map(normalizePlaceName);
-    if (keys.includes(key)) return commune;
-  }
-  const near = wilaya.communes.filter((commune) =>
-    [commune.nameAr, commune.nameFr, ...(commune.aliases || [])]
-      .map(normalizePlaceName).some((k) => k.length >= 5 && editDistance1(k, key)));
-  return near.length === 1 ? near[0] : null;
-}
-
-export function resolveDzCanonical({ wilaya, commune } = {}) {
-  const w = resolveDzWilaya(wilaya);
-  if (!w) return null;
-  const c = resolveDzCommune(w, commune);
-  return c ? { wilaya: w, commune: c } : null;
-}
-
-// اسم البلدية الحرفي في قائمة شركة جزائرية حية (GET communes عند
-// E-com مثلًا): تُطابَق قائمة الشركة بالمعرف الموحّد عبر الاسم
-// العربي/الفرنسي/البدائل، فيُرسل اسم الشركة نفسه لا اسم الزبون.
-export function dzCompanyCommuneName(canonicalCommuneId, companyCommunes = []) {
-  const hit = dzCommuneByCanonical.get(Number(canonicalCommuneId));
-  if (!hit) return '';
-  const keys = new Set([hit.commune.nameAr, hit.commune.nameFr,
-    ...(hit.commune.aliases || [])].map(normalizePlaceName));
-  for (const c of companyCommunes || []) {
-    const name = String(c?.commune || c?.nom || c?.libelle || c?.name || '').trim();
-    if (name && keys.has(normalizePlaceName(name))) return name;
-  }
-  // إملاء الشركة قد يختلف بحرف (Bab Azzouar): وحيد داخل القائمة فقط.
-  const near = (companyCommunes || []).map((c) =>
-    String(c?.commune || c?.nom || c?.libelle || c?.name || '').trim())
-    .filter((name) => name && [...keys].some((k) =>
-      k.length >= 5 && editDistance1(k, normalizePlaceName(name))));
-  return near.length === 1 ? near[0] : '';
-}
-
-export function dzCompanyMapping(company, canonicalCommuneId) {
-  const hit = dzCommuneByCanonical.get(Number(canonicalCommuneId));
-  if (!hit) return null;
-  return hit.commune.companies?.[company] || null;
-}
-
 // مطابقة قائمة مناطق شركة جديدة بالسجل الموحّد عند ربطها: كل منطقة/
 // فرعية عندها تُحسم بالاسم (وبدائله) إلى معرف موحّد، وما لم يُحسم
 // يرجع في unmatched لمراجعته يدويًا بدل ربطه خاطئًا. هذه هي خطوة
@@ -210,17 +114,3 @@ export function matchLyCompanyZones(companyZones = []) {
   return { matched, unmatched };
 }
 
-export function matchDzCompanyCommunes(wilayaId, companyCommunes = []) {
-  const wilaya = dzWilayaByCanonical.get(Number(wilayaId));
-  const matched = []; const unmatched = [];
-  for (const c of companyCommunes || []) {
-    const name = String(c?.commune || c?.nom || c?.libelle || c?.name || '').trim();
-    const commune = wilaya ? resolveDzCommune(wilaya, name) : null;
-    if (commune) {
-      matched.push({ canonicalWilayaId: wilaya.canonicalId,
-        canonicalCommuneId: commune.canonicalId,
-        companyCommuneId: c?.id ?? null, companyCommuneName: name });
-    } else unmatched.push({ companyCommuneName: name });
-  }
-  return { matched, unmatched };
-}

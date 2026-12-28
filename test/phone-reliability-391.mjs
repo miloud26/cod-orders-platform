@@ -13,7 +13,7 @@ const check = (n, c, x = '') => { console.log(`${c ? '✅' : '❌'} ${n}${c ? ''
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const styles = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-check('health v392', serverJs.includes('version: 401'));
+check('health v392', serverJs.includes('version: 404'));
 check('شارة بتنسيق الصورة: حبة نسبة وتحتها ✓ و×',
   appJs.includes('phone-rel-pill rel-${level}') && appJs.includes('✓ ${delivered}')
   && appJs.includes('× ${returned}') && styles.includes('.phone-rel-pill.rel-low{background:#E31B23}')

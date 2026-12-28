@@ -15,9 +15,9 @@ check('لا swReloaded', !app.includes('swReloaded'));
 check('تسجيل Service Worker باقٍ', app.includes("navigator.serviceWorker.register('/sw.js')"));
 // v365: إعادة تحميل وحيدة عند إصدار واجهة أحدث من المحمّلة
 // (تبويب قديم)، مرة واحدة لكل إصدار — لا رفراش مزدوج عند النشر.
-// v393 أضاف تبديل السوق ليبيا/الجزائر إعادة تحميل مقصودة واحدة.
-check('ثلاث إعادات فقط: خروج + تبديل سوق + إصدار أحدث مرة واحدة',
-  (app.match(/location\.reload\(\)/g) || []).length === 3
+// v404 حذف السوق الجزائري وتبديله، فبقيت إعادتان مقصودتان فقط.
+check('إعادتان فقط: خروج + إصدار أحدث مرة واحدة',
+  (app.match(/location\.reload\(\)/g) || []).length === 2
   && app.includes('sessionStorage.getItem(key)'));
 
 console.log(`single-refresh-346: ${n - bad}/${n}`);
