@@ -4142,7 +4142,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 415 });
+      return sendJson(res, 200, { ok: true, version: 416 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -6684,7 +6684,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 415,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 416,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

@@ -17,5 +17,5 @@ assert(storeFn.includes('store-dashboard-mode'), 'dedicated dashboard');
 assert(storeFn.includes('مسجل الدخول'), 'same account shown');
 assert(css.includes('.store-admin') && css.includes('#031A38'), 'KORVEX style');
 assert(server.includes('recentOrders') && server.includes('topProducts')
-  && server.includes('version: 415'), 'server stats v415');
+  && server.includes('version: 416'), 'server stats v415');
 console.log('✓ تاب المتجر هيئة لوحة تحكم كاملة داخل نفس الصفحة');
