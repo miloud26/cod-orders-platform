@@ -2950,26 +2950,22 @@ body.dark .app-footer{--dorvilo-ink:#F4F7FA;--dorvilo-muted:#B8C4D4;--dorvilo-bo
 .notif-detail-body{margin:6px 0 0;opacity:.85;line-height:1.7;overflow-wrap:anywhere}
 .notif-detail .event-banner-order .copy-text{text-decoration-color:currentColor}
 
+html:has(body.korvex-worker){
+  scrollbar-width:auto!important;scrollbar-color:#FE5905 #E8EEF5!important;
+  scrollbar-gutter:stable;
+}
+html:has(body.korvex-worker)::-webkit-scrollbar{
+  display:block!important;width:14px!important;height:14px!important;
+}
+html:has(body.korvex-worker)::-webkit-scrollbar-track{background:#E8EEF5}
+html:has(body.korvex-worker)::-webkit-scrollbar-thumb{
+  background:#FE5905;border-radius:99px;border:2px solid #E8EEF5;min-height:56px;
+}
+html:has(body.dark.korvex-worker){scrollbar-color:#FE5905 #22344E!important}
+html:has(body.dark.korvex-worker)::-webkit-scrollbar-track{background:#22344E}
+html:has(body.dark.korvex-worker)::-webkit-scrollbar-thumb{border-color:#22344E}
+
 body.korvex-worker .orders-scroll,
 body.korvex-worker .ship-table-scroll{
-  max-height:70vh;overflow-x:auto;overflow-y:auto;
-  scrollbar-width:auto!important;scrollbar-color:#FE5905 #E8EEF5!important;
+  max-height:none;overflow-x:auto;overflow-y:hidden;
 }
-body.korvex-worker .orders-scroll::-webkit-scrollbar,
-body.korvex-worker .ship-table-scroll::-webkit-scrollbar{
-  display:block!important;width:12px!important;height:12px!important;
-}
-body.korvex-worker .orders-scroll::-webkit-scrollbar-track,
-body.korvex-worker .ship-table-scroll::-webkit-scrollbar-track{background:#E8EEF5;border-radius:99px}
-body.korvex-worker .orders-scroll::-webkit-scrollbar-thumb,
-body.korvex-worker .ship-table-scroll::-webkit-scrollbar-thumb{
-  background:#FE5905;border-radius:99px;border:2px solid #E8EEF5;min-height:48px;
-}
-body.dark.korvex-worker .orders-scroll,
-body.dark.korvex-worker .ship-table-scroll{scrollbar-color:#FE5905 #22344E!important}
-body.dark.korvex-worker .orders-scroll::-webkit-scrollbar-track,
-body.dark.korvex-worker .ship-table-scroll::-webkit-scrollbar-track{background:#22344E}
-body.dark.korvex-worker .orders-scroll::-webkit-scrollbar-thumb,
-body.dark.korvex-worker .ship-table-scroll::-webkit-scrollbar-thumb{border-color:#22344E}
-body.korvex-worker .orders-scroll thead th,
-body.korvex-worker .ship-table-scroll thead th{position:sticky;top:0;z-index:3}
