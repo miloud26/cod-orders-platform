@@ -211,6 +211,20 @@ export const REAL_NOTIFICATION_TYPES = new Set(['new_order','carrier_pkh','carri
   'work_monitor_new','work_monitor_confirmed','deferred_due','work_monitor_deferred',
   'work_monitor_other','work_monitor_stuck','work_monitor_no_update','carrier_problem',
   'worker_idle']);
+// v410 ميلود: شاهد مجموعة المراقبة بصيغة موحدة بلا رقم العتبة،
+// فقراءة «مؤكدة منذ 30 دقيقة» تمنع عودة نفس المجموعة بصيغة
+// «منذ ساعة» بعد الرفراش، وقراءة حالة بصيغة 3 ساعات تمنع صيغ
+// 4/6 ساعات لنفس الحالة، و«عامل لا يعمل» شاهدها العامل وحده
+// لا قائمة طلبياته المتغيرة. الشاهد 24 ساعة لصاحب النسخة وحده.
+export function notificationGroupPrefix(dedupeKey){
+  const key=String(dedupeKey||'');
+  if(key.startsWith('worker-idle:'))return key.split(':').slice(0,2).join(':');
+  if(key.startsWith('deferred-due:'))return key.split(':').slice(0,2).join(':');
+  if(!key.startsWith('work-monitor:'))return '';
+  const seg=key.split(':')[1]||'';
+  const base=seg.replace(/^(new|confirmed)\d+$/,'$1');
+  return `work-monitor:${base}`;
+}
 export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   // v392: غير الإشعارات الحقيقية لا يُنشأ أبدًا، من أي مسار جاء.
@@ -221,8 +235,9 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
   if(dedupeKey&&db.prepare('SELECT 1 FROM notification_read_keys WHERE dedupe_key=?').get(dedupeKey))
     return {created:false,id:null};
   const identity=userId?userIdentityOf(db,userId):null;
-  if(dedupeKey && /^(work-monitor|deferred-due):/.test(dedupeKey)){
-    const prefix=dedupeKey.split(':').slice(0,2).join(':');
+  const groupPrefix=notificationGroupPrefix(dedupeKey);
+  if(groupPrefix){
+    const prefix=groupPrefix;
     const scopeKey=userId?`u:${identity||userId}`:'admin';
     try{
       const seen=db.prepare(`SELECT deleted_at FROM notification_read_prefixes
@@ -289,8 +304,8 @@ export function markNotificationsRead(db,user,ids=null){
       const scopeKey=user.role==='admin'?'admin':`u:${identity||user.id}`;
       const pref=db.prepare(`INSERT INTO notification_read_prefixes(scope_key,prefix,deleted_at)
         VALUES(?,?,?) ON CONFLICT(scope_key,prefix) DO UPDATE SET deleted_at=excluded.deleted_at`);
-      for(const r of rows)if(r.dedupe_key&&/^(work-monitor|deferred-due):/.test(r.dedupe_key))
-        pref.run(scopeKey,r.dedupe_key.split(':').slice(0,2).join(':'),nowIso());
+      for(const r of rows){const p=notificationGroupPrefix(r.dedupe_key);
+        if(p)pref.run(scopeKey,p,nowIso());}
     }catch{/* الشاهد لا يكسر القراءة */}
     const q=rows.map(()=>'?').join(',');
     return db.prepare(`DELETE FROM notifications WHERE id IN (${q})`)

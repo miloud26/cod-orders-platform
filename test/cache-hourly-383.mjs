@@ -15,7 +15,7 @@ const build = read('scripts', 'build-frontend.mjs');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v383', server.includes('version: 409'));
+check('health v383', server.includes('version: 410'));
 check('الحذف كل ساعة حرفيًا', hourly.includes('var HOUR_MS = 60 * 60 * 1000;')
   && hourly.includes('Date.now() - lastPurgeAt() >= HOUR_MS'));
 check('فحص كل دقيقة ومع العودة للتبويب والشبكة',

@@ -4142,7 +4142,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 409 });
+      return sendJson(res, 200, { ok: true, version: 410 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4530,20 +4530,22 @@ const server = createServer(async (req, res) => {
         trialNoCard: true, ...subscriptionState() });
     }
 
-    // v409 ميلود: نبضة خادم مستقلة عن أي تبويب مفتوح — Vercel Cron
-    // (vercel.json) يناديها كل 5 دقائق فتُسحب القنوات/الشركة
-    // وتُقيَّم مراقبة العمل وتيليغرام ولو المنصة مغلقة في المتصفح.
-    // الحماية: سر CRON_SECRET إن ضُبط، وإلا ترويسة Vercel Cron،
-    // وبحد نبضة واحدة كل 4 دقائق فلا إساءة استعمال.
+    // v409 ميلود: نبضة خادم مستقلة عن أي تبويب مفتوح — مهمة Muse
+    // المجدولة تضربها كل 5 دقائق فتُسحب القنوات/الشركة وتُقيَّم
+    // مراقبة العمل وتيليغرام ولو المنصة مغلقة في المتصفح.
+    // v410: الضرب الخارجي بلا تسجيل دخول مقبول (كان 401 فلا يعمل
+    // تيليغرام والمنصة مغلقة) بأمان: لا بيانات في الرد أبدًا،
+    // نبضة واحدة كل 4 دقائق كحد أقصى مهما كثر الضرب، وforce
+    // للسر/Vercel Cron وحدهما. الإرسال نفسه حسب الإعدادات ومرة
+    // واحدة لكل إشعار بمفاتيح ثابتة تُحجز قبل الإرسال.
     if (path === '/api/cron/tick' && (req.method === 'GET' || req.method === 'POST')) {
       const cronSecret = process.env.CRON_SECRET || '';
       const auth = String(req.headers.authorization || '');
-      const isVercelCron = req.headers['x-vercel-cron'] === '1';
-      if (cronSecret ? auth !== `Bearer ${cronSecret}` : !isVercelCron) {
-        return fail(res, 401, 'غير مصرح');
-      }
+      const trusted = (cronSecret && auth === `Bearer ${cronSecret}`)
+        || req.headers['x-vercel-cron'] === '1';
       const lastTick = Number(getSetting(mainDb, 'cronTickAt') || 0);
-      if (Date.now() - lastTick < 4 * 60 * 1000 && !url.searchParams.has('force')) {
+      if (Date.now() - lastTick < 4 * 60 * 1000
+        && !(trusted && url.searchParams.has('force'))) {
         return sendJson(res, 200, { ok: true, skipped: 'recent-tick' });
       }
       setSetting(mainDb, 'cronTickAt', String(Date.now()));
@@ -4579,7 +4581,9 @@ const server = createServer(async (req, res) => {
       // إرسالات تيليغرام غير متزامنة: ننتظر لحظات قبل الرد حتى
       // تخرج فعلًا قبل تجميد نسخة الخادم.
       await new Promise((r) => setTimeout(r, 3000));
-      return sendJson(res, 200, { ok: true, tickAt: nowIso(), results });
+      // لا تفاصيل/أخطاء داخلية في رد نبضة خارجية بلا تسجيل دخول
+      void results;
+      return sendJson(res, 200, { ok: true });
     }
 
     // --- المتجر v409: تاب فوق نظرة عامة، تحكم المدير وحده ---
@@ -5414,10 +5418,15 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
       if (body.ids !== undefined && !Array.isArray(body.ids)) return fail(res, 400, 'ids يجب أن تكون مصفوفة');
-      const ids = Array.isArray(body.ids)
+      // v410 ميلود: «تعليم الكل كمقروء» كان يرسل معرفات الظاهر في
+      // اللوحة فقط (أول 100 مكررًا مدمجًا)، فيبقى الباقي في القاعدة
+      // ويظهر ثانية بعد الرفراش. all:true يحذف كل نسخ صاحب الطلب
+      // وحده من القاعدة، والمتبقي يُعاد للواجهة لتتأكد قبل إخفاء العدد.
+      const ids = body.all === true ? null : Array.isArray(body.ids)
         ? [...new Set(body.ids.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : null;
       if (ids && ids.length > 500) return fail(res, 400, 'معرفات إشعارات كثيرة جدًا');
-      return sendJson(res,200,{ok:true,read:markNotificationsRead(db,user,ids)});
+      const read = markNotificationsRead(db,user,ids);
+      return sendJson(res,200,{ok:true,read,remaining:listNotifications(db,user,1).length});
     }
     if (path === '/api/crm/finance-discrepancies' && req.method === 'GET') {
       if (!need('admin')) return;
@@ -6655,7 +6664,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 409,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 410,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

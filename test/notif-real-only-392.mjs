@@ -15,7 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-ok(server.includes('version: 409'), 'health v392');
+ok(server.includes('version: 410'), 'health v392');
 ok([...REAL_NOTIFICATION_TYPES].sort().join(',') ===
   ['carrier_delivered','carrier_pkd','carrier_pkh','carrier_problem','carrier_returned',
    'courier_note','deferred_due','new_order','payout','work_monitor_confirmed',
