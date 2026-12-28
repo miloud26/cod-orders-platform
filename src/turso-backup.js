@@ -445,6 +445,15 @@ function schedulePrune(currentGen) {
 // ونصلح المؤشر إليه بحارس CAS على الجيل التالف نفسه، فلا نكتب
 // فوق جيل أحدث سليم وصل في الأثناء. أجيال التعارض/اللقطات
 // الموسومة لا تُستعاد هنا أبدًا.
+function countUsersInDb(db) {
+  try { return Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n); }
+  catch { return -1; }
+}
+function countUsersInFile(path) {
+  const check = new DatabaseSync(path, { readOnly: true });
+  try { return Number(check.prepare('SELECT COUNT(*) AS n FROM users').get().n); }
+  finally { check.close(); }
+}
 async function downloadFallbackGeneration(corruptMeta, dbPath) {
   const results = await pipeline([
     exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history ORDER BY updated_at DESC, gen DESC'),
@@ -459,11 +468,9 @@ async function downloadFallbackGeneration(corruptMeta, dbPath) {
     let downloaded = null;
     try {
       downloaded = await downloadToTmp(entry, dbPath);
-      const check = new DatabaseSync(downloaded.tmp, { readOnly: true });
-      let users = 0;
-      try { users = Number(check.prepare('SELECT COUNT(*) AS n FROM users').get().n); }
-      finally { check.close(); }
-      if (!users) throw tursoError('جيل بلا مستخدمين', 'TURSO_CORRUPT', false);
+      if (!countUsersInFile(downloaded.tmp)) {
+        throw tursoError('جيل بلا مستخدمين', 'TURSO_CORRUPT', false);
+      }
     } catch {
       if (downloaded?.tmp) { try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ } }
       continue;
@@ -525,6 +532,22 @@ async function restoreRemote({
       conflict, preservedGen: conflict?.preservedGen || null,
     });
   }
+  // v402: جيل المؤشر سليم الأجزاء لكنه قاعدة فارغة بلا مستخدمين
+  // (نسخة خادم جديد كتبت فوق المؤشر): لا نركّبه إن وُجد جيل
+  // محفوظ فيه مستخدمون، بل نرجع إليه ونصلح المؤشر.
+  try {
+    if (!countUsersInFile(downloaded.tmp)) {
+      const fallback = await downloadFallbackGeneration(remote, dbPath).catch(() => null);
+      if (fallback) {
+        try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+        downloaded = fallback.downloaded;
+        remote = fallback.entry;
+        if (conflict) {
+          conflict = { ...conflict, remoteGen: remote.gen, remoteVersion: remote.version };
+        }
+      }
+    }
+  } catch { /* تعذر العدّ: التركيب كما كان */ }
   let expectedLocalVersion = conflict?.preservedVersion ?? localVersion;
   for (let guard = 0; guard < 3; guard++) {
     const nowVersion = safeVersion(db);
@@ -735,6 +758,11 @@ export async function tursoSyncIfNewer(db, dbPath, opts = {}) {
     });
   }
   const base = readBase(db, dbPath);
+  // محلي بلا مستخدمين وميتا موجودة: الاستعادة دائمًا (مع رجوع
+  // لآخر جيل فيه مستخدمون إن كان جيل المؤشر فارغًا/تالفًا).
+  if (countUsersInDb(db) === 0) {
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
+  }
   const cls = classify(meta, localVersion, base, db);
   if (cls.kind === 'current') {
     const result = adoptCurrent(db, dbPath, meta, localVersion);
@@ -798,6 +826,11 @@ async function backupOnce(db, dbPath, opts = {}) {
       reason: cls.kind === 'unknown-equal' ? 'same-version-divergent' : cls.reason,
       snap,
     });
+  }
+  // قاعدة فارغة بلا مستخدمين لا تُنسخ فوق مؤشر موجود أبدًا:
+  // تُستعاد النسخة الدائمة بدل كتابة الفراغ فوقها.
+  if (meta && countUsersInDb(db) === 0) {
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
   }
   // local-ahead أو لا ميتا بعد: المحلي مشتق من الأصل الحالي،
   // فالكتابة آمنة بشرط CAS على الجيل الذي قرأناه.
