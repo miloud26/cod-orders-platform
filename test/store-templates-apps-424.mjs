@@ -66,7 +66,7 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
   let r = await call('/api/health');
-  ok(r.data.version === 424, 'النسخة 424');
+  ok(r.data.version >= 424, 'النسخة 424 فأحدث');
   r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
     username: 'owner424', password: 'Owner-pass-424', fullName: 'مالك وهمي' }) });
   ok(r.status === 200 || r.status === 201, 'مساحة وهمية جاهزة');

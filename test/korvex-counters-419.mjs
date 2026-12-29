@@ -126,15 +126,16 @@ const insCompany = db.prepare(`INSERT INTO company_shipments(code,ref_number,sta
 // مؤكدة بلا confirmed_at ويوم شيت قديم: تُحسب اليوم بـcreated_at لا بيوم الشيت
 addOrder('0910000001', 'مؤكدة', { day: '2020-01-01', created_at: todayIso });
 // مرفوعة RJCT وحدها: لا تُحسب مرفوعة ولا مرتجعة
-const rjctId = addOrder('0910000002', 'مؤكدة', { confirmed_at: todayIso });
+const genuineConfIso = new Date(now.getTime() + 36e5).toISOString();
+const rjctId = addOrder('0910000002', 'مؤكدة', { confirmed_at: genuineConfIso });
 insCompany.run('RJCT419', `ORD-${rjctId}`, 'RJCT', todayIso, todayIso, todayIso);
 // يدوية بلا manual_uploaded_at وآخر تحديث قديم: تُحسب مرفوعة اليوم ببديل confirmed_at
 addOrder('0910000003', 'تم الرفع الى شركة التوصيل يدويًا',
-  { confirmed_at: todayIso, manual_uploaded_at: null, updated_at: oldIso });
+  { confirmed_at: genuineConfIso, manual_uploaded_at: null, updated_at: oldIso });
 // مرتجعة حقيقية تُحسب، ومرفوعة OTD تُحسب مرفوعة
-const retId = addOrder('0910000004', 'مرفوعة لشركة التوصيل', { confirmed_at: todayIso });
+const retId = addOrder('0910000004', 'مرفوعة لشركة التوصيل', { confirmed_at: genuineConfIso });
 insCompany.run('RET419', `ORD-${retId}`, 'RTRN', todayIso, todayIso, todayIso);
-const otdId = addOrder('0910000005', 'مرفوعة لشركة التوصيل', { confirmed_at: todayIso });
+const otdId = addOrder('0910000005', 'مرفوعة لشركة التوصيل', { confirmed_at: genuineConfIso });
 insCompany.run('OTD419', `ORD-${otdId}`, 'OTD', todayIso, todayIso, null);
 
 const algiersToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers',

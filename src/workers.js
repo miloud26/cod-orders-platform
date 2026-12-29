@@ -986,7 +986,11 @@ export function workerStats(db, workerId, from = '', to = '') {
     // عبر effectiveFrom، فلا بوابة بيوم دخول الطلبية تحجب حدثًا لاحقًا.
     // والمرفوعة للشركة فعلًا أو يدويًا تبقى مؤكدة في العدد للحساب.
     if (isAssigned && inRange(assignedDay) && (allDelivered || afterReset(o.assigned_at, o.created_at))) assigned++;
-    const confirmedDay = dayOf(o.confirmed_at || o.created_at);
+    // v425: مؤكدة مختومة بلحظة إدخالها دفعة واحدة وطلبيتها أقدم
+    // تُحسب بتاريخ طلبيتها، لا بيوم الدفعة (495 في آخر أسبوع).
+    const entryStamped = o.confirmed_at && o.created_at
+      && o.confirmed_at === o.created_at && orderDay < dayOf(o.created_at);
+    const confirmedDay = entryStamped ? orderDay : dayOf(o.confirmed_at || o.created_at);
     // مؤكدة ثم ملغاة لا تُحسب مؤكدة أبدًا ولو بقي confirmed_by عليها.
     if (isOwner && !isCancelledStatusText(o.status)
       && (isConfirmedStatus(o.status) || !!uploadShip)
