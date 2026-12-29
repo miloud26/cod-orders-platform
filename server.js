@@ -4846,7 +4846,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 465, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 466, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -7132,9 +7132,53 @@ const server = createServer(async (req, res) => {
       };
       let events = db.prepare('SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC').all(orderId);
       const shipmentRow = db.prepare('SELECT * FROM shipments WHERE order_id = ?').get(orderId) || null;
-      const companyRow = shipmentRow?.code
+      let companyRow = shipmentRow?.code
         ? db.prepare('SELECT * FROM company_shipments WHERE code=?').get(shipmentRow.code)
         : db.prepare('SELECT * FROM company_shipments WHERE ref_number=? ORDER BY updated_at DESC LIMIT 1').get(`ORD-${orderId}`);
+      // v466 ميلود: إكمال الخط الزمني والتعرف بالهاتف — شحنة يدوية
+      // عند الشركة بلا مرجع ولا كود محلي تُربط بهاتف+منتج وحيد لا
+      // لبس فيه، فيظهر تاريخها الكامل في خط الطلبية الزمني.
+      if (!companyRow) {
+        try {
+          const phoneCore = (v) => { let d = String(v || '').replace(/\D/g, '');
+            if (d.startsWith('00218')) d = d.slice(5);
+            else if (d.startsWith('218') && d.length > 10) d = d.slice(3);
+            return d.replace(/^0+/, ''); };
+          const core = phoneCore(evOrder.phone);
+          if (core.length >= 9) {
+            const cands = db.prepare('SELECT * FROM company_shipments').all()
+              .filter((x) => phoneCore(x.recipient_mobile) === core
+                && [x.sheet_product_name, x.description].some((p) => p
+                  && (String(p).includes(evOrder.product)
+                    || String(evOrder.product).includes(String(p).trim()))));
+            if (cands.length === 1) companyRow = cands[0];
+          }
+        } catch { /* لا جدول شركة */ }
+      }
+      // تاريخ الرقم كاملًا من قاعدة البيانات: كل طلبيات نفس الهاتف
+      // ونتائج توصيله المسجلة، فتُعرف الطلبية برقمها أيضًا.
+      let phoneHistory = { phone: evOrder.phone || '', orders: [], delivered: 0, returned: 0, rate: null };
+      try {
+        const norm = normalizePhone;
+        const myPhone = norm(evOrder.phone);
+        if (myPhone) {
+          const all = db.prepare(`SELECT id, product, status, day, created_at, phone,
+            assigned_to_id, worked_by_id, confirmed_by_id FROM orders ORDER BY id ASC`).all()
+            .filter((o) => norm(o.phone) === myPhone)
+            .filter((o) => !isConfirmation(user) || orderBelongsToWorker(o, user.id));
+          phoneHistory.orders = all.map((o) => ({ id: o.id, product: o.product,
+            status: o.status || '', day: o.day || String(o.created_at || '').slice(0, 10) }));
+          try {
+            for (const r of db.prepare('SELECT phone, outcome FROM phone_outcome_history').all()) {
+              if (norm(r.phone) !== myPhone) continue;
+              if (r.outcome === 'delivered') phoneHistory.delivered++;
+              else if (r.outcome === 'returned') phoneHistory.returned++;
+            }
+          } catch { /* لا سجل بعد */ }
+          const decided = phoneHistory.delivered + phoneHistory.returned;
+          phoneHistory.rate = decided ? Math.round(phoneHistory.delivered / decided * 100) : null;
+        }
+      } catch { /* تاريخ الهاتف إضافي لا يكسر التفاصيل */ }
       const shipmentCode = shipmentRow?.code || companyRow?.code || '';
       let companyHistory = shipmentCode
         ? db.prepare(`SELECT * FROM company_shipment_history WHERE code=?
@@ -7203,7 +7247,7 @@ const server = createServer(async (req, res) => {
         shipmentRaw: isConfirmation(user) ? confirmationShipmentDetail(shipmentRaw) : shipmentRaw,
         companyShipment: isConfirmation(user) ? confirmationShipment(companyOut) : companyOut,
         companyDetail: isConfirmation(user) ? confirmationShipmentDetail(companyDetailRaw) : companyDetailRaw,
-        companyHistory, webhookNotes,
+        companyHistory, webhookNotes, phoneHistory,
       });
     }
 
@@ -8194,7 +8238,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 465,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 466,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

@@ -852,7 +852,19 @@ export function syncPhoneOutcomeHistory(db) {
         continue;
       }
       presentNonOutcome.delete(`ship:${s.code}`);
-      const phone = normalizePhone(s.recipient_mobile);
+      // v466 ميلود: التعرف بالهاتف لكل طلب — شحنة شركة بلا هاتف
+      // مستلم كانت نتيجتها تضيع من موثوقية الرقم؛ هاتف طلبيتها
+      // المرتبطة (مرجع ORD أو شحنة محلية بنفس الكود) هو هاتفها.
+      let phone = normalizePhone(s.recipient_mobile);
+      if (!phone) {
+        try {
+          const linked = refId
+            ? db.prepare('SELECT phone FROM orders WHERE id=?').get(refId)
+            : db.prepare(`SELECT o.phone FROM shipments sh JOIN orders o
+                ON o.id=sh.order_id WHERE sh.code=?`).get(s.code);
+          phone = normalizePhone(linked?.phone);
+        } catch { /* لا ربط */ }
+      }
       candidates.set(`ship:${s.code}`, [`ship:${s.code}`, phone, outcome,
         s.status_code, s.code, refId, s.attributed_worker_id || null,
         s.delivered_or_returned_date || s.updated_at || null, now, now]);
