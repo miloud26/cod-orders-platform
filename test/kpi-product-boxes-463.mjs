@@ -78,3 +78,17 @@ ok(app.includes('korvexLinked.product === K.product'),
   'صفحة المنتج: المرتبطة بمنتج آخر لا تدخل بتطابق وصف');
 
 console.log(`\nkpi-product-boxes-463: ${n} ناجح`);
+
+// v464: بقايا تدقيق الوكلاء الثلاثة
+ok(app.includes('"ref:" + e.ref_number') && app.includes('korvexByKey'),
+  'شحنتان لنفس الطلبية تُحسبان مرة واحدة في الخانات');
+ok(app.includes('vt.get(Y(e.name)) > 0'),
+  'تكلفة نهائية للمنتج: إنفاق صفر أو اسم مختلف الصيغة لا يعطي $0.00 كاذبة');
+ok(app.includes('!K.ordersPartial && !K.companyShipmentsPartial')
+  && app.includes('!K.metaError && korvexMetaUsd'),
+  'الفايدة والتكاليف «—» عند جلب جزئي أو إنفاق قديم بعد فشل تحديث');
+ok(app.includes('korvexCanon(e.product) === korvexWant'),
+  'صفحة المنتج تشمل صيغ اسم المنتج نفسه');
+ok((app.match(/rows: \[ \.\.\.j, \.\.\.J \]\.map\(e => At\(e, korvexDueVal/g) || []).length === 2,
+  'صفوف تفصيل المستحق والصافي تشمل المرتجعات فتساوي الإجمالي');
+console.log(`kpi-product-boxes-464: ${n} ناجح`);

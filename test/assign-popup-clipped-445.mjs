@@ -3,7 +3,7 @@ const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url),
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 let n = 0; const ok = (c, m) => { if (!c) throw new Error(m); n++; };
-ok(server.includes('version: 463'), 'version 445');
+ok(server.includes('version: 464'), 'version 445');
 ok(css.includes('.assign-list.is-positioned{position:fixed'), 'fixed positioning escapes table clipping');
 ok(css.includes('max-width:calc(100vw - 16px)'), 'never wider than viewport');
 ok(app.includes('korvexPositionAssignList(a)'), 'positioned on open');

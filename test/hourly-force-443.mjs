@@ -10,7 +10,7 @@ const server = read('server.js');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v452', (server.match(/version: 463/g) || []).length === 2);
+check('health v452', (server.match(/version: 464/g) || []).length === 2);
 check('كل ساعة حرفيًا', app.includes('Date.now() - korvexHourlyAt < 36e5'));
 check('فحص كل دقيقة ومع العودة للتبويب والتركيز',
   app.includes('setInterval(korvexHourlyForce, 6e4)')
