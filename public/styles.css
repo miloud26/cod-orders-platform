@@ -3127,3 +3127,25 @@ body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
   .modal.store-product-modal,.modal.store-cat-modal{padding:var(--sp-4)}
   .sp-foot{margin:var(--sp-4) calc(-1*var(--sp-4)) calc(-1*var(--sp-4));padding:var(--sp-3) var(--sp-4)}
 }
+
+.store-tpl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:var(--sp-4,16px);margin-top:var(--sp-4,16px)}
+.store-tpl{border:1px solid var(--border);border-top:6px solid var(--tpl);border-radius:14px;padding:var(--sp-4,16px);display:flex;flex-direction:column;gap:var(--sp-3,12px)}
+.store-tpl.applied{outline:2px solid var(--tpl)}
+.store-tpl-head{display:flex;align-items:center;gap:var(--sp-2,8px)}
+.store-tpl-head .chip{margin-inline-start:auto}
+.store-tpl-dot{width:16px;height:16px;border-radius:50%;background:var(--tpl)}
+.store-tpl-swatches{display:flex;gap:var(--sp-2,8px)}
+.store-tpl-swatches i{flex:1;height:34px;border-radius:9px;background:var(--tpl)}
+.store-tpl-swatches i:nth-child(2){opacity:.55}.store-tpl-swatches i:nth-child(3){opacity:.28}
+.store-tpl-feats{margin:0;padding-inline-start:20px;line-height:1.9}
+.store-tpl .btn{margin-top:auto}
+.store-app-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:var(--sp-4,16px);margin-top:var(--sp-4,16px);align-items:start}
+.store-app-card{border:1px solid var(--border);border-radius:14px;padding:var(--sp-4,16px);display:flex;flex-direction:column;gap:var(--sp-3,12px)}
+.store-app-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2,8px)}
+.store-app-open summary{cursor:pointer;font-weight:700;padding:var(--sp-2,8px) 0}
+.store-app-note{background:rgba(254,89,5,.08);border:1px solid rgba(254,89,5,.35);border-radius:10px;padding:var(--sp-3,12px);line-height:1.8}
+.store-protect-list{display:flex;flex-direction:column;gap:var(--sp-3,12px);margin:var(--sp-4,16px) 0}
+.store-account-card{max-width:520px}
+.store-account-row{display:flex;align-items:center;gap:var(--sp-4,16px);padding:var(--sp-4,16px) 0}
+.store-account-avatar{width:72px;height:72px;border-radius:50%;object-fit:cover}
+.store-account-avatar.fallback{display:grid;place-items:center;background:#031A38;color:#fff;font-size:30px;font-weight:800}

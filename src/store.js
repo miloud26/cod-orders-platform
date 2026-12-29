@@ -12,6 +12,16 @@ export const STORE_SETTING_KEYS = [
   'storeMetaImage', 'storePrimaryColor', 'storeAnnouncement',
   'storeHeroText', 'storeSheetUrl',
   'storeDeliveryHome', 'storeDeliveryOffice',
+  // v424: القالب، الحماية، البكسل — كلها في قاعدة بيانات اليوزر
+  'storeTemplate',
+  'storeProtectPhone', 'storeProtectCooldown', 'storeProtectDoubleSubmit',
+  'storeProtectHoneypot', 'storeProtectDuplicate',
+  'storeMetaPixelId', 'storeTiktokPixelId', 'storeSheetDisabled',
+];
+export const STORE_TEMPLATES = ['general', 'sport', 'clothing', 'supplements'];
+export const STORE_PROTECTION_KEYS = [
+  'storeProtectPhone', 'storeProtectCooldown', 'storeProtectDoubleSubmit',
+  'storeProtectHoneypot', 'storeProtectDuplicate',
 ];
 
 export function ensureStoreTables(db) {
@@ -97,6 +107,10 @@ export function storeSettings(db, getSetting) {
   if (!out.storePrimaryColor) out.storePrimaryColor = '#B96C20';
   if (!out.storeDeliveryHome) out.storeDeliveryHome = '1';
   if (!out.storeDeliveryOffice) out.storeDeliveryOffice = '0';
+  if (!STORE_TEMPLATES.includes(out.storeTemplate)) out.storeTemplate = 'general';
+  for (const k of STORE_PROTECTION_KEYS) {
+    if (!out[k]) out[k] = k === 'storeProtectDuplicate' ? '0' : '1';
+  }
   return out;
 }
 

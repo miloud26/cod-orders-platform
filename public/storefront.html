@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=423">
-<link rel="stylesheet" href="/brand.css?v=423">
+<link rel="stylesheet" href="/fonts.css?v=424">
+<link rel="stylesheet" href="/brand.css?v=424">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
@@ -116,10 +116,25 @@ footer{padding:var(--sp-6) var(--sp-4)}
 .empty{padding:72px var(--sp-4)}
 .toast{bottom:var(--sp-5);padding:var(--sp-3) var(--sp-5)}
 @media(max-width:760px){.hero{padding-top:var(--sp-5)}.order-card{padding:var(--sp-4)}}
+
+/* v424 القوالب الأربعة بألوانها القوية */
+body.tpl-general{--cream:#FBF6EE;--ink:#282018;--line:#EADBC8;--surface:#FFFDF8;--accent-dark:#8A4E12}
+body.tpl-sport{--cream:#EEF7F0;--ink:#0C2417;--line:#BFE3CC;--surface:#FFFFFF;--accent-dark:#075C2E}
+body.tpl-sport .topbar{background:#06281A;border-bottom-color:#16B364}
+body.tpl-sport .card,body.tpl-sport .order-card{border-radius:10px}
+body.tpl-sport .btn{border-radius:8px;text-transform:none}
+body.tpl-clothing{--cream:#FBF2F7;--ink:#2E1626;--line:#EBCBDD;--surface:#FFFDFE;--accent-dark:#5E2147}
+body.tpl-clothing .topbar{background:#38102C;border-bottom-color:#C04B8C}
+body.tpl-clothing .card,body.tpl-clothing .order-card{border-radius:26px}
+body.tpl-clothing .hero img{border-radius:32px}
+body.tpl-supplements{--cream:#EEF6F9;--ink:#10262E;--line:#C4DEE8;--surface:#FFFFFF;--accent-dark:#0A4E63}
+body.tpl-supplements .topbar{background:#07303F;border-bottom-color:#1B9AAA}
+body.tpl-supplements .card,body.tpl-supplements .order-card{border-radius:14px}
+body.tpl-supplements .why div{border-top:4px solid var(--accent)}
 </style>
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=423"></script>
+<script src="/storefront.js?v=424"></script>
 </body>
 </html>

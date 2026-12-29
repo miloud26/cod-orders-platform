@@ -20,7 +20,7 @@ import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, finan
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
-import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS } from './src/store.js';
+import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS, STORE_TEMPLATES, STORE_PROTECTION_KEYS } from './src/store.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 423 });
+      return sendJson(res, 200, { ok: true, version: 424 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4611,7 +4611,8 @@ const server = createServer(async (req, res) => {
           defaultFee: z.subzones[0]?.currentFee ?? 0,
           subzones: z.subzones.length })),
         ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
-        sheetLinked: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
+        sheetLinked: getSetting(db, 'storeSheetDisabled') !== '1'
+          && !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
           || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
         stats: (() => {
           const agg = db.prepare(`SELECT COUNT(*) AS n,
@@ -4660,6 +4661,44 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'أيقون المتجر غير صالح');
         }
         setSetting(db, key, value);
+      }
+      // v424: القالب والحماية والبكسل تُتحقق قبل الحفظ في القاعدة
+      if (body.storeTemplate !== undefined
+        && !STORE_TEMPLATES.includes(String(body.storeTemplate))) {
+        return fail(res, 400, 'قالب غير معروف');
+      }
+      for (const k of STORE_PROTECTION_KEYS) {
+        if (body[k] !== undefined && !['0', '1'].includes(String(body[k]))) {
+          return fail(res, 400, 'خاصية حماية غير صالحة');
+        }
+      }
+      for (const k of ['storeMetaPixelId', 'storeTiktokPixelId']) {
+        if (body[k] !== undefined && String(body[k]).trim()
+          && !/^[A-Za-z0-9_-]{5,64}$/.test(String(body[k]).trim())) {
+          return fail(res, 400, 'معرف بكسل غير صالح');
+        }
+      }
+      // v424 بطاقة Google Sheet: رابط مستقبِل Apps Script يُخزن مشفرًا
+      // كإعدادات الشيت نفسها، وربطه يوجّه طلبات المتجر للشيت فقط.
+      if (body.storeSheetReceiverUrl !== undefined) {
+        const url = String(body.storeSheetReceiverUrl || '').trim();
+        const localTest = process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
+          && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
+        if (url && !localTest) {
+          try {
+            const u = new URL(url);
+            if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'script.google.com'
+              || u.username || u.password) throw new Error('bad');
+          } catch { return fail(res, 400, 'رابط مستقبِل الشيت يجب أن يكون رابط نشر Google الرسمي https://script.google.com/.../exec'); }
+        }
+        setSetting(db, 'appsScriptUrlEnc', url ? encryptSecret(APP_SECRET, url) : '');
+        setSetting(db, 'appsScriptUrl', '');
+        setSetting(db, 'storeSheetDisabled', url ? '0' : '1');
+      }
+      if (body.storeSheetReceiverToken !== undefined) {
+        const tok = String(body.storeSheetReceiverToken || '').trim();
+        setSetting(db, 'appsScriptTokenEnc', tok ? encryptSecret(APP_SECRET, tok) : '');
+        setSetting(db, 'appsScriptToken', '');
       }
       // v423: الاسم والوصف يُخزنان في الميتا داتا نفسها.
       if (body.storeName !== undefined) setSetting(db, 'storeMetaTitle', String(body.storeName).trim());
@@ -4744,7 +4783,14 @@ const server = createServer(async (req, res) => {
         if (!product) return fail(res, 404, 'المنتج غير موجود أو مخفي');
         const name = String(body.customerName || '').trim();
         const phone = String(body.phone || '').replace(/\s+/g, '');
-        if (!name || !/^09\d{8}$/.test(phone)) {
+        // v424 الحماية: كل خاصية تُفعّل وتُعطّل من لوحة المتجر
+        const prot = data.settings || {};
+        if (prot.storeProtectHoneypot !== '0' && String(body.website || '').trim()) {
+          return sendJson(res, 201, { ok: true, success: true, orderId: null });
+        }
+        const phoneOk = prot.storeProtectPhone === '0'
+          ? /^0?\d{9,10}$/.test(phone) : /^09\d{8}$/.test(phone);
+        if (!name || !phoneOk) {
           return fail(res, 400, 'أدخل الاسم ورقم هاتف صحيحًا');
         }
         const zone = CANONICAL_ZONES.libya.zones
@@ -4765,6 +4811,40 @@ const server = createServer(async (req, res) => {
           : Number(data.zoneFees[zone.canonicalId] ?? subzone.currentFee) || 0;
         const nowDate = new Date();
         const orderName = cross ? `${product.name} + ${cross.name}` : product.name;
+        if (prot.storeProtectDuplicate !== '0') {
+          const dup = db.prepare(`SELECT id FROM orders WHERE source='store'
+            AND phone=? AND product=? AND created_at >= datetime('now','-1 day')
+            ORDER BY id DESC LIMIT 1`).get(phone, orderName);
+          if (dup) return fail(res, 409, 'طلبك مسجل من قبل بنفس الرقم والمنتج، سنتصل بك للتأكيد');
+        }
+        // v424 توجيه الشيت بأمر ميلود: شيت مربوط = الطلب للشيت فقط
+        // ولا يمر إلى KORVEX، وبلا شيت = للمنصة مباشرة افتراضيًا.
+        const sheetUrl = getSetting(db, 'storeSheetDisabled') === '1' ? ''
+          : decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
+          || getSetting(db, 'appsScriptUrl')
+          || (wsId === 1 ? process.env.APPS_SCRIPT_URL : '');
+        if (sheetUrl) {
+          const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
+            || getSetting(db, 'appsScriptToken')
+            || (wsId === 1 ? process.env.APPS_SCRIPT_TOKEN : '');
+          try {
+            await sendOrderToSheet(sheetUrl, sheetToken,
+              getSetting(db, 'sheetName', 'Sheet1'), {
+                id: `store-${Date.now()}`, date_raw: nowDate.toISOString(),
+                product: orderName, customer_name: name, phone,
+                wilaya: zone.name, commune: subzone.name, quantity, variant,
+                price: itemsPrice, delevery: fee, total: itemsPrice + fee,
+                zone_id: subzone.companies?.forsan?.zoneId || null,
+                subzone_id: subzone.companies?.forsan?.subzoneId || null,
+                subzone_name: subzone.name,
+              }, deliveryZonesStatic.zones || []);
+          } catch (e) {
+            console.warn('تعذر إرسال طلب المتجر للشيت:', e.message);
+            return fail(res, 502, 'تعذر إرسال الطلب، يرجى المحاولة مرة أخرى');
+          }
+          return sendJson(res, 201, { ok: true, success: true, orderId: null,
+            routed: 'sheet', total: itemsPrice + fee, delevery: fee });
+        }
         const result = upsertOrders(db, [{
           sheet_row: null, date_raw: nowDate.toISOString(),
           day: nowDate.toISOString().slice(0, 10),
@@ -4792,21 +4872,7 @@ const server = createServer(async (req, res) => {
             body: `${orderName} · ${name} · ${phone}`,
             url: '/orders', entity: 'order', entityId: orderId,
             dedupeKey: `store-order:${orderId}` });
-          // الشيت المرتبط: نفس مسار إرسال الطلبية للشيت في المنصة،
-          // وفشله لا يلغي طلبًا دخل KORVEX فعلًا.
-          try {
-            const sheetUrl = decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
-              || getSetting(db, 'appsScriptUrl')
-              || (wsId === 1 ? process.env.APPS_SCRIPT_URL : '');
-            const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
-              || getSetting(db, 'appsScriptToken')
-              || (wsId === 1 ? process.env.APPS_SCRIPT_TOKEN : '');
-            if (sheetUrl) {
-              const row = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-              await sendOrderToSheet(sheetUrl, sheetToken,
-                getSetting(db, 'sheetName', 'Sheet1'), row, deliveryZonesStatic.zones || []);
-            }
-          } catch (e) { console.warn('تعذر إرسال طلب المتجر للشيت:', e.message); }
+          // بلا شيت مربوط: الطلب دخل المنصة مباشرة كما أمر ميلود.
         }
         return sendJson(res, 201, { ok: true, success: true, orderId,
           total: itemsPrice + fee, delevery: fee });
@@ -6744,7 +6810,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 423,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 424,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
