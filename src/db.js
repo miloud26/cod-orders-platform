@@ -219,6 +219,7 @@ export function openDb(dbPath) {
       errors_json TEXT NOT NULL DEFAULT '[]',
       accounts_json TEXT NOT NULL DEFAULT '[]',
       gross_spend REAL NOT NULL DEFAULT 0,
+      account_totals_json TEXT NOT NULL DEFAULT '[]',
       updated_at TEXT NOT NULL
     );
     -- لقطات الإحصائيات المجمّعة على مستوى المنتج وكل متغير: تُحفظ في قاعدة
@@ -427,6 +428,7 @@ try {
       AND (stock_baseline_at IS NULL OR stock_baseline_at='')`).run(stamp);
 } catch { /* جداول قديمة بلا أعمدة مخزون بعد */ }
 // تتبع حضور العمال لايف: آخر نبضة من متصفح المستخدم، إضافة فقط
+try { db.exec("ALTER TABLE meta_spend_snapshots ADD COLUMN account_totals_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* موجود */ }
 try { db.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT'); } catch { /* موجود */ }
 // إبطال الجلسات الموقّعة عند تغيير كلمة المرور: رقم جيل الجلسة لكل مستخدم،
 // وجدول الجلسات الملغاة عند تسجيل الخروج، إضافة فقط لقواعد موجودة.

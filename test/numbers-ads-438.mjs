@@ -241,8 +241,8 @@ try {
     call('/api/meta/spend?preset=today')]);
   ok(spends.every((x) => x.status === 200 && x.data.grossSpend === 15),
     'Meta ×3 متزامنة: نفس الإنفاق 15');
-  ok(metaRequests.length === 2,
-    `Meta: طلبان للحسابين فقط لا ستة (${metaRequests.length})`);
+  ok(metaRequests.length === 4,
+    `Meta: حملات+مجموع حساب لكل حساب مرة واحدة لا ستة سحبات (${metaRequests.length})`);
   // أولوية اليدوي: شهر جارٍ، اليوم منتظر، يدوي أمس يتقدم على اليوم
   metaRequests = [];
   const order = [];

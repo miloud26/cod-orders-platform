@@ -8,7 +8,7 @@ import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensure
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders, sheetOrderNotifyDecision } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
-import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
+import { attributeCampaignSpend, dedupeMetaCampaigns, dedupeMetaAccountTotals, metaAccountTotalsFromCampaigns, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
@@ -4040,14 +4040,21 @@ function readMetaSnapshot(preset, from = '', to = '') {
     preset: row.preset,
     fetchedAt: row.fetched_at || null,
     lastAttemptAt: row.last_attempt_at || null,
-    campaigns: parseJsonArray(row.campaigns_json),
+    campaigns: dedupeMetaCampaigns(parseJsonArray(row.campaigns_json)),
+    accountTotals: dedupeMetaAccountTotals(parseJsonArray(row.account_totals_json)),
     errors: parseJsonArray(row.errors_json),
     accounts: parseJsonArray(row.accounts_json),
     grossSpend: Number(row.gross_spend) || 0,
   };
 }
 function metaSnapshotResponse(snapshot, preset, extra = {}) {
-  const campaigns = snapshot?.campaigns || [];
+  const campaigns = dedupeMetaCampaigns(snapshot?.campaigns || []);
+  // v439: المجموع الكلي من مجموع مستوى الحساب كما يعرضه Ads Manager
+  // لكل حساب مرة واحدة، لا جمع صفوف الحملات (تكرار/حملة محذوفة يفرّقانه).
+  // لقطة قديمة بلا مجاميع حسابات: تُشتق من حملاتها بعد منع التكرار.
+  let accountTotals = dedupeMetaAccountTotals(snapshot?.accountTotals || []);
+  if (!accountTotals.length && campaigns.length)
+    accountTotals = metaAccountTotalsFromCampaigns(campaigns);
   const attribution = attributeCampaignSpend(listCatalog(db), campaigns);
   const lastAt = Date.parse(snapshot?.fetchedAt || snapshot?.lastAttemptAt || '') || 0;
   return {
@@ -4055,7 +4062,10 @@ function metaSnapshotResponse(snapshot, preset, extra = {}) {
     fetchedAt: snapshot?.fetchedAt || null,
     lastAttemptAt: snapshot?.lastAttemptAt || null,
     accounts: snapshot?.accounts || [],
-    grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
+    grossSpend: accountTotals.reduce((a, t) => a + (Number(t.spend) || 0), 0),
+    accountTotals,
+    currencies: [...new Set(accountTotals.map((t) => t.currency).filter(Boolean))],
+    range: metaRangeForPreset(preset, extra.from || '', extra.to || ''),
     byProduct: attribution.byProduct, unassigned: attribution.unassigned,
     totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend,
     autoSyncIntervalMs: META_AUTO_INTERVAL_MS,
@@ -4136,7 +4146,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       try {
         await syncDbFromTurso();
         activateWorkspace(workspaceId);
-        response = metaSnapshotResponse(previous, preset, { cached: true, stale: !previous.fetchedAt });
+        response = metaSnapshotResponse(previous, preset, { cached: true, stale: !previous.fetchedAt, from, to });
       } finally { release2(); }
       return { configured: true, success: true, snapshot: previous, response, errors: previous.errors || [] };
     }
@@ -4158,6 +4168,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
   const successful = new Set();
   const failedOrSkipped = new Set();
   const freshCampaigns = [];
+  const freshAccountTotals = [];
   const errors = [];
   const cooldownUpdates = new Map(); // مفتاح -> {until,error} أو null للمسح
   for (const source of sources) {
@@ -4174,12 +4185,13 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       }
       attempted.add(id);
       const accountCampaigns = [];
+      let accountTotal = null;
       let accountError = null;
       const metaRange = metaRangeForPreset(preset, from, to);
       const dateQuery = metaRange
         ? `time_range=${encodeURIComponent(JSON.stringify(metaRange))}`
         : `date_preset=${preset}`;
-      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions&${dateQuery}&limit=200`;
+      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions,account_currency&${dateQuery}&limit=200`;
       // كل صفحات الحملات، لا أول 200 فقط، وتسلسليًا حسابًا بعد حساب
       for (let page = 0; nextUrl && page < 20; page++) {
         // لا يتبع paging.next لمضيف آخر ومعه التوكن أبدًا
@@ -4205,11 +4217,35 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
         if (j.error) { accountError = metaErrorInfo(id, j.error); break; }
         for (const row of j.data || []) accountCampaigns.push({ accountId: id, campaignId: row.campaign_id,
           connectionId: source.connectionId,
-          name: row.campaign_name, spend: Number(row.spend || 0), impressions: Number(row.impressions || 0),
+          name: row.campaign_name, spend: Number(row.spend || 0),
+          currency: row.account_currency || '', impressions: Number(row.impressions || 0),
           clicks: Number(row.clicks || 0),
           purchases: (row.actions || []).filter((a) => a.action_type === 'offsite_conversion.fb_pixel_purchase')
             .reduce((a, x) => a + Number(x.value || 0), 0) });
         nextUrl = j.paging?.next || null;
+      }
+      if (!accountError) {
+        // v439: مجموع الحساب نفسه من Meta (level=account) هو ما يعرضه
+        // Ads Manager كليًا؛ جمع الحملات قد يزيد بتكرار صف أو ينقص
+        // بحملة محذوفة. فشل هذا الطلب وحده لا يُسقط الحساب: البديل
+        // جمع حملاته بعد منع التكرار.
+        try {
+          const ar = await fetch(`${graphBase}/act_${id}/insights?level=account&fields=spend,account_currency&${dateQuery}`,
+            { headers: { Authorization: `Bearer ${source.token}` },
+              signal: AbortSignal.timeout(20000), redirect: 'error' });
+          const aj = await readLimitedJson(ar, 1024 * 1024, 'Meta Ads');
+          if (!aj.error && Array.isArray(aj.data)) {
+            accountTotal = { accountId: id, connectionId: source.connectionId,
+              spend: aj.data.reduce((a, row) => a + (Number(row.spend) || 0), 0),
+              currency: aj.data.find((row) => row.account_currency)?.account_currency
+                || accountCampaigns.find((c) => c.currency)?.currency || '' };
+          }
+        } catch { /* بديل الحملات أدناه */ }
+        if (!accountTotal) {
+          accountTotal = metaAccountTotalsFromCampaigns(accountCampaigns)[0]
+            || { accountId: id, connectionId: source.connectionId, spend: 0, currency: '' };
+          accountTotal.connectionId = source.connectionId;
+        }
       }
       if (accountError) {
         failedOrSkipped.add(id);
@@ -4224,6 +4260,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
         successful.add(id);
         failedOrSkipped.delete(id);
         freshCampaigns.push(...accountCampaigns);
+        if (accountTotal) freshAccountTotals.push(accountTotal);
         cooldownUpdates.set(cooldownKey, null);
       }
     }
@@ -4235,15 +4272,26 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
   const keptCampaigns = (previous?.campaigns || [])
     .filter((c) => accounts.includes(String(c.accountId))
       && (!selectedAccounts.has(String(c.accountId)) || failedOrSkipped.has(String(c.accountId))));
-  const campaigns = success ? [...freshCampaigns, ...keptCampaigns] : (previous?.campaigns || []);
+  const campaigns = dedupeMetaCampaigns(success
+    ? [...freshCampaigns, ...keptCampaigns] : (previous?.campaigns || []));
+  const keptTotals = dedupeMetaAccountTotals(previous?.accountTotals || [])
+    .filter((t) => accounts.includes(String(t.accountId))
+      && (!selectedAccounts.has(String(t.accountId)) || failedOrSkipped.has(String(t.accountId))));
+  const accountTotals = success
+    ? dedupeMetaAccountTotals([...freshAccountTotals,
+        ...(keptTotals.length ? keptTotals
+          : metaAccountTotalsFromCampaigns(keptCampaigns))])
+    : dedupeMetaAccountTotals(previous?.accountTotals || []);
   const uniqueErrors = [...new Set(errors)];
   const attemptAt = nowIso();
   const snapshot = {
     preset,
     fetchedAt: success ? attemptAt : (previous?.fetchedAt || null),
     lastAttemptAt: attemptAt,
-    campaigns, errors: uniqueErrors, accounts,
-    grossSpend: campaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0),
+    campaigns, accountTotals, errors: uniqueErrors, accounts,
+    grossSpend: (accountTotals.length ? accountTotals
+      : metaAccountTotalsFromCampaigns(campaigns))
+      .reduce((a, t) => a + (Number(t.spend) || 0), 0),
   };
   let response = null;
   release = await acquireDbLock();
@@ -4252,14 +4300,16 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     activateWorkspace(workspaceId);
     const before = totalChanges(db);
     db.prepare(`INSERT INTO meta_spend_snapshots
-      (preset, fetched_at, last_attempt_at, campaigns_json, errors_json, accounts_json, gross_spend, updated_at)
-      VALUES(?,?,?,?,?,?,?,?)
+      (preset, fetched_at, last_attempt_at, campaigns_json, errors_json, accounts_json, gross_spend, account_totals_json, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)
       ON CONFLICT(preset) DO UPDATE SET fetched_at=excluded.fetched_at,
         last_attempt_at=excluded.last_attempt_at, campaigns_json=excluded.campaigns_json,
         errors_json=excluded.errors_json, accounts_json=excluded.accounts_json,
-        gross_spend=excluded.gross_spend, updated_at=excluded.updated_at`)
+        gross_spend=excluded.gross_spend, account_totals_json=excluded.account_totals_json,
+        updated_at=excluded.updated_at`)
       .run(metaSnapshotKey(preset, from, to), snapshot.fetchedAt, snapshot.lastAttemptAt, JSON.stringify(campaigns),
-        JSON.stringify(uniqueErrors), JSON.stringify(accounts), snapshot.grossSpend, attemptAt);
+        JSON.stringify(uniqueErrors), JSON.stringify(accounts), snapshot.grossSpend,
+        JSON.stringify(accountTotals), attemptAt);
     if (cooldownUpdates.size) {
       const current = readMetaCooldowns();
       for (const [key, value] of cooldownUpdates) {
@@ -4270,13 +4320,15 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     setSetting(db, 'metaAdsLastAttemptAt', attemptAt);
     if (success) setSetting(db, 'metaAdsLastSuccessAt', attemptAt);
     setSetting(db, 'metaAdsLastError', uniqueErrors[0] || '');
-    response = metaSnapshotResponse(snapshot, preset, { cached: false, stale: !success });
+    response = metaSnapshotResponse(snapshot, preset, { cached: false, stale: !success, from, to });
     if (connectionId !== null && connectionId !== undefined) {
       const appCampaigns = campaigns.filter((c) => Number(c.connectionId) === Number(connectionId)
         || (!c.connectionId && selectedAccounts.has(String(c.accountId))));
       response = { ...response, connectionId: Number(connectionId),
         connectionName: sources[0]?.connectionName || '', appCampaigns,
-        appSpend: appCampaigns.reduce((a, c) => a + (Number(c.spend) || 0), 0) };
+        appSpend: dedupeMetaAccountTotals(accountTotals
+          .filter((t) => selectedAccounts.has(String(t.accountId))))
+          .reduce((a, t) => a + (Number(t.spend) || 0), 0) };
     }
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
@@ -4465,7 +4517,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 438 });
+      return sendJson(res, 200, { ok: true, version: 439 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -7570,7 +7622,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 438,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 439,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
@@ -7881,7 +7933,7 @@ const server = createServer(async (req, res) => {
         const snapshot = readMetaSnapshot(preset, customFrom, customTo);
         if (!metaSnapshotDue(snapshot, metaSourceAccounts(sources))) {
           return sendJson(res, 200, metaSnapshotResponse(snapshot, preset,
-            { cached: true, stale: !snapshot?.fetchedAt }));
+            { cached: true, stale: !snapshot?.fetchedAt, from: customFrom, to: customTo }));
         }
       }
       let result = null, syncError = null;
@@ -7896,7 +7948,7 @@ const server = createServer(async (req, res) => {
       }
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, refreshedOnly: true });
       return sendJson(res, 200, result.response
-        || metaSnapshotResponse(result.snapshot, preset, { cached: false, stale: !result.success }));
+        || metaSnapshotResponse(result.snapshot, preset, { cached: false, stale: !result.success, from: customFrom, to: customTo }));
     }
 
     // --- الإعدادات ---

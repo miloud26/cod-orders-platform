@@ -144,3 +144,42 @@ export function deleteMetaConnection(db, id) {
   const info = db.prepare('DELETE FROM meta_ads_connections WHERE id = ?').run(Number(id));
   return Number(info.changes || 0);
 }
+
+// v439: صف حملة مكرر (تصفح/لقطة قديمة/حساب مربوط مرتين) لا يُحسب
+// مرتين. الهوية: الحساب + معرف الحملة، وبلا معرف: الصف الحرفي كاملًا.
+export function dedupeMetaCampaigns(campaigns = []) {
+  const byKey = new Map();
+  for (const c of campaigns || []) {
+    const accountId = String(c?.accountId ?? '');
+    const key = c?.campaignId
+      ? `${accountId}|${c.campaignId}`
+      : `${accountId}|${normCampaignName(c?.name)}|${Number(c?.spend) || 0}|${Number(c?.impressions) || 0}|${Number(c?.clicks) || 0}`;
+    byKey.set(key, c); // الأحدث يفوز
+  }
+  return [...byKey.values()];
+}
+// مجاميع كل حساب من حملاته بعد منع التكرار (بديل عند غياب مجموع
+// مستوى الحساب من Meta)، حساب واحد مرة واحدة مهما تكرر ربطه.
+export function metaAccountTotalsFromCampaigns(campaigns = []) {
+  const byAccount = new Map();
+  for (const c of dedupeMetaCampaigns(campaigns)) {
+    const accountId = String(c?.accountId ?? '');
+    if (!accountId) continue;
+    const cur = byAccount.get(accountId) || { accountId, spend: 0,
+      currency: c.currency || '', connectionId: c.connectionId ?? null };
+    cur.spend += Number(c.spend) || 0;
+    if (!cur.currency && c.currency) cur.currency = c.currency;
+    byAccount.set(accountId, cur);
+  }
+  return [...byAccount.values()];
+}
+export function dedupeMetaAccountTotals(totals = []) {
+  const byAccount = new Map();
+  for (const t of totals || []) {
+    const accountId = String(t?.accountId ?? '');
+    if (!accountId) continue;
+    byAccount.set(accountId, { accountId, spend: Number(t.spend) || 0,
+      currency: t.currency || '', connectionId: t.connectionId ?? null });
+  }
+  return [...byAccount.values()];
+}
