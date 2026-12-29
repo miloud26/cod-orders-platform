@@ -433,11 +433,15 @@ export function phoneProductKey(o) {
 
 // حذف فعلي نهائي: شاهد بمفتاح dedupe + مسح الطلبية وأحداثها وشحنتها في transaction واحدة.
 // يرجع عدد ما حُذف فعلًا (المعرّفات غير الموجودة أو المكررة لا تُحتسب).
+export function incompleteOrderKey(o) {
+  return 'inc:' + createHash('sha256').update(
+    `${String(o.phone || '').replace(/\D/g, '')}|${String(o.product || '').trim()}|${String(o.customer_name || '').trim()}|${String(o.date_raw || '').trim()}`).digest('hex');
+}
 export function deleteOrders(db, ids, actor = '') {
   ensureDeletedOrdersTable(db);
   const unique = [...new Set((ids || []).map(Number).filter(Boolean))];
   if (!unique.length) return 0;
-  const find = db.prepare('SELECT id, dedupe_key, channel_id, sheet_row, phone, product, date_raw FROM orders WHERE id = ?');
+  const find = db.prepare('SELECT id, dedupe_key, channel_id, sheet_row, phone, product, date_raw, customer_name FROM orders WHERE id = ?');
   const a = actorSnapshot(actor);
   const tombstone = db.prepare(`INSERT INTO deleted_orders(dedupe_key, channel_id, sheet_row, deleted_by, deleted_by_id, deleted_by_code, deleted_by_name, deleted_at)
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO UPDATE SET deleted_by=excluded.deleted_by, deleted_by_id=excluded.deleted_by_id, deleted_by_code=excluded.deleted_by_code, deleted_by_name=excluded.deleted_by_name, deleted_at=excluded.deleted_at`);
@@ -455,6 +459,29 @@ export function deleteOrders(db, ids, actor = '') {
       if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       const pp = phoneProductKey(order);
       if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
+      // ناقصة الهوية شاهدها بصمتها الناقصة، فانزياح صفها لا يعيدها
+      if (!pp) tombstone.run(incompleteOrderKey(order), order.channel_id ?? null,
+        order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
+      // لا بقايا حية: شحنات الشركة وتاريخها وملاحظاتها ومهامها
+      // وإشعاراتها ومحاولاتها تُمحى معها، وأكوادها بشواهد تمنع
+      // عودتها بالمزامنة. لقطة الدفع وحدها تبقى منفصلة الرابط.
+      const codes = new Set();
+      try { for (const r of db.prepare('SELECT code FROM shipments WHERE order_id=?').all(id)) if (r.code) codes.add(r.code); } catch { /* */ }
+      try { for (const r of db.prepare('SELECT code FROM company_shipments WHERE ref_number=?').all(`ORD-${id}`)) if (r.code) codes.add(r.code); } catch { /* */ }
+      for (const code of codes) {
+        try { db.exec(`CREATE TABLE IF NOT EXISTS deleted_company_shipments (
+          code TEXT PRIMARY KEY, deleted_by TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL)`);
+          db.prepare(`INSERT INTO deleted_company_shipments(code, deleted_by, deleted_at)
+            VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET deleted_by=excluded.deleted_by,
+            deleted_at=excluded.deleted_at`).run(code, a.name, nowIso()); } catch { /* */ }
+        for (const t of ['company_shipments','company_shipment_history','company_webhook_notes','company_payout_pending'])
+          try { db.prepare(`DELETE FROM ${t} WHERE code=?`).run(code); } catch { /* جدول اختياري */ }
+        try { db.prepare("DELETE FROM notifications WHERE entity='shipment' AND entity_id=?").run(code); } catch { /* */ }
+      }
+      for (const [t, col] of [['crm_tasks','order_id'],['callback_reminders','order_id'],
+        ['shipment_attempts','order_id']])
+        try { db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(id); } catch { /* جدول اختياري */ }
+      try { db.prepare("DELETE FROM notifications WHERE entity='order' AND entity_id=?").run(String(id)); } catch { /* */ }
       delEvents.run(id);
       delShipments.run(id);
       // لقطة السحب المالي تبقى كاملة، وينفصل رابطها بالطلبية المحذوفة
@@ -990,7 +1017,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const insertedIds = [];
   const statusChangedIds = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
-  const findDeleted = db.prepare('SELECT dedupe_key FROM deleted_orders WHERE dedupe_key = ?');
+  const findDeleted = db.prepare('SELECT dedupe_key, deleted_at FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
      quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at,
@@ -1010,8 +1037,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   // صف ناقص (هاتف غير صالح أو منتج فارغ) لا هوية هاتف+منتج له،
   // فكان انزياح صفه في الشيت يعيد إدخاله طلبًا وهميًا جديدًا كل مرة.
   // بصمة ناقصة ثابتة بلا رقم صف تمنع عودته مهما تحرك موضعه.
-  const incompleteKey = (o) => 'inc:' + createHash('sha256').update(
-    `${String(o.phone || '').replace(/\D/g, '')}|${String(o.product || '').trim()}|${String(o.customer_name || '').trim()}|${String(o.date_raw || '').trim()}`).digest('hex');
+  const incompleteKey = incompleteOrderKey;
   const incompletePool = new Set();
   for (const e of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
     const pp = phoneProductKey(e);
@@ -1114,20 +1140,31 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const pp = phoneProductKey(o);
       // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب الشيت أو إعادة
       // الاستيراد، وإن وُجدت نسخة منها رغم الشاهد تُمسح فورًا.
-      if (findDeleted.get(key) || (fp && findDeleted.get(fp)) || (pp && findDeleted.get(pp))) {
+      // v433: طلب متجر جديد بعد حذف سابق طلبية مشروعة جديدة، لا
+      // صف شيت قديم يعود؛ شاهد الحذف لا يحجبه فيرى الزبون نجاحًا
+      // بلا طلبية. حماية تكرار المتجر 24 ساعة تحرس الازدواج.
+      const tomb = source === 'store' ? null
+        : findDeleted.get(key) || (fp && findDeleted.get(fp))
+        || (pp && findDeleted.get(pp)) || (!pp && findDeleted.get(incompleteKey(o)));
+      if (tomb) {
         // الشبح قد يطابق بالهوية/البصمة ومفتاحه مختلف: يُمسح أيًّا كان
         const ghosts = new Map();
         const byKey = find.get(key);
         if (byKey) ghosts.set(byKey.id, byKey);
         if (pp && identityPool.has(pp)) ghosts.set(identityPool.get(pp).id, identityPool.get(pp));
         for (const e of (fp ? fpPool.get(fp) || [] : [])) ghosts.set(e.id, e);
+        // شبح أُنشئ بعد شاهد الحذف طلبية جديدة مشروعة (متجر مثلًا
+        // بنفس الهاتف والمنتج): لا يمسحه سحب صف قديم من الشيت.
+        const tombAt = Date.parse(tomb.deleted_at || '') || 0;
         for (const ghost of ghosts.values()) {
+          const ghostAt = Date.parse(ghost.created_at || '') || 0;
+          if (tombAt && ghostAt > tombAt) continue;
           db.prepare('DELETE FROM order_events WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM shipments WHERE order_id = ?').run(ghost.id);
           db.prepare('DELETE FROM orders WHERE id = ?').run(ghost.id);
           removeFromPool(fp, ghost.id);
+          if (pp && identityPool.get(pp)?.id === ghost.id) identityPool.delete(pp);
         }
-        if (pp) identityPool.delete(pp);
         deletedSkipped++;
         continue;
       }

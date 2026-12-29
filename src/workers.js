@@ -222,7 +222,11 @@ export function markWorked(db, orderId, user, status = '', confirmTransition = f
     db.prepare(`UPDATE orders SET worked_by_id=?, worked_at=?,
       confirmed_by_id=COALESCE(confirmed_by_id,?), confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`)
       .run(user.id, nowIso(), user.id, nowIso(), orderId);
-  else db.prepare('UPDATE orders SET worked_by_id=?, worked_at=? WHERE id=?').run(user.id, nowIso(), orderId);
+  // v433: لمسة ملاحظة بعد إعادة الإسناد لا تسرق worked_by/الأرباح؛
+  // أول عامل عليها يبقى، والمؤكِّد صاحب الأرباح أصلًا.
+  else db.prepare(`UPDATE orders SET worked_by_id=COALESCE(worked_by_id,?),
+    worked_at=CASE WHEN worked_by_id IS NULL THEN ? ELSE worked_at END WHERE id=?`)
+    .run(user.id, nowIso(), orderId);
 }
 
 // إعادة تعيين حساب عامل التأكيد: خط بداية جديد في قاعدة البيانات لحساب
@@ -875,7 +879,13 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
   // المستلمة/المرتجعة من سجل الرقم الدائم وحده: كل نتيجة مسجلة مرة
   // واحدة، والعامل يرى نتائج طلبياته/شحناته وحده بلا تسريب غيره.
   const workerOrderIds = scoped ? new Set(orders.map((o) => o.id)) : null;
-  for (const r of db.prepare('SELECT phone, outcome, order_id, attributed_worker_id FROM phone_outcome_history').all()) {
+  const seenOutcomes = new Set();
+  for (const r of db.prepare('SELECT phone, outcome, order_id, attributed_worker_id, shipment_code FROM phone_outcome_history').all()) {
+    // v433: نفس الشحنة بمفتاحين (كود/طلبية) تُحسب مرة واحدة لا تتضاعف
+    const outcomeKey = r.shipment_code ? `ship:${r.shipment_code}`
+      : r.order_id ? `order:${r.order_id}` : '';
+    if (outcomeKey && seenOutcomes.has(outcomeKey)) continue;
+    if (outcomeKey) seenOutcomes.add(outcomeKey);
     const phone = normalizePhone(r.phone); if (!phone) continue;
     if (scoped && Number(r.attributed_worker_id) !== Number(workerId)
       && !(r.order_id && workerOrderIds.has(r.order_id))) continue;
@@ -979,7 +989,7 @@ export function workerStats(db, workerId, from = '', to = '') {
     const uploadDay = dayOf(uploadAt, dayOf(o.created_at));
     // مالك واحد للأرباح: المؤكِّد أولًا ثم العامل عليها ثم المسندة إليه.
     // طلبية أكّدها عامل وأُسندت لآخر لا تُحسب مؤكدة/مسلمة للاثنين.
-    const ownerId = o.confirmed_by_id || o.worked_by_id || o.assigned_to_id;
+    const ownerId = o.confirmed_by_id || o.assigned_to_id || o.worked_by_id;
     const isOwner = Number(ownerId) === Number(workerId);
     const isAssigned = Number(o.assigned_to_id) === Number(workerId);
     // المسلمة المنسوبة بأمر ميلود تُحسب ولو سبقت إعادة تعيين الحساب،

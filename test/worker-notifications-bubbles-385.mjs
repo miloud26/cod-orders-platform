@@ -17,7 +17,7 @@ CREATE TABLE orders(id INTEGER PRIMARY KEY,customer_name TEXT,phone TEXT,product
   worked_at TEXT,confirmed_at TEXT,cancelled_at TEXT,deferred_upload_at TEXT,callback_at TEXT,
   hidden_from_table INTEGER DEFAULT 0);
 CREATE TABLE order_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER,type TEXT,from_value TEXT,to_value TEXT,actor_id INTEGER,created_at TEXT);
-CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER,code TEXT DEFAULT '');
+CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER,code TEXT DEFAULT '',status_code TEXT DEFAULT '');
 CREATE TABLE company_shipments(code TEXT PRIMARY KEY,ref_number TEXT,status_code TEXT DEFAULT '',status_name TEXT DEFAULT '',
   attempts INTEGER,company_created_at TEXT,company_updated_at TEXT,updated_at TEXT,recipient_mobile TEXT DEFAULT '');
 CREATE TABLE products(id INTEGER PRIMARY KEY,sheet_name TEXT);
@@ -60,9 +60,9 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 ok(server.indexOf('const bootWorkMonitor = workMonitorState(user);')
     < server.indexOf('notifications: listNotifications(db,user,50)'),
   'Bootstrap يقيّم المراقبة قبل قراءة الإشعارات فأول تحميل يحملها');
-ok(server.includes('notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user)')
+ok(server.includes('notifications: listNotifications(db, user, 50), notificationsTotal: countNotifications(db, user), callbacksDue: dueCallbacks(db, user)')
   && app.includes('fa(e.notifications, e.callbacksDue)')
   && app.includes('ka(e), Gt()'),
   'نبضة الحضور تحمل الإشعارات والواجهة تعرض البانر والصوت والجرس لحظيًا');
-ok(server.includes('version: 420'), 'health v420');
+ok(server.includes('version: 432'), 'health v420');
 console.log(`\n${n} فحصًا ناجحًا`);

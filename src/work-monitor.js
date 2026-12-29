@@ -255,8 +255,12 @@ export function evaluateWorkMonitor(db, {
   const orders = db.prepare(`SELECT o.*,
       (SELECT MAX(e.created_at) FROM order_events e
         WHERE e.order_id=o.id AND e.type='status' AND e.to_value=o.status) AS status_since_event,
-      EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id) AS has_shipment,
-      EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id) AS has_company_shipment,
+      EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id
+        AND COALESCE(s.status_code,'')<>'RJCT') AS has_shipment,
+      EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id
+        AND COALESCE(cs.status_code,'')<>'RJCT') AS has_company_shipment,
+      (EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id)
+       OR EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id)) AS has_any_shipment,
       COALESCE((SELECT cs.code FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id ORDER BY cs.company_created_at DESC LIMIT 1),
         (SELECT s.code FROM shipments s WHERE s.order_id=o.id AND s.code<>'' LIMIT 1), '') AS tracking_code
     FROM orders o WHERE COALESCE(o.hidden_from_table,0)=0 ORDER BY o.id ASC`).all();
@@ -271,8 +275,11 @@ export function evaluateWorkMonitor(db, {
     || (statusOf(o) === 'مؤكدة' || statusOf(o) === 'مؤكدة مؤجلة' ? iso(o.confirmed_at) : '')
     || (statusOf(o) === 'ملغاة' ? iso(o.cancelled_at) : '')
     || iso(o.updated_at) || iso(o.created_at);
-  const uploaded = (o) => statusOf(o) === 'مرفوعة لشركة التوصيل'
-    || o.status === 'تم الرفع إلى شركة التوصيل يدويًا' || o.has_shipment || o.has_company_shipment;
+  // RJCT وحيدة تعني رفضتها الشركة: ليست مرفوعة ولو حملت الحالة
+  // اسم «مرفوعة»، فتنبض فقاعتها كالمؤكدة غير المرفوعة.
+  const uploaded = (o) => o.status === 'تم الرفع إلى شركة التوصيل يدويًا'
+    || o.has_shipment || o.has_company_shipment
+    || (statusOf(o) === 'مرفوعة لشركة التوصيل' && !o.has_any_shipment);
   const visibleToUser = (o) => !user || user.role === 'admin'
     || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => Number(id) === Number(user.id));
   const result = { ...empty, priorityOrderIds: [], animatedOrderIds: [],

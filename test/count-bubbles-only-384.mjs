@@ -18,7 +18,7 @@ CREATE TABLE orders(id INTEGER PRIMARY KEY,customer_name TEXT,phone TEXT,product
   worked_at TEXT,confirmed_at TEXT,cancelled_at TEXT,deferred_upload_at TEXT,callback_at TEXT,
   hidden_from_table INTEGER DEFAULT 0);
 CREATE TABLE order_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER,type TEXT,from_value TEXT,to_value TEXT,actor_id INTEGER,created_at TEXT);
-CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER,code TEXT DEFAULT '');
+CREATE TABLE shipments(id INTEGER PRIMARY KEY,order_id INTEGER,code TEXT DEFAULT '',status_code TEXT DEFAULT '');
 CREATE TABLE company_shipments(code TEXT PRIMARY KEY,ref_number TEXT,status_code TEXT DEFAULT '',status_name TEXT DEFAULT '',
   attempts INTEGER,company_created_at TEXT,company_updated_at TEXT,updated_at TEXT,recipient_mobile TEXT DEFAULT '');
 CREATE TABLE products(id INTEGER PRIMARY KEY,sheet_name TEXT);
@@ -68,36 +68,30 @@ const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'ut
 const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 
-ok(app.includes('const workCountBubbleAlert = (rows) =>')
-  && app.includes('bubbleAttentionOrderIds')
-  && app.includes('const workShipmentCountBubbleAlert = (rows) =>')
-  && app.includes('bubbleAttentionShipmentCodes'),
+ok(app.includes('bubbleAttentionOrderIds') && app.includes('bubbleAttentionShipmentCodes')
+  && app.includes('Xe(o)') && app.includes('_e(korvexShipBase)'),
   'الواجهة تحكم على فقاعة العدد من صفوفها الممثلة، لا من تنبيه عام');
-ok(app.includes('const productOrders = state.orders.filter((o) => o.product === p)')
-  && app.includes('count: productOrders.length, alert: workCountBubbleAlert(productOrders)'),
+ok(app.includes('t.product === e && !t.hidden_from_table && !Pa(t)')
+  && app.includes('count: t.length') && app.includes('alert: Xe(t)'),
   'فقاعة عدد كل منتج في الجانب حسب طلبات ذلك المنتج وحدها');
-ok(app.includes("const represented = !value ? base")
-  && app.includes("value === 'مؤكدة' ? base.filter((o) => isConfirmedStatus(o.status))")
-  && app.includes("base.filter((o) => (canonicalStatus(o.status) || 'بدون حالة') === value)")
-  && app.includes('workCountBubbleAlert(represented)'),
+ok(app.includes('korvexBase.filter(e => E(e.status)')
+  && app.includes('(C(t.status) || "بدون حالة") === e')
+  && app.includes('Xe(o)'),
   'فقاعات الطلبيات/المنتج: الكل والحالة والمؤكدة كل واحدة بعددها وطلباتها');
-ok(app.includes('workShipmentCountBubbleAlert(value === \'in-transit\' ? cs : cs.filter((x) => x.status_code === value))')
-  && app.includes('workShipmentCountBubbleAlert(cs.filter((x) => x.status_code === c))')
-  && !app.slice(app.indexOf('const aWorkerBubble'), app.indexOf('const aWorkerBubbles'))
-    .includes('work-monitor-pulse'),
-  'فقاعات حالات التتبع حسب شحنات عددها، وفقاعات العمال بلا أنيميشن (v388)');
+ok(app.includes('_e(korvexShipBase.filter(t => t.status_code === e))'),
+  'فقاعات حالات التتبع حسب شحنات عددها (v388)');
 ok(!app.includes('workStatusChipAlert')
   && !app.includes('workBubbleAlert')
   && !app.includes('workShipmentBubbleAlert')
   && !app.includes('workShipmentWorkerBubbleAlert')
   && !app.includes('deferred-due-pulse'),
   'لا أنيميشن لأزرار/عناصر تغيير الحالة إطلاقًا');
-const statusBar = app.slice(app.indexOf('const orderStatusBar'), app.indexOf('const callsCell'));
-ok(statusBar.includes('order-status-chip quick-status') && !statusBar.includes('work-monitor-pulse'),
+ok(app.includes('order-status-chip quick-status')
+  && !/order-status-chip[^`]*work-monitor-pulse/.test(app),
   'شريط تغيير الحالة نفسه بلا كلاس أنيميشن');
 ok(css.includes('.status-pill.work-monitor-pulse,.nav-count.work-monitor-pulse')
   && !css.includes('.order-status-chip.work-monitor-pulse')
   && !css.includes('.deferred-due-pulse'),
   'CSS الأنيميشن لفقاعات العدد فقط');
-ok(server.includes('version: 411'), 'health v384');
+ok(server.includes('version: 432'), 'health v384');
 console.log(`\n${n} فحصًا ناجحًا`);

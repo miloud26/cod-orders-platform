@@ -364,6 +364,13 @@ export function listNotifications(db,user,limit=100){
   return db.prepare(`SELECT * FROM notifications WHERE ${scope.sql}${hiddenSql} AND read_at IS NULL
     ORDER BY id DESC LIMIT ?`).all(...scope.args,...hidden,Math.min(200,limit));
 }
+export function countNotifications(db,user){
+  ensureCrmTables(db); const scope=notificationScope(db,user);
+  const hidden=[...SYSTEM_NOTIFICATION_TYPES,'order_status','company_announcement'];
+  const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
+  return db.prepare(`SELECT COUNT(*) n FROM notifications WHERE ${scope.sql}${hiddenSql} AND read_at IS NULL`)
+    .get(...scope.args,...hidden).n;
+}
 export function markNotificationsRead(db,user,ids=null){
   ensureCrmTables(db); const scope=notificationScope(db,user);
   // تنبيهات النظام محجوبة أصلًا؛ قراءة الكل لا تمسّها ولا تُحسب
@@ -395,7 +402,7 @@ export function markNotificationsRead(db,user,ids=null){
       .run(...rows.map((r)=>r.id)).changes;
   };
   const cols='id,dedupe_key,member_keys,telegram_group,telegram_member_ids';
-  if(Array.isArray(ids)&&ids.length){
+  if(Array.isArray(ids)){ if(!ids.length)return 0;
     const q=ids.map(()=>'?').join(',');
     const rows=db.prepare(`SELECT ${cols} FROM notifications
       WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
@@ -425,6 +432,12 @@ export async function sendTelegramNotification(text,env=process.env,chatIdOverri
     let {r,payload,description}=await send({chat_id:chatId,text:html,parse_mode:'HTML',link_preview_options:{is_disabled:true}});
     if(!r.ok&&r.status===400&&/parse|entit/i.test(description))
       ({r,payload,description}=await send({chat_id:chatId,text:plain(html).slice(0,3900),link_preview_options:{is_disabled:true}}));
+    // v433: فشل عابر (شبكة/5xx/429) يُعاد حتى 3 مرات بانتظار قصير؛
+    // الحظر 403 لا يُعاد. الفاشل لا يضيع بصمت.
+    for(let attempt=0;attempt<3&&!r.ok&&r.status!==403&&r.status!==400;attempt++){
+      await new Promise((res)=>setTimeout(res,800*(attempt+1)));
+      ({r,payload,description}=await send({chat_id:chatId,text:html,parse_mode:'HTML',link_preview_options:{is_disabled:true}}));
+    }
     return {configured:true,sent:r.ok&&payload?.ok!==false,status:r.status,chatId,
       blocked:r.status===403||/blocked|deactivated|chat not found/i.test(description),
       reason:r.ok?'':(description||`Telegram HTTP ${r.status}`)};
@@ -550,7 +563,8 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
     .filter((o)=>!fromDay||String(o.day||String(o.created_at||'').slice(0,10))>=fromDay)
     .filter((o)=>String(o.id)===idQuery
       ||hit(o.customer_name,o.phone,o.product,o.status,o.wilaya,o.commune,o.subzone_name,o.notes,o.order_notes,o.variant))
-    .slice(0,100);
+  ;
+  const ordersTotal=orders.length; orders=orders.slice(0,100);
   const localCodeOrder=new Map();
   try{for(const r of db.prepare('SELECT order_id,code FROM shipments').all())
     if(r.code&&r.order_id)localCodeOrder.set(String(r.code).toUpperCase(),Number(r.order_id));}catch{}
@@ -574,8 +588,9 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
   let company=[];try{company=db.prepare(`SELECT code,ref_number,status_code,status_name,recipient_name,recipient_mobile,recipient_zone,recipient_subzone,sheet_product_name,description,company_created_at,updated_at
     FROM company_shipments ORDER BY updated_at DESC`).all()
     .filter((x)=>!orderIds||orderIds.has(Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number||''))?.[1] || 0))||scopedCodes.has(x.code)||orderIds.has(linkedOrderId(x)))
-    .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code))
-    .slice(0,100);}catch{}
+    .filter((x)=>hit(x.code,x.ref_number,x.recipient_name,x.recipient_mobile,x.recipient_zone,x.recipient_subzone,x.sheet_product_name,x.description,x.status_name,x.status_code));
+  }catch{}
+  const companyTotal=company.length; company=company.slice(0,100);
   const byId=new Map(orders.map(o=>[o.id,o]));
   // نفس الطلب حرفيًا نتيجة واحدة سطر واحد: شحنة الشركة المربوطة
   // بطلبية (مرجع ORD، أو كود شحنة محلية، أو هاتف+منتج وحيد لا لبس
@@ -602,8 +617,10 @@ export function searchCrm(db,q,{orderIds=null,fromDay=''}={}){
     if(id&&orderIds&&!orderIds.has(id))continue;
     standalone.push(s);
   }
-  let result=[...byId.values()].slice(0,100);
-  return {orders:result,companyShipments:standalone};
+  let all=[...byId.values()]; let result=all.slice(0,100);
+  return {orders:result,companyShipments:standalone,
+    totals:{orders:Math.max(ordersTotal,all.length),company:companyTotal},
+    truncated:ordersTotal>100||all.length>100||companyTotal>100};
 }
 
 function automationLog(db,ruleKey,entity,entityId,action,details,dedupeKey){

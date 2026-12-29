@@ -5,6 +5,7 @@
 // بصورها وأسعارها ووصفها، بلا رابط Apps Script القديم)؛
 // والمستخدم الجديد يبدأ بمتجر فارغ قابل للإعداد.
 import seedProducts from './store-seed.json' with { type: 'json' };
+import canonicalZones from './canonical-zones.json' with { type: 'json' };
 
 export const STORE_SETTING_KEYS = [
   'storeName', 'storeDescription', 'storeTagline', 'storeLogo',
@@ -175,8 +176,13 @@ export function storeData(db, getSetting, { publicOnly = false } = {}) {
   const imgs = productImages(db, rows.map((r) => r.id));
   const products = rows.map((r) => storeProductRow(r,
     imgs.gallery.get(r.id) || [], imgs.desc.get(r.id) || []));
-  return { settings: storeSettings(db, getSetting), categories, products,
-    zoneFees: storeZoneFees(db) };
+  const settings = storeSettings(db, getSetting);
+  // v433: رابط الشيت وإعدادات داخلية لا تخرج في رد المتجر العام.
+  if (publicOnly) {
+    delete settings.storeSheetUrl;
+    delete settings.storeSheetDisabled;
+  }
+  return { settings, categories, products, zoneFees: storeZoneFees(db) };
 }
 
 const cleanList = (v) => (Array.isArray(v) ? v : String(v || '').split(/[-,،\n]/))
@@ -299,12 +305,21 @@ export function saveStoreShipping(db, body, setSetting) {
   const up = db.prepare(`INSERT INTO store_zone_fees(zone_id, fee, updated_at)
     VALUES(?,?,?) ON CONFLICT(zone_id) DO UPDATE SET fee=excluded.fee,
     updated_at=excluded.updated_at`);
+  const del = db.prepare('DELETE FROM store_zone_fees WHERE zone_id=?');
+  const zoneDefaults = new Map((canonicalZones.libya?.zones || [])
+    .map((z) => [z.canonicalId, z]));
   for (const f of fees) {
     const zoneId = Math.floor(Number(f.zoneId)), fee = Number(f.fee);
     if (!zoneId || !Number.isFinite(fee) || fee < 0 || fee > 10000) {
       throw Object.assign(new Error('سعر توصيل غير صالح لإحدى المناطق'), { status: 400 });
     }
-    up.run(zoneId, fee, now());
+    // v433: حفظ بلا تغيير لا يسطّح أسعار الفرعيات المختلفة؛ سعر
+    // يساوي افتراضي المنطقة يمسح التجاوز فيبقى كل فرعي بسعره.
+    const zone = zoneDefaults.get(zoneId);
+    const subFees = new Set((zone?.subzones || []).map((sz) => Number(sz.currentFee)));
+    if (zone && subFees.size > 1 && fee === Number(zone.subzones[0]?.currentFee)) {
+      del.run(zoneId);
+    } else up.run(zoneId, fee, now());
   }
   setSetting(db, 'storeDeliveryHome', home ? '1' : '0');
   setSetting(db, 'storeDeliveryOffice', office ? '1' : '0');
