@@ -1542,7 +1542,7 @@ const isConfirmation = (user) => user?.role === 'confirmation';
 const pickFields = (row, fields) => Object.fromEntries(
   fields.filter((f) => row && row[f] !== undefined).map((f) => [f, row[f]]));
 const CONFIRMATION_SHIPMENT_FIELDS = [
-  'id', 'order_id', 'assigned_to_id', 'code', 'ref_number', 'service_id', 'service_name',
+  'id', 'order_id', 'assigned_to_id', 'assigned_worker', 'code', 'ref_number', 'service_id', 'service_name',
   'zone_id', 'subzone_id', 'zone_name', 'subzone_name', 'status_code',
   'status_name', 'tracking_url', 'sku', 'sheet_product_name', 'variant_name',
   'variant_sku', 'variant_partial', 'description', 'recipient_name',
@@ -1593,7 +1593,36 @@ const shipmentPiecesCount = (row) => {
   if (fromProducts > 0) return Math.round(fromProducts);
   return Number(raw?.piecesCount) > 0 ? Math.round(Number(raw.piecesCount)) : null;
 };
-const shipmentsForUser = (user, rows) => (rows || []).map((row) => {
+// v441 ميلود: معلومات عامل التأكيد تصل مع الطلبية/الشحنة نفسها
+// (الاسم والمعرف واسم المستخدم والحالة)، فلا تختفي إن فرغت قائمة
+// العمال في الواجهة أثناء تحديث صامت أو غاب العامل عنها لأي سبب.
+const confirmationWorkerInfoMap = () => {
+  try {
+    return new Map(db.prepare(`SELECT id, username, full_name, person_code, worker_code, active
+      FROM users WHERE role='confirmation'
+        AND (workspace_id IS NULL OR workspace_id=?) ORDER BY id`)
+      .all(activeWorkspaceId)
+      .map((w) => [Number(w.id), { id: w.id, username: w.username || '',
+        fullName: w.full_name || '', displayName: displayName(w),
+        personCode: w.person_code || w.worker_code || '', active: !!w.active }]));
+  } catch { return new Map(); }
+};
+const attachConfirmationWorker = (rows, infoMap = confirmationWorkerInfoMap()) =>
+  (rows || []).map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    let workerId = Number(row.assigned_to_id || row.worked_by_id || row.confirmed_by_id || 0);
+    if (!workerId && row.order_id) {
+      try {
+        const o = db.prepare('SELECT assigned_to_id, worked_by_id, confirmed_by_id FROM orders WHERE id=?')
+          .get(row.order_id);
+        workerId = Number(o?.assigned_to_id || o?.worked_by_id || o?.confirmed_by_id || 0);
+        if (workerId && row.assigned_to_id == null) row = { ...row, assigned_to_id: workerId };
+      } catch { /* بلا طلبية مرتبطة لا معلومة عامل */ }
+    }
+    const info = workerId ? infoMap.get(workerId) : null;
+    return info ? { ...row, assigned_worker: info } : row;
+  });
+const shipmentsForUser = (user, rows) => attachConfirmationWorker(rows || []).map((row) => {
   // الخام والتفاصيل والهيستوري في قاعدة البيانات فقط؛ bootstrap يحمل
   // عدد القطع المستخرج وحده، فلا ميغابايتات raw مع كل تحميل/تحديث صامت.
   const { raw_json, detail_raw_json, history_raw_json, ...clean } = row || {};
@@ -1930,7 +1959,7 @@ const stripNulls = (row) => Object.fromEntries(
 // شكل طلبية bootstrap نفسه حرفيًا لكل صفحة، فلا فرق بين الصفحة
 // الأولى وبقية الصفحات في أي حقل أو صلاحية.
 const shapeOrdersForUser = (rows, user) =>
-  attachOrderRisk(db, attachPhoneProfiles(rows, user), user).map((row) => {
+  attachConfirmationWorker(attachOrderRisk(db, attachPhoneProfiles(rows, user), user)).map((row) => {
     const { sheet_data, dedupe_key, ...o } = row;
     if (isConfirmation(user)) for (const f of ['assignment_source','worked_by_id','worked_at','confirmed_by_id']) delete o[f];
     return stripNulls(o);
@@ -4517,7 +4546,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 440 });
+      return sendJson(res, 200, { ok: true, version: 441 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -6249,7 +6278,7 @@ const server = createServer(async (req, res) => {
         channels: isConfirmation(user) ? [] : publicChannels(),
         payouts: user.role === 'admin' ? allPayouts(true) : [],
         companyLastSyncAt: getSetting(db, 'companyShipmentsLastSyncAt') || null,
-        workers: ['admin','confirmation'].includes(user.role) ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id").all().map((w) => isConfirmation(user) ? publicPerson({ id: w.id, username: w.username, full_name: w.full_name, person_code: w.person_code, worker_code: w.worker_code, active: w.active }) : publicPerson(w)) : [],
+        workers: ['admin','confirmation'].includes(user.role) ? db.prepare("SELECT id,username,full_name,person_code,worker_code,active,product_assignment_enabled,assigned_product,assigned_products,daily_cap FROM users WHERE role='confirmation' AND (workspace_id IS NULL OR workspace_id=?) ORDER BY id").all(activeWorkspaceId).map((w) => isConfirmation(user) ? publicPerson({ id: w.id, username: w.username, full_name: w.full_name, person_code: w.person_code, worker_code: w.worker_code, active: w.active }) : publicPerson(w)) : [],
         notifications: listNotifications(db,user,50), notificationsTotal: countNotifications(db,user), callbacksDue: dueCallbacks(db,user),
         workMonitor: bootWorkMonitor,
         // فروقات المالية حُذفت من الواجهة، فلا تُحسب ولا تُرسل مع كل تحميل
@@ -7622,7 +7651,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 440,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 441,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
