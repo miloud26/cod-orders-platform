@@ -3000,3 +3000,8 @@ body.store-dashboard-mode .drovia-current-page{display:none}
 body.store-dashboard-mode #main{width:100%}
 body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
 .store-account{padding:0 4px 10px}
+
+.store-nav-group{font-size:12px;font-weight:800;color:var(--muted,#64748b);padding:14px 12px 4px}
+.store-topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px}
+.store-topbar h2{margin:0;font-size:20px;color:var(--ink)}
+.store-topbar-actions{margin-inline-start:auto;display:flex;gap:8px}
