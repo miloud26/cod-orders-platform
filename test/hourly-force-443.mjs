@@ -10,7 +10,7 @@ const server = read('server.js');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health v450', (server.match(/version: 450/g) || []).length === 2);
+check('health v451', (server.match(/version: 451/g) || []).length === 2);
 check('كل ساعة حرفيًا', app.includes('Date.now() - korvexHourlyAt < 36e5'));
 check('فحص كل دقيقة ومع العودة للتبويب والتركيز',
   app.includes('setInterval(korvexHourlyForce, 6e4)')
@@ -34,7 +34,7 @@ check('لا إعادة تحميل صفحة في التحديث الساعي',
   !app.slice(app.indexOf('korvexHourlyForce')).includes('location.reload'));
 check('الحزمة المنشورة تحمل النظام',
   read('public', 'app.js').includes('36e5')
-  && read('public', 'index.html').includes('/app.js?v=450'));
+  && read('public', 'index.html').includes('/app.js?v=451'));
 
 console.log(`hourly-force-443: ${n - bad}/${n}`);
 if (bad) process.exit(1);

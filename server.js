@@ -775,8 +775,16 @@ function reopenDb(version = 0) {
 // التعديلات تفرض الفحص (maxAgeMs=0) حتى لا تُبنى على نسخة قديمة،
 // والقراءات والمؤقّتات تقبل فحصًا عمره ثوانٍ فلا تتزاحم على القفل.
 let lastTursoSyncCheckAt = 0;
+// v451 ميلود: نسخة خادم تفرّعت (تعديل محلي فشل نسخه الدائم) لا
+// تخدم الطلبيات ولا تنسخ فرعها فوق Turso أبدًا: تعود لحقيقة Turso
+// فورًا، وإن تعذرت الاستعادة تبقى معزولة 503 حتى تنجح.
+let dbForkQuarantine = false;
 async function syncDbFromTurso(maxAgeMs = 0) {
   if (!tursoConfigured()) return null;
+  if (dbForkQuarantine && !(await recoverForkedInstance())) {
+    return { ok: false, status: 'error', restored: false,
+      error: 'نسخة خادم متفرعة معزولة حتى تعود لحقيقة Turso' };
+  }
   // v431: الفحص المهدّأ لا يفكك قاعدة المستأجر ولا يعيد بناءها.
   if (maxAgeMs > 0 && Date.now() - lastTursoSyncCheckAt < maxAgeMs) return null;
   // v436: المستأجر يُحفظ ويبقى مفتوحًا أثناء الفحص؛ إغلاقه وإعادة
@@ -804,6 +812,10 @@ async function backupDb() {
   // القرص، والحفظ للرئيسية دوري/عند التبديل/الإغلاق. مع Turso
   // الحفظ قبل النسخ إلزامي كما كان حرفيًا.
   if (!tursoConfigured()) return null;
+  if (dbForkQuarantine && !(await recoverForkedInstance())) {
+    return { ok: false, status: 'error', restored: false,
+      error: 'نسخة خادم متفرعة معزولة حتى تعود لحقيقة Turso' };
+  }
   if (keepTenantId) { persistActiveWorkspace(); db = mainDb; }
   ensureWorkspaceRegistry();
   // إصدار القاعدة الرئيسية يُرفع هنا دائمًا قبل النسخ: تعديلات مساحة
@@ -822,6 +834,31 @@ async function backupDb() {
       String(result.error || 'خطأ غير معروف').slice(0, 300));
   }
   return result;
+}
+// v451: إعادة النسخة المتفرعة لحقيقة Turso: الفرع يُحفظ كجيل تعارض
+// في history (لا يضيع بصمت) وتُركّب نسخة Turso، ثم تُعاد فتح
+// القاعدة والمستأجر من الحقيقة. فشلها = عزل 503 حتى تنجح.
+async function recoverForkedInstance() {
+  if (!tursoConfigured()) { dbForkQuarantine = false; return true; }
+  try {
+    const r = await tursoRestoreDetailed(DB_PATH);
+    if (r.restored || r.action === 'current') {
+      reopenDb(r.version || 0);
+      dbForkQuarantine = false;
+      lastTursoSyncCheckAt = Date.now();
+      return true;
+    }
+    if (r.action === 'no-meta') {
+      // لا حقيقة دائمة بعد أصلًا: المحلي هو النسخة الوحيدة، لا عزل
+      dbForkQuarantine = false;
+      return true;
+    }
+    console.warn('تعذرت إعادة النسخة المتفرعة لحقيقة Turso:', String(r.error || r.status).slice(0, 300));
+  } catch (e) {
+    console.warn('تعذرت إعادة النسخة المتفرعة لحقيقة Turso:', e.message);
+  }
+  dbForkQuarantine = true;
+  return false;
 }
 // قفل داخل العملية: لا تتداخل طلبات/مزامنة قنوات أثناء فحص الإصدار أو
 // الاستعادة أو النسخ، فلا يُستخدم مقبض قاعدة أُغلق واستُبدل ملفه.
@@ -2092,6 +2129,15 @@ function orderCarrierShipment(orderId) {
       .get(`ORD-${orderId}`) || null;
   } catch { return null; }
 }
+// v451 ميلود: «مرفوع مسبقًا» نجاح متحقق لا فشل — انقطاع أثناء رفع
+// جماعي كان يبلّغ المرفوعة فعلًا فاشلة عند إعادة الرفع. الخطأ يحمل
+// العلامة وكود الشحنة الموجودة، والرفع الجماعي يعيده ناجحًا بعلامة.
+function alreadyUploadedError(orderId) {
+  const existing = orderCarrierShipment(orderId);
+  return Object.assign(
+    httpError(409, `الطلب ${orderId} مرفوع مسبقًا لشركة التوصيل`),
+    { alreadyUploaded: true, code: existing?.code || '' });
+}
 function ensureShipmentAttempts() {
   db.exec(`CREATE TABLE IF NOT EXISTS shipment_attempts (
     order_id INTEGER PRIMARY KEY, ref_number TEXT NOT NULL,
@@ -2184,7 +2230,7 @@ async function shipOrderAlmayar(order, params, actor, lockHooks = null) {
     throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
   }
   if (orderCarrierShipment(order.id)) {
-    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+    throw alreadyUploadedError(order.id);
   }
   ensureShipmentAttempts();
   if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
@@ -2193,7 +2239,7 @@ async function shipOrderAlmayar(order, params, actor, lockHooks = null) {
       try { await syncCompanyShipments(actor, { lockHooks }); } catch { /* */ }
     }
     if (orderCarrierShipment(order.id)) {
-      throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+      throw alreadyUploadedError(order.id);
     }
     if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
       throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة غامضة — لا تعيد الرفع لشركة أخرى، زامِن الشركات لحسمها بمرجع ORD-${order.id}`);
@@ -2474,7 +2520,7 @@ async function shipOrderInner(order, params, actor, lockHooks = null) {
     throw httpError(409, `الطلب ${order.id} مُعلّم «${MANUAL_UPLOADED_STATUS}» — غيّر حالته إلى مؤكدة أولًا إن أردت رفعه من المنصة`);
   }
   if (orderCarrierShipment(order.id)) {
-    throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+    throw alreadyUploadedError(order.id);
   }
   ensureShipmentAttempts();
   let priorAttempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?').get(order.id);
@@ -2503,7 +2549,7 @@ async function shipOrderInner(order, params, actor, lockHooks = null) {
       throw httpError(502, `الطلب ${order.id}: تعذر حسم محاولة الرفع السابقة بمزامنة شركة التوصيل — لا تعيد الرفع حتى تنجح المزامنة بمرجع ORD-${order.id}`);
     }
     if (orderCarrierShipment(order.id)) {
-      throw httpError(409, `الطلب ${order.id} مرفوع مسبقًا لشركة التوصيل`);
+      throw alreadyUploadedError(order.id);
     }
     if (db.prepare('SELECT order_id FROM shipment_attempts WHERE order_id=?').get(order.id)) {
       throw httpError(409, `الطلب ${order.id}: محاولة رفع سابقة غامضة عند شركة التوصيل — لا تعيد الرفع، زامِن الشركة أولًا لحسمها بمرجع ORD-${order.id}`);
@@ -4752,7 +4798,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 450 });
+      return sendJson(res, 200, { ok: true, version: 451 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4911,6 +4957,12 @@ const server = createServer(async (req, res) => {
     // فحص Turso مهدّأ (5-10 ثوانٍ) كان يجعل نسخة خادم قديمة تخدم
     // الخانات وتعيد إنشاء إشعار قُرئ وحُذف في نسخة أخرى. القراءات
     // الحاملة للأرقام/الإشعارات مزامنة فورية دائمًا كقراءات المتجر.
+    // v451: نسخة متفرعة معزولة لا تخدم أي API حتى تعود لحقيقة
+    // Turso؛ محاولة الاستعادة عند كل طلب، والفشل 503 صريح بدل
+    // جدول/أرقام من فرع لا يعرفه الخادم الدائم.
+    if (dbForkQuarantine && !(await recoverForkedInstance())) {
+      return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
+    }
     let preSyncResult = null;
     if (path === '/api/presence' || path === '/api/bootstrap'
       || path === '/api/crm/notifications' || path === '/api/orders/page'
@@ -5023,11 +5075,23 @@ const server = createServer(async (req, res) => {
             // يقدّم الطلب التالي بيانات قبل التعديل مهما كان مصدره.
             invalidateBootstrapCache(requestWorkspaceId);
             bumpDbVersion(db);
-            const backupResult = await backupDb();
+            let backupResult = await backupDb();
+            if (backupResult && !backupResult.ok && !backupResult.restored) {
+              // v451: إعادة نسخ واحدة للعابر؛ فإن بقي الفشل فالنسخة
+              // متفرعة: تعود لحقيقة Turso قبل الرد أو تُعزل 503،
+              // فلا يبقى التعديل المرفوض حيًا فيها يظهر في الجدول
+              // بينما نسخة أخرى تقول «غير موجودة عند الخادم»، ولا
+              // يُنسخ فرعها لاحقًا فوق الحقيقة فيُحيي المحذوفة.
+              backupResult = await backupDb();
+              if (backupResult && !backupResult.ok && !backupResult.restored) {
+                dbForkQuarantine = true;
+                await recoverForkedInstance();
+              }
+            }
             if (backupResult && !backupResult.ok && isMutationRequest
               && (capturedStatus ?? res.statusCode) >= 200 && (capturedStatus ?? res.statusCode) < 300) {
-              // لا نجاح قبل ثبوت الحفظ الدائم: التعديل محلي فقط
-              // الآن، والرد يقول ذلك صراحة بدل نجاح كاذب.
+              // لا نجاح قبل ثبوت الحفظ الدائم: التعديل لم يُعتمد،
+              // والرد يقول ذلك صراحة بدل نجاح كاذب.
               capturedStatus = 503;
               capturedHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
               pendingHeaders.delete('set-cookie');
@@ -7916,6 +7980,11 @@ const server = createServer(async (req, res) => {
             try { markWorked(db, order.id, user, 'مؤكدة'); } catch { /* جانبي */ }
             results.push({ orderId: id, ok: true, code: shipment.code });
           } catch (e) {
+            if (e.alreadyUploaded) {
+              // v451: مرفوعة فعلًا = نجاح متحقق بعلامة، لا فشل كاذب
+              results.push({ orderId: id, ok: true, alreadyUploaded: true, code: e.code || '' });
+              continue;
+            }
             if (!e.status || e.status >= 500 && e.status !== 502) console.error(`خطأ رفع جماعي للطلب ${id}:`, e);
             results.push({ orderId: id, ok: false,
               error: (!e.status || e.status === 500)
@@ -7977,7 +8046,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 450,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 451,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

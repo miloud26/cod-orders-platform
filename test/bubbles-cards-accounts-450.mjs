@@ -91,7 +91,7 @@ ok(server.includes('const today = algiersToday()') && server.includes('algiersDa
   'مبيعات المتجر «اليوم» واليومي بتوقيت Africa/Algiers');
 ok(server.includes("'X-Export-Truncated'") && server.includes('normalizeStoredDay(o.day) || algiersDayOf(o.created_at)'),
   'تصدير الفلتر يعلن الاقتطاع ويسقط لـcreated_at عند غياب day');
-ok((server.match(/version: 450/g) || []).length === 2, 'النسخة 450');
+ok((server.match(/version: 451/g) || []).length === 2, 'النسخة 451');
 
 // وظيفي: خادم وهمي + Meta وهمي
 const PORT = 3450, MPORT = 3451, BASE = `http://localhost:${PORT}`;

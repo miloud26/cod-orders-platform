@@ -16,9 +16,9 @@ const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 
-ok(app.includes('korvexGoneOrders:') && app.includes('sessionStorage.setItem(korvexGoneKey'),
-  'المحذوفة محفوظة عبر رفراش الصفحة لا في الذاكرة فقط');
-ok(app.includes('korvexHiddenOrders:') && app.includes('korvexApplyGoneHidden'),
+ok(app.includes('korvexLoadGuard(korvexIdentity)') && app.includes('localStorage.setItem(korvexGuardKey("Gone")'),
+  'المحذوفة محفوظة دائمًا مربوطة بالحساب لا في الذاكرة ولا الجلسة فقط');
+ok(app.includes('korvexGuardKey("Hidden")') && app.includes('korvexApplyGoneHidden'),
   'المخفية تُفرض على جلب قديم حتى يؤكد الخادم علمها');
 ok(server.includes('تعذر التأكد من أحدث البيانات الآن'),
   'نسخة خادم فشل فحص Turso عندها لا تخدم طلبيات قديمة');
@@ -77,7 +77,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('admin', '/api/health');
-  ok(r.data.version === 450, 'النسخة 450');
+  ok(r.data.version === 451, 'النسخة 451');
   r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');

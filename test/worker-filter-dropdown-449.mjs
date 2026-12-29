@@ -15,7 +15,7 @@ const check = (name, ok, extra = '') => {
   if (!ok) fails++;
 };
 
-check('النسخة 450', (server.match(/version: 450/g) || []).length === 2);
+check('النسخة 451', (server.match(/version: 451/g) || []).length === 2);
 
 // ترتيب الخانات في الطلبيات: عامل، بحث عام، منتج، منطقة
 const gridAt = app.indexOf('korvex-top-search-grid');

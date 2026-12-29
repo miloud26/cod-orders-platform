@@ -83,6 +83,6 @@ check('Wa يرفض اليوم الفاسد المستحيل', Wa(`${y}-02-31`, '
 check('x يبدل الفاسد القابل', x(six[0]) === today, String(x(six[0])));
 
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
-check('health v450', (server.match(/version: 450/g) || []).length === 2);
+check('health v451', (server.match(/version: 451/g) || []).length === 2);
 if (failures) { console.error(`\n${failures} فشل`); process.exit(1); }
 console.log('\nكلها ناجحة');
