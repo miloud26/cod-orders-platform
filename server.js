@@ -4346,7 +4346,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 433 });
+      return sendJson(res, 200, { ok: true, version: 434 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4498,7 +4498,13 @@ const server = createServer(async (req, res) => {
     // فحص إصدار Turso عند كل تعديل فعلي، وللقراءة مرة كل 30 ثانية كحد
     // أقصى، والنبضة بلا فحص إطلاقًا (لا تعدّل إلا آخر ظهور، ونسخها
     // مستثنى أصلًا): كانت كل نبضة/قراءة تمسك القفل برحلة Turso كاملة.
-    if (path === '/api/presence') await syncDbFromTurso(5000);
+    // v434 ميلود: أرقام لا تُحدّث وإشعارات مقروءة تعود بعد الرفراش —
+    // فحص Turso مهدّأ (5-10 ثوانٍ) كان يجعل نسخة خادم قديمة تخدم
+    // الخانات وتعيد إنشاء إشعار قُرئ وحُذف في نسخة أخرى. القراءات
+    // الحاملة للأرقام/الإشعارات مزامنة فورية دائمًا كقراءات المتجر.
+    if (path === '/api/presence' || path === '/api/bootstrap'
+      || path === '/api/crm/notifications' || path === '/api/orders/page'
+      || path === '/api/shipments/page') await syncDbFromTurso();
     // v426: قراءات المتجر ولوحته مزامنة فورية دائمًا؛ فحص عمره 30 ثانية
     // كان يجعل منتجًا أُضيف للتو يختفي من القائمة والمتجر حتى تحديثات
     // متكررة، لأن نسخة خادم أخرى تخدم قاعدة قبل الإضافة.
@@ -4543,6 +4549,7 @@ const server = createServer(async (req, res) => {
     // إلى Turso ولا يفرّغ كاش bootstrap قبل الرد؛ الختم وحده إن ضاع
     // بموت النسخة يعني سحبًا مستحقًا أبكر، لا ضياع بيانات أبدًا.
     let metadataOnlyChange = false;
+    let presenceDurableChange = false;
     // v431: تعديل تحقق المعالج نفسه من بقائه بعد النسخ الدائم؛
     // لا نسخ ثانٍ في نهاية الرد إن لم يتغير شيء بعده، فلا تعارض
     // متأخر يمحو منتجًا قيل عنه «حُفظ».
@@ -4556,7 +4563,7 @@ const server = createServer(async (req, res) => {
           const alreadyDurable = durableAtChanges !== null
             && totalChanges(db) === durableAtChanges
             && totalChanges(mainDb) === durableAtMainChanges;
-          if (path !== '/api/presence' && path !== '/api/login' && path !== '/api/logout' && !metadataOnlyChange && !alreadyDurable && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
+          if ((path !== '/api/presence' || presenceDurableChange) && path !== '/api/login' && path !== '/api/logout' && !metadataOnlyChange && !alreadyDurable && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
             // أي تعديل فعلي يفرّغ كاش bootstrap قبل خروج الرد، فلا
             // يقدّم الطلب التالي بيانات قبل التعديل مهما كان مصدره.
             invalidateBootstrapCache(requestWorkspaceId);
@@ -5937,7 +5944,7 @@ const server = createServer(async (req, res) => {
         ? [...new Set(body.ids.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : [];
       if (ids && ids.length > 500) return fail(res, 400, 'معرفات إشعارات كثيرة جدًا');
       const read = markNotificationsRead(db,user,ids);
-      return sendJson(res,200,{ok:true,read,remaining:listNotifications(db,user,1).length});
+      return sendJson(res,200,{ok:true,read,remaining:countNotifications(db,user)});
     }
     if (path === '/api/crm/finance-discrepancies' && req.method === 'GET') {
       if (!need('admin')) return;
@@ -6904,13 +6911,17 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'حدّد طلبات أولًا: التصدير للمحددة فقط، ولا يُصدَّر الكل دون تحديد');
         }
         const byId = new Map(allOrders().map((o) => [o.id, o]));
+        // v434 ميلود: تحديد فيه طلبية حُذفت (من تبويب/عامل آخر) كان
+        // يفشل التصدير كله. يُصدَّر الموجود فعلًا ويُعلن العدد الحقيقي
+        // والمفقود في الترويسات، والفشل فقط إن لم يوجد أي محدد.
         const missing = ids.filter((id) => !byId.has(id));
-        if (missing.length) {
-          return fail(res, 400, `طلبات محددة غير موجودة: ${missing.join(', ')} — لم يُصدَّر شيء`);
+        const orders = ids.filter((id) => byId.has(id)).map((id) => byId.get(id));
+        if (!orders.length) {
+          return fail(res, 400, 'الطلبات المحددة لم تعد موجودة — حدّث الصفحة وحدّد من جديد');
         }
-        const orders = ids.map((id) => byId.get(id));
-        logAudit(user, 'تصدير', 'orders', ids.join(','), `تصدير ${ids.length} طلبية محددة`);
-        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"' });
+        logAudit(user, 'تصدير', 'orders', orders.map((o) => o.id).join(','), `تصدير ${orders.length} طلبية محددة${missing.length ? ` (تخطي ${missing.length} محذوفة)` : ''}`);
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"',
+          'X-Exported-Count': String(orders.length), 'X-Missing-Count': String(missing.length) });
         return res.end(ordersToCsv(orders));
       }
       const product = url.searchParams.get('product') || '';
@@ -7278,11 +7289,15 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
+      const notifCountBeforePresence = countNotifications(db, user);
       // النبضة كل 15 ثانية تحمل الإشعارات نفسها بعد تقييم المراقبة:
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 433,
+      // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
+      // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
+      if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 434,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
