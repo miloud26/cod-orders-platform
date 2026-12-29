@@ -16,7 +16,7 @@ const hourly = read('frontend-src', 'cache-hourly.js');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health+presence v438', (server.match(/version: 438/g) || []).length === 2);
+check('health+presence v443', (server.match(/version: 443/g) || []).length === 2);
 
 // --- منطق البصمات الفعلي المستخرج من app.js ---
 const helpers = app.slice(app.indexOf('const korvexWorkMonitorSig'),
@@ -51,7 +51,7 @@ check('بصمة bootstrap بلا dbVersion وبلا workMonitor خام',
   !app.includes('K.notificationsTotal ?? "", n.dbVersion')
   && app.includes('JSON.stringify(K.settings), korvexWorkMonitorSig(K.workMonitor),'));
 check('بصمة متطابقة: استعادة الطلبيات الكاملة بلا رسم',
-  app.includes('korvexPrevOrders.length > K.orders.length && (K.orders = korvexPrevOrders);')
+  app.includes('korvexPrevOrders.length <= (n.ordersPage?.total ?? 0) && (K.orders = korvexPrevOrders.filter(e => !korvexGoneOrders.has(e.id)))')
   && app.includes('korvexPrevRowsSig = {'));
 
 // --- اكتمال جمع الصفحات لا يرسم بنفس البيانات ---
@@ -92,8 +92,8 @@ check('إعادتا تحميل مقصودتان فقط: إصدار أحدث + ت
 
 // --- الحزمة المنشورة تحمل الإصلاح ---
 const pub = read('public', 'index.html');
-check('public مختوم v438', pub.includes('/app.js?v=438') && pub.includes('/cache-hourly.js?v=438'));
-check('public sw v438', read('public', 'sw.js').includes('korvex-shell-v438'));
+check('public مختوم v443', pub.includes('/app.js?v=443') && pub.includes('/cache-hourly.js?v=443'));
+check('public sw v443', read('public', 'sw.js').includes('korvex-shell-v443'));
 
 console.log(`random-refresh-438: ${n - bad}/${n}`);
 if (bad) process.exit(1);
