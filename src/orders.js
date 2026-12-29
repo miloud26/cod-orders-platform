@@ -1045,12 +1045,20 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const poolRows = (() => {
     if (orders.length > 2000) return db.prepare('SELECT * FROM orders ORDER BY id ASC').all();
     const variants = new Set();
+    const digitForms = new Set();
     const arabic = (s) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
     for (const o of orders) {
       if (o.phone) variants.add(String(o.phone).trim());
       const d = phoneMatchKey(o.phone);
-      if (d) for (const v of [d, '0' + d, '+218' + d, '00218' + d, '218' + d, arabic('0' + d)])
-        variants.add(v);
+      if (d) {
+        for (const v of [d, '0' + d, '+218' + d, '00218' + d, '218' + d,
+          arabic(d), arabic('0' + d), arabic('218' + d)])
+          variants.add(v);
+        // v437: هاتف مخزن بمسافات/شرطات كان يفلت من التجميع
+        // المستهدف فيدخل مكررًا عند سحب الشيت؛ المطابقة بالأرقام
+        // وحدها بعد نزع الفواصل من العمود نفسه.
+        for (const v of [d, '0' + d, '218' + d, '00218' + d]) digitForms.add(v);
+      }
     }
     const byId = new Map();
     const list = [...variants];
@@ -1060,16 +1068,27 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         `SELECT * FROM orders WHERE phone IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
         .all(...chunk)) byId.set(e.id, e);
     }
+    const digits = [...digitForms];
+    const phoneDigitsSql = `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      COALESCE(phone,''),' ',''),'-',''),'+',''),'(',''),')','')`;
+    for (let i = 0; i < digits.length; i += 400) {
+      const chunk = digits.slice(i, i + 400);
+      for (const e of db.prepare(
+        `SELECT * FROM orders WHERE ${phoneDigitsSql} IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
+        .all(...chunk)) byId.set(e.id, e);
+    }
     // الناقصة الهوية: مرشحوها بنفس الاسم والتاريخ الخام
     const incNames = [...new Set(orders.filter((o) => !phoneProductKey(o))
       .map((o) => String(o.customer_name || '').trim()).filter(Boolean))];
     const incDates = [...new Set(orders.filter((o) => !phoneProductKey(o))
       .map((o) => String(o.date_raw || '').trim()).filter(Boolean))];
-    if (incNames.length && incDates.length) {
+    if (incNames.length || incDates.length) {
+      const conds = []; const args = [];
+      if (incNames.length) { conds.push(`customer_name IN (${incNames.map(() => '?').join(',')})`); args.push(...incNames); }
+      if (incDates.length) { conds.push(`date_raw IN (${incDates.map(() => '?').join(',')})`); args.push(...incDates); }
       for (const e of db.prepare(
-        `SELECT * FROM orders WHERE customer_name IN (${incNames.map(() => '?').join(',')})
-           AND date_raw IN (${incDates.map(() => '?').join(',')}) ORDER BY id ASC`)
-        .all(...incNames, ...incDates)) byId.set(e.id, e);
+        `SELECT * FROM orders WHERE (${conds.join(' OR ')}) ORDER BY id ASC`)
+        .all(...args)) byId.set(e.id, e);
     }
     return [...byId.values()].sort((a, b) => a.id - b.id);
   })();

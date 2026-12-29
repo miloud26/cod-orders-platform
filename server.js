@@ -4426,7 +4426,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 436 });
+      return sendJson(res, 200, { ok: true, version: 437 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -6570,6 +6570,13 @@ const server = createServer(async (req, res) => {
       // البيانات وبلا شواهد حذف؛ تبقى الطلبية محسوبة في كل الإحصائيات.
       if (isConfirmation(user)) { const ownIds = ids.filter((id)=>{const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id); return o&&orderBelongsToWorker(o,user.id);}); ids.length=0; ids.push(...ownIds); }
       const hidden = body.hidden === false ? 0 : 1;
+      // v437 ميلود: حذف يقول صفر والطلبيات تظهر — الرد يسمّي المفقود
+      // والموجود أصلًا بنفس الحالة صراحة، فلا نجاح صامت بعدّ صفر.
+      const existingHide = new Map(ids.map((id) => [id,
+        db.prepare('SELECT hidden_from_table FROM orders WHERE id=?').get(id)]));
+      const missingIds = ids.filter((id) => !existingHide.get(id));
+      const alreadyIds = ids.filter((id) => existingHide.get(id)
+        && Number(existingHide.get(id).hidden_from_table) === hidden);
       const upd = db.prepare('UPDATE orders SET hidden_from_table=?, updated_at=? WHERE id=? AND hidden_from_table<>?');
       let count = 0;
       db.exec('BEGIN');
@@ -6580,7 +6587,9 @@ const server = createServer(async (req, res) => {
         }
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
-      return sendJson(res, 200, { ok: true, count, hidden: Boolean(hidden) });
+      invalidateBootstrapCache();
+      return sendJson(res, 200, { ok: true, count, hidden: Boolean(hidden),
+        requested: ids.length, missingIds, alreadyIds });
     }
     if (path === '/api/orders/bulk-delete' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -6589,9 +6598,14 @@ const server = createServer(async (req, res) => {
       const ids = [...new Set(body.orderIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
       if (!ids.length) return fail(res, 400, 'لم تُحدد طلبات');
       // حذف نهائي من قاعدة البيانات مع شاهد يمنع عودتها عند سحب قنوات البيع
+      // v437: المعرّفات الميتة (تحديد قديم/كاش) تُسمّى في الرد، فعدّ
+      // صفر لا يمر كنجاح والواجهة تفرّغ التحديد وتحدّث فورًا.
+      const missingIds = ids.filter((id) =>
+        !db.prepare('SELECT id FROM orders WHERE id=?').get(id));
       const count = deleteOrders(db, ids, user);
       if (count) logAudit(user, 'حذف نهائي جماعي', 'orders', ids.join(','), `حُذفت ${count}`);
-      return sendJson(res, 200, { ok: true, count });
+      invalidateBootstrapCache();
+      return sendJson(res, 200, { ok: true, count, requested: ids.length, missingIds });
     }
     const orderMatch = path.match(/^\/api\/orders\/(\d+)$/);
     if (orderMatch && req.method === 'DELETE') {
@@ -7436,7 +7450,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 436,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 437,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
