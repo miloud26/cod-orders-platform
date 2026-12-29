@@ -672,6 +672,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS workspace_subscription (
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_worked ON orders(worked_by_id)');
+// صيانة لوحات التحكم (بحث مشاريع مشابهة 2026-12-29): فهارس مركبة
+// لمسارات اللوحة الساخنة فقط — فقاعات الحالة مع الإخفاء، فلتر العامل
+// مع الحالة، وفلتر المنتج مع الحالة. إضافة فقط: لا تغيير بيانات أو
+// حسابات أو واجهة، وكل فهرس محروس فلا يكسر إقلاع قاعدة قديمة.
+for (const sql of [
+  'CREATE INDEX IF NOT EXISTS idx_orders_hidden_status_id ON orders(hidden_from_table, status, id)',
+  'CREATE INDEX IF NOT EXISTS idx_orders_assigned_status_id ON orders(assigned_to_id, status, id)',
+  'CREATE INDEX IF NOT EXISTS idx_orders_product_status_id ON orders(product, status, id)',
+  'CREATE INDEX IF NOT EXISTS idx_orders_day_status_id ON orders(day, status, id)',
+]) { try { db.exec(sql); } catch { /* قاعدة قديمة ناقصة عمود: لا كسر إقلاع */ } }
 // معرفات الشحنات/الطلبات: كود التتبع فريد فلا تتكرر شحنة، ومرجع
 // ORD-<id> وحالة/تواريخ الشركة مفهرسة لبحثها وحساب خاناتها.
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_shipments_code_unique ON shipments(code) WHERE code <> ''"); } catch { /* أكواد مكررة قديمة: لا كسر إقلاع */ }

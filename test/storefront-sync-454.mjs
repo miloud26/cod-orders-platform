@@ -133,7 +133,7 @@ async function start(dbPath, extraEnv = {}) {
   const { child, base } = await start(join(dir, 'broken.db'), broken);
   try {
     const health = await (await fetch(`${base}/api/health`)).json();
-    assert.equal(health.version, 454);
+    assert.equal(health.version, 455);
     const sf = await fetch(`${base}/api/storefront/miloud26`);
     assert.equal(sf.status, 503, `مزامنة غير مثبتة = 503 لا 404، جاء ${sf.status}`);
   } finally { child.kill('SIGTERM'); }
@@ -145,6 +145,6 @@ async function start(dbPath, extraEnv = {}) {
     assert.equal(sf.status, 404, 'بلا Turso وبلا متجر: 404 حقيقي');
   } finally { child.kill('SIGTERM'); }
 }
-assert.ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 454'));
+assert.ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 455'));
 rmSync(dir, { recursive: true, force: true });
 console.log('storefront-sync-454: ok');
