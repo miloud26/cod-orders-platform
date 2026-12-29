@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 428 });
+      return sendJson(res, 200, { ok: true, version: 429 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4803,19 +4803,29 @@ const server = createServer(async (req, res) => {
         const subzone = zone?.subzones
           .find((sz) => sz.canonicalId === Number(body.subzoneId));
         if (!zone || !subzone) return fail(res, 400, 'اختر منطقة التوصيل');
-        const quantity = Math.max(1, Math.floor(Number(body.quantity) || 1));
+        // v429 الباندل المختار: سعره النهائي وكميته من بيانات المنتج
+        // في الخادم لا من المتصفح، ويُرسل مع الطلب شيتًا أو منصة.
+        const bundle = body.bundle && product.bundleEnabled
+          && product.bundlePrice != null && product.bundleQuantity >= 2
+          ? product : null;
+        const quantity = bundle ? product.bundleQuantity
+          : Math.max(1, Math.floor(Number(body.quantity) || 1));
         const variant = [body.color, body.size].map((x) => String(x || '').trim())
           .filter(Boolean).join('/');
-        const cross = body.crossSell && product.crossSell
+        const cross = !bundle && body.crossSell && product.crossSell
           ? data.products.find((x) => x.code === product.crossSellCode) : null;
-        const itemsPrice = product.price * quantity + (cross ? cross.price : 0);
+        const itemsPrice = bundle ? Number(product.bundlePrice)
+          : product.price * quantity + (cross ? cross.price : 0);
         // فورم libya-store حرفيًا: l-10 رسم ثابت 50 طرابلس/80 خارجها،
         // وغيره رسم المنطقة الفرعية الموحدة، ومجاني قطعتين أو cross-sell.
         const fee = quantity >= 2 || cross ? 0
           : product.code === 'l-10' ? (zone.name.trim() === 'طرابلس' ? 50 : 80)
           : Number(data.zoneFees[zone.canonicalId] ?? subzone.currentFee) || 0;
         const nowDate = new Date();
-        const orderName = cross ? `${product.name} + ${cross.name}` : product.name;
+        const bundleLabel = bundle
+          ? `${product.bundleName || 'عرض الباندل'} (${quantity} قطع بـ ${itemsPrice} دل)` : '';
+        const orderName = bundle ? `${product.name} — ${bundleLabel}`
+          : cross ? `${product.name} + ${cross.name}` : product.name;
         if (prot.storeProtectDuplicate !== '0') {
           const dup = db.prepare(`SELECT id FROM orders WHERE source='store'
             AND phone=? AND product=? AND created_at >= datetime('now','-1 day')
@@ -4837,7 +4847,9 @@ const server = createServer(async (req, res) => {
               getSetting(db, 'sheetName', 'Sheet1'), {
                 id: `store-${Date.now()}`, date_raw: nowDate.toISOString(),
                 product: orderName, customer_name: name, phone,
-                wilaya: zone.name, commune: subzone.name, quantity, variant,
+                wilaya: zone.name, commune: subzone.name, quantity,
+                variant: bundle ? [variant, bundleLabel].filter(Boolean).join(' | ') : variant,
+                bundle: bundle ? bundleLabel : '', offer: bundle ? bundleLabel : '',
                 price: itemsPrice, delevery: fee, total: itemsPrice + fee,
                 zone_id: subzone.companies?.forsan?.zoneId || null,
                 subzone_id: subzone.companies?.forsan?.subzoneId || null,
@@ -4856,11 +4868,11 @@ const server = createServer(async (req, res) => {
           hour: nowDate.toISOString().slice(11, 16),
           product: orderName, customer_name: name, phone,
           wilaya: zone.name, commune: subzone.name, quantity,
-          variant, offer: cross
+          variant, offer: bundle ? bundleLabel : cross
             ? `عرض خاص: ${product.name} + ${cross.name}، توصيل مجاني` : '01',
           price: itemsPrice, delevery: fee,
           total: itemsPrice + fee, status: '', calls: '',
-          notes: '', signals: '',
+          notes: bundle ? bundleLabel : '', signals: '',
           channel_id: null, channel_name: 'المتجر',
         }], { source: 'store', actor: 'storefront' });
         const orderId = result.insertedIds?.[0] || null;
@@ -6815,7 +6827,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 428,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 429,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=428">
-<link rel="stylesheet" href="/brand.css?v=428">
+<link rel="stylesheet" href="/fonts.css?v=429">
+<link rel="stylesheet" href="/brand.css?v=429">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
@@ -161,10 +161,16 @@ p{line-height:1.85}
 footer p{margin:0}
 #f-phone{direction:rtl;text-align:right}
 #f-phone::placeholder{direction:rtl;text-align:right}
+.bundle-pick{width:100%;text-align:right;cursor:pointer;font-family:inherit;display:flex;gap:var(--sp-3);align-items:flex-start}
+.bundle-pick .bundle-text{display:grid;gap:var(--sp-1)}
+.bundle-check{flex:none;width:22px;height:22px;border:2px solid var(--accent);border-radius:6px;display:grid;place-content:center;color:#fff;font-weight:900;margin-top:2px}
+.bundle-pick.on{outline:2px solid var(--accent);background:linear-gradient(135deg,#fff3d6,#ffe3e3)}
+.bundle-pick.on .bundle-check{background:var(--accent)}
+.bundle-pick.on .bundle-check::after{content:"✓"}
 </style>
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=428"></script>
+<script src="/storefront.js?v=429"></script>
 </body>
 </html>

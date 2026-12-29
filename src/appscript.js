@@ -83,6 +83,8 @@ export async function sendOrderToSheet(url, token, sheetName, order, zones = [])
     quantity: Math.max(1, Number(order.quantity) || 1),
     variant,
     price,
+    bundle: order.bundle || '',
+    offer: order.offer || '',
     deleveryPrice,
     total: deleveryPrice === null ? total : price + deleveryPrice,
   };
