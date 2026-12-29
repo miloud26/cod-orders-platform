@@ -1,4 +1,4 @@
-// v441 ميلود: معلومات عامل التأكيد في المكان الأوسع (خلية
+// v442 ميلود: معلومات عامل التأكيد في المكان الأوسع (خلية
 // الزبون/المنتج وخلية المستلم/المنتج)، لا مضغوطة تحت الرقم/الإجراءات.
 // الضغط عند المدير يفتح قائمة العمال في مكانها ويحفظ فورًا بلا تأكيد.
 import { readFileSync } from 'node:fs';
@@ -26,5 +26,5 @@ check('إغلاق بالضغط خارجها وEscape',
   app.includes('closest(".assign-box")') && app.includes('"Escape"'));
 check('تنسيق واسع لا مضغوط', css.includes('.korvex-worker-info-wide{width:100%')
   && css.includes('white-space:normal'));
-console.log(`${n - bad}/${n} assign-wide-441`);
+console.log(`${n - bad}/${n} assign-wide-442`);
 process.exit(bad ? 1 : 0);

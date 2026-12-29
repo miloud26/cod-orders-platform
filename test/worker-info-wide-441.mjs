@@ -12,12 +12,12 @@ let n = 0;
 const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const css = readFileSync(join(ROOT, 'frontend-src/styles.css'), 'utf8');
-ok(app.includes('korvex-worker-info-wide') && app.includes('assigned_worker'),
-  'الواجهة تعرض معلومات العامل من الطلبية/الشحنة نفسها في موضع واسع');
-ok(!app.includes('}</div>${Ne(e, n)}</div>'),
-  'معلومات العامل لم تعد مضغوطة تحت رقم الطلبية');
-ok(css.includes('.korvex-worker-info-wide'),
-  'تنسيق واسع لمعلومات العامل');
+ok(app.includes('korvexWorkerNameOnly') && app.includes('assigned_worker') && app.includes('تغيير العامل'),
+  'الواجهة تعرض اسم العامل فقط والضغط يفتح بوب تغيير العامل');
+ok(app.includes('Ne(e, n)}</div></div>') && !app.includes('}</div>${Ne(e, n)}</td>'),
+  'اسم العامل تحت رقم الطلبية لا في خلية الزبون');
+ok(css.includes('.dorvilo-sel-wrap .assign-box'),
+  'تنسيق الاسم تحت الرقم وبوب التغيير');
 
 const PORT = 3417, BASE = `http://localhost:${PORT}`;
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-worker441-'));
