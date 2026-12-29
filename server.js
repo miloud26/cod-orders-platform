@@ -4823,7 +4823,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 452 });
+      return sendJson(res, 200, { ok: true, version: 453 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5157,12 +5157,40 @@ const server = createServer(async (req, res) => {
     };
 
     // --- المصادقة والإعداد الأول ---
+    // v453 ميلود: نسخة خادم محلية فارغة فشلت مزامنتها مع Turso
+    // كانت ترد setupRequired=true فتختفي بطاقتا الدخول وتظهر
+    // «إعداد أول مدير» على منصة فيها مستخدمون، ثم يفشل الإعداد
+    // نفسه 503. الإعداد لا يُدّعى إلا لقاعدة رئيسية فارغة حقًا
+    // بعد مزامنة مثبتة: وجود مستخدمين محليًا يحسم false دائمًا،
+    // والفراغ مع Turso مهيأ بلا مزامنة ناجحة مجهول لا حقيقة،
+    // فيُرد 503 وتبقى بطاقتا الدخول في الواجهة. الحساب من سجل
+    // القاعدة الرئيسية لا قاعدة مساحة نشطة قد تكون فارغة.
+    const platformHasUsers = () => {
+      ensureWorkspaceRegistry();
+      return !!mainDb.prepare('SELECT id FROM users LIMIT 1').get()
+        || !!mainDb.prepare(
+          "SELECT id FROM workspaces WHERE owner_username <> '' OR db_blob IS NOT NULL LIMIT 1").get();
+    };
     if (path === '/api/me' && req.method === 'GET') {
-      const hasUsers = !!db.prepare('SELECT id FROM users LIMIT 1').get();
+      let hasUsers = platformHasUsers();
+      if (!hasUsers && tursoConfigured()) {
+        let syncResult = preSyncResult;
+        if (!syncResult || syncResult.ok === false) {
+          syncResult = await syncDbFromTurso();
+          if (syncResult && syncResult.status === 'error') {
+            syncResult = await syncDbFromTurso();
+          }
+        }
+        if (!syncResult || (syncResult.ok === false && !syncResult.restored)) {
+          return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
+        }
+        hasUsers = platformHasUsers();
+      }
       return sendJson(res, 200, { setupRequired: !hasUsers, user: ownAccount(user) });
     }
     if (path === '/api/setup' && req.method === 'POST') {
-      if (db.prepare('SELECT id FROM users LIMIT 1').get()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
+      if (platformHasUsers()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
+      activateMainDb(); requestWorkspaceId = 1;
       const { username, password } = body;
       const setupUsernameError = usernameError(username);
       if (setupUsernameError) return fail(res, 400, setupUsernameError);
@@ -8078,7 +8106,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 452,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 453,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
