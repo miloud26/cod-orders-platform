@@ -15,7 +15,7 @@ ok(app.includes('افصل بين كل مقاس وآخر بعلامة داش'), '
 ok(app.includes('locked: !0') && app.includes('store-product-modal'), 'البوب مقفل لا يختفي إلا إغلاق/حفظ');
 ok(app.includes('sp-bundle-calc') && app.includes('التخفيض:'), 'حساب تخفيض الباندل مباشرة');
 ok(app.includes('sp-crossSellCode') && app.includes('اختر المنتج'), 'دروب داون منتجات الكروس سيل');
-ok(app.includes('contenteditable') && app.includes('sp-desc-file'), 'وصف مثل الوورد مع رفع صور');
+ok(!app.includes('sp-editor') && app.includes('sp-desc-file'), 'الوصف صورة طويلة فقط بلا مساحة كتابة');
 ok(css.includes('.sp-check input[type=checkbox]') && css.includes('appearance:none'),
   'تشيك بوكس أنيق بستايل KORVEX');
 ok(app.includes('class="sp-check"><input type="checkbox" id="cat-active"'),
@@ -72,8 +72,7 @@ try {
   ok(p.bundleEnabled && p.bundleDiscount === 50 && p.bundleDiscountPercent === 25,
     'باندل: تخفيض 50 د.ل = 25٪');
   ok(p.crossSell && p.crossSellCode === 'x-1', 'كروس سيل مربوط من الدروب داون');
-  ok(!p.description.includes('script') && p.description.includes('<b>وصف</b>'),
-    'الوصف منسّق ومنظّف من السكربت');
+  ok(!p.description.includes('script'), 'أي نص وصف قديم منظّف من السكربت');
   r = await call('/api/storefront/owner422');
   const shown = r.data.products.find((x) => x.code === 'x-2');
   ok(shown && shown.images.length === 3 && shown.bundlePrice === 150,

@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 425 });
+      return sendJson(res, 200, { ok: true, version: 426 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4302,6 +4302,11 @@ const server = createServer(async (req, res) => {
     // أقصى، والنبضة بلا فحص إطلاقًا (لا تعدّل إلا آخر ظهور، ونسخها
     // مستثنى أصلًا): كانت كل نبضة/قراءة تمسك القفل برحلة Turso كاملة.
     if (path === '/api/presence') { /* بلا فحص */ }
+    // v426: قراءات المتجر ولوحته مزامنة فورية دائمًا؛ فحص عمره 30 ثانية
+    // كان يجعل منتجًا أُضيف للتو يختفي من القائمة والمتجر حتى تحديثات
+    // متكررة، لأن نسخة خادم أخرى تخدم قاعدة قبل الإضافة.
+    else if (req.method === 'GET' && (path === '/api/store'
+      || path.startsWith('/api/storefront/'))) await syncDbFromTurso();
     else if (req.method === 'GET') await syncDbFromTurso(30000);
     // v369: سحب الشيت مصدره خارجي وإدخاله أول مرة فقط، فبناءه على
     // فحص Turso عمره ثوانٍ آمن (أي أحدث يُستعاد عند النسخ والسحب
@@ -6810,7 +6815,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 425,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 426,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
