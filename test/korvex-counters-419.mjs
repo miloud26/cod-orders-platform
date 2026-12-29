@@ -19,7 +19,7 @@ const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 /* 1) نبضة 15 ثانية تحمل dbVersion والواجهة تجلب عند تغيّره */
 check('نبضة الحضور كل 15 ثانية تحمل dbVersion وتجلب Ba(true) عند تغيّره',
   app.includes('setInterval(zt, 15e3)') && app.includes('korvexDbVersion')
-  && app.includes('t > korvexDbVersion') && app.includes('Ba(!0)')
+  && app.includes('t !== korvexDbVersion') && app.includes('Ba(!0)')
   && server.includes('dbVersion: getDbVersionSafe()')
   && server.includes("identity: `${activeWorkspaceId}:") && server.includes(".trim().toLowerCase()}`"));
 check('صفحة الأعضاء تتحدث أرقام العامل عند وصول بيانات جديدة',
