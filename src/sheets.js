@@ -83,9 +83,29 @@ function cleanSheetName(sheetName) {
   return name;
 }
 export async function readSheetRows(sa, spreadsheetId, sheetName = 'Sheet1') {
-  const range = encodeURIComponent(`${cleanSheetName(sheetName)}!A1:P2000`);
-  const data = await sheetsFetch(sa, `https://sheets.googleapis.com/v4/spreadsheets/${cleanSpreadsheetId(spreadsheetId)}/values/${range}`);
-  return data.values || [];
+  const id = cleanSpreadsheetId(spreadsheetId);
+  const name = cleanSheetName(sheetName);
+  const out = [];
+  const PAGE = 2000;
+  for (let start = 1; start <= 100001; start += PAGE) {
+    const range = encodeURIComponent(`${name}!A${start}:Z${start + PAGE - 1}`);
+    const data = await sheetsFetch(sa,
+      `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`);
+    // رد 200 بشكل فاسد ليس نهاية بيانات: خطأ صريح لا اقتطاع صامت.
+    // غياب values وحده (نطاق فارغ) نهاية مشروعة.
+    if (data.values !== undefined && !Array.isArray(data.values)) {
+      throw Object.assign(new Error('رد Google Sheet بشكل غير صالح — لم يُسحب ناقصًا بصمت'), { status: 502 });
+    }
+    const values = Array.isArray(data.values) ? data.values : [];
+    if (start > 100000) {
+      if (!values.length) return out; // انتهى تمامًا عند الحد
+      break;
+    }
+    out.push(...values);
+    if (values.length < PAGE) return out;
+  }
+  throw Object.assign(new Error('Google Sheet أكبر من 100000 صف — لم يُسحب ناقصًا بصمت'),
+    { status: 413 });
 }
 
 // كتابة راجعة: L حالة الطلب، M عدد الاتصالات، N ملاحظات؛ K مجموع لا يُمس

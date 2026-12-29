@@ -233,13 +233,14 @@ function makeResult({
   errorCode = null, retryable = false, durable = false, dbReady = true,
   localIntact = true, preservedGen = null, needsBackup = false,
   needsSync = false, outcomeUnknown = false, dirtyDuringBackup = false,
+  quarantinedPath = null,
 }) {
   const ok = status === 'success' || status === 'restored';
   return {
     ok, status, action, version, localVersion, remoteVersion, dbClosed,
     restored, conflict, error, errorCode, retryable, durable, dbReady,
     localIntact, preservedGen, needsBackup, needsSync, outcomeUnknown,
-    dirtyDuringBackup,
+    dirtyDuringBackup, quarantinedPath,
     // fail-closed صريح: الخادم لا يتابع كأن شيئًا لم يحدث عند
     // conflict/error، حتى لو كانت القاعدة جاهزة بعد إعادة الفتح.
     safeToProceed: ok,
@@ -258,7 +259,14 @@ function localHasUsers(db) {
   // أو إعدادات محلية بلا مستخدمين فرع يُحفظ كتعارض لا يُستبدل بصمت.
   try {
     for (const table of ['users', 'orders', 'shipments', 'company_shipments',
-      'products', 'payouts', 'sales_channels', 'workspaces']) {
+      'products', 'product_variants', 'payouts', 'payout_shipments',
+      'company_paid_shipments', 'company_payout_pending', 'sales_channels',
+      'workspaces', 'workspace_db_pages', 'store_products', 'store_categories',
+      'store_product_images', 'store_zone_fees', 'audit_log', 'crm_tasks',
+      'subscription_payments', 'workspace_subscription', 'meta_ads_connections',
+      'meta_spend_snapshots', 'notifications', 'phone_outcome_history',
+      'phone_profiles', 'deleted_orders', 'deleted_company_shipments',
+      'telegram_links', 'worker_compensation', 'order_events']) {
       try {
         if (Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n) > 0) return true;
       } catch { /* جدول غائب في مخطط أقدم */ }
@@ -276,11 +284,28 @@ function classify(meta, localVersion, base, db) {
     return { kind: 'conflict', reason: 'local-version-regressed' };
   }
   if (base?.gen) {
+    // مؤشر Turso رجع لجيل أقدم (إصلاح جيل تالف مثلًا) والمحلي
+    // مشتق من الأحدث: المحلي قد يكون النسخة السليمة الوحيدة من
+    // الأحدث، فلا استعادة نظيفة فوقه أبدًا بل تعارض يُحفظ.
+    // تساوي الإصدار مع جيل مختلف: الجيل يحمل وقت إنشائه، فالأقدم
+    // من الأصل رجوع/فرع يُحفظ كتعارض، والأحدث تقدّم طبيعي (نسخ
+    // خلفي بلا رفع إصدار الرئيسية) يُستعاد نظيفًا إن لم يتغير المحلي.
+    const genTime = (g) => { const n = Number(String(g || '').split('-')[0]); return Number.isFinite(n) ? n : 0; };
+    if (Number(base.version) > Number(meta.version)
+      || (Number(base.version) === Number(meta.version) && genTime(meta.gen) <= genTime(base.gen))) {
+      return { kind: 'conflict', reason: 'remote-regressed' };
+    }
+    if (db && countUsersInDb(db) === 0 && localHasUsers(db)) {
+      return { kind: 'conflict', reason: 'local-data-without-users' };
+    }
     // الأصل معروف وتحرّك Turso منذئذ: بلا تعديل محلي فوق الأصل
     // فالمحلي قديم نظيف، وأي زيادة فوق الأصل تفرّع حقيقي.
     return localVersion === base.version
       ? { kind: 'clean-restore', reason: 'remote-advanced' }
       : { kind: 'conflict', reason: 'remote-advanced-and-local-diverged' };
+  }
+  if (db && countUsersInDb(db) === 0 && localHasUsers(db)) {
+    return { kind: 'conflict', reason: 'local-data-without-users' };
   }
   if (localVersion === 0 && db && !localHasUsers(db)) {
     return { kind: 'clean-restore', reason: 'local-empty' };
@@ -316,6 +341,37 @@ function verifyBackupBuffer(buf, meta) {
     throw tursoError('نسخة Turso الاحتياطية ليست قاعدة SQLite', 'TURSO_CORRUPT', false);
   }
 }
+function verifyDownloadedDbFile(path, { structuralOnly = false } = {}) {
+  let check;
+  try {
+    check = new DatabaseSync(path, { readOnly: true });
+    const integrity = check.prepare('PRAGMA integrity_check').all()
+      .map((r) => Object.values(r)[0]);
+    if (!integrity.length || integrity.some((v) => v !== 'ok')) {
+      throw tursoError(`فحص سلامة نسخة Turso فشل: ${integrity.join('; ') || 'لا نتيجة'}`,
+        'TURSO_CORRUPT', false);
+    }
+    if (structuralOnly) return;
+    const fk = check.prepare('PRAGMA foreign_key_check').all();
+    if (fk.length) {
+      throw tursoError(`نسخة Turso فيها ${fk.length} مرجع خارجي مكسور`,
+        'TURSO_CORRUPT', false);
+    }
+    const tables = new Set(check.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
+    for (const required of ['users', 'orders', 'settings']) {
+      if (!tables.has(required)) {
+        throw tursoError(`نسخة Turso ناقصة جدول ${required}`, 'TURSO_CORRUPT', false);
+      }
+    }
+    // قراءة العدد تثبت أن جدول المستخدمين نفسه قابل للقراءة.
+    Number(check.prepare('SELECT COUNT(*) AS n FROM users').get().n);
+  } catch (e) {
+    if (e?.code === 'TURSO_CORRUPT') throw e;
+    throw tursoError(`تعذر التحقق من نسخة Turso: ${e?.message || e}`,
+      'TURSO_CORRUPT', false);
+  } finally { try { check?.close(); } catch { /* مغلقة */ } }
+}
 async function downloadGenerationBuffer(meta, preRequests = []) {
   const results = await pipeline(
     [...preRequests,
@@ -331,7 +387,14 @@ async function downloadGenerationBuffer(meta, preRequests = []) {
   }
   const rows = rowsOf(chunkResult);
   if (!rows.length) throw tursoError('أجزاء نسخة Turso مفقودة', 'TURSO_CORRUPT', false);
-  const buf = Buffer.from(rows.map((r) => cell(r, 0)).join(''), 'base64');
+  // v450: أجزاء __db_chunks كلٌّ منها base64 مستقل بحشوه الخاص؛
+  // وصلها نصيًا ثم فكها مرة واحدة يتوقف عند حشو أول جزء كامل
+  // (131072 لا يقبل القسمة على 3) فتصبح كل نسخة أكبر من 128KiB
+  // غير قابلة للاستعادة. الأجزاء القديمة __db_backup_v2 شرائح من
+  // نص base64 واحد فتُوصل أولًا كما كانت.
+  const buf = chunkResult === manifestResult
+    ? Buffer.concat(rows.map((r) => Buffer.from(String(cell(r, 0) || ''), 'base64')))
+    : Buffer.from(rows.map((r) => cell(r, 0)).join(''), 'base64');
   verifyBackupBuffer(buf, meta);
   return buf;
 }
@@ -339,19 +402,37 @@ async function downloadToTmp(meta, dbPath, preRequests = []) {
   const buf = await downloadGenerationBuffer(meta, preRequests);
   const tmp = `${dbPath}.restore-tmp-${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, buf);
+  try {
+    // البصمة تثبت النقل لا سلامة المصدر: سلامة بنيوية ومراجع
+    // خارجية وجداول لازمة قبل ختم الأصل أو تركيب الملف أو إصلاح
+    // مؤشر Turso إلى هذا الجيل.
+    verifyDownloadedDbFile(tmp);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* غير موجود */ }
+    throw e;
+  }
   // الأصل يُختم داخل الملف المستعاد قبل التركيب، فالفحص التالي
   // يعرف أنه مطابق لجيل Turso بلا VACUUM كامل للمقارنة.
   const basePersisted = writeBaseToFile(tmp, meta);
+  if (!basePersisted) {
+    try { unlinkSync(tmp); } catch { /* غير موجود */ }
+    throw tursoError('تعذر ختم أصل نسخة Turso داخل الملف المستعاد',
+      'TURSO_CORRUPT', false);
+  }
   return { tmp, basePersisted };
 }
 
 // تسجيل history محروس بعدّ أجزاء الجيل: لو فشل جزء واستمرت رحلة
 // pipeline لا يُسجَّل جيل ناقص كأنه قابل للاسترجاع.
-const historyRequest = (meta, label, guardGen, chunkCount) => exec(
+const historyRequest = (meta, label, guardGen, chunkCount, distinctChunkCount) => exec(
   `INSERT OR REPLACE INTO __db_backup_history(gen, sha256, size, db_version, updated_at, label)
-   SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen = ?) = ?`,
+   SELECT ?,?,?,?,?,?
+   WHERE (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen = ?) = ?
+     AND (SELECT COUNT(DISTINCT g.hash) FROM __db_gen_chunks g
+          JOIN __db_chunks c ON c.hash = g.hash WHERE g.gen = ?) = ?`,
   [meta.gen, meta.sha256, meta.size, meta.version,
-    meta.updatedAt || new Date().toISOString(), label, guardGen, chunkCount]);
+    meta.updatedAt || new Date().toISOString(), label,
+    guardGen, chunkCount, guardGen, distinctChunkCount]);
 
 // بصمات الأجزاء المعروفة عند Turso: تُجلب مرة واحدة في العملية،
 // وINSERT OR IGNORE يحرس ما رفعه خادم آخر بعدها.
@@ -373,35 +454,56 @@ async function loadKnownChunkHashes() {
 // إلى نسخة لم تكتمل أجزاؤها.
 const CHUNK_BYTES = 131072;
 async function generationRequests(gen, buf, historyEntries) {
-  const known = await loadKnownChunkHashes();
   const requests = [];
   const now = new Date().toISOString();
-  let chunkCount = 0;
-  let uploadedBytes = 0;
-  const fresh = new Set();
-  for (let i = 0; i < buf.length; i += CHUNK_BYTES, chunkCount++) {
+  const parts = [];
+  const distinct = new Map();
+  for (let i = 0; i < buf.length; i += CHUNK_BYTES) {
     const part = buf.subarray(i, i + CHUNK_BYTES);
     const hash = createHash('sha256').update(part).digest('hex');
-    if (!known.has(hash) && !fresh.has(hash)) {
+    parts.push(hash);
+    if (!distinct.has(hash)) distinct.set(hash, part);
+  }
+  // v450: لا نثق بذاكرة «أجزاء معروفة» في العملية؛ نسخة أخرى قد
+  // نظّفت جزءًا يتيمًا أو تلف محتواه. نتحقق الآن من وجود كل بصمة
+  // في هذا الجيل وطول base64 الصحيح، ونعيد رفع الناقص/التالف.
+  const existing = new Map();
+  const hashes = [...distinct.keys()];
+  for (let i = 0; i < hashes.length; i += 200) {
+    const batch = hashes.slice(i, i + 200);
+    const results = await pipeline([exec(
+      `SELECT hash, length(chunk) FROM __db_chunks WHERE hash IN (${batch.map(() => '?').join(',')})`,
+      batch)], SMALL_WRITE_TIMEOUT_MS);
+    for (const r of rowsOf(results[0])) existing.set(cell(r, 0), Number(cell(r, 1)));
+  }
+  let uploadedBytes = 0;
+  const fresh = new Set();
+  for (const [hash, part] of distinct) {
+    const encoded = part.toString('base64');
+    if (existing.get(hash) !== encoded.length) {
       fresh.add(hash);
       uploadedBytes += part.length;
       requests.push(exec(
-        'INSERT OR IGNORE INTO __db_chunks(hash, chunk, created_at) VALUES(?,?,?)',
-        [hash, part.toString('base64'), now]));
+        `INSERT INTO __db_chunks(hash, chunk, created_at) VALUES(?,?,?)
+         ON CONFLICT(hash) DO UPDATE SET chunk=excluded.chunk,
+           created_at=excluded.created_at`,
+        [hash, encoded, now]));
     }
-    requests.push(exec('INSERT INTO __db_gen_chunks(gen, id, hash) VALUES(?,?,?)',
-      [gen, chunkCount, hash]));
   }
+  parts.forEach((hash, id) => {
+    requests.push(exec('INSERT INTO __db_gen_chunks(gen, id, hash) VALUES(?,?,?)',
+      [gen, id, hash]));
+  });
   for (const entry of historyEntries) {
     if (entry?.meta?.gen) {
-      requests.push(historyRequest(entry.meta, entry.label || '', gen, chunkCount));
+      requests.push(historyRequest(entry.meta, entry.label || '', gen,
+        parts.length, distinct.size));
     }
   }
-  // v402: البصمات الجديدة لا تُعلَّم «معروفة» إلا بعد نجاح رحلة
-  // الرفع فعلًا؛ تعليمها قبلها كان يجعل نسخًا لاحقًا في العملية
-  // نفسها يتخطى رفع أجزاء لم تصل، فيشير المؤشر إلى جيل ناقص
-  // لا يُستعاد أبدًا وتظهر المنصة فارغة بلا مستخدمين.
-  return { requests, chunkCount, uploadedBytes, freshHashes: fresh };
+  return {
+    requests, chunkCount: parts.length, distinctChunkCount: distinct.size,
+    uploadedBytes, freshHashes: fresh,
+  };
 }
 async function preserveSnapshot(snap, label, remoteMeta = null) {
   const gen = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -414,6 +516,14 @@ async function preserveSnapshot(snap, label, remoteMeta = null) {
     { meta: entry, label },
   ]);
   await pipeline(requests, transferTimeoutMs(uploadedBytes));
+  const check = await pipeline([exec(
+    'SELECT gen FROM __db_backup_history WHERE gen = ?', [gen])],
+  SMALL_WRITE_TIMEOUT_MS);
+  if (!rowsOf(check[0]).length) {
+    knownChunkHashes = null;
+    throw tursoError('لم يُسجَّل جيل الحفظ لأن أجزاءه غير مكتملة في Turso',
+      'TURSO_CORRUPT', true);
+  }
   if (knownChunkHashes) for (const hash of freshHashes) knownChunkHashes.add(hash);
   return entry;
 }
@@ -425,8 +535,11 @@ let lastPruneAt = Date.now();
 function schedulePrune(currentGen) {
   if (Date.now() - lastPruneAt < 10 * 60 * 1000) return false;
   lastPruneAt = Date.now();
+  // الأجيال الموسومة (تعارض/قبل استعادة) محفوظة دائمًا؛ التنظيف
+  // للأجيال العادية وحدها بعد أحدث BACKUP_GENERATIONS_KEPT منها.
   const keep = `SELECT gen FROM __db_backup_history
-    ORDER BY updated_at DESC, gen DESC LIMIT -1 OFFSET ${BACKUP_GENERATIONS_KEPT}`;
+    WHERE label = '' ORDER BY updated_at DESC, gen DESC
+    LIMIT -1 OFFSET ${BACKUP_GENERATIONS_KEPT}`;
   void pipeline([
     exec(`DELETE FROM __db_backup_v2 WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
     exec(`DELETE FROM __db_gen_chunks WHERE gen IN (${keep}) AND gen <> ?`, [currentGen || '']),
@@ -547,7 +660,23 @@ async function restoreRemote({
         }
       }
     }
-  } catch { /* تعذر العدّ: التركيب كما كان */ }
+  } catch (e) {
+    const fallback = await downloadFallbackGeneration(remote, dbPath).catch(() => null);
+    if (!fallback) {
+      try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+      return errorResult(e, {
+        version: remote.version, localVersion, remoteVersion: remote.version,
+        dbClosed: false, dbReady: true, localIntact: true, conflict,
+        preservedGen: conflict?.preservedGen || null,
+      });
+    }
+    try { unlinkSync(downloaded.tmp); } catch { /* لا يوجد */ }
+    downloaded = fallback.downloaded;
+    remote = fallback.entry;
+    if (conflict) {
+      conflict = { ...conflict, remoteGen: remote.gen, remoteVersion: remote.version };
+    }
+  }
   let expectedLocalVersion = conflict?.preservedVersion ?? localVersion;
   for (let guard = 0; guard < 3; guard++) {
     const nowVersion = safeVersion(db);
@@ -637,7 +766,19 @@ async function restoreRemote({
 // تعارض قبل أي كتابة: حفظ المحلي كجيل history أولًا؛ إن فشل الحفظ
 // لا استعادة ولا استبدال — المحلي يبقى كما هو والنتيجة conflict.
 async function conflictRestore({ db, dbPath, meta, base, localVersion, reason, snap = null }) {
-  const localSnap = snap || snapshot(db, dbPath);
+  let localSnap = snap;
+  if (!localSnap) {
+    try { localSnap = snapshot(db, dbPath); }
+    catch (e) {
+      return makeResult({
+        status: 'error', action: 'error', version: localVersion,
+        localVersion, remoteVersion: meta.version, dbClosed: false,
+        restored: false, dbReady: true, localIntact: true,
+        error: `تعذر أخذ لقطة المحلي قبل الاستعادة؛ لم يُستبدل: ${e.message}`,
+        errorCode: e.code || 'SNAPSHOT_FAILED', retryable: !!e.retryable,
+      });
+    }
+  }
   if (localSnap.hash === meta.sha256) {
     setBase(meta, dbPath);
     writeBase(db, meta);
@@ -760,7 +901,7 @@ export async function tursoSyncIfNewer(db, dbPath, opts = {}) {
   const base = readBase(db, dbPath);
   // محلي بلا مستخدمين وميتا موجودة: الاستعادة دائمًا (مع رجوع
   // لآخر جيل فيه مستخدمون إن كان جيل المؤشر فارغًا/تالفًا).
-  if (countUsersInDb(db) === 0) {
+  if (countUsersInDb(db) === 0 && !localHasUsers(db)) {
     return restoreRemote({ db, dbPath, meta, base, localVersion });
   }
   const cls = classify(meta, localVersion, base, db);
@@ -829,7 +970,7 @@ async function backupOnce(db, dbPath, opts = {}) {
   }
   // قاعدة فارغة بلا مستخدمين لا تُنسخ فوق مؤشر موجود أبدًا:
   // تُستعاد النسخة الدائمة بدل كتابة الفراغ فوقها.
-  if (meta && countUsersInDb(db) === 0) {
+  if (meta && countUsersInDb(db) === 0 && !localHasUsers(db)) {
     return restoreRemote({ db, dbPath, meta, base, localVersion });
   }
   // local-ahead أو لا ميتا بعد: المحلي مشتق من الأصل الحالي،
@@ -843,21 +984,25 @@ async function backupOnce(db, dbPath, opts = {}) {
     gen, sha256: snap.hash, size: snap.buf.length, version: snap.version,
     updatedAt: new Date().toISOString(),
   };
-  const pointer = (g, chunkCount) => (meta
+  const pointer = (g, chunkCount, distinctChunkCount) => (meta
     ? exec(`UPDATE __db_backup_meta SET gen=?, sha256=?, size=?, db_version=?, updated_at=?
         WHERE id=1 AND gen=? AND db_version=?
           AND (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen=?) = ?
+          AND (SELECT COUNT(DISTINCT gc.hash) FROM __db_gen_chunks gc
+               JOIN __db_chunks c ON c.hash = gc.hash WHERE gc.gen=?) = ?
           AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
     [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
-      meta.gen, meta.version, g, chunkCount, g])
+      meta.gen, meta.version, g, chunkCount, g, distinctChunkCount, g])
     : exec(`INSERT INTO __db_backup_meta(id, gen, sha256, size, db_version, updated_at)
         SELECT 1,?,?,?,?,?
         WHERE NOT EXISTS (SELECT 1 FROM __db_backup_meta WHERE id=1)
           AND (SELECT COUNT(*) FROM __db_gen_chunks WHERE gen=?) = ?
+          AND (SELECT COUNT(DISTINCT gc.hash) FROM __db_gen_chunks gc
+               JOIN __db_chunks c ON c.hash = gc.hash WHERE gc.gen=?) = ?
           AND EXISTS (SELECT 1 FROM __db_backup_history WHERE gen=?)`,
     [gen, snap.hash, snap.buf.length, snap.version, newEntry.updatedAt,
-      g, chunkCount, g]));
-  const { requests, chunkCount, uploadedBytes, freshHashes } = await generationRequests(gen, snap.buf, [
+      g, chunkCount, g, distinctChunkCount, g]));
+  const { requests, chunkCount, distinctChunkCount, uploadedBytes, freshHashes } = await generationRequests(gen, snap.buf, [
     meta ? { meta, label: '' } : null,
     { meta: newEntry, label: '' },
   ]);
@@ -875,7 +1020,7 @@ async function backupOnce(db, dbPath, opts = {}) {
   }
   let results;
   try {
-    results = await pipeline([pointer(gen, chunkCount)], SMALL_WRITE_TIMEOUT_MS);
+    results = await pipeline([pointer(gen, chunkCount, distinctChunkCount)], SMALL_WRITE_TIMEOUT_MS);
   } catch (e) {
     // مهلة/شبكة أثناء CAS: النتيجة مجهولة (قد يكون المؤشر تحرّك)،
     // فلا نجاح مُدّعى؛ الفحص التالي يطابق الجيل/البصمة ويتبنّاه.
@@ -923,6 +1068,7 @@ async function backupOnce(db, dbPath, opts = {}) {
     });
   }
   if (!fresh || (meta && fresh.gen === meta.gen && fresh.version === meta.version)) {
+    knownChunkHashes = null;
     return makeResult({
       status: 'error', action: 'error', version: snap.version,
       localVersion: snap.version, remoteVersion: fresh?.version ?? null,
@@ -1080,11 +1226,13 @@ export async function tursoDownloadGeneration(gen, destPath) {
   if (!entry) throw new Error('جيل النسخة الاحتياطية غير موجود');
   const buf = await downloadGenerationBuffer(entry);
   writeFileSync(destPath, buf);
+  try { verifyDownloadedDbFile(destPath); }
+  catch (e) {
+    try { unlinkSync(destPath); } catch { /* غير موجود */ }
+    throw e;
+  }
   const check = new DatabaseSync(destPath, { readOnly: true });
   try {
-    const integrity = check.prepare('PRAGMA integrity_check').get();
-    const integrityValue = Object.values(integrity || {})[0];
-    if (integrityValue !== 'ok') throw new Error(`فحص سلامة النسخة فشل: ${integrityValue}`);
     const count = (table) => {
       try { return Number(check.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); }
       catch { return null; }
@@ -1148,8 +1296,53 @@ export async function tursoRestoreDetailed(dbPath, opts = {}) {
     });
   }
   let db;
-  try { db = new DatabaseSync(dbPath); }
-  catch (e) { return errorResult(e, { dbReady: false, localIntact: true }); }
+  try {
+    db = new DatabaseSync(dbPath);
+    // فتح ملف تالف قد لا يرمي حتى أول قراءة بنيوية.
+    verifyDownloadedDbFile(dbPath, { structuralOnly: true });
+  } catch (e) {
+    try { db?.close(); } catch { /* مغلقة */ }
+    // محلي تالف وميتا سليمة: عزل التالف باسمه وتاريخه (لا حذف)،
+    // ثم تنزيل جيل Turso المتحقق منه وتركيبه. فشل التنزيل يعيد
+    // المعزول مكانه ويفشل مغلقًا؛ لا إقلاع بقاعدة فارغة أبدًا.
+    const quarantine = `${dbPath}.corrupt-${Date.now()}`;
+    try {
+      renameSync(dbPath, quarantine);
+      for (const suffix of ['-wal', '-shm']) {
+        try { renameSync(dbPath + suffix, quarantine + suffix); } catch { /* لا يوجد */ }
+      }
+      let downloaded;
+      try { downloaded = await downloadToTmp(meta, dbPath); }
+      catch (downloadError) {
+        const fallback = downloadError?.code === 'TURSO_CORRUPT'
+          ? await downloadFallbackGeneration(meta, dbPath).catch(() => null) : null;
+        if (!fallback) throw downloadError;
+        downloaded = fallback.downloaded;
+        meta = fallback.entry;
+      }
+      renameSync(downloaded.tmp, dbPath);
+      setBase(meta, dbPath);
+      return makeResult({
+        status: 'restored', action: 'restored-corrupt-local',
+        version: meta.version, remoteVersion: meta.version,
+        dbClosed: true, restored: true, durable: true,
+        localIntact: false, quarantinedPath: quarantine,
+      });
+    } catch (restoreError) {
+      try {
+        if (!existsSync(dbPath) && existsSync(quarantine)) {
+          renameSync(quarantine, dbPath);
+          for (const suffix of ['-wal', '-shm']) {
+            try { renameSync(quarantine + suffix, dbPath + suffix); } catch { /* لا يوجد */ }
+          }
+        }
+      } catch { /* يبقى المعزول باسمه للفحص */ }
+      return errorResult(restoreError, {
+        dbReady: false, localIntact: existsSync(dbPath),
+        quarantinedPath: existsSync(quarantine) ? quarantine : null,
+      });
+    }
+  }
   const localVersion = safeVersion(db);
   const base = readBase(db, dbPath);
   const cls = classify(meta, localVersion, base, db);
@@ -1161,7 +1354,12 @@ export async function tursoRestoreDetailed(dbPath, opts = {}) {
   if (cls.kind === 'clean-restore') {
     return restoreRemote({ db, dbPath, meta, base, localVersion });
   }
-  const snap = snapshot(db, dbPath);
+  let snap;
+  try { snap = snapshot(db, dbPath); }
+  catch (e) {
+    try { db.close(); } catch { /* مغلقة */ }
+    return errorResult(e, { dbReady: true, localIntact: true, dbClosed: true });
+  }
   if (snap.hash === meta.sha256) {
     const result = adoptCurrent(db, dbPath, meta, localVersion);
     try { db.close(); } catch { /* مغلقة */ }

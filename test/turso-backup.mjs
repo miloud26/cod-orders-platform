@@ -25,12 +25,16 @@ globalThis.fetch = async (url, opts) => {
     const vals = args.map((a) => a.value);
     const ok = (rows = [], affected = 0) => ({ type: 'ok', response: { type: 'execute', result: { rows: rows.map((row) => row.map((v) => ({ type: 'text', value: String(v) }))), affected_row_count: affected } } });
     if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE')) return ok();
+    if (sql.startsWith('SELECT hash, length(chunk) FROM __db_chunks')) {
+      return ok(vals.filter((h) => contentChunks.has(h))
+        .map((h) => [h, contentChunks.get(h).length]));
+    }
     if (sql.startsWith('SELECT hash FROM __db_chunks')) {
       return ok([...contentChunks.keys()].map((h) => [h]));
     }
-    if (sql.startsWith('INSERT OR IGNORE INTO __db_chunks')) {
+    if (sql.startsWith('INSERT INTO __db_chunks') || sql.startsWith('INSERT OR IGNORE INTO __db_chunks')) {
       if (failNextInsert) { failNextInsert = false; return { type: 'error', error: { message: 'simulated failure' } }; }
-      if (!contentChunks.has(vals[0])) contentChunks.set(vals[0], vals[1]); return ok();
+      contentChunks.set(vals[0], vals[1]); return ok();
     }
     if (sql.startsWith('INSERT INTO __db_gen_chunks')) {
       genChunks.set(`${vals[0]}:${vals[1]}`, vals[2]); return ok();
@@ -67,6 +71,9 @@ globalThis.fetch = async (url, opts) => {
       history.set(vals[0], vals); return ok([], 1);
     }
     if (sql.startsWith('DELETE FROM __db_backup_history')) { history.delete(vals[0]); return ok(); }
+    if (sql.startsWith('SELECT gen FROM __db_backup_history WHERE gen')) {
+      return ok(history.has(vals[0]) ? [[vals[0]]] : []);
+    }
     if (sql.startsWith('SELECT gen FROM __db_backup_history')) {
       return ok([...history.values()].sort((a, b) => String(b[4]).localeCompare(String(a[4]))).map((r) => [r[0]]));
     }
@@ -92,6 +99,7 @@ const dbPath = join(dir, 'app.db');
 
 const db = new DatabaseSync(dbPath);
 db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT); INSERT INTO users VALUES (1, 'miloud')");
+db.exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)");
 db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'ملاحظة مهمة')");
 db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT); INSERT INTO settings VALUES ('dbVersion', '1')");
 assert.equal(localDbHasData(dbPath), true, 'قاعدة فيها مستخدم = بيانات حقيقية');
@@ -148,6 +156,7 @@ reopened.close();
 const stalePath = join(dir, 'stale.db');
 const stale = new DatabaseSync(stalePath);
 stale.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT); INSERT INTO users VALUES (1, 'miloud')");
+stale.exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)");
 stale.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'ملاحظة مهمة'), (99, 'من نسخة قديمة')");
 stale.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT); INSERT INTO settings VALUES ('dbVersion', '1')");
 const newestGen = meta.gen;

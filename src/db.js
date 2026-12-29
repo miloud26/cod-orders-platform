@@ -699,6 +699,117 @@ for (const [table,col,type] of [
   try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); } catch { /* موجود/جدول لاحق */ }
 }
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person_code ON users(person_code) WHERE person_code <> ''"); } catch { /* تكرار قديم يُصلح عند الإقلاع */ }
+// تفاصيل السحبات سجل مالي كالسحبات نفسها: لا حذف، ولا تعديل إلا
+// تخصيص مبلغ payout_shipments وفصل order_id إلى NULL عند حذف
+// الطلبية وربط company_paid بسحب موجود مرة واحدة وملء حقول لقطة
+// فارغة فقط — أي إعادة كتابة لقيمة موجودة تُرفض في القاعدة نفسها.
+{
+  const snapshotFields = ['status_code', 'status_name', 'ref_number', 'price',
+    'total_amount', 'delivery_fees', 'delivered_amount', 'collected_amount',
+    'return_fees', 'attempts', 'delivered_or_returned_date', 'recipient_name',
+    'recipient_mobile', 'recipient_zone', 'recipient_subzone', 'service_name',
+    'description', 'sku', 'sheet_product_name', 'company_created_at'];
+  const feeFields = ['company_notes', 'cancellation_reason_id', 'extra_weight_fees',
+    'collection_fees', 'collected_fees', 'all_due_fees', 'returning_due_fees',
+    'returned_value', 'post_fees', 'tax', 'delivery_commission', 'price_type_code'];
+  // ترميم أعمدة جدولي التفاصيل في قواعد قديمة قبل الحارس والفحص النهائي
+  const colTypes = { status_code: "TEXT NOT NULL DEFAULT ''", status_name: "TEXT NOT NULL DEFAULT ''",
+    ref_number: "TEXT NOT NULL DEFAULT ''", price: 'REAL', total_amount: 'REAL',
+    delivery_fees: 'REAL', delivered_amount: 'REAL', collected_amount: 'REAL',
+    return_fees: 'REAL', attempts: 'INTEGER', delivered_or_returned_date: 'TEXT',
+    recipient_name: "TEXT NOT NULL DEFAULT ''", recipient_mobile: "TEXT NOT NULL DEFAULT ''",
+    recipient_zone: "TEXT NOT NULL DEFAULT ''", recipient_subzone: "TEXT NOT NULL DEFAULT ''",
+    service_name: "TEXT NOT NULL DEFAULT ''", description: "TEXT NOT NULL DEFAULT ''",
+    sku: "TEXT NOT NULL DEFAULT ''", sheet_product_name: "TEXT NOT NULL DEFAULT ''",
+    company_created_at: 'TEXT', company_notes: "TEXT NOT NULL DEFAULT ''",
+    cancellation_reason_id: 'INTEGER', extra_weight_fees: 'REAL', collection_fees: 'REAL',
+    collected_fees: 'REAL', all_due_fees: 'REAL', returning_due_fees: 'REAL',
+    returned_value: 'REAL', post_fees: 'REAL', tax: 'REAL', delivery_commission: 'REAL',
+    price_type_code: "TEXT NOT NULL DEFAULT ''", linked_at: "TEXT NOT NULL DEFAULT ''",
+    link_source: "TEXT NOT NULL DEFAULT 'stored_link'", shipment_amount: 'REAL',
+    order_id: 'INTEGER', payout_id: 'INTEGER', amount: 'REAL NOT NULL DEFAULT 0' };
+  for (const table of ['payout_shipments', 'company_paid_shipments']) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    if (!have.size) continue;
+    for (const col of [...snapshotFields, ...feeFields, 'linked_at', 'link_source',
+      'shipment_amount', 'order_id', 'payout_id', 'amount']) {
+      if (!have.has(col)) {
+        try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${colTypes[col]}`); } catch { /* يُكشف في الفحص النهائي */ }
+      }
+    }
+  }
+  const fillOnly = (fields) => fields.map((f) =>
+    `(OLD.${f} IS NOT NULL AND OLD.${f} <> '' AND NEW.${f} IS NOT OLD.${f})`).join(' OR ');
+  db.exec(`
+    DROP TRIGGER IF EXISTS trg_payout_shipments_amount_only;
+    DROP TRIGGER IF EXISTS trg_company_paid_guard;
+    CREATE TRIGGER IF NOT EXISTS trg_payout_shipments_no_delete
+      BEFORE DELETE ON payout_shipments
+      BEGIN SELECT RAISE(ABORT, 'حذف تفاصيل السحبات ممنوع'); END;
+    CREATE TRIGGER trg_payout_shipments_amount_only
+      BEFORE UPDATE ON payout_shipments
+      WHEN NEW.payout_id IS NOT OLD.payout_id OR NEW.code IS NOT OLD.code
+        OR (NEW.order_id IS NOT OLD.order_id AND NEW.order_id IS NOT NULL)
+        OR NEW.shipment_amount IS NOT OLD.shipment_amount
+        OR NEW.link_source IS NOT OLD.link_source
+        OR NEW.linked_at IS NOT OLD.linked_at
+        OR ${fillOnly([...snapshotFields, ...feeFields])}
+      BEGIN SELECT RAISE(ABORT, 'تفاصيل السحب ثابتة عدا مبلغ التخصيص وملء الفارغ'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_company_paid_no_delete
+      BEFORE DELETE ON company_paid_shipments
+      BEGIN SELECT RAISE(ABORT, 'حذف شحنات السحبات المدفوعة ممنوع'); END;
+    CREATE TRIGGER trg_company_paid_guard
+      BEFORE UPDATE ON company_paid_shipments
+      WHEN NEW.code IS NOT OLD.code OR NEW.amount IS NOT OLD.amount
+        OR NEW.detected_date IS NOT OLD.detected_date
+        OR NEW.created_at IS NOT OLD.created_at
+        OR (OLD.payout_id IS NOT NULL AND NEW.payout_id IS NOT OLD.payout_id)
+        OR (NEW.payout_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM payouts WHERE id = NEW.payout_id))
+        OR ${fillOnly([...snapshotFields, ...feeFields])}
+      BEGIN SELECT RAISE(ABORT, 'لقطة شحنة مدفوعة ثابتة وربطها بسحب موجود مرة واحدة'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_company_paid_insert_guard
+      BEFORE INSERT ON company_paid_shipments
+      WHEN NEW.payout_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM payouts WHERE id = NEW.payout_id)
+      BEGIN SELECT RAISE(ABORT, 'ربط شحنة مدفوعة بسحب غير موجود ممنوع'); END;
+  `);
+}
+// فهارس فريدة فشلت بسبب تكرار قديم لا تمر صامتة: تحذير صريح بعدد
+// المكررات حتى تُصلح، بلا كسر إقلاع ولا حذف بيانات.
+for (const [label, sql] of [
+  ['أكواد شحنات مكررة', "SELECT COUNT(*) n FROM (SELECT code FROM shipments WHERE code<>'' GROUP BY code HAVING COUNT(*)>1)"],
+  ['SKU مكرر', "SELECT COUNT(*) n FROM (SELECT sku FROM product_variants WHERE sku<>'' GROUP BY sku HAVING COUNT(*)>1)"],
+  ['أكواد أشخاص مكررة', "SELECT COUNT(*) n FROM (SELECT person_code FROM users WHERE person_code<>'' GROUP BY person_code HAVING COUNT(*)>1)"],
+]) {
+  try {
+    const n = Number(db.prepare(sql).get().n);
+    if (n) console.warn(`تحذير سلامة قاعدة البيانات: ${label}: ${n} — الفهرس الفريد غير مفعّل حتى الإصلاح`);
+  } catch { /* جدول لاحق */ }
+}
+// تحقق مخطط نهائي: ترحيل ناقص يفشل مغلقًا عند الإقلاع بدل أخطاء
+// متفرقة أثناء العمل فوق قاعدة نصف مهاجرة.
+{
+  const required = {
+    users: ['username', 'password_hash', 'role', 'active'],
+    orders: ['phone', 'product', 'status', 'day', 'total', 'confirmed_at'],
+    settings: ['key', 'value'],
+    payouts: ['amount', 'payout_date', 'period'],
+    shipments: ['order_id', 'code', 'status_code'],
+    company_shipments: ['code', 'ref_number', 'status_code', 'customer_due'],
+    payout_shipments: ['payout_id', 'code', 'amount', 'linked_at'],
+    company_paid_shipments: ['code', 'amount', 'payout_id', 'detected_date', 'created_at'],
+  };
+  const missing = [];
+  for (const [table, cols] of Object.entries(required)) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const col of cols) if (!have.has(col)) missing.push(`${table}.${col}`);
+  }
+  if (missing.length) {
+    try { db.close(); } catch { /* مغلقة */ }
+    throw new Error(`مخطط قاعدة البيانات ناقص: ${missing.join(', ')}`);
+  }
+}
   return db;
 }
 

@@ -138,8 +138,20 @@ const latinDigits = (v) => String(v ?? '')
   .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 export function parseSheetDate(raw, ref = new Date()) {
   const s = latinDigits(raw).trim();
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):\d{2})?/);
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?/i);
   if (iso) {
+    if (iso[6]) {
+      const at = new Date(s.replace(' ', 'T'));
+      if (Number.isFinite(at.getTime())) {
+        const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit',
+          day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+        }).formatToParts(at).filter((x) => x.type !== 'literal')
+          .map((x) => [x.type, x.value]));
+        return { day: `${parts.year}-${parts.month}-${parts.day}`,
+          hour: Number(parts.hour) % 24 };
+      }
+    }
     const day = normalizeStoredDay(`${iso[1]}-${iso[2]}-${iso[3]}`);
     return { day, hour: day && iso[4] !== undefined ? Number(iso[4]) : null };
   }
@@ -238,13 +250,25 @@ const clean = (v) => String(v ?? '')
   .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
   .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
   .trim();
+// مال صارم: رقم واحد فقط مع عملة معروفة اختياريًا وفواصل آلاف.
+// «abc» أو «خصم 50 ثم 299» أو سالب أو ضخم = غير صالح (NaN/null)،
+// لا صفر ولا التصاق أرقام يخترع مبلغًا.
 const num = (v) => {
-  let text = clean(v).replace(/٫/g, '.');
-  if (!text.includes('.') && /^-?\d+,\d{1,2}$/.test(text.replace(/[^\d,\-]/g, ''))) text = text.replace(',', '.');
-  const n = parseFloat(text.replace(/[^\d.\-]/g, ''));
-  return Number.isFinite(n) ? n : 0;
+  if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) <= 1000000 ? v : NaN;
+  if (typeof v === 'boolean' || v == null || typeof v === 'object') return NaN;
+  let text = clean(v).replace(/٫/g, '.')
+    .replace(/(د\.ل|دينار|LYD|LD)$/i, '').trim();
+  if (!text) return NaN;
+  if (/^-?\d{1,3}([ ,]\d{3})+(\.\d{1,2})?$/.test(text)) {
+    text = text.replace(/[ ,]/g, '');
+  } else if (/^-?\d+,\d{1,2}$/.test(text)) {
+    text = text.replace(',', '.');
+  }
+  if (!/^-?\d+(\.\d{1,2})?$/.test(text)) return NaN;
+  const n = Number(text);
+  return Number.isFinite(n) && Math.abs(n) <= 1000000 ? n : NaN;
 };
-const moneyOrNull = (v) => v === null ? null : Math.max(0, v);
+const moneyOrNull = (v) => Number.isFinite(v) && v >= 0 ? v : null;
 // الكمية أول رقم في الخلية فقط: «1+1» أو «2 قطعة» لا تلتصق أرقامها
 // فتصير 11 قطعة وهمية تضخّم سعر الشراء في الفايدة.
 const qtyNum = (v) => { const m = clean(v).match(/\d+(?:\.\d+)?/);
@@ -265,8 +289,9 @@ export function rowToOrder(row, sheetRow) {
   const { day, hour } = parseSheetDate(row[0]);
   const price = clean(row[8]) === '' ? null : moneyOrNull(num(row[8]));
   const delevery = clean(row[9]) === '' ? null : moneyOrNull(num(row[9]));
-  const total = clean(row[10]) === '' && price !== null
-    ? price + (delevery || 0) : Math.max(0, num(row[10]));
+  const parsedTotal = moneyOrNull(num(row[10]));
+  const total = parsedTotal !== null ? parsedTotal
+    : price !== null ? price + (delevery || 0) : 0;
   return {
     sheet_row: sheetRow,
     date_raw: clean(row[0]), day, hour,
@@ -280,7 +305,7 @@ export function rowToOrder(row, sheetRow) {
     calls: clean(row[12]), sheet_calls_present: row.length > 12,
     sheet_notes: clean(row[13]),
     // كل خلايا الصف كما هي في الشيت، بلا إسقاط أي عمود
-    sheet_data: JSON.stringify((row || []).map((c) => String(c ?? ''))),
+    sheet_data: JSON.stringify((Array.isArray(row) ? row : []).slice(0, 26).map((c) => String(c ?? '').slice(0, 2000))),
     notes: '', signals: '', // خانة «المنتج» فارغة دائمًا حتى يملأها شخص ما
   };
 }
@@ -353,7 +378,9 @@ export function channelRowsToOrders(rows, channel) {
   const startRow = Math.max(2, Number(channel.start_row) || 2);
   const out = [];
   for (let r = startRow - 1; r < rows.length; r++) {
-    const row = rows[r] || [];
+    if (!Array.isArray(rows[r])) continue;
+    const row = rows[r].slice(0, 26).map((c) => (
+      c == null || ['string', 'number', 'boolean'].includes(typeof c) ? c : ''));
     let o;
     if (hasHeader) {
       const get = (f, fb) => (map[f] !== undefined ? row[map[f]] : fb);
@@ -364,7 +391,9 @@ export function channelRowsToOrders(rows, channel) {
       const totalRaw = clean(get('total',''));
       const price = priceRaw === '' ? null : moneyOrNull(num(priceRaw));
       const delevery = deleveryRaw === '' ? null : moneyOrNull(num(deleveryRaw));
-      const total = totalRaw === '' && price !== null ? price + (delevery || 0) : Math.max(0, num(totalRaw));
+      const parsedTotal = moneyOrNull(num(totalRaw));
+      const total = parsedTotal !== null ? parsedTotal
+        : price !== null ? price + (delevery || 0) : 0;
       // variant من عموده، أو من اللون/المقاس إن جاءا منفصلين من المتجر
       const variant = clean(get('variant',''))
         || [clean(get('color','')), clean(get('size',''))].filter(Boolean).join('/');
@@ -381,7 +410,7 @@ export function channelRowsToOrders(rows, channel) {
         calls: clean(callsRaw), sheet_calls_present: map.calls !== undefined || row.length > 12,
         // ملاحظات الشيت تُحفظ وحدها؛ خانة «المنتج» فارغة حتى يملأها شخص ما
         sheet_notes: clean(map.notes !== undefined ? row[map.notes] : row[13]),
-        sheet_data: JSON.stringify((row || []).map((c) => String(c ?? ''))),
+        sheet_data: JSON.stringify((Array.isArray(row) ? row : []).slice(0, 26).map((c) => String(c ?? '').slice(0, 2000))),
         notes: '',
         signals: '' };
     } else o = rowToOrder(row, r + 1);

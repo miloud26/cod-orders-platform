@@ -42,7 +42,7 @@ check('حدود اليوم مثبتة Africa/Algiers لا منطقة جهاز ا
 
 /* 4) بديل confirmed_at وmanual واحد: created_at */
 check('مؤكدة بلا confirmed_at لا تُحسب بيوم الشيت واليدوية لا بآخر تحديث',
-  app.includes('confirmed_at || e.created_at || null')
+  app.includes('korvexStamp') && app.includes('korvexDayKey(e.created_at) ? e.created_at : null')
   && app.includes('manual_uploaded_at || e?.confirmed_at || e?.created_at || null')
   && !app.includes('manual_uploaded_at || e.updated_at'));
 
@@ -58,8 +58,8 @@ check('عدّادا ترقيم الشحنات منفصلان: بدء الشرك�
   && app.includes('++Sa'));
 
 /* 8) قيد التوصيل تعريف واحد */
-const transitList = '[ "PKR", "PKM", "PKH", "PKD", "RITS", "PRP", "PRPD", "BMT", "BMR", "STD", "OTD", "DEX", "HTR" ]';
-check('قيد التوصيل قائمة واحدة 13 رمزًا في الواجهة',
+const transitList = '[ "PKR", "PKM", "PKH", "PKD", "RITS", "PRP", "PRPD", "BMT", "BMR", "STD", "OTD", "OFD", "DEX", "HTR" ]';
+check('قيد التوصيل قائمة واحدة 14 رمزًا في الواجهة (مع OFD المعيار)',
   app.includes('korvexInTransitCodes = ' + transitList) && app.includes('p = e => korvexInTransitCodes.includes'));
 
 /* 9) تداخل الجلسة */
@@ -182,7 +182,7 @@ const agg = aggregateCatalogStats(catalog, [
 ], []);
 check('منتجات: RJCT لا مرفوعة وقيد التوصيل قائمة واحدة',
   agg[0].stats.uploaded === 3 && agg[0].stats.inTransit === 2
-  && IN_TRANSIT_CODES.length === 13 && IN_TRANSIT_CODES.includes('RITS'),
+  && IN_TRANSIT_CODES.length === 14 && IN_TRANSIT_CODES.includes('RITS') && IN_TRANSIT_CODES.includes('OFD'),
   JSON.stringify(agg[0].stats));
 db.close();
 

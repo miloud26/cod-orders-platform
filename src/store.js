@@ -27,7 +27,7 @@ export const STORE_PROTECTION_KEYS = [
 
 const storeEnsuredFor = new WeakSet();
 export function ensureStoreTables(db) {
-  if (storeEnsuredFor.has(db)) return; storeEnsuredFor.add(db);
+  if (storeEnsuredFor.has(db)) return;
   db.exec(`CREATE TABLE IF NOT EXISTS store_categories(
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
@@ -62,9 +62,15 @@ export function ensureStoreTables(db) {
     ['bundle_notes', "TEXT DEFAULT ''"],
     ['bundle_price', 'REAL'],
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE store_products ADD COLUMN ${name} ${ddl}`);
+  storeEnsuredFor.add(db);
 }
 
 const now = () => new Date().toISOString();
+function inTransaction(db, fn) {
+  db.exec('BEGIN');
+  try { const out = fn(); db.exec('COMMIT'); return out; }
+  catch (e) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } throw e; }
+}
 
 export function seedStoreIfOwner(db, workspaceId, getSetting, setSetting) {
   ensureStoreTables(db);
@@ -72,6 +78,7 @@ export function seedStoreIfOwner(db, workspaceId, getSetting, setSetting) {
   if (getSetting(db, 'storeSeededLibya') === '1') return false;
   const count = db.prepare('SELECT COUNT(*) AS n FROM store_products').get().n;
   if (count > 0) { setSetting(db, 'storeSeededLibya', '1'); return false; }
+  return inTransaction(db, () => {
   const catIds = new Map();
   const insCat = db.prepare(`INSERT INTO store_categories(name, sort_order, active, created_at, updated_at)
     VALUES(?,?,1,?,?)`);
@@ -101,6 +108,7 @@ export function seedStoreIfOwner(db, workspaceId, getSetting, setSetting) {
   if (!getSetting(db, 'storeName')) setSetting(db, 'storeName', 'المتجر الليبي');
   setSetting(db, 'storeSeededLibya', '1');
   return true;
+  });
 }
 
 export function storeSettings(db, getSetting) {
@@ -210,45 +218,72 @@ const numOrNull = (v) => (v === '' || v == null ? null
 
 export function saveStoreProduct(db, body, id = null) {
   ensureStoreTables(db);
-  const name = String(body.name || '').trim();
+  const existing = id
+    ? db.prepare('SELECT * FROM store_products WHERE id=?').get(id) : null;
+  if (id && !existing) {
+    throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
+  }
+  const has = (k) => Object.prototype.hasOwnProperty.call(body, k)
+    && body[k] !== undefined;
+  const name = String(has('name') ? body.name : existing?.name || '').trim();
   if (!name) throw Object.assign(new Error('اسم المنتج مطلوب'), { status: 400 });
-  const price = Number(body.price);
+  const price = Number(has('price') ? body.price : existing?.price);
   if (!Number.isFinite(price) || price < 0) {
     throw Object.assign(new Error('سعر المنتج غير صالح'), { status: 400 });
   }
-  let code = String(body.code || '').trim();
+  let code = String(has('code') ? body.code : existing?.code || '').trim();
+  if (!code && existing) code = existing.code;
   if (!code) {
     const n = db.prepare('SELECT COUNT(*) AS n FROM store_products').get().n;
     code = `p-${Date.now().toString(36)}${n}`;
   }
-  const images = cleanImages(body.images, body.thumbImage);
-  const descriptionImages = cleanImages(body.descriptionImages, body.descImage);
-  const bundleEnabled = !!body.bundleEnabled;
-  const bundleQuantity = bundleEnabled ? Math.floor(Number(body.bundleQuantity) || 0) : 0;
-  const bundlePrice = bundleEnabled ? numOrNull(body.bundlePrice) : null;
+  const existingImages = existing ? productImages(db, [existing.id]) : null;
+  const images = has('images') || has('thumbImage')
+    ? cleanImages(body.images, body.thumbImage)
+    : (existingImages?.gallery.get(existing.id) || [existing?.thumb_image].filter(Boolean));
+  const descriptionImages = has('descriptionImages') || has('descImage')
+    ? cleanImages(body.descriptionImages, body.descImage)
+    : (existingImages?.desc.get(existing.id) || [existing?.desc_image].filter(Boolean));
+  const bundleEnabled = has('bundleEnabled') ? !!body.bundleEnabled : !!existing?.bundle_enabled;
+  const bundleQuantity = bundleEnabled
+    ? Math.floor(Number(has('bundleQuantity') ? body.bundleQuantity : existing?.bundle_quantity) || 0) : 0;
+  const bundlePrice = bundleEnabled
+    ? numOrNull(has('bundlePrice') ? body.bundlePrice : existing?.bundle_price) : null;
   if (bundleEnabled && (bundleQuantity < 2 || bundlePrice == null || bundlePrice < 0)) {
     throw Object.assign(new Error('عرض الباندل يحتاج كمية قطعتين فأكثر وسعرًا نهائيًا صحيحًا'), { status: 400 });
   }
-  const crossSell = !!body.crossSell && !!String(body.crossSellCode || '').trim();
-  const categoryId = body.categoryId ? Number(body.categoryId) : null;
+  const crossSellCode = String(has('crossSellCode') ? body.crossSellCode
+    : existing?.cross_sell_code || '').trim();
+  const crossSell = (has('crossSell') ? !!body.crossSell : !!existing?.cross_sell)
+    && !!crossSellCode;
+  const categoryId = has('categoryId')
+    ? (body.categoryId ? Number(body.categoryId) : null)
+    : (existing?.category_id ?? null);
   const cat = categoryId
     ? db.prepare('SELECT name FROM store_categories WHERE id=?').get(categoryId) : null;
-  const vals = [code, name, String(body.slug || '').trim(), categoryId,
-    cat?.name || String(body.category || '').trim(), price,
-    numOrNull(body.hashprice), null,
-    JSON.stringify(cleanList(body.clr)), JSON.stringify(cleanList(body.size)),
+  const vals = [code, name,
+    String(has('slug') ? body.slug : existing?.slug || '').trim(), categoryId,
+    cat?.name || String(has('category') ? body.category : existing?.category_name || '').trim(), price,
+    has('hashprice') ? numOrNull(body.hashprice) : (existing?.hashprice ?? null),
+    existing?.delevery ?? null, // سعر التوصيل ليس من حفظ المنتج (عقد v422): يُتجاهل من الجسم ويُحفظ المخزّن
+    JSON.stringify(has('clr') ? cleanList(body.clr) : parseArr(existing?.clr)),
+    JSON.stringify(has('size') ? cleanList(body.size) : parseArr(existing?.size)),
     descriptionImages[0] || '', images[0] || '',
-    cleanDescription(body.description), String(body.badge || '').trim(),
-    body.featured ? 1 : 0, body.active === false ? 0 : 1,
-    Number(body.sortOrder) || 0, crossSell ? 1 : 0,
-    crossSell ? String(body.crossSellCode || '').trim() : '',
-    String(body.phone || '').trim(),
+    cleanDescription(has('description') ? body.description : existing?.description || ''),
+    String(has('badge') ? body.badge : existing?.badge || '').trim(),
+    (has('featured') ? body.featured : existing?.featured) ? 1 : 0,
+    (has('active') ? body.active !== false : existing ? !!existing.active : true) ? 1 : 0,
+    has('sortOrder') ? Number(body.sortOrder) || 0 : Number(existing?.sort_order) || 0,
+    crossSell ? 1 : 0,
+    crossSell ? crossSellCode : '',
+    String(has('phone') ? body.phone : existing?.phone || '').trim(),
     bundleEnabled ? 1 : 0,
-    bundleEnabled ? String(body.bundleName || '').trim() : '',
+    bundleEnabled ? String(has('bundleName') ? body.bundleName : existing?.bundle_name || '').trim() : '',
     bundleQuantity,
-    bundleEnabled ? String(body.bundleNotes || '').trim() : '',
+    bundleEnabled ? String(has('bundleNotes') ? body.bundleNotes : existing?.bundle_notes || '').trim() : '',
     bundlePrice];
   try {
+    return inTransaction(db, () => {
     if (id) {
       const info = db.prepare(`UPDATE store_products SET code=?, name=?, slug=?,
         category_id=?, category_name=?, price=?, hashprice=?, delevery=?, clr=?,
@@ -272,6 +307,7 @@ export function saveStoreProduct(db, body, id = null) {
     saveProductImages(db, newId, images, descriptionImages);
     return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?').get(newId),
       images, descriptionImages);
+    });
   } catch (e) {
     if (/UNIQUE/.test(String(e.message))) {
       throw Object.assign(new Error('كود المنتج مستعمل لمنتج آخر'), { status: 409 });
@@ -304,6 +340,13 @@ export function saveStoreShipping(db, body, setSetting) {
     throw Object.assign(new Error('فعّل التوصيل للمنزل أو للمكتب على الأقل'), { status: 400 });
   }
   const fees = Array.isArray(body.fees) ? body.fees : [];
+  for (const f of fees) {
+    const zoneId = Math.floor(Number(f.zoneId)), fee = Number(f.fee);
+    if (!zoneId || !Number.isFinite(fee) || fee < 0 || fee > 10000) {
+      throw Object.assign(new Error('سعر توصيل غير صالح لإحدى المناطق'), { status: 400 });
+    }
+  }
+  return inTransaction(db, () => {
   const up = db.prepare(`INSERT INTO store_zone_fees(zone_id, fee, updated_at)
     VALUES(?,?,?) ON CONFLICT(zone_id) DO UPDATE SET fee=excluded.fee,
     updated_at=excluded.updated_at`);
@@ -326,4 +369,5 @@ export function saveStoreShipping(db, body, setSetting) {
   setSetting(db, 'storeDeliveryHome', home ? '1' : '0');
   setSetting(db, 'storeDeliveryOffice', office ? '1' : '0');
   return storeZoneFees(db);
+  });
 }

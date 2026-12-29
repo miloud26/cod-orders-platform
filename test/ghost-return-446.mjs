@@ -77,7 +77,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('admin', '/api/health');
-  ok(r.data.version === 448, 'النسخة 448');
+  ok(r.data.version === 450, 'النسخة 450');
   r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');

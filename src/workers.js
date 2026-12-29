@@ -69,8 +69,11 @@ export const publicPerson = (row) => row ? { ...row, fullName: row.full_name || 
 const workerColsEnsuredFor = new WeakSet();
 export const activeWorkers = (db) => {
   ensureWorkerCodes(db);
-  if (!workerColsEnsuredFor.has(db)) { workerColsEnsuredFor.add(db);
-    try{db.exec("ALTER TABLE users ADD COLUMN daily_cap INTEGER");}catch{} try{db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'");}catch{} }
+  if (!workerColsEnsuredFor.has(db)) {
+    const cols=new Set(db.prepare('PRAGMA table_info(users)').all().map(c=>c.name));
+    if(!cols.has('daily_cap'))db.exec("ALTER TABLE users ADD COLUMN daily_cap INTEGER");
+    if(!cols.has('assigned_products'))db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'");
+    workerColsEnsuredFor.add(db); }
   return db.prepare(`SELECT id, username, full_name, person_code, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap
     FROM users WHERE role='confirmation' AND active=1 AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id`).all();
 };
@@ -119,10 +122,15 @@ export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null, w
   const workers = givenWorkers || activeWorkers(db);
   if (!workers.length) return null;
   const validProductsOf = (w) => workerProducts(w).map((p) => productKey(p)).filter(Boolean);
+  // منتج تخصص غير موجود في الكتالوج (مخترع/محذوف) لا يحرم العامل من
+  // الإسناد العام: الاستبعاد من العام فقط لمن له منتج حقيقي في الكتالوج.
+  let catalogKeys = new Set();
+  try { catalogKeys = new Set(db.prepare('SELECT name FROM products').all().map((r) => productKey(r.name)).filter(Boolean)); } catch { /* بلا كتالوج */ }
+  const hasRealSpecialty = (w) => w.product_assignment_enabled && validProductsOf(w).some((k) => catalogKeys.has(k));
   const orderProduct = productKey(order.product);
   const dedicated = orderProduct ? workers.filter((w) => w.product_assignment_enabled
     && validProductsOf(w).includes(orderProduct)) : [];
-  const generalWorkers = () => workers.filter((w) => !(w.product_assignment_enabled && validProductsOf(w).length));
+  const generalWorkers = () => workers.filter((w) => !hasRealSpecialty(w));
   let worker = null, source = '';
   if (dedicated.length) {
     worker = nextRoundRobin(db, `assignCursorProduct:${orderProduct}`, dedicated);
@@ -148,28 +156,42 @@ export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null, w
   }
   return worker.id;
 }
+const isWorkableOrder = (o) => {
+  const x = normStatusText(o.status);
+  return !o.hidden_from_table && !isCancelledStatusText(o.status)
+    && !['مرفوعه لشركه التوصيل', 'مرفوعه', 'تم رفعها', 'تم الرفع',
+      'مسلمه', 'تم التسليم', 'مرتجعه', 'تم الارجاع'].includes(x)
+    && !((x.includes('رفع') || x.includes('مرفوع')) && x.includes('يدوي'));
+};
 export function assignUnassignedOrders(db) {
   // فحص رخيص أولًا: bootstrap المتكرر لا يعيد مسح الإسناد بلا حاجة.
   const needsWork = db.prepare(`SELECT EXISTS(
       SELECT 1 FROM orders o LEFT JOIN users u ON u.id=o.assigned_to_id
       WHERE o.assigned_to_id IS NULL
-         OR (u.id IS NULL OR u.active <> 1 OR u.role <> 'confirmation')) AS n`).get()?.n;
+         OR (u.id IS NULL OR u.active <> 1 OR (u.role <> 'confirmation' AND u.role <> 'admin'))) AS n`).get()?.n;
   if (!needsWork) return 0;
   // أي إسناد قديم لعامل معطّل/محذوف/لم يعد عامل تأكيد يُعاد توجيهه
   // وحده أولًا، فلا تبقى طلبية قابلة للعمل عالقة عند من لا يعمل.
-  redistributeInactiveWorkerOrders(db);
+  const redistributed = redistributeInactiveWorkerOrders(db).reassigned;
   // v431: العمال يُجلبون مرة واحدة لا لكل طلبية، وبلا عمال لا مسح،
   // والإسناد الجماعي في معاملة واحدة.
   const workers = activeWorkers(db);
-  if (!workers.length) return 0;
-  const rows = db.prepare('SELECT * FROM orders WHERE assigned_to_id IS NULL ORDER BY id ASC').all();
+  if (!workers.length) return redistributed;
+  const rows = db.prepare(`SELECT o.* FROM orders o
+    WHERE o.assigned_to_id IS NULL
+      AND COALESCE(o.hidden_from_table,0)=0
+      AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.id
+        AND COALESCE(s.status_code,'')<>'RJCT')
+      AND NOT EXISTS (SELECT 1 FROM company_shipments cs
+        WHERE cs.ref_number='ORD-'||o.id AND COALESCE(cs.status_code,'')<>'RJCT')
+    ORDER BY o.id ASC`).all().filter(isWorkableOrder);
   let n = 0;
   db.exec('BEGIN');
   try {
     for (const o of rows) if (assignOrder(db, o, { workers })) n++;
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
-  return n;
+  return n + redistributed;
 }
 // تعطيل عامل التأكيد (مرض/إيقاف عن العمل): طلبياته غير المنجزة القابلة
 // للعمل وحدها تُعاد قسمتها على العمال النشطين الآخرين بنفس القواعد
@@ -180,11 +202,12 @@ export function redistributeWorkerOrders(db, workerId) {
   const rows = db.prepare(`SELECT o.* FROM orders o
     WHERE o.assigned_to_id = ?
       AND COALESCE(o.hidden_from_table, 0) = 0
-      AND COALESCE(o.status, '') NOT LIKE '%ملغ%'
-      AND COALESCE(o.status, '') <> 'مرفوعة لشركة التوصيل'
-      AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
-      AND NOT EXISTS (SELECT 1 FROM company_shipments cs WHERE cs.ref_number = 'ORD-' || o.id)
-    ORDER BY o.id ASC`).all(workerId);
+      AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id
+        AND COALESCE(s.status_code,'')<>'RJCT')
+      AND NOT EXISTS (SELECT 1 FROM company_shipments cs
+        WHERE cs.ref_number = 'ORD-' || o.id
+          AND COALESCE(cs.status_code,'')<>'RJCT')
+    ORDER BY o.id ASC`).all(workerId).filter(isWorkableOrder);
   let reassigned = 0;
   const byWorker = {};
   db.exec('BEGIN');
@@ -204,7 +227,7 @@ export function redistributeInactiveWorkerOrders(db) {
   const stale = db.prepare(`SELECT DISTINCT o.assigned_to_id AS id FROM orders o
     LEFT JOIN users u ON u.id = o.assigned_to_id
     WHERE o.assigned_to_id IS NOT NULL
-      AND (u.id IS NULL OR u.active <> 1 OR u.role <> 'confirmation')`).all();
+      AND (u.id IS NULL OR u.active <> 1 OR (u.role <> 'confirmation' AND u.role <> 'admin'))`).all();
   const out = { total: 0, reassigned: 0, unassigned: 0, byWorker: {} };
   for (const { id } of stale) {
     const r = redistributeWorkerOrders(db, id);
@@ -280,7 +303,8 @@ export function attributeReceivedOrdersToConf004(db) {
     confirmed_by_id=?, confirmed_at=COALESCE(confirmed_at,?) WHERE id=?`);
   for (const o of orders) {
     // لا updated_at أبدًا: آخر تحديث/مزامنة ليس تاريخ تأكيد (v294)
-    const at = o.confirmed_at || (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? `${o.day}T00:00:00.000Z` : o.created_at) || nowIso();
+    const korvexDay = normalizeStoredDay(o.day);
+    const at = o.confirmed_at || (korvexDay ? `${korvexDay}T00:00:00.000Z` : o.created_at) || nowIso();
     upd.run(worker.id, at, worker.id, at, worker.id, at, o.id);
   }
   try { db.prepare(`INSERT INTO audit_log(actor_id,actor,actor_code,actor_name,actor_username,role,action,entity,entity_id,details,created_at)
@@ -345,8 +369,9 @@ function attributeAllDelivered(db, { key, source, code, role, everyBoot = false 
   for (const o of orders) {
     if (o.assigned_to_id === worker.id && o.worked_by_id === worker.id
       && o.confirmed_by_id === worker.id && o.assignment_source === source) continue;
+    const korvexDay = normalizeStoredDay(o.day);
     const at = o.confirmed_at || o.worked_at || o.assigned_at
-      || (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? `${o.day}T00:00:00.000Z` : o.created_at) || nowIso();
+      || (korvexDay ? `${korvexDay}T00:00:00.000Z` : o.created_at) || nowIso();
     upd.run(worker.id, at, source, worker.id, at, worker.id, at, o.id);
     changedOrders++;
   }
@@ -432,9 +457,7 @@ export function splitConfirmedAttributionByDate(db, { skipDelivered = false } = 
       assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
     .filter((o) => !skipDelivered || !deliveredIds.has(o.id))
     .filter((o) => isConfirmedStatus(o.status) || deliveredIds.has(o.id))
-    .filter((o) => deliveredIds.has(o.id)
-      || blanketSources.has(o.assignment_source)
-      || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => targetIds.has(id))
+    .filter((o) => blanketSources.has(o.assignment_source)
       || (!o.assigned_to_id && !o.worked_by_id && !o.confirmed_by_id));
   const dateOf = (o) => {
     const day = normalizeStoredDay(o.day);
@@ -790,41 +813,63 @@ export function syncPhoneOutcomeHistory(db) {
        OR phone_outcome_history.status_code<>excluded.status_code
        OR (excluded.phone<>'' AND phone_outcome_history.phone<>excluded.phone)`);
   let recorded = 0;
-  // v438 أرقام: النتائج المسجلة بنفس النتيجة/الحالة/الهاتف لا تُكتب
-  // من جديد مع كل إعادة حساب ملفات (آلاف upsert بلا أي تغيير).
   const existingOutcomes = new Map();
   try {
     for (const r of db.prepare('SELECT outcome_key, phone, outcome, status_code FROM phone_outcome_history').all())
       existingOutcomes.set(r.outcome_key, r);
   } catch { /* جدول جديد */ }
-  const unchangedOutcome = (key, phone, outcome, statusCode) => {
-    const old = existingOutcomes.get(key);
-    return !!old && old.outcome === outcome && old.status_code === statusCode
-      && (!phone || old.phone === phone);
-  };
+  // مرشح واحد لكل شحنة: صف الشركة يغلب المحلي لنفس الكود، فلا
+  // تتأرجح النتيجة بين مسلمة/مرتجعة مع كل تحديث. شحنة حاضرة
+  // بحالة غير نتيجة تعني سحب النتيجة القديمة (تصحيح شركة).
+  const candidates = new Map();
+  const presentNonOutcome = new Set();
+  const orderKeysToMerge = new Set();
   try {
     for (const s of db.prepare(`SELECT s.code, s.order_id, s.status_code, s.updated_at, o.phone
       FROM shipments s LEFT JOIN orders o ON o.id=s.order_id`).all()) {
-      const outcome = shipOutcome(s.status_code); if (!outcome) continue;
-      const phone = normalizePhone(s.phone); if (!phone && !s.code) continue;
+      const outcome = shipOutcome(s.status_code);
       const key = s.code ? `ship:${s.code}` : `order:${s.order_id}`;
-      if (unchangedOutcome(key, phone, outcome, s.status_code)) continue;
-      recorded += up.run(key, phone, outcome,
-        s.status_code, s.code || '', s.order_id || null, null, s.updated_at || null, now, now).changes;
+      if (s.code && s.order_id) orderKeysToMerge.add(`order:${s.order_id}`);
+      if (!outcome) { presentNonOutcome.add(key); continue; }
+      const phone = normalizePhone(s.phone); if (!phone && !s.code) continue;
+      candidates.set(key, [key, phone, outcome, s.status_code, s.code || '',
+        s.order_id || null, null, s.updated_at || null, now, now]);
     }
   } catch { /* لا جدول شحنات في قاعدة قديمة */ }
   try {
     try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
     for (const s of db.prepare(`SELECT code, ref_number, status_code, recipient_mobile,
       attributed_worker_id, delivered_or_returned_date, updated_at FROM company_shipments`).all()) {
-      const outcome = shipOutcome(s.status_code); if (!outcome || !s.code) continue;
-      const phone = normalizePhone(s.recipient_mobile);
+      if (!s.code) continue;
       const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number || ''))?.[1] || 0) || null;
-      if (unchangedOutcome(`ship:${s.code}`, phone, outcome, s.status_code)) continue;
-      recorded += up.run(`ship:${s.code}`, phone, outcome, s.status_code, s.code, refId,
-        s.attributed_worker_id || null, s.delivered_or_returned_date || s.updated_at || null, now, now).changes;
+      if (refId) orderKeysToMerge.add(`order:${refId}`);
+      const outcome = shipOutcome(s.status_code);
+      if (!outcome) {
+        candidates.delete(`ship:${s.code}`);
+        presentNonOutcome.add(`ship:${s.code}`);
+        continue;
+      }
+      presentNonOutcome.delete(`ship:${s.code}`);
+      const phone = normalizePhone(s.recipient_mobile);
+      candidates.set(`ship:${s.code}`, [`ship:${s.code}`, phone, outcome,
+        s.status_code, s.code, refId, s.attributed_worker_id || null,
+        s.delivered_or_returned_date || s.updated_at || null, now, now]);
     }
   } catch { /* لا جدول شركة في قاعدة قديمة */ }
+  const del = db.prepare('DELETE FROM phone_outcome_history WHERE outcome_key=?');
+  for (const key of orderKeysToMerge) {
+    if (existingOutcomes.has(key)) recorded += del.run(key).changes;
+  }
+  for (const key of presentNonOutcome) {
+    if (existingOutcomes.has(key)) recorded += del.run(key).changes;
+  }
+  for (const args of candidates.values()) {
+    const [key, phone, outcome, statusCode] = args;
+    const old = existingOutcomes.get(key);
+    if (old && old.outcome === outcome && old.status_code === statusCode
+        && (!phone || old.phone === phone)) continue;
+    recorded += up.run(...args).changes;
+  }
   return recorded;
 }
 function phoneProfileSignature(db) {
@@ -883,7 +928,7 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
     const c = get(phone); c.total++;
     if (o.customer_name) c.names.add(o.customer_name);
     const ship = shipByOrder.get(o.id);
-    if (String(o.status || '').includes('ملغ')) c.cancelled++;
+    if (isCancelledStatusText(o.status)) c.cancelled++;
     if (isConfirmedStatus(o.status)) c.confirmed++;
     c.products[o.product] = (c.products[o.product] || 0) + 1;
     const at = o.day || o.created_at || '';

@@ -545,7 +545,7 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
 
 const RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
 // v419: تعريف «قيد التوصيل» واحد في كل مكان (نفس قائمة ببلز الشحنات).
-export const IN_TRANSIT_CODES = ['PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR'];
+export const IN_TRANSIT_CODES = ['PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','OFD','DEX','HTR'];
 const emptyStats = () => ({
   uploaded: 0, delivered: 0, returned: 0, inTransit: 0,
   due: 0, collected: 0, returnFees: 0, deliveryRate: null,
@@ -866,7 +866,7 @@ export function computeCatalogInventory(catalog, companyShipments = [], orders =
 // القديم على مستوى المنتج يُحترم إن لم تُدخل كمية المتغير. يُستدعى من
 // shipOrder وحده، فيشمل الرفع المفرد والجماعي (الجماعي يتخطى الناقص
 // ويخبر عنه، وكل رفع ناجح ينقص الباقي للطلبية التالية في نفس الدفعة).
-export function assertShipmentStockAvailable(catalog, companyShipments, orders, order, resolved) {
+export function assertShipmentStockAvailable(catalog, companyShipments, orders, order, resolved, { carrierAuthoritative = true } = {}) {
   const quantity = Math.max(1, Math.round(Number(order?.quantity) || 1));
   const product = resolved?.product
     || (catalog || []).find((p) => normName(p.sheet_name) === normName(order?.product));
@@ -889,7 +889,8 @@ export function assertShipmentStockAvailable(catalog, companyShipments, orders, 
   // والمتغير له SKU يُرسل في shipmentProducts، فالشركة هي الحكم على
   // مخزونها لحظة الرفع: تقبل إن وُجد وترفض صراحة إن نفد، ورفضها لا
   // يرجع لرفع بلا SKU. الصفر المدخل صراحة ما زال يمنع قبل الإرسال.
-  if (entered !== null && entered > 0 && /^\d+$/.test(String(resolved?.variant?.sku || ''))) {
+  // المعيار لا تستلم SKU أصلًا فلا حكم مخزون عندها: باقي صفر يمنع.
+  if (carrierAuthoritative && entered !== null && entered > 0 && /^\d+$/.test(String(resolved?.variant?.sku || ''))) {
     return { known: true, quantity, remaining, entered, carrierAuthoritative: true };
   }
   if (remaining < quantity) {

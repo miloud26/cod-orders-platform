@@ -559,7 +559,7 @@ export function evaluateWorkMonitor(db, {
   const stuckAttempts = cond('shipment_stuck', 'attempts', 3);
   const stuckAny = cond('shipment_stuck', 'modeAny', 1) >= 1;
   const TOWARD_CUSTOMER = new Set(['PKR','PKM','PKH','PKD','RITS','PRP',
-    'PRPD','BMT','BMR','STD','OTD','DEX','HTR']);
+    'PRPD','BMT','BMR','STD','OTD','OFD','DEX','HTR']);
   const towardRows = companyRows.filter((s) => TOWARD_CUSTOMER.has(s.status_code));
   const stuck = towardRows.filter((s) => {
     const created = Date.parse(s.company_created_at || '');

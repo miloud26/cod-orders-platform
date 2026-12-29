@@ -59,7 +59,7 @@ const hashCode = (code) => createHash('sha256').update(normalizeTelegramCode(cod
 
 const telegramEnsuredFor = new WeakSet();
 export function ensureTelegramTables(mainDb) {
-  if (telegramEnsuredFor.has(mainDb)) return; telegramEnsuredFor.add(mainDb);
+  if (telegramEnsuredFor.has(mainDb)) return;
   mainDb.exec(`CREATE TABLE IF NOT EXISTS telegram_links(
     workspace_id INTEGER PRIMARY KEY,
     owner_username TEXT NOT NULL DEFAULT '',
@@ -83,6 +83,7 @@ export function ensureTelegramTables(mainDb) {
   try { mainDb.exec("ALTER TABLE telegram_link_codes ADD COLUMN features_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* موجود */ }
   try { mainDb.exec("ALTER TABLE telegram_link_codes ADD COLUMN operation TEXT NOT NULL DEFAULT 'link'"); } catch { /* موجود */ }
   mainDb.exec('CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_workspace ON telegram_link_codes(workspace_id, expires_at)');
+  telegramEnsuredFor.add(mainDb);
 }
 
 export function telegramBotUsername(env = process.env) {

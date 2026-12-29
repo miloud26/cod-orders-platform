@@ -19,7 +19,7 @@ export { canonical as canonicalOrderStatus };
 
 const crmEnsuredFor=new WeakSet();
 export function ensureCrmTables(db){
-  if(crmEnsuredFor.has(db))return; crmEnsuredFor.add(db);
+  if(crmEnsuredFor.has(db))return;
   for(const [col,type] of [['daily_cap','INTEGER'],['assigned_products',"TEXT NOT NULL DEFAULT '[]'"]])
     try{db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`)}catch{}
   db.exec(`CREATE TABLE IF NOT EXISTS notifications(
@@ -41,6 +41,9 @@ export function ensureCrmTables(db){
   // وإعادة إنشائه بنفس المعرف لا يورّثه إشعارات سلفه.
   try{db.exec(`UPDATE notifications SET user_identity=(SELECT username||'|'||created_at FROM users WHERE users.id=notifications.user_id)
     WHERE user_id IS NOT NULL AND (user_identity IS NULL OR user_identity='')`)}catch{}
+  // مفاتيح مكررة قديمة تمنع الفهرس الفريد بصمت؛ يبقى الأحدث وحده.
+  try{db.exec(`DELETE FROM notifications WHERE dedupe_key<>'' AND id NOT IN (
+    SELECT MAX(id) FROM notifications WHERE dedupe_key<>'' GROUP BY dedupe_key)`)}catch{}
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key) WHERE dedupe_key<>''`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at)`);
   // أمر ميلود 2026-12-27: شارة «اعلانات» أظهرت 50 والاعلانات لم تُدرج
@@ -197,6 +200,7 @@ export function ensureCrmTables(db){
   ];
   const ins=db.prepare(`INSERT OR IGNORE INTO automation_rules(key,name,enabled,config,created_at,updated_at) VALUES(?,?,1,?,?,?)`);
   for(const [key,name,config] of defaults) ins.run(key,name,JSON.stringify(config),nowIso(),nowIso());
+  crmEnsuredFor.add(db);
 }
 export function automationRules(db){ensureCrmTables(db);return db.prepare('SELECT * FROM automation_rules ORDER BY id').all().map(r=>({...r,enabled:!!r.enabled,config:JSON.parse(r.config||'{}')}));}
 export function updateAutomationRule(db,key,{enabled,config}={}){
@@ -701,7 +705,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
     const cutoff=new Date(now-hours*3600000).toISOString();
     let rows=[];try{rows=db.prepare(`SELECT cs.*,o.id AS order_id,o.assigned_to_id,o.customer_name,o.phone FROM company_shipments cs
       LEFT JOIN orders o ON cs.ref_number='ORD-'||o.id
-      WHERE cs.status_code IN ('PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR')
+      WHERE cs.status_code IN ('PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','OFD','DEX','HTR')
       AND (COALESCE(cs.company_updated_at,cs.updated_at)<? OR COALESCE(cs.attempts,0)>=?)`).all(cutoff,attempts);}catch{}
     for(const s of rows){const key=`stuck:${s.code}:${s.status_code}:${String(s.company_updated_at||s.updated_at||'').slice(0,10)}`;
       if(automationLog(db,'stuck_shipment_task','shipment',s.code,'إنشاء مهمة متابعة طرد متعثر',`${s.status_name||s.status_code} · محاولات ${s.attempts||0}`,key)){

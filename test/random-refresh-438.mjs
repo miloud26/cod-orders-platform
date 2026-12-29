@@ -16,7 +16,7 @@ const hourly = read('frontend-src', 'cache-hourly.js');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health+presence v448', (server.match(/version: 448/g) || []).length === 2);
+check('health+presence v450', (server.match(/version: 450/g) || []).length === 2);
 
 // --- منطق البصمات الفعلي المستخرج من app.js ---
 const helpers = app.slice(app.indexOf('const korvexWorkMonitorSig'),
@@ -92,8 +92,8 @@ check('إعادتا تحميل مقصودتان فقط: إصدار أحدث + ت
 
 // --- الحزمة المنشورة تحمل الإصلاح ---
 const pub = read('public', 'index.html');
-check('public مختوم v448', pub.includes('/app.js?v=448') && pub.includes('/cache-hourly.js?v=448'));
-check('public sw v448', read('public', 'sw.js').includes('korvex-shell-v448'));
+check('public مختوم v450', pub.includes('/app.js?v=450') && pub.includes('/cache-hourly.js?v=450'));
+check('public sw v450', read('public', 'sw.js').includes('korvex-shell-v450'));
 
 console.log(`random-refresh-438: ${n - bad}/${n}`);
 if (bad) process.exit(1);
