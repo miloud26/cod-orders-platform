@@ -11,9 +11,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
 const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
-ok(app.includes('body: { all: true }') && app.includes('r?.remaining'),
+ok((app.includes('body: { all: true }') || app.includes('all: !0')) && (app.includes('r?.remaining') || app.includes('e?.remaining')),
   'زر الكل يطلب الكل عند الخادم وينتظر تأكيد المتبقي صفرًا');
-ok(serverJs.includes('body.all === true') && serverJs.includes('version: 411'),
+ok(serverJs.includes('body.all === true') && /version: 4(1[1-9]|[2-9]\d)/.test(serverJs),
   'الخادم يحذف كل نسخ صاحب الطلب وحده، health v411');
 
 const db = new DatabaseSync(':memory:');
@@ -33,11 +33,11 @@ ok(listNotifications(db, admin, 200).length === 0, 'بعد الرفراش عدد
 ok(listNotifications(db, worker, 200).length === 130, 'نسخة العامل باقية كاملة لم تُمسّ');
 // مجموعة مراقبة بصيغة العتبة التالية لا تعود بعد قراءتها
 createNotificationBothRoles(db, { workerIds: [2], type: 'work_monitor_confirmed',
-  title: 'مؤكدة لم تُرفع منذ 30 دقيقة', body: 'يوجد 3', dedupeKey: 'work-monitor:confirmed30:1,2,3' });
+  title: 'مؤكدة لم تُرفع منذ 30 دقيقة', body: 'يوجد 3', dedupeKey: 'work-monitor:confirmed', memberKeys: ['confirmed:1@t','confirmed:2@t','confirmed:3@t'] });
 const wm = listNotifications(db, admin, 10).find((r) => r.type === 'work_monitor_confirmed');
 markNotificationsRead(db, admin, [wm.id]);
 createNotificationBothRoles(db, { workerIds: [2], type: 'work_monitor_confirmed',
-  title: 'مؤكدة لم تُرفع منذ ساعة', body: 'يوجد 3', dedupeKey: 'work-monitor:confirmed60:1,2,3' });
+  title: 'مؤكدة لم تُرفع منذ ساعة', body: 'يوجد 3', dedupeKey: 'work-monitor:confirmed', memberKeys: ['confirmed:1@t','confirmed:2@t','confirmed:3@t'] });
 ok(listNotifications(db, admin, 10).filter((r) => r.type === 'work_monitor_confirmed').length === 0,
   'نفس مجموعة المؤكدة بصيغة ساعة لا تعود للأدمن بعد قراءتها');
 ok(listNotifications(db, worker, 200).some((r) => r.type === 'work_monitor_confirmed'),

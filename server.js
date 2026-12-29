@@ -186,7 +186,12 @@ const tenantBlobHashes = new Map();
 // محفوظة في الذاكرة للمقارنة صفحةً صفحة بلا قراءة الأساسية كل مرة.
 const tenantPersistedBuffers = new Map();
 const tenantPersistedChanges = new Map();
+const registryEnsuredFor = new WeakSet();
 function ensureWorkspaceRegistry() {
+  // v436: تُجهَّز مرة واحدة لكل اتصال قاعدة رئيسية، لا DDL واستعلامات
+  // عند كل طلب (كانت ~5% من CPU الخادم في البروفايل).
+  if (registryEnsuredFor.has(mainDb)) return;
+  registryEnsuredFor.add(mainDb);
   mainDb.exec(`CREATE TABLE IF NOT EXISTS workspaces(
     id INTEGER PRIMARY KEY AUTOINCREMENT, owner_username TEXT NOT NULL UNIQUE,
     db_blob BLOB, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
@@ -219,6 +224,8 @@ function ensureWorkspaceRegistry() {
   // v401: صفحات قاعدة المستأجر المتغيرة فوق الأساسية + حجم/عدد الصفحات
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_size INTEGER'); } catch { /* موجود */ }
   try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN db_page_count INTEGER'); } catch { /* موجود */ }
+  // v436: إصدار قاعدة المستأجر عند آخر حفظ للرئيسية، لمقارنته بملفه
+  try { mainDb.exec('ALTER TABLE workspaces ADD COLUMN tenant_db_version INTEGER'); } catch { /* موجود */ }
   mainDb.exec(`CREATE TABLE IF NOT EXISTS workspace_db_pages(
     workspace_id INTEGER NOT NULL, page_no INTEGER NOT NULL, page BLOB NOT NULL,
     PRIMARY KEY (workspace_id, page_no))`);
@@ -231,11 +238,16 @@ function activateMainDb() {
   }
   db = mainDb; activeWorkspaceId = 1;
 }
+// v436: بصمة مستخدمي المستأجر — مزامنة السجل عند تغيّرهم فقط،
+// لا عند كل حفظ طلبية (كانت استعلامات وكتابات سجل لكل طلب).
+const registryUsersSignature = new Map();
 function syncRegistryUsersFromTenant() {
   if (activeWorkspaceId <= 1 || !tenantDb) return;
   ensureWorkspaceRegistry();
   try { tenantDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
   const rows = tenantDb.prepare('SELECT username, full_name, phone, password_hash, role, original_role, active, session_epoch, password_must_change, password_prompt_seen, created_at FROM users ORDER BY id').all();
+  const signature = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  if (registryUsersSignature.get(activeWorkspaceId) === signature) return;
   const names = new Set(rows.map((r) => String(r.username).toLowerCase()));
   for (const r of rows) {
     const existing = mainDb.prepare('SELECT id, workspace_id FROM users WHERE lower(username)=lower(?)').get(r.username);
@@ -248,6 +260,7 @@ function syncRegistryUsersFromTenant() {
   for (const r of mainDb.prepare('SELECT id, username FROM users WHERE workspace_id=?').all(activeWorkspaceId)) {
     if (!names.has(String(r.username).toLowerCase())) mainDb.prepare('DELETE FROM users WHERE id=?').run(r.id);
   }
+  registryUsersSignature.set(activeWorkspaceId, signature);
 }
 function createRegistrySession(username, role) {
   if (activeWorkspaceId > 1) syncRegistryUsersFromTenant();
@@ -306,11 +319,13 @@ function persistActiveWorkspace() {
   // أساسية جديدة أو تغيير واسع: نسخة أساسية كاملة مرة واحدة وتمسح
   // الصفحات المتغيرة؛ غير ذلك الصفحات المتغيرة وحدها تُكتب.
   const fullRewrite = !prev || changed.length > Math.max(256, pageCount * 0.3);
+  let tenantVersion = null;
+  try { tenantVersion = Number(tenantDb.prepare("SELECT value FROM settings WHERE key='dbVersion'").get()?.value) || 0; } catch { /* */ }
   mainDb.exec('BEGIN');
   try {
     if (fullRewrite) {
       mainDb.prepare(`UPDATE workspaces SET db_blob=?, db_page_size=?, db_page_count=?,
-        updated_at=? WHERE id=?`).run(blob, pageSize, pageCount, nowIso(), id);
+        tenant_db_version=?, updated_at=? WHERE id=?`).run(blob, pageSize, pageCount, tenantVersion, nowIso(), id);
       mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=?').run(id);
     } else {
       const upsert = mainDb.prepare(`INSERT INTO workspace_db_pages(workspace_id, page_no, page)
@@ -320,8 +335,8 @@ function persistActiveWorkspace() {
       }
       mainDb.prepare('DELETE FROM workspace_db_pages WHERE workspace_id=? AND page_no>=?')
         .run(id, pageCount);
-      mainDb.prepare(`UPDATE workspaces SET db_page_size=?, db_page_count=?, updated_at=?
-        WHERE id=?`).run(pageSize, pageCount, nowIso(), id);
+      mainDb.prepare(`UPDATE workspaces SET db_page_size=?, db_page_count=?,
+        tenant_db_version=?, updated_at=? WHERE id=?`).run(pageSize, pageCount, tenantVersion, nowIso(), id);
     }
     mainDb.exec('COMMIT');
   } catch (e) {
@@ -344,13 +359,36 @@ function activateWorkspace(workspaceId) {
   const dir = join(DATA_DIR, 'tenants'); mkdirSync(dir, { recursive: true });
   tenantDbPath = join(dir, `workspace-${id}.db`);
   tenantPersistedBuffers.set(id, blob);
-  const hash = createHash('sha256').update(blob).digest('hex');
-  const localHash = existsSync(tenantDbPath)
-    ? createHash('sha256').update(readFileSync(tenantDbPath)).digest('hex') : '';
-  if (tenantBlobHashes.get(id) !== hash || localHash !== hash) {
-    writeFileSync(tenantDbPath, blob);
-    for (const suffix of ['-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* لا ملف */ } }
-    tenantBlobHashes.set(id, hash);
+  // v436: بلا Turso ملف المستأجر على القرص هو الأحدث دائمًا (الحفظ
+  // للرئيسية دوري/عند التبديل لا لكل طلبية)؛ ملف أحدث من آخر حفظ
+  // مخزن يُفتح كما هو ويُصالح للرئيسية، لا يُستبدل بنسخة أقدم.
+  let trustLocalFile = false;
+  if (!tursoConfigured() && existsSync(tenantDbPath)) {
+    try {
+      const row = mainDb.prepare('SELECT updated_at, tenant_db_version FROM workspaces WHERE id=?').get(id);
+      const probe = new DatabaseSync(tenantDbPath, { readOnly: true });
+      let fileVersion = null;
+      try { fileVersion = Number(probe.prepare("SELECT value FROM settings WHERE key='dbVersion'").get()?.value) || 0; }
+      catch { fileVersion = null; } finally { probe.close(); }
+      if (fileVersion !== null && row?.tenant_db_version !== null && row?.tenant_db_version !== undefined)
+        trustLocalFile = fileVersion >= Number(row.tenant_db_version);
+      else {
+        const storedAt = Date.parse(row?.updated_at || '') || 0;
+        const fileAt = Math.max(statSync(tenantDbPath).mtimeMs,
+          existsSync(tenantDbPath + '-wal') ? statSync(tenantDbPath + '-wal').mtimeMs : 0);
+        trustLocalFile = fileAt > storedAt;
+      }
+    } catch { trustLocalFile = false; }
+  }
+  if (!trustLocalFile) {
+    const hash = createHash('sha256').update(blob).digest('hex');
+    const localHash = existsSync(tenantDbPath)
+      ? createHash('sha256').update(readFileSync(tenantDbPath)).digest('hex') : '';
+    if (tenantBlobHashes.get(id) !== hash || localHash !== hash) {
+      writeFileSync(tenantDbPath, blob);
+      for (const suffix of ['-wal', '-shm']) { try { unlinkSync(tenantDbPath + suffix); } catch { /* لا ملف */ } }
+      tenantBlobHashes.set(id, hash);
+    }
   }
   tenantDb = openDb(tenantDbPath);
   try { tenantDb.exec('ALTER TABLE users ADD COLUMN password_prompt_seen INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
@@ -358,6 +396,7 @@ function activateWorkspace(workspaceId) {
   ensureCrmTables(tenantDb); ensurePersonCodes(tenantDb);
   db = tenantDb; activeWorkspaceId = id;
   backfillCanonicalOrderIds(db);
+  if (trustLocalFile) { try { persistActiveWorkspace(); } catch { /* الملف نفسه باقٍ */ } }
   return db;
 }
 // v433: كل المساحات للمزامنة/المراقبة التلقائية، لا مساحة ميلود وحدها.
@@ -451,8 +490,8 @@ const SUBSCRIPTION_PLANS = [
     limits: { ordersPerMonth: 1000, workers: 5, carriers: 3 },
     features: ['كل الأساسية','حتى 1,000 طلبية/شهر و5 عمال تأكيد','3 شركات توصيل مربوطة','توزيع دوري وتخصص العمال بمنتجات','إعادة اتصال مجدولة وموثوقية رقم الهاتف','إحصائيات كل منتج على حدة'] },
   { id: 'pro', name: 'الاحترافية', tagline: 'لإدارة كاملة بالأرقام من الطلب إلى المال', monthlyLyd: 219,
-    limits: { ordersPerMonth: 3000, workers: 10, carriers: null },
-    features: ['كل النمو','حتى 3,000 طلبية/شهر و10 عمال تأكيد','شركات توصيل مربوطة بلا حد','مخزون لكل متغير وSKU','حسابات دقيقة وفايدة صافية وإنفاق Meta','إشعارات حقيقية بأصواتها وتنبيهات تيليغرام'] },
+    limits: { ordersPerMonth: 15000, workers: 15, carriers: null },
+    features: ['كل النمو','حتى 15,000 طلبية/شهر و15 عامل تأكيد','شركات توصيل مربوطة بلا حد','مخزون لكل متغير وSKU','حسابات دقيقة وفايدة صافية وإنفاق Meta','إشعارات حقيقية بأصواتها وتنبيهات تيليغرام'] },
 ];
 const subscriptionPriceLyd = (plan, months) =>
   plan.monthlyLyd * (months === 12 ? 10 : months);
@@ -677,6 +716,7 @@ function reopenDb(version = 0) {
   try { mainDb.close(); } catch { /* مغلق أصلًا عند الاستعادة */ }
   tenantBlobHashes.clear();
   tenantPersistedBuffers.clear();
+  registryUsersSignature.clear();
   mainDb = openDb(DB_PATH); db = mainDb; ensureWorkspaceRegistry();
   ensureDbVersion(db, version);
   invalidateBootstrapCache();
@@ -689,11 +729,16 @@ async function syncDbFromTurso(maxAgeMs = 0) {
   if (!tursoConfigured()) return null;
   // v431: الفحص المهدّأ لا يفكك قاعدة المستأجر ولا يعيد بناءها.
   if (maxAgeMs > 0 && Date.now() - lastTursoSyncCheckAt < maxAgeMs) return null;
-  if (activeWorkspaceId > 1) { persistActiveWorkspace(); activateMainDb(); }
+  // v436: المستأجر يُحفظ ويبقى مفتوحًا أثناء الفحص؛ إغلاقه وإعادة
+  // تركيبه وفتحه عند كل طلب كان كلفة بحجم قاعدته لكل طلبية. إن
+  // استُعيدت نسخة أحدث (dbClosed) يُغلق ويُعاد فتحه من الأحدث.
+  const keepTenantId = activeWorkspaceId > 1 && tenantDb ? activeWorkspaceId : 0;
+  if (keepTenantId) { persistActiveWorkspace(); db = mainDb; }
   ensureWorkspaceRegistry();
   lastTursoSyncCheckAt = Date.now();
-  const result = await tursoSyncIfNewer(db, DB_PATH);
+  const result = await tursoSyncIfNewer(mainDb, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
+  else if (keepTenantId && tenantDb) { db = tenantDb; activeWorkspaceId = keepTenantId; }
   return result;
 }
 function getDbVersionSafe() {
@@ -701,17 +746,24 @@ function getDbVersionSafe() {
   catch { return 0; }
 }
 async function backupDb() {
-  if (activeWorkspaceId > 1) { persistActiveWorkspace(); activateMainDb(); }
-  ensureWorkspaceRegistry();
+  // v436: حفظ المستأجر في الرئيسية ثم النسخ، دون إغلاق قاعدته؛
+  // الطلب التالي لنفس المساحة يكمل عليها مفتوحة بدل إعادة تركيبها.
+  const keepTenantId = activeWorkspaceId > 1 && tenantDb ? activeWorkspaceId : 0;
+  // v436: بلا Turso لا نسخ صفحات لكل طلبية — ملف المستأجر دائم على
+  // القرص، والحفظ للرئيسية دوري/عند التبديل/الإغلاق. مع Turso
+  // الحفظ قبل النسخ إلزامي كما كان حرفيًا.
   if (!tursoConfigured()) return null;
+  if (keepTenantId) { persistActiveWorkspace(); db = mainDb; }
+  ensureWorkspaceRegistry();
   // إصدار القاعدة الرئيسية يُرفع هنا دائمًا قبل النسخ: تعديلات مساحة
   // عمل مستأجر (تسجيل signup مثلًا) كانت ترفع إصدار قاعدة المستأجر
   // وحدها، فيبقى إصدار الرئيسية مساويًا لميتا Turso ويُتخطى النسخ
   // كأنه «بلا تغيير»، فيضيع التسجيل وتسمح نسخة خادم أخرى بتسجيل
   // اسم المستخدم نفسه مرة ثانية (test2026 سُجل مرتين).
   bumpDbVersion(mainDb);
-  const result = await tursoBackupNow(db, DB_PATH);
+  const result = await tursoBackupNow(mainDb, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
+  else if (keepTenantId && tenantDb) { db = tenantDb; activeWorkspaceId = keepTenantId; }
   if (!result.ok) {
     // فشل النسخ تنبيه نظام داخلي: سجل الخادم فقط، لا يُعرض أبدًا
     // في الاعلانات ولا الإشعارات ولا Push (أمر ميلود 2026-12-27).
@@ -1109,7 +1161,11 @@ async function setupTelegramWebhook() {
   const base = String(process.env.PUBLIC_BASE_URL || `https://${PUBLIC_BASE_DOMAIN}`).replace(/\/$/, '');
   const secret = telegramWebhookSecret(true);
   try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+    const tgBase = (() => { const v = String(process.env.TELEGRAM_API_BASE_URL || '').trim().replace(/\/$/, '');
+      if (/^https:\/\//.test(v)) return v;
+      if (process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(v)) return v;
+      return 'https://api.telegram.org'; })();
+    const r = await fetch(`${tgBase}/bot${token}/setWebhook`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: `${base}/api/telegram/webhook`, secret_token: secret,
         allowed_updates: ['message'], drop_pending_updates: false }),
@@ -3065,6 +3121,36 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
       }
       return pages;
     });
+    // v436: الربط والموجود والمحذوف تُحمَّل مرة واحدة للدفعة كلها؛
+    // إثراء كل شحنة وحدها كان يعيد بناء خرائط كل الطلبيات لكل شحنة.
+    const existingCompanyByCode = new Map(db.prepare(
+      'SELECT code, raw_json, paid_to_customer, sku, sheet_product_name, status_code, company_updated_at, delivery_date, company_notes FROM company_shipments')
+      .all().map((row) => [row.code, row]));
+    let deletedCompanyCodes = new Set();
+    try {
+      deletedCompanyCodes = new Set(db.prepare('SELECT code FROM deleted_company_shipments')
+        .all().map((row) => row.code));
+    } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
+    const rawJsonByCode = new Map();
+    const linkedByCode = new Map();
+    {
+      const inputs = [];
+      const seenInput = new Set();
+      for (const page of fetchedPages) for (const r of page?.data || []) {
+        if (!r.code || seenInput.has(r.code)) continue;
+        seenInput.add(r.code);
+        const rawJson = JSON.stringify(r);
+        rawJsonByCode.set(r.code, rawJson);
+        const existingCompany = existingCompanyByCode.get(r.code);
+        inputs.push({
+          code: r.code, ref_number: r.refNumber || '', description: r.description || '',
+          sku: extractShipmentSkus(r)[0] || existingCompany?.sku || '',
+          sheet_product_name: existingCompany?.sheet_product_name || '', raw_json: rawJson,
+        });
+      }
+      for (const linked of enrichCompanyShipments(catalog, inputs, ordersForLinkRows))
+        linkedByCode.set(linked.code, linked);
+    }
     // كل الصفحات حرفيًا بلا سقف 50: نتبع hasMorePages/lastPage حتى
     // آخر شحنة، بكل الحالات مسلمة ومرتجعة وقيد توصيل ومرفوضة.
     for (const remote of fetchedPages) {
@@ -3076,22 +3162,16 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
         if (!r.code || seenCodes.has(r.code)) continue;
         seenCodes.add(r.code);
         // v364: شحنة حُذفت من الشركة بزر الحذف لا تعود بالمزامنة أبدًا
-        try {
-          if (db.prepare('SELECT code FROM deleted_company_shipments WHERE code=?').get(r.code)) continue;
-        } catch { /* جدول الشواهد يُنشأ عند الإقلاع */ }
+        if (deletedCompanyCodes.has(r.code)) continue;
         checked++;
         const statusCode = r.status?.code || '';
         statusCounts[statusCode] = (statusCounts[statusCode] || 0) + 1;
         // لا إعادة كتابة لشحنة لم يتغير أي حقل فيها (raw_json يلخّصها كلها)
-        const rawJson = JSON.stringify(r);
-        const existingCompany = db.prepare('SELECT raw_json, paid_to_customer, sku, sheet_product_name, status_code, company_updated_at, delivery_date, company_notes FROM company_shipments WHERE code = ?').get(r.code);
+        const rawJson = rawJsonByCode.get(r.code) || JSON.stringify(r);
+        const existingCompany = existingCompanyByCode.get(r.code);
         // الربط بالمعرف في الكواليس: من رد الشركة إن وُجد، وإلا من طلبية
         // المنصة التي رفعت الشحنة؛ المعروض لاحقًا اسم منتج الشيت فقط.
-        const linked = enrichCompanyShipments(catalog, [{
-          code: r.code, ref_number: r.refNumber || '', description: r.description || '',
-          sku: extractShipmentSkus(r)[0] || existingCompany?.sku || '',
-          sheet_product_name: existingCompany?.sheet_product_name || '', raw_json: rawJson,
-        }], ordersForLinkRows)[0];
+        const linked = linkedByCode.get(r.code) || { sku: '', sheet_product_name: '' };
         if (existingCompany && !existingCompany.paid_to_customer && r.paidToCustomer) {
           const candidate = {
             code: r.code, due_amount: r.customerDue ?? null,
@@ -4346,7 +4426,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 435 });
+      return sendJson(res, 200, { ok: true, version: 436 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4528,6 +4608,14 @@ const server = createServer(async (req, res) => {
     if (subdomain && registryUser && workspaceOwnerUsername(requestWorkspaceId) !== subdomain) {
       return fail(res, 403, 'هذا الرابط خاص بصاحب بزنس آخر، ادخل من رابطك الشخصي');
     }
+    // v436: طلب المتجر العام بلا جلسة كان يغلق قاعدة المستأجر ثم
+    // يعيد فتحها داخل المعالج عند كل طلبية؛ مساحته تُحسم هنا أولًا
+    // فتبقى مفتوحة بين طلبيات نفس المتجر.
+    const storefrontOwnerMatch = path.match(/^\/api\/storefront\/([A-Za-z0-9_.-]+)/);
+    if (storefrontOwnerMatch) {
+      const wsId = workspaceIdForOwner(decodeURIComponent(storefrontOwnerMatch[1]));
+      if (wsId) requestWorkspaceId = wsId;
+    }
     let sessionUser = registryUser;
     if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
       activateWorkspace(requestWorkspaceId);
@@ -4536,7 +4624,7 @@ const server = createServer(async (req, res) => {
           || path === '/api/signup' || path === '/api/signup/username-check')) {
       activateMainDb();
     }
-    if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
+    if (registryUser && requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check' && !storefrontOwnerMatch) {
       const tenantRow = db.prepare('SELECT id, username, role, active FROM users WHERE lower(username)=lower(?)').get(registryUser.username);
       sessionUser = tenantRow && tenantRow.active ? { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role, active: !!tenantRow.active, workspaceId: requestWorkspaceId } : null;
     }
@@ -6703,7 +6791,7 @@ const server = createServer(async (req, res) => {
       db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
       // v390: تغيير الحالة المفرد بلا إشعار (انظر notifySheetOrders).
-      refreshPhoneProfiles(db);
+      // v436: ملف الهاتف يُعاد حسابه عند الإرفاق أسفلًا ببصمة كاش.
       releaseDbLockTemporarily();
       let sheetWarning;
       try { sheetWarning = await pushOrdersToSheet([{ ...order, status, calls, notes }]); }
@@ -7134,7 +7222,9 @@ const server = createServer(async (req, res) => {
         let basic = null, basicError = null;
         try { basic = await client.shipmentBasic(code); }
         catch (e) { basicError = e; }
-        if (basicError && !goneAtCarrier(basicError)) throw basicError;
+        // v436: NOT AUTHORIZED من الجلب الخفيف لا توقف الحذف إن كان
+        // المعرف الرقمي محفوظًا محليًا؛ يُرسل deleteShipment به مباشرة.
+        if (basicError && !goneAtCarrier(basicError) && !unauthorizedAtCarrier(basicError)) throw basicError;
         if (!basic && !basicError && !localExists)
           return fail(res, 404, `الشحنة ${code} غير موجودة عند شركة التوصيل`);
         // ربط الحذف بالكود المحلي أو مرجع ORD وحدهما: هاتف+منتج
@@ -7258,7 +7348,7 @@ const server = createServer(async (req, res) => {
         if (isConfirmation(user) && !orderWritableByWorker(order, user.id)) return fail(res, 403, 'هذه الطلبية ليست من عملك');
         const shipment = await shipOrder(order, body, user, { release: releaseDbLockTemporarily, reacquire: () => reacquireDbLock(30000) });
         // نجاح الرفع لا يتحول «خطأ داخلي» بسبب تحديث جانبي بعده.
-        try { markWorked(db, order.id, user, 'مؤكدة'); refreshPhoneProfiles(db); }
+        try { markWorked(db, order.id, user, 'مؤكدة'); }
         catch (e) { console.warn('تعذر تحديث جانبي بعد رفع ناجح:', e.message); }
         logAudit(user, 'رفع لشركة التوصيل', 'order', order.id, `كود الشحنة ${shipment.code || ''}`);
         // رد الرفع لعامل التأكيد بلا سعر ولا رسوم ولا raw_json: كود
@@ -7346,7 +7436,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 435,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 436,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
@@ -7884,5 +7974,19 @@ server.requestTimeout = 180000;
 server.keepAliveTimeout = 5000;
 server.maxHeadersCount = 100;
 server.maxRequestsPerSocket = 1000;
-if (!IS_VERCEL) server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));
+if (!IS_VERCEL) {
+  // v436: مصالحة قاعدة المستأجر المفتوحة للرئيسية دوريًا عند خمول
+  // القفل وعند إغلاق العملية، بدل نسخ صفحاتها عند كل طلبية.
+  setInterval(() => {
+    if (dbLockHeld || activeWorkspaceId <= 1 || !tenantDb) return;
+    try { persistActiveWorkspace(); } catch { /* المحاولة التالية */ }
+  }, 60000).unref?.();
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, () => {
+      try { if (tenantDb) persistActiveWorkspace(); } catch { /* */ }
+      process.exit(0);
+    });
+  }
+  server.listen(PORT, () => console.log(`منصة طلبات COD تعمل على http://localhost:${PORT}`));
+}
 export default server;

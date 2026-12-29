@@ -17,7 +17,9 @@ const canonical = (s)=>{const x=String(s||'').trim(); if(!x)return 'بدون ح�
   if(n.includes('موكد')||n.includes('تاكيد')||/(^|\s)اكد(\s|$)/.test(n)||/(^|\s)confirm(ed|ation)?(\s|$)/.test(n.toLowerCase()))return 'مؤكدة'; return x;};
 export { canonical as canonicalOrderStatus };
 
+const crmEnsuredFor=new WeakSet();
 export function ensureCrmTables(db){
+  if(crmEnsuredFor.has(db))return; crmEnsuredFor.add(db);
   for(const [col,type] of [['daily_cap','INTEGER'],['assigned_products',"TEXT NOT NULL DEFAULT '[]'"]])
     try{db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`)}catch{}
   db.exec(`CREATE TABLE IF NOT EXISTS notifications(
@@ -422,8 +424,14 @@ export async function sendTelegramNotification(text,env=process.env,chatIdOverri
   // الإرسال نصًا عاديًا بلا وسوم فلا يضيع التنبيه أبدًا بسبب شكل.
   const plain=(s)=>String(s).replace(/<\/?(?:b|i|u|s|code|pre|blockquote)>/g,'')
     .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+  // v436: قاعدة API قابلة للتجاوز للاختبار المحلي فقط؛ الافتراضي
+  // تيليغرام الرسمي، وhttp لا يُقبل إلا localhost مع علم الاختبار.
+  const apiBase=(()=>{const v=String(env.TELEGRAM_API_BASE_URL||'').trim().replace(/\/$/,'');
+    if(/^https:\/\//.test(v))return v;
+    if(env.ALLOW_PRIVATE_INTEGRATION_URLS==='1'&&/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(v))return v;
+    return 'https://api.telegram.org';})();
   const send=async(body)=>{
-    const r=await fetch(`https://api.telegram.org/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error'});
+    const r=await fetch(`${apiBase}/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error'});
     let payload=null; try{payload=await r.json();}catch{/* رد غير JSON */}
     return {r,payload,description:String(payload?.description||'').split(token).join('[redacted]').slice(0,300)};
   };

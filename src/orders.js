@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nowIso, addEvent, actorSnapshot, getSetting } from './db.js';
-import { assignOrder, refreshPhoneProfiles, normalizePhone } from './workers.js';
+import { assignOrder, normalizePhone } from './workers.js';
 
 // الحالات القابلة للتعيين يدويًا/جماعيًا فقط. «مرفوعة لشركة التوصيل»
 // ليست منها: لا تُضبط إلا برفع فعلي عند الشركة أو مزامنة شحنة حقيقية،
@@ -1039,7 +1039,41 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   // بصمة ناقصة ثابتة بلا رقم صف تمنع عودته مهما تحرك موضعه.
   const incompleteKey = incompleteOrderKey;
   const incompletePool = new Set();
-  for (const e of db.prepare('SELECT * FROM orders ORDER BY id ASC').all()) {
+  // v436: التجميع يُستشار بهواتف الدفعة الواردة وحدها؛ تحميل كل
+  // الطلبيات عند كل طلبية متجر كان O(n) لكل إدخال وO(n²) للشهر.
+  // دفعة ضخمة (سحب شيت كامل) تبقى بالتحميل الكامل مرة واحدة.
+  const poolRows = (() => {
+    if (orders.length > 2000) return db.prepare('SELECT * FROM orders ORDER BY id ASC').all();
+    const variants = new Set();
+    const arabic = (s) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+    for (const o of orders) {
+      if (o.phone) variants.add(String(o.phone).trim());
+      const d = phoneMatchKey(o.phone);
+      if (d) for (const v of [d, '0' + d, '+218' + d, '00218' + d, '218' + d, arabic('0' + d)])
+        variants.add(v);
+    }
+    const byId = new Map();
+    const list = [...variants];
+    for (let i = 0; i < list.length; i += 400) {
+      const chunk = list.slice(i, i + 400);
+      for (const e of db.prepare(
+        `SELECT * FROM orders WHERE phone IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
+        .all(...chunk)) byId.set(e.id, e);
+    }
+    // الناقصة الهوية: مرشحوها بنفس الاسم والتاريخ الخام
+    const incNames = [...new Set(orders.filter((o) => !phoneProductKey(o))
+      .map((o) => String(o.customer_name || '').trim()).filter(Boolean))];
+    const incDates = [...new Set(orders.filter((o) => !phoneProductKey(o))
+      .map((o) => String(o.date_raw || '').trim()).filter(Boolean))];
+    if (incNames.length && incDates.length) {
+      for (const e of db.prepare(
+        `SELECT * FROM orders WHERE customer_name IN (${incNames.map(() => '?').join(',')})
+           AND date_raw IN (${incDates.map(() => '?').join(',')}) ORDER BY id ASC`)
+        .all(...incNames, ...incDates)) byId.set(e.id, e);
+    }
+    return [...byId.values()].sort((a, b) => a.id - b.id);
+  })();
+  for (const e of poolRows) {
     const pp = phoneProductKey(e);
     if (pp && !identityPool.has(pp)) identityPool.set(pp, e);
     if (!pp) incompletePool.add(incompleteKey(e));
@@ -1237,7 +1271,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       if (planRemaining !== null) planRemaining--;
     }
     for (const id of insertedIds) assignOrder(db, db.prepare('SELECT * FROM orders WHERE id=?').get(id));
-    if (insertedIds.length || statusChanged) refreshPhoneProfiles(db);
+    // v436: ملفات الهاتف تُعاد عند القراءة/مزامنة الشركة ببصمة كاش،
+    // لا إعادة حساب كاملة لكل طلبية واردة.
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, planSkipped, statusChanged, insertedIds, statusChangedIds, total: orders.length };

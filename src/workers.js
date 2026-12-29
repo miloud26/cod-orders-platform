@@ -44,6 +44,12 @@ export function personCodeFor(row) {
   return `${prefix}-${String(row.id).padStart(3, '0')}`;
 }
 export function ensurePersonCodes(db) {
+  // v436: بلا ناقص لا عمل؛ الاستعلام الكامل عند كل طلب كان هدرًا.
+  const missing = db.prepare(`SELECT COUNT(*) n FROM users
+    WHERE (workspace_id IS NULL OR workspace_id=1)
+      AND (COALESCE(person_code,'')=''
+        OR (role='confirmation' AND COALESCE(worker_code,'')<>COALESCE(person_code,'')))`).get()?.n;
+  if (!missing) return;
   const rows = db.prepare('SELECT id, role, worker_code, person_code FROM users WHERE workspace_id IS NULL OR workspace_id=1 ORDER BY id').all();
   const taken = new Set(rows.flatMap((r) => [r.person_code, r.worker_code]).filter(Boolean));
   for (const r of rows) {
@@ -60,9 +66,11 @@ export const displayName = (row) => String(row?.full_name || row?.fullName || ''
   || `حساب بلا اسم كامل${row?.person_code || row?.personCode || row?.worker_code ? ' (' + (row.person_code || row.personCode || row.worker_code) + ')' : ''}`;
 export const publicPerson = (row) => row ? { ...row, fullName: row.full_name || row.fullName || '',
   personCode: row.person_code || row.personCode || row.worker_code || '', displayName: displayName(row) } : row;
+const workerColsEnsuredFor = new WeakSet();
 export const activeWorkers = (db) => {
   ensureWorkerCodes(db);
-  try{db.exec("ALTER TABLE users ADD COLUMN daily_cap INTEGER");}catch{} try{db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'");}catch{}
+  if (!workerColsEnsuredFor.has(db)) { workerColsEnsuredFor.add(db);
+    try{db.exec("ALTER TABLE users ADD COLUMN daily_cap INTEGER");}catch{} try{db.exec("ALTER TABLE users ADD COLUMN assigned_products TEXT NOT NULL DEFAULT '[]'");}catch{} }
   return db.prepare(`SELECT id, username, full_name, person_code, worker_code, product_assignment_enabled, assigned_product, assigned_products, daily_cap
     FROM users WHERE role='confirmation' AND active=1 AND (workspace_id IS NULL OR workspace_id=1) ORDER BY id`).all();
 };

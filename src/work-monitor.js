@@ -241,6 +241,9 @@ export function evaluateWorkMonitor(db, {
   };
   ensureCrmTables(db);
   try { db.exec('ALTER TABLE orders ADD COLUMN callback_at TEXT'); } catch { /* موجود */ }
+  // v436: أعمدة الحالة مضمونة قبل الاستعلام حتى على قاعدة قديمة/ناقصة
+  for (const [tbl,col] of [['shipments','status_code'],['company_shipments','status_code']])
+    try { db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`); } catch { /* موجود */ }
   const cfg = getWorkMonitorConfig(db);
   const active = isWorkTime(now, cfg);
   const empty = { config: cfg, tracking: trk, active: active && trk.enabled,

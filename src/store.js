@@ -25,7 +25,9 @@ export const STORE_PROTECTION_KEYS = [
   'storeProtectHoneypot', 'storeProtectDuplicate',
 ];
 
+const storeEnsuredFor = new WeakSet();
 export function ensureStoreTables(db) {
+  if (storeEnsuredFor.has(db)) return; storeEnsuredFor.add(db);
   db.exec(`CREATE TABLE IF NOT EXISTS store_categories(
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,

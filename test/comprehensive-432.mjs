@@ -87,7 +87,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'korvex-432-'));
   db.prepare(`INSERT INTO users(id,username,password_hash,role,created_at)
     VALUES(1,'admin432','x','admin',?)`).run(now);
   for (let i = 0; i < 3; i++)
-    db.prepare(`INSERT INTO notifications(user_id,type,title,created_at) VALUES(1,'x',?,?)`)
+    db.prepare(`INSERT INTO notifications(user_id,role,type,title,created_at) VALUES(NULL,'admin','x',?,?)`)
       .run(`إشعار ${i}`, now);
   const user = { id: 1, username: 'admin432', role: 'admin' };
   ok(markNotificationsRead(db, user, []) === 0 && countNotifications(db, user) === 3,
@@ -107,7 +107,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'korvex-432-'));
 // ---------- وحدة: RJCT وحيدة تنبض كمؤكدة غير مرفوعة ----------
 {
   const db = openDb(join(tmp, 'rjct.db'));
-  const old = new Date(Date.now() - 3 * 3600e3).toISOString();
+  const noonBase = new Date(); noonBase.setUTCHours(11, 0, 0, 0);
+  const old = new Date(noonBase.getTime() - 3 * 3600e3).toISOString();
   db.prepare(`INSERT INTO users(id,username,password_hash,role,created_at)
     VALUES(1,'admin432','x','admin',?)`).run(old);
   const id = Number(db.prepare(`INSERT INTO orders(dedupe_key,sheet_row,date_raw,day,hour,product,
@@ -117,7 +118,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'korvex-432-'));
   db.prepare("INSERT INTO company_shipments(code,ref_number,status_code,company_created_at,updated_at) VALUES('RJ1',?,'RJCT',?,?)")
     .run(`ORD-${id}`, old, old);
   // وقت عمل: نهارًا بتوقيت الجزائر
-  const noon = new Date(); noon.setUTCHours(11, 0, 0, 0);
+  const noon = noonBase;
   const st = evaluateWorkMonitor(db, { now: noon, user: { id: 1, role: 'admin' }, presence: new Map() });
   ok(st.bubbleAlerts['مؤكدة'] || st.animatedOrderIds.includes(id),
     'RJCT وحيدة لا تُحسب مرفوعة وتنبض فقاعة المؤكدة');

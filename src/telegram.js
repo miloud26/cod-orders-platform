@@ -57,7 +57,9 @@ export const normalizeTelegramCode = (code) => String(code || '')
   .trim().toUpperCase().replace(/^KORVEX[-_\s]?/, '').replace(/[-_\s]/g, '');
 const hashCode = (code) => createHash('sha256').update(normalizeTelegramCode(code)).digest('hex');
 
+const telegramEnsuredFor = new WeakSet();
 export function ensureTelegramTables(mainDb) {
+  if (telegramEnsuredFor.has(mainDb)) return; telegramEnsuredFor.add(mainDb);
   mainDb.exec(`CREATE TABLE IF NOT EXISTS telegram_links(
     workspace_id INTEGER PRIMARY KEY,
     owner_username TEXT NOT NULL DEFAULT '',
