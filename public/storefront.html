@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=422">
-<link rel="stylesheet" href="/brand.css?v=422">
+<link rel="stylesheet" href="/fonts.css?v=423">
+<link rel="stylesheet" href="/brand.css?v=423">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
 a{color:inherit;text-decoration:none}img{max-width:100%}
-.topbar{min-height:36px;display:flex;align-items:center;justify-content:center;padding:7px 16px;background:#282018;color:#fff;font-size:13px;font-weight:600;text-align:center}
+.topbar{min-height:28px;display:flex;align-items:center;justify-content:center;padding:4px 16px;background:#031A38;color:#fff;font-size:12.5px;font-weight:600;letter-spacing:.2px;text-align:center;border-bottom:2px solid #FE5905}
 .brandbar{min-height:70px;display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 20px;background:rgba(255,255,255,.94);border-bottom:1px solid var(--line)}
 .brandbar img{height:44px;width:auto}.brand-name{font-size:25px;font-weight:800;color:var(--accent)}
 .wrap{max-width:1120px;margin:0 auto;padding:0 16px 60px}
@@ -74,10 +74,52 @@ footer{text-align:center;color:var(--muted);padding:30px 16px;border-top:1px sol
 .bundle-card strong{font-size:19px}.bundle-card small{color:var(--muted);font-weight:600}
 .desc-html{font-size:17px}.desc-html ul{padding-inline-start:22px}
 .desc-img{margin-bottom:12px}
+
+/* v423 مسافات مدروسة موحدة في المتجر: سلم 4/8/12/16/24/32 */
+:root{--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px}
+.brandbar{min-height:64px;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4)}
+.wrap{padding:0 var(--sp-4) var(--sp-6)}
+.hero{gap:var(--sp-5);padding:var(--sp-6) 0 var(--sp-3)}
+.lead{margin:0 0 var(--sp-5)}
+.section{padding:var(--sp-6) 0 var(--sp-2)}
+.section h2{margin:var(--sp-1) 0 var(--sp-2)}
+.sub{margin:0 0 var(--sp-4)}
+.grid{gap:var(--sp-4)}
+.card-body{padding:var(--sp-4)}
+.card h3{margin:0 0 var(--sp-2)}
+.badge{margin-bottom:var(--sp-2)}
+.cats{gap:var(--sp-2)}
+.cat{padding:var(--sp-2) var(--sp-4)}
+.why{gap:var(--sp-4)}
+.why div{padding:var(--sp-5)}
+.why h3{margin:0 0 var(--sp-2)}
+.why p{margin:0}
+.product{gap:var(--sp-5);padding-top:var(--sp-6)}
+.order-card{padding:var(--sp-5)}
+.field{margin-bottom:var(--sp-4)}
+.field label{margin-bottom:var(--sp-2)}
+.opts{gap:var(--sp-2)}
+.opt{padding:var(--sp-2) var(--sp-4)}
+.total-line{padding:var(--sp-2) 0}
+.summary-box{padding:var(--sp-4);margin:var(--sp-4) 0}
+.two-banner{padding:var(--sp-3);margin-bottom:var(--sp-3)}
+.qty-row{gap:var(--sp-3);margin-top:var(--sp-4)}
+.bundle-card{gap:var(--sp-1);padding:var(--sp-4);margin:var(--sp-4) 0}
+.desc-img{margin-bottom:var(--sp-3)}
+.cross-overlay{padding:var(--sp-3)}
+.cross-card{padding:var(--sp-5)}
+.cross-card img{margin:var(--sp-4) auto}
+.cross-card .btn{margin-top:var(--sp-3)}
+.cross-page{padding-top:var(--sp-5)}
+.cross-actions{padding:var(--sp-3) 0;gap:var(--sp-2)}
+footer{padding:var(--sp-6) var(--sp-4)}
+.empty{padding:72px var(--sp-4)}
+.toast{bottom:var(--sp-5);padding:var(--sp-3) var(--sp-5)}
+@media(max-width:760px){.hero{padding-top:var(--sp-5)}.order-card{padding:var(--sp-4)}}
 </style>
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=422"></script>
+<script src="/storefront.js?v=423"></script>
 </body>
 </html>

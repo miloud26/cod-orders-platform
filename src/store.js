@@ -7,9 +7,9 @@
 import seedProducts from './store-seed.json' with { type: 'json' };
 
 export const STORE_SETTING_KEYS = [
-  'storeName', 'storeTagline', 'storeLogo', 'storeMetaTitle',
-  'storeMetaDescription', 'storeMetaImage', 'storeWhatsapp',
-  'storePrimaryColor', 'storeAnnouncement', 'storeHeroTitle',
+  'storeName', 'storeDescription', 'storeTagline', 'storeLogo',
+  'storeFavicon', 'storeMetaTitle', 'storeMetaDescription',
+  'storeMetaImage', 'storePrimaryColor', 'storeAnnouncement',
   'storeHeroText', 'storeSheetUrl',
   'storeDeliveryHome', 'storeDeliveryOffice',
 ];
@@ -90,6 +90,10 @@ export function storeSettings(db, getSetting) {
   const out = {};
   for (const k of STORE_SETTING_KEYS) out[k] = getSetting(db, k, '') || '';
   if (!out.storeName) out.storeName = 'متجري';
+  // v423: اسم المتجر ووصفه هما الميتا داتا نفسها، بلا حقول مكررة.
+  if (!out.storeDescription) out.storeDescription = out.storeMetaDescription || '';
+  out.storeMetaTitle = out.storeName;
+  out.storeMetaDescription = out.storeDescription;
   if (!out.storePrimaryColor) out.storePrimaryColor = '#B96C20';
   if (!out.storeDeliveryHome) out.storeDeliveryHome = '1';
   if (!out.storeDeliveryOffice) out.storeDeliveryOffice = '0';

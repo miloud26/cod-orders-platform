@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 422 });
+      return sendJson(res, 200, { ok: true, version: 423 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4649,10 +4649,22 @@ const server = createServer(async (req, res) => {
       ensureStoreTables(db);
       for (const key of STORE_SETTING_KEYS) {
         if (body[key] === undefined) continue;
-        if (typeof body[key] !== 'string' || body[key].length > 2000) {
+        const maxLen = key === 'storeFavicon' ? 400000 : 2000;
+        if (typeof body[key] !== 'string' || body[key].length > maxLen) {
           return fail(res, 400, `إعداد ${key} غير صالح`);
         }
-        setSetting(db, key, body[key].trim());
+        const value = body[key].trim();
+        if (key === 'storeFavicon' && value
+          && !/^https:\/\//.test(value)
+          && !/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value)) {
+          return fail(res, 400, 'أيقون المتجر غير صالح');
+        }
+        setSetting(db, key, value);
+      }
+      // v423: الاسم والوصف يُخزنان في الميتا داتا نفسها.
+      if (body.storeName !== undefined) setSetting(db, 'storeMetaTitle', String(body.storeName).trim());
+      if (body.storeDescription !== undefined) {
+        setSetting(db, 'storeMetaDescription', String(body.storeDescription).trim());
       }
       logAudit(user, 'تخصيص المتجر', 'store', '', '');
       return sendJson(res, 200, storeData(db, getSetting));
@@ -6732,7 +6744,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 422,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 423,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
