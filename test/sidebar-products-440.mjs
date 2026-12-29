@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+assert.match(server, /version: 440/);
+assert.ok(app.includes('nav-product-item'), 'product rows carry dedicated class');
+assert.ok(css.includes('.nav-dropdown-items .nav-product-item .nav-label'), 'label rule present');
+assert.ok(css.includes('-webkit-line-clamp:2'), 'name wraps to two lines before ellipsis');
+assert.ok(css.includes('.nav-product-item .nav-count'), 'aligned counter rule present');
+assert.ok(!css.includes('.nav-product-item .ic'), 'no per-product icon styling');
+console.log('sidebar-products-440: 6/6');
