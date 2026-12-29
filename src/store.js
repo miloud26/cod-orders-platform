@@ -11,6 +11,7 @@ export const STORE_SETTING_KEYS = [
   'storeMetaDescription', 'storeMetaImage', 'storeWhatsapp',
   'storePrimaryColor', 'storeAnnouncement', 'storeHeroTitle',
   'storeHeroText', 'storeSheetUrl',
+  'storeDeliveryHome', 'storeDeliveryOffice',
 ];
 
 export function ensureStoreTables(db) {
@@ -28,7 +29,22 @@ export function ensureStoreTables(db) {
     badge TEXT DEFAULT '', featured INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0,
     cross_sell INTEGER NOT NULL DEFAULT 0, cross_sell_code TEXT DEFAULT '',
-    phone TEXT DEFAULT '', created_at TEXT, updated_at TEXT);`);
+    phone TEXT DEFAULT '', created_at TEXT, updated_at TEXT);
+  CREATE TABLE IF NOT EXISTS store_product_images(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'gallery', sort_order INTEGER NOT NULL DEFAULT 0,
+    image TEXT NOT NULL, created_at TEXT);
+  CREATE TABLE IF NOT EXISTS store_zone_fees(
+    zone_id INTEGER PRIMARY KEY, fee REAL NOT NULL, updated_at TEXT);`);
+  // v422: أعمدة الباندل على قواعد موجودة بلا مساس بالبيانات.
+  const cols = new Set(db.prepare('PRAGMA table_info(store_products)').all().map((c) => c.name));
+  for (const [name, ddl] of [
+    ['bundle_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['bundle_name', "TEXT DEFAULT ''"],
+    ['bundle_quantity', 'INTEGER NOT NULL DEFAULT 0'],
+    ['bundle_notes', "TEXT DEFAULT ''"],
+    ['bundle_price', 'REAL'],
+  ]) if (!cols.has(name)) db.exec(`ALTER TABLE store_products ADD COLUMN ${name} ${ddl}`);
 }
 
 const now = () => new Date().toISOString();
@@ -75,37 +91,90 @@ export function storeSettings(db, getSetting) {
   for (const k of STORE_SETTING_KEYS) out[k] = getSetting(db, k, '') || '';
   if (!out.storeName) out.storeName = 'متجري';
   if (!out.storePrimaryColor) out.storePrimaryColor = '#B96C20';
+  if (!out.storeDeliveryHome) out.storeDeliveryHome = '1';
+  if (!out.storeDeliveryOffice) out.storeDeliveryOffice = '0';
   return out;
 }
 
 const parseArr = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
-export const storeProductRow = (r) => r && ({
-  id: r.id, code: r.code, name: r.name, slug: r.slug || '',
-  categoryId: r.category_id, category: r.category_name || '',
-  price: Number(r.price) || 0,
-  hashprice: r.hashprice == null ? null : Number(r.hashprice),
-  delevery: r.delevery == null ? null : Number(r.delevery),
-  clr: parseArr(r.clr), size: parseArr(r.size),
-  descImage: r.desc_image || '', thumbImage: r.thumb_image || '',
-  description: r.description || '', badge: r.badge || '',
-  featured: !!r.featured, active: !!r.active,
-  sortOrder: Number(r.sort_order) || 0,
-  crossSell: !!r.cross_sell, crossSellCode: r.cross_sell_code || '',
-  phone: r.phone || '',
-});
+export const storeProductRow = (r, images = [], descriptionImages = []) => {
+  if (!r) return r;
+  const gallery = images.length ? images : [r.thumb_image].filter(Boolean);
+  const descImgs = descriptionImages.length ? descriptionImages : [r.desc_image].filter(Boolean);
+  const price = Number(r.price) || 0;
+  const bundleQty = Number(r.bundle_quantity) || 0;
+  const bundlePrice = r.bundle_price == null ? null : Number(r.bundle_price);
+  const bundleRegular = bundleQty > 0 ? price * bundleQty : 0;
+  const bundleDiscount = bundlePrice != null && bundleRegular > bundlePrice
+    ? bundleRegular - bundlePrice : 0;
+  return {
+    id: r.id, code: r.code, name: r.name, slug: r.slug || '',
+    categoryId: r.category_id, category: r.category_name || '',
+    price,
+    hashprice: r.hashprice == null ? null : Number(r.hashprice),
+    delevery: r.delevery == null ? null : Number(r.delevery),
+    clr: parseArr(r.clr), size: parseArr(r.size),
+    images: gallery, descriptionImages: descImgs,
+    descImage: descImgs[0] || '', thumbImage: gallery[0] || '',
+    description: r.description || '', badge: r.badge || '',
+    featured: !!r.featured, active: !!r.active,
+    sortOrder: Number(r.sort_order) || 0,
+    crossSell: !!r.cross_sell, crossSellCode: r.cross_sell_code || '',
+    bundleEnabled: !!r.bundle_enabled, bundleName: r.bundle_name || '',
+    bundleQuantity: bundleQty, bundleNotes: r.bundle_notes || '',
+    bundlePrice, bundleRegular, bundleDiscount,
+    bundleDiscountPercent: bundleRegular > 0
+      ? Math.round((bundleDiscount / bundleRegular) * 100) : 0,
+    phone: r.phone || '',
+  };
+};
+
+function productImages(db, productIds) {
+  const gallery = new Map(), desc = new Map();
+  if (!productIds.length) return { gallery, desc };
+  const rows = db.prepare(`SELECT product_id, kind, image FROM store_product_images
+    WHERE product_id IN (${productIds.map(() => '?').join(',')})
+    ORDER BY kind, sort_order, id`).all(...productIds);
+  for (const row of rows) {
+    const map = row.kind === 'description' ? desc : gallery;
+    if (!map.has(row.product_id)) map.set(row.product_id, []);
+    map.get(row.product_id).push(row.image);
+  }
+  return { gallery, desc };
+}
 
 export function storeData(db, getSetting, { publicOnly = false } = {}) {
   ensureStoreTables(db);
   const categories = db.prepare(`SELECT * FROM store_categories
     ${publicOnly ? 'WHERE active=1' : ''} ORDER BY sort_order, id`).all()
     .map((c) => ({ id: c.id, name: c.name, sortOrder: Number(c.sort_order) || 0, active: !!c.active }));
-  const products = db.prepare(`SELECT * FROM store_products
-    ${publicOnly ? 'WHERE active=1' : ''} ORDER BY sort_order, id`).all().map(storeProductRow);
-  return { settings: storeSettings(db, getSetting), categories, products };
+  const rows = db.prepare(`SELECT * FROM store_products
+    ${publicOnly ? 'WHERE active=1' : ''} ORDER BY sort_order, id`).all();
+  const imgs = productImages(db, rows.map((r) => r.id));
+  const products = rows.map((r) => storeProductRow(r,
+    imgs.gallery.get(r.id) || [], imgs.desc.get(r.id) || []));
+  return { settings: storeSettings(db, getSetting), categories, products,
+    zoneFees: storeZoneFees(db) };
 }
 
-const cleanList = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,،\n]/))
+const cleanList = (v) => (Array.isArray(v) ? v : String(v || '').split(/[-,،\n]/))
   .map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
+const cleanImages = (v, fallback = '') => {
+  const list = Array.isArray(v) ? v : (fallback ? [fallback] : []);
+  const out = list.map((x) => String(x || '').trim())
+    .filter((x) => /^https?:\/\//.test(x)
+      || /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(x))
+    .slice(0, 8);
+  if (out.reduce((n, x) => n + x.length, 0) > 2_200_000) {
+    throw Object.assign(new Error('الصور كبيرة جدًا، قلّل عددها أو حجمها'), { status: 413 });
+  }
+  return out;
+};
+// وصف مثل الوورد: وسوم تنسيق آمنة فقط، بلا سكربت ولا أحداث ولا روابط خطرة.
+const cleanDescription = (v) => String(v || '').slice(0, 20000)
+  .replace(/<\s*(script|iframe|object|embed|form|link|meta|style)[\s\S]*?(<\/\s*\1\s*>|$)/gi, '')
+  .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+  .replace(/(href|src)\s*=\s*("javascript:[^"]*"|'javascript:[^']*')/gi, '$1="#"');
 const numOrNull = (v) => (v === '' || v == null ? null
   : (Number.isFinite(Number(v)) ? Number(v) : null));
 
@@ -122,39 +191,100 @@ export function saveStoreProduct(db, body, id = null) {
     const n = db.prepare('SELECT COUNT(*) AS n FROM store_products').get().n;
     code = `p-${Date.now().toString(36)}${n}`;
   }
+  const images = cleanImages(body.images, body.thumbImage);
+  const descriptionImages = cleanImages(body.descriptionImages, body.descImage);
+  const bundleEnabled = !!body.bundleEnabled;
+  const bundleQuantity = bundleEnabled ? Math.floor(Number(body.bundleQuantity) || 0) : 0;
+  const bundlePrice = bundleEnabled ? numOrNull(body.bundlePrice) : null;
+  if (bundleEnabled && (bundleQuantity < 2 || bundlePrice == null || bundlePrice < 0)) {
+    throw Object.assign(new Error('عرض الباندل يحتاج كمية قطعتين فأكثر وسعرًا نهائيًا صحيحًا'), { status: 400 });
+  }
+  const crossSell = !!body.crossSell && !!String(body.crossSellCode || '').trim();
   const categoryId = body.categoryId ? Number(body.categoryId) : null;
   const cat = categoryId
     ? db.prepare('SELECT name FROM store_categories WHERE id=?').get(categoryId) : null;
   const vals = [code, name, String(body.slug || '').trim(), categoryId,
     cat?.name || String(body.category || '').trim(), price,
-    numOrNull(body.hashprice), numOrNull(body.delevery),
+    numOrNull(body.hashprice), null,
     JSON.stringify(cleanList(body.clr)), JSON.stringify(cleanList(body.size)),
-    String(body.descImage || '').trim(), String(body.thumbImage || '').trim(),
-    String(body.description || ''), String(body.badge || '').trim(),
+    descriptionImages[0] || '', images[0] || '',
+    cleanDescription(body.description), String(body.badge || '').trim(),
     body.featured ? 1 : 0, body.active === false ? 0 : 1,
-    Number(body.sortOrder) || 0, body.crossSell ? 1 : 0,
-    String(body.crossSellCode || '').trim(), String(body.phone || '').trim()];
+    Number(body.sortOrder) || 0, crossSell ? 1 : 0,
+    crossSell ? String(body.crossSellCode || '').trim() : '',
+    String(body.phone || '').trim(),
+    bundleEnabled ? 1 : 0,
+    bundleEnabled ? String(body.bundleName || '').trim() : '',
+    bundleQuantity,
+    bundleEnabled ? String(body.bundleNotes || '').trim() : '',
+    bundlePrice];
   try {
     if (id) {
       const info = db.prepare(`UPDATE store_products SET code=?, name=?, slug=?,
         category_id=?, category_name=?, price=?, hashprice=?, delevery=?, clr=?,
         size=?, desc_image=?, thumb_image=?, description=?, badge=?, featured=?,
         active=?, sort_order=?, cross_sell=?, cross_sell_code=?, phone=?,
-        updated_at=? WHERE id=?`).run(...vals, now(), id);
+        bundle_enabled=?, bundle_name=?, bundle_quantity=?, bundle_notes=?,
+        bundle_price=?, updated_at=? WHERE id=?`).run(...vals, now(), id);
       if (!info.changes) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
-      return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?').get(id));
+      saveProductImages(db, id, images, descriptionImages);
+      return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?').get(id),
+        images, descriptionImages);
     }
     const info = db.prepare(`INSERT INTO store_products(code, name, slug, category_id,
       category_name, price, hashprice, delevery, clr, size, desc_image, thumb_image,
       description, badge, featured, active, sort_order, cross_sell, cross_sell_code,
-      phone, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      phone, bundle_enabled, bundle_name, bundle_quantity, bundle_notes,
+      bundle_price, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(...vals, now(), now());
-    return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?')
-      .get(Number(info.lastInsertRowid)));
+    const newId = Number(info.lastInsertRowid);
+    saveProductImages(db, newId, images, descriptionImages);
+    return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?').get(newId),
+      images, descriptionImages);
   } catch (e) {
     if (/UNIQUE/.test(String(e.message))) {
       throw Object.assign(new Error('كود المنتج مستعمل لمنتج آخر'), { status: 409 });
     }
     throw e;
   }
+}
+
+function saveProductImages(db, productId, images, descriptionImages) {
+  db.prepare('DELETE FROM store_product_images WHERE product_id=?').run(productId);
+  const ins = db.prepare(`INSERT INTO store_product_images(product_id, kind,
+    sort_order, image, created_at) VALUES(?,?,?,?,?)`);
+  images.forEach((image, i) => ins.run(productId, 'gallery', i, image, now()));
+  descriptionImages.forEach((image, i) => ins.run(productId, 'description', i, image, now()));
+}
+
+export function storeZoneFees(db) {
+  ensureStoreTables(db);
+  const out = {};
+  for (const r of db.prepare('SELECT zone_id, fee FROM store_zone_fees').all()) {
+    out[r.zone_id] = Number(r.fee);
+  }
+  return out;
+}
+
+export function saveStoreShipping(db, body, setSetting) {
+  ensureStoreTables(db);
+  const home = !!body.deliveryHome, office = !!body.deliveryOffice;
+  if (!home && !office) {
+    throw Object.assign(new Error('فعّل التوصيل للمنزل أو للمكتب على الأقل'), { status: 400 });
+  }
+  const fees = Array.isArray(body.fees) ? body.fees : [];
+  const up = db.prepare(`INSERT INTO store_zone_fees(zone_id, fee, updated_at)
+    VALUES(?,?,?) ON CONFLICT(zone_id) DO UPDATE SET fee=excluded.fee,
+    updated_at=excluded.updated_at`);
+  for (const f of fees) {
+    const zoneId = Math.floor(Number(f.zoneId)), fee = Number(f.fee);
+    if (!zoneId || !Number.isFinite(fee) || fee < 0 || fee > 10000) {
+      throw Object.assign(new Error('سعر توصيل غير صالح لإحدى المناطق'), { status: 400 });
+    }
+    up.run(zoneId, fee, now());
+  }
+  setSetting(db, 'storeDeliveryHome', home ? '1' : '0');
+  setSetting(db, 'storeDeliveryOffice', office ? '1' : '0');
+  return storeZoneFees(db);
 }

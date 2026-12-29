@@ -20,7 +20,7 @@ import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, finan
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
-import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, STORE_SETTING_KEYS } from './src/store.js';
+import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS } from './src/store.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 421 });
+      return sendJson(res, 200, { ok: true, version: 422 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4605,6 +4605,11 @@ const server = createServer(async (req, res) => {
       seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
       const data = storeData(db, getSetting);
       return sendJson(res, 200, { ...data,
+        zones: CANONICAL_ZONES.libya.zones.map((z) => ({
+          id: z.canonicalId, name: z.name,
+          fee: data.zoneFees[z.canonicalId] ?? z.subzones[0]?.currentFee ?? 0,
+          defaultFee: z.subzones[0]?.currentFee ?? 0,
+          subzones: z.subzones.length })),
         ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
         sheetLinked: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
           || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
@@ -4632,6 +4637,12 @@ const server = createServer(async (req, res) => {
         topProducts: db.prepare(`SELECT product, COUNT(*) AS orders,
           COALESCE(SUM(total),0) AS revenue FROM orders WHERE source='store'
           GROUP BY product ORDER BY orders DESC LIMIT 5`).all() });
+    }
+    if (path === '/api/store/shipping' && req.method === 'PUT') {
+      if (!need('admin')) return;
+      const zoneFees = saveStoreShipping(db, body, setSetting);
+      logAudit(user, 'أسعار توصيل المتجر', 'store-shipping', '', '');
+      return sendJson(res, 200, { zoneFees, ...storeData(db, getSetting) });
     }
     if (path === '/api/store/settings' && req.method === 'PUT') {
       if (!need('admin')) return;
@@ -4688,6 +4699,7 @@ const server = createServer(async (req, res) => {
       ensureStoreTables(db);
       const id = Number(storeProdMatch[1]);
       if (req.method === 'DELETE') {
+        db.prepare('DELETE FROM store_product_images WHERE product_id=?').run(id);
         db.prepare('DELETE FROM store_products WHERE id=?').run(id);
         return sendJson(res, 200, storeData(db, getSetting));
       }
@@ -4709,7 +4721,8 @@ const server = createServer(async (req, res) => {
           zones: CANONICAL_ZONES.libya.zones.map((z) => ({
             id: z.canonicalId, name: z.name,
             subzones: z.subzones.map((sz) => ({ id: sz.canonicalId,
-              name: sz.name, fee: sz.currentFee })) })) });
+              name: sz.name,
+              fee: data.zoneFees[z.canonicalId] ?? sz.currentFee })) })) });
       }
       if (storefrontMatch[2] && req.method === 'POST') {
         if (!enforceRate(res, `store-order:${clientIp(req)}`, 30, 60 * 60 * 1000)) return;
@@ -4737,7 +4750,7 @@ const server = createServer(async (req, res) => {
         // وغيره رسم المنطقة الفرعية الموحدة، ومجاني قطعتين أو cross-sell.
         const fee = quantity >= 2 || cross ? 0
           : product.code === 'l-10' ? (zone.name.trim() === 'طرابلس' ? 50 : 80)
-          : Number(subzone.currentFee) || 0;
+          : Number(data.zoneFees[zone.canonicalId] ?? subzone.currentFee) || 0;
         const nowDate = new Date();
         const orderName = cross ? `${product.name} + ${cross.name}` : product.name;
         const result = upsertOrders(db, [{
@@ -6719,7 +6732,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 421,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 422,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
