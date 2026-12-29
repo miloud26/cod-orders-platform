@@ -8,7 +8,7 @@ import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensure
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders, sheetOrderNotifyDecision } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
-import { attributeCampaignSpend, dedupeMetaCampaigns, dedupeMetaAccountTotals, metaAccountTotalsFromCampaigns, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
+import { attributeCampaignSpend, dedupeMetaCampaigns, dedupeMetaAccountTotals, metaAccountTotalsFromCampaigns, metaGrossSpend, metaSpendCurrency, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
@@ -1475,7 +1475,11 @@ function notifyEvent(event) {
 // موعد رفع «مؤكدة مؤجلة»: يُقبل ISO أو datetime-local ويُخزن ISO.
 function parseDeferredUploadAt(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
-  const d = new Date(value.trim());
+  const raw = value.trim();
+  // v452: موعد مستحيل تقويميًا يُرفض ولا يدوّره Date ليوم آخر
+  const isoDay = /^(\d{4}-\d{2}-\d{2})(?=[T ])/.exec(raw);
+  if (isoDay && normalizeStoredDay(isoDay[1]) !== isoDay[1]) return null;
+  const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 // عند وصول موعد رفع مؤكدة مؤجلة يُنشأ إشعار داخل المنصة مرة واحدة
@@ -2961,6 +2965,10 @@ const algiersDayOf = (value) => {
   if (!raw) return '';
   const dayOnly = normalizeStoredDay(raw);
   if (dayOnly) return dayOnly;
+  // v452: datetime مستحيل تقويميًا («2026-02-31T…Z») كان Date
+  // يدوّره ليوم آخر؛ يُرفض فيسقط الحساب لبديل سليم كالواجهة.
+  const isoDay = /^(\d{4}-\d{2}-\d{2})(?=[T ])/.exec(raw);
+  if (isoDay && normalizeStoredDay(isoDay[1]) !== isoDay[1]) return '';
   const d = new Date(raw.replace(' ', 'T'));
   return Number.isNaN(d.getTime()) ? '' : algiersDayFmt.format(d);
 };
@@ -4298,15 +4306,20 @@ function readMetaSnapshot(preset, from = '', to = '') {
   const row = db.prepare('SELECT * FROM meta_spend_snapshots WHERE preset = ?')
     .get(metaSnapshotKey(preset, from, to));
   if (!row) return null;
+  const campaigns = dedupeMetaCampaigns(parseJsonArray(row.campaigns_json));
+  const accountTotals = dedupeMetaAccountTotals(parseJsonArray(row.account_totals_json));
   return {
     preset: row.preset,
     fetchedAt: row.fetched_at || null,
     lastAttemptAt: row.last_attempt_at || null,
-    campaigns: dedupeMetaCampaigns(parseJsonArray(row.campaigns_json)),
-    accountTotals: dedupeMetaAccountTotals(parseJsonArray(row.account_totals_json)),
+    campaigns,
+    accountTotals,
     errors: parseJsonArray(row.errors_json),
     accounts: parseJsonArray(row.accounts_json),
-    grossSpend: Number(row.gross_spend) || 0,
+    // v452: يُشتق من مجاميع الحسابات بعملاتها، لا من عمود قديم
+    // جمع عدديًا عبر عملات مختلطة؛ المختلط/الفارغ null
+    grossSpend: metaGrossSpend(accountTotals.length
+      ? accountTotals : metaAccountTotalsFromCampaigns(campaigns)),
   };
 }
 function metaSnapshotResponse(snapshot, preset, extra = {}) {
@@ -4324,12 +4337,17 @@ function metaSnapshotResponse(snapshot, preset, extra = {}) {
     fetchedAt: snapshot?.fetchedAt || null,
     lastAttemptAt: snapshot?.lastAttemptAt || null,
     accounts: snapshot?.accounts || [],
-    grossSpend: accountTotals.reduce((a, t) => a + (Number(t.spend) || 0), 0),
+    // v452: لا مجموع مختلط العملات (10 USD + 20 EUR + 30 فارغة
+    // ليست 60): null عند الاختلاط/الفراغ، والتفصيل لكل حساب
+    // بعملته في accountTotals، والربح في الواجهة USD وحيدة فقط
+    grossSpend: metaGrossSpend(accountTotals),
+    grossSpendCurrency: metaSpendCurrency(accountTotals),
     accountTotals,
     currencies: [...new Set(accountTotals.map((t) => t.currency).filter(Boolean))],
     range: metaRangeForPreset(preset, extra.from || '', extra.to || ''),
     byProduct: attribution.byProduct, unassigned: attribution.unassigned,
-    totalSpend: attribution.totalSpend, unassignedSpend: attribution.unassignedSpend,
+    totalSpend: metaGrossSpend(accountTotals) === null ? null : attribution.totalSpend,
+    unassignedSpend: metaGrossSpend(accountTotals) === null ? null : attribution.unassignedSpend,
     autoSyncIntervalMs: META_AUTO_INTERVAL_MS,
     nextAutoSyncAt: lastAt ? new Date(lastAt + META_AUTO_INTERVAL_MS).toISOString() : null,
     ...extra,
@@ -4570,9 +4588,9 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     fetchedAt: success ? attemptAt : (previous?.fetchedAt || null),
     lastAttemptAt: attemptAt,
     campaigns, accountTotals, errors: uniqueErrors, accounts,
-    grossSpend: (accountTotals.length ? accountTotals
-      : metaAccountTotalsFromCampaigns(campaigns))
-      .reduce((a, t) => a + (Number(t.spend) || 0), 0),
+    // v452: null عند اختلاط العملات/فراغها لا مجموع عددي مختلط
+    grossSpend: metaGrossSpend(accountTotals.length
+      ? accountTotals : metaAccountTotalsFromCampaigns(campaigns)),
   };
   let response = null;
   release = await acquireDbLock();
@@ -4589,7 +4607,10 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
         gross_spend=excluded.gross_spend, account_totals_json=excluded.account_totals_json,
         updated_at=excluded.updated_at`)
       .run(metaSnapshotKey(preset, from, to), snapshot.fetchedAt, snapshot.lastAttemptAt, JSON.stringify(campaigns),
-        JSON.stringify(uniqueErrors), JSON.stringify(accounts), snapshot.grossSpend,
+        JSON.stringify(uniqueErrors), JSON.stringify(accounts),
+        // عمود gross_spend NOT NULL تاريخيًا؛ الرد يُشتق دائمًا من
+        // account_totals_json بعملاتها فلا يظهر هذا الصفر مجموعًا
+        snapshot.grossSpend ?? 0,
         JSON.stringify(accountTotals), attemptAt);
     if (cooldownUpdates.size) {
       const current = readMetaCooldowns();
@@ -4605,11 +4626,15 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     if (connectionId !== null && connectionId !== undefined) {
       const appCampaigns = campaigns.filter((c) => Number(c.connectionId) === Number(connectionId)
         || (!c.connectionId && selectedAccounts.has(String(c.accountId))));
+      const appAccountTotals = dedupeMetaAccountTotals(accountTotals
+        .filter((t) => selectedAccounts.has(String(t.accountId))));
       response = { ...response, connectionId: Number(connectionId),
         connectionName: sources[0]?.connectionName || '', appCampaigns,
-        appSpend: dedupeMetaAccountTotals(accountTotals
-          .filter((t) => selectedAccounts.has(String(t.accountId))))
-          .reduce((a, t) => a + (Number(t.spend) || 0), 0) };
+        // v452: appSpend كـgrossSpend: null عند الاختلاط/الفراغ
+        // مع تفصيل حسابات التطبيق كلٌّ بعملته
+        appSpend: metaGrossSpend(appAccountTotals),
+        appCurrency: metaSpendCurrency(appAccountTotals),
+        appAccountTotals };
     }
     if (totalChanges(db) !== before) {
       bumpDbVersion(db);
@@ -4798,7 +4823,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 451 });
+      return sendJson(res, 200, { ok: true, version: 452 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -7608,7 +7633,8 @@ const server = createServer(async (req, res) => {
       logAudit(user, 'تصدير', filename, '', `تصدير ${lines.length} صفًا`);
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${filename}"`,
-        'X-Exported-Count': String(lines.length) });
+        'X-Exported-Count': String(lines.length),
+        'X-Export-Total-Matched': String(lines.length), 'X-Export-Truncated': '0' });
       return res.end('\uFEFF' + [head.join(','), ...lines.map((l) => l.map(escCsv).join(','))].join('\n'));
     }
     if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
@@ -7663,12 +7689,18 @@ const server = createServer(async (req, res) => {
         }
         logAudit(user, 'تصدير', 'orders', orders.map((o) => o.id).join(','), `تصدير ${orders.length} طلبية محددة${missing.length ? ` (تخطي ${missing.length} محذوفة)` : ''}`);
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders-selected.csv"',
-          'X-Exported-Count': String(orders.length), 'X-Missing-Count': String(missing.length) });
+          'X-Exported-Count': String(orders.length), 'X-Missing-Count': String(missing.length),
+          // v452: إعلان الاقتطاع في كل مسارات التصدير التي تقرأها
+          // الواجهة، لا مسار الفلتر وحده
+          'X-Export-Total-Matched': String(ids.length),
+          'X-Export-Limit': '1000', 'X-Export-Truncated': '0' });
         return res.end(ordersToCsv(orders));
       }
       const product = url.searchParams.get('product') || '';
       const orders = allOrders().filter((o) => !product || o.product === product);
-      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' });
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"',
+        'X-Exported-Count': String(orders.length), 'X-Missing-Count': '0',
+        'X-Export-Total-Matched': String(orders.length), 'X-Export-Truncated': '0' });
       return res.end(ordersToCsv(orders));
     }
 
@@ -8046,7 +8078,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 451,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 452,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

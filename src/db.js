@@ -933,7 +933,10 @@ const algiersDayDbFmt = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 const algiersDayDb = (value) => {
-  const d = new Date(value || '');
+  const raw = String(value || '').trim();
+  const isoDay = /^(\d{4}-\d{2}-\d{2})(?=[T ])/.exec(raw);
+  if (isoDay && normalizeStoredDay(isoDay[1]) !== isoDay[1]) return '';
+  const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? '' : algiersDayDbFmt.format(d);
 };
 const previousDayIso = (value) => new Date(Date.parse(value) - 864e5).toISOString();

@@ -97,7 +97,9 @@ export function validateWorkerProducts(db, products) {
 }
 export const validWorkerProducts = (db, w) => validateWorkerProducts(db, workerProducts(w)).valid;
 const algiersDayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'});
-export const algiersDay=(value=new Date())=>{const d=value instanceof Date?value:new Date(value);return Number.isNaN(d.getTime())?'':algiersDayFmt.format(d);};
+// v452: datetime مستحيل تقويميًا («2026-02-31T…Z») يُرفض ولا
+// يدوّره Date ليوم آخر، فيسقط الحساب لبديله السليم.
+export const algiersDay=(value=new Date())=>{if(typeof value==='string'){const raw=value.trim();const isoDay=/^(\d{4}-\d{2}-\d{2})(?=[T ])/.exec(raw);if(isoDay&&normalizeStoredDay(isoDay[1])!==isoDay[1])return'';if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return normalizeStoredDay(raw);}const d=value instanceof Date?value:new Date(value);return Number.isNaN(d.getTime())?'':algiersDayFmt.format(d);};
 function assignedToday(db,workerId,now=new Date()){
   // assigned_at مخزن ISO بتوقيت UTC، وحدّ اليوم بتوقيت الجزائر:
   // نحوّل كل لحظة إسناد ليومها الجزائري بدل قصّ تاريخ UTC.
@@ -1013,8 +1015,9 @@ export function workerStats(db, workerId, from = '', to = '') {
   const effectiveFrom = isConf004 && (!from || from < CONF004_ZERO_FROM_DAY) ? CONF004_ZERO_FROM_DAY : from;
   const dayOf = (value, fallbackDay = '') => {
     const raw = String(value || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) return algiersDay(raw);
+    // v452: يوم/طابع مستحيل تقويميًا يسقط للبديل السليم لا ليوم مدوَّر
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return normalizeStoredDay(raw) || fallbackDay || '';
+    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) return algiersDay(raw) || fallbackDay || '';
     return fallbackDay || '';
   };
   const inRange = (day) => !!day && (!effectiveFrom || day >= effectiveFrom) && (!to || day <= to);
@@ -1046,7 +1049,7 @@ export function workerStats(db, workerId, from = '', to = '') {
     const ship = candidates.find((x) => x.status_code === 'DTR')
       || candidates.find((x) => x.status_code !== 'RJCT') || candidates[0] || null;
     const companyShip = candidates.find((x) => x.delivered_or_returned_date || x.delivery_date) || ship;
-    const orderDay = normalizeStoredDay(o.day) || dayOf(o.created_at);
+    const orderDay = normalizeStoredDay(o.day) || dayOf(o.created_at) || dayOf(o.confirmed_at);
     // تاريخ تسليم/رجوع الشركة وحده يوم التسليم؛ تحديث صف المزامنة ليس
     // تسليمًا، وعند غيابه يبقى يوم الطلبية مرجعًا محافظًا (لا يخلق
     // مسلمة لـSara قبل 2026-12-26 من مزامنة لاحقة).
@@ -1081,7 +1084,8 @@ export function workerStats(db, workerId, from = '', to = '') {
     // تُحسب بتاريخ طلبيتها، لا بيوم الدفعة (495 في آخر أسبوع).
     const entryStamped = o.confirmed_at && o.created_at
       && o.confirmed_at === o.created_at && orderDay < dayOf(o.created_at);
-    const confirmedDay = entryStamped ? orderDay : dayOf(o.confirmed_at || o.created_at);
+    const confirmedDay = entryStamped ? orderDay
+      : dayOf(o.confirmed_at, dayOf(o.created_at, orderDay));
     // مؤكدة ثم ملغاة لا تُحسب مؤكدة أبدًا ولو بقي confirmed_by عليها.
     if (isOwner && !isCancelledStatusText(o.status)
       && (isConfirmedStatus(o.status) || !!uploadShip)

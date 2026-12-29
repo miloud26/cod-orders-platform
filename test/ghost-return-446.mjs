@@ -20,6 +20,13 @@ ok(app.includes('korvexLoadGuard(korvexIdentity)') && app.includes('localStorage
   'المحذوفة محفوظة دائمًا مربوطة بالحساب لا في الذاكرة ولا الجلسة فقط');
 ok(app.includes('korvexGuardKey("Hidden")') && app.includes('korvexApplyGoneHidden'),
   'المخفية تُفرض على جلب قديم حتى يؤكد الخادم علمها');
+// v452: الآلية الحالية localStorage/korvexGuardKey مربوطة بالهوية،
+// وsessionStorage للترحيل القديم فقط لا للحفظ
+ok(app.includes('localStorage.setItem(korvexGuardKey("Hidden")')
+  && !app.includes('sessionStorage.setItem(korvexGoneKey')
+  && !app.includes('sessionStorage.setItem(korvexGuardKey')
+  && app.includes('k.startsWith("korvexGoneOrders:")'),
+  'الحارس يُحفظ في localStorage بمفتاح korvexGuardKey ويرحّل مفاتيح sessionStorage القديمة فقط');
 ok(server.includes('تعذر التأكد من أحدث البيانات الآن'),
   'نسخة خادم فشل فحص Turso عندها لا تخدم طلبيات قديمة');
 ok(server.includes('notOwnIds'), 'ليست من عملك تُسمّى صراحة لا غير موجودة');
@@ -77,7 +84,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('admin', '/api/health');
-  ok(r.data.version === 451, 'النسخة 451');
+  ok(r.data.version === 452, 'النسخة 452');
   r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');

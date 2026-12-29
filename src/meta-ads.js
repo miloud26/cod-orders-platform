@@ -168,18 +168,44 @@ export function metaAccountTotalsFromCampaigns(campaigns = []) {
     const cur = byAccount.get(accountId) || { accountId, spend: 0,
       currency: c.currency || '', connectionId: c.connectionId ?? null };
     cur.spend += Number(c.spend) || 0;
-    if (!cur.currency && c.currency) cur.currency = c.currency;
+    // v452: عملتان مختلفتان لنفس الحساب = عملة غير معروفة،
+    // فلا يُعرض مجموعه بعملة واحدة مخترعة
+    if (c.currency && cur.currency && c.currency !== cur.currency) {
+      cur.currency = ''; cur.currencyConflict = true;
+    } else if (!cur.currency && c.currency && !cur.currencyConflict) cur.currency = c.currency;
     byAccount.set(accountId, cur);
   }
-  return [...byAccount.values()];
+  return [...byAccount.values()].map(({ currencyConflict, ...t }) => t);
 }
 export function dedupeMetaAccountTotals(totals = []) {
   const byAccount = new Map();
   for (const t of totals || []) {
     const accountId = String(t?.accountId ?? '');
     if (!accountId) continue;
+    const prev = byAccount.get(accountId);
+    // v452: نفس الحساب بعملتين في لقطتين = عملة غير معروفة
+    const conflict = prev?.currencyConflict
+      || !!(prev?.currency && t.currency && prev.currency !== t.currency);
     byAccount.set(accountId, { accountId, spend: Number(t.spend) || 0,
-      currency: t.currency || '', connectionId: t.connectionId ?? null });
+      currency: conflict ? '' : (t.currency || prev?.currency || ''),
+      currencyConflict: conflict,
+      connectionId: t.connectionId ?? null });
   }
-  return [...byAccount.values()];
+  return [...byAccount.values()].map(({ currencyConflict, ...t }) => t);
+}
+// v452: المجموع الكلي لا يُجمع عدديًا عبر عملات مختلطة أو فارغة
+// (10 USD + 20 EUR + 30 بلا عملة ليست 60)؛ عند الاختلاط/الفراغ
+// null غير متاح، والتفصيل لكل حساب بعملته في accountTotals.
+// بلا حسابات أصلًا المجموع صفر حقيقي لا اختلاط فيه.
+export function metaSpendCurrency(totals = []) {
+  const list = dedupeMetaAccountTotals(totals);
+  if (!list.length) return null;
+  const currencies = new Set(list.map((t) => String(t.currency || '').trim().toUpperCase()));
+  return currencies.size === 1 && !currencies.has('') ? [...currencies][0] : null;
+}
+export function metaGrossSpend(totals = []) {
+  const list = dedupeMetaAccountTotals(totals);
+  if (!list.length) return 0;
+  if (!metaSpendCurrency(list)) return null;
+  return list.reduce((a, t) => a + (Number(t.spend) || 0), 0);
 }

@@ -140,7 +140,10 @@ export function parseSheetDate(raw, ref = new Date()) {
   const s = latinDigits(raw).trim();
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?/i);
   if (iso) {
-    if (iso[6]) {
+    // v452: مستحيل تقويميًا («2026-02-31T…Z») بلا يوم، ولا يدوّره
+    // Date ليوم آخر؛ والمبدَّل شهر/يوم يسقط لتطبيع اليوم أدناه.
+    if (iso[6] && normalizeStoredDay(`${iso[1]}-${iso[2]}-${iso[3]}`)
+      === `${iso[1]}-${iso[2]}-${iso[3]}`) {
       const at = new Date(s.replace(' ', 'T'));
       if (Number.isFinite(at.getTime())) {
         const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
