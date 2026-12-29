@@ -1,4 +1,4 @@
-// v447 ميلود: حذف/حذف افتراضي يقول غير موجودة في الخادم ثم تعود
+// v448 ميلود: حذف/حذف افتراضي يقول غير موجودة في الخادم ثم تعود
 // الطلبية في الجدول. كل فقاعة حالة × منتجات متعددة، حذف وإخفاء،
 // رفراشات متكررة، عامل بمفقودة وليست من عمله.
 import assert from 'node:assert/strict';
@@ -77,7 +77,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('admin', '/api/health');
-  ok(r.data.version === 447, 'النسخة 447');
+  ok(r.data.version === 448, 'النسخة 448');
   r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { nowIso, addEvent, actorSnapshot, getSetting } from './db.js';
+import { nowIso, addEvent, actorSnapshot, getSetting, validCalendarDay, normalizeStoredDay } from './db.js';
+export { normalizeStoredDay };
 import { assignOrder, normalizePhone } from './workers.js';
 
 // الحالات القابلة للتعيين يدويًا/جماعيًا فقط. «مرفوعة لشركة التوصيل»
@@ -127,16 +128,30 @@ export function autoHideCancelledOrders(db, now = new Date()) {
 // وقد يصل ISO (خلية تاريخ في الشيت تُسلسل من Apps Script getValues)
 // مثل 2026-12-20T09:11:00.000Z أو 20/12/2026 — بدون دعمهما يضيع
 // اليوم فتخرج الطلبية من كل فلتر زمني رغم وصولها.
+// v448 ميلود: واردة/مؤكدة اليوم صفر رغم طلبيات اليوم. تاريخ شيت
+// بصيغة شهر/يوم (12/29/2026 من عرض الشيت) كان يُقرأ يومًا=12
+// وشهرًا=29 فيُخزَّن day فاسدًا «2026-29-12» لا يدخل أي فترة،
+// والمؤكدة تسقط لنفس اليوم الفاسد. الآن: تبديل عند استحالة الشهر،
+// وتحقق تقويمي حقيقي، والفاسد بلا يوم فيسقط الحساب لتاريخ الدخول.
+const latinDigits = (v) => String(v ?? '')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 export function parseSheetDate(raw, ref = new Date()) {
-  const s = String(raw ?? '').trim();
+  const s = latinDigits(raw).trim();
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):\d{2})?/);
-  if (iso) return { day: `${iso[1]}-${iso[2]}-${iso[3]}`, hour: iso[4] === undefined ? null : Number(iso[4]) };
+  if (iso) {
+    const day = normalizeStoredDay(`${iso[1]}-${iso[2]}-${iso[3]}`);
+    return { day, hour: day && iso[4] !== undefined ? Number(iso[4]) : null };
+  }
   const m = s.match(/(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?(?:\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M)?/);
   if (!m) return { day: '', hour: null };
-  const [, d, mo, y, h] = m;
+  let [, d, mo] = m.map(Number);
+  const [, , , y, h] = m;
+  if (mo > 12 && d <= 12) [d, mo] = [mo, d];
   let year = y ? Number(y) : ref.getFullYear();
+  if (!validCalendarDay(year, mo, d)) return { day: '', hour: null };
   if (!y) {
-    const candidate = new Date(year, Number(mo) - 1, Number(d));
+    const candidate = new Date(year, mo - 1, d);
     // تاريخ في المستقبل بأكثر من شهر يعني غالبًا من السنة الماضية
     if (candidate.getTime() - ref.getTime() > 31 * 864e5) year -= 1;
   }
@@ -194,14 +209,17 @@ export function parseSheetTimestamp(raw, { now = new Date(), timezone = 'Africa/
   const m = s.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M$/i)
     || s.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?[ ]+(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (!m) return null;
-  const [, d, mo, yRaw, h, mi] = m;
+  let [, d, mo] = m.map(Number);
+  const [, , , yRaw, h, mi] = m;
+  // v448: صيغة شهر/يوم كما في parseSheetDate
+  if (mo > 12 && d <= 12) [d, mo] = [mo, d];
   let year = yRaw ? Number(yRaw) : now.getFullYear();
   if (!yRaw) {
-    const candidate = new Date(year, Number(mo) - 1, Number(d));
+    const candidate = new Date(year, mo - 1, d);
     if (candidate.getTime() - now.getTime() > 31 * 864e5) year -= 1;
   }
-  if (!valid(year, +mo, +d, +h, +mi)) return null;
-  return sheetZonedToUtc({ year, month: +mo, day: +d, hour: +h, minute: +mi }, timezone);
+  if (!valid(year, mo, d, +h, +mi)) return null;
+  return sheetZonedToUtc({ year, month: mo, day: d, hour: +h, minute: +mi }, timezone);
 }
 // قرار إشعار «طلب جديد من الشيت» وحده: أول سحب لأي قناة/ربط خط
 // أساس صامت مهما كان الطابع، وبعده يشعر فقط طابع كامل عمره
@@ -833,7 +851,7 @@ export function confirmOrderByPhone(db, phone = CONFIRM_PHONE_ONCE_PHONE, actor 
 // ولا تُعلَّم العملية منجزة فتُعاد المحاولة عند الإقلاع التالي.
 export const TODAY_COUNTS_ONCE_KEY = 'fixTodayCounts20261224_26incoming1confirmed';
 export const TODAY_COUNTS_TARGET = { day: '2026-12-24', incoming: 26, confirmed: 1 };
-const incomingDayOf = (o) => String(o.day || '').trim()
+const incomingDayOf = (o) => normalizeStoredDay(o.day)
   || String(o.created_at || '').slice(0, 10);
 function duplicateGroupKeys(o) {
   const keys = [];

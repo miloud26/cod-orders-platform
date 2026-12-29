@@ -2,6 +2,37 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
+// v448 ميلود: واردة/مؤكدة اليوم صفر — day مخزن بصيغة شهر/يوم
+// («2026-29-12») يطابق شكل التاريخ لكنه فاسد تقويميًا فيخرج من
+// كل فترة. التطبيع الواحد لكل الحسابات: تبديل عند استحالة الشهر،
+// والفاسد بلا يوم فيسقط الحساب لتاريخ الدخول/التأكيد الحقيقي.
+export const validCalendarDay = (y, mo, d) => {
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return false;
+  const c = new Date(Date.UTC(y, mo - 1, d));
+  return c.getUTCFullYear() === y && c.getUTCMonth() === mo - 1 && c.getUTCDate() === d;
+};
+export const normalizeStoredDay = (value) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || '').trim());
+  if (!m) return '';
+  let [, y, mo, d] = m.map(Number);
+  if (mo > 12 && d <= 12) [mo, d] = [d, mo];
+  return validCalendarDay(y, mo, d)
+    ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+};
+// ترميم الأيام الفاسدة المخزنة عند كل إقلاع: تبديل شهر/يوم فقط
+// حيث النتيجة تاريخ حقيقي، بلا حذف ولا تغيير حالة أو مال،
+// وبلا كتابة إن كانت كل الأيام سليمة أصلًا.
+export function repairInvalidOrderDays(db) {
+  let changed = 0;
+  const upd = db.prepare('UPDATE orders SET day=? WHERE id=?');
+  for (const o of db.prepare(
+    "SELECT id, day FROM orders WHERE day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'").all()) {
+    const fixed = normalizeStoredDay(o.day);
+    if (fixed && fixed !== o.day) { upd.run(fixed, o.id); changed++; }
+  }
+  return { changed };
+}
+
 export function openDb(dbPath) {
   const path = resolve(dbPath);
   mkdirSync(dirname(path), { recursive: true });
@@ -589,6 +620,7 @@ for (const [col,type] of [['assigned_to_id','INTEGER'],['assigned_at','TEXT'],['
 // repairConfirmedAtBackfill أدناه: حدث تأكيد حقيقي أولًا، ثم يوم
 // الشيت، ثم تاريخ الشحنة عند الشركة — لا created_at/updated_at أبدًا
 // لطلبية قديمة. محروس بمفتاح إعدادات حتى لا يمس تأكيدًا حقيقيًا لاحقًا.
+try { repairInvalidOrderDays(db); } catch { /* الترميم لا يكسر الإقلاع */ }
 try { repairConfirmedAtBackfill(db); } catch { /* الترميم لا يكسر الإقلاع */ }
 try { repairUploadedDate20261227(db); } catch { /* التصحيح لا يكسر الإقلاع */ }
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)');

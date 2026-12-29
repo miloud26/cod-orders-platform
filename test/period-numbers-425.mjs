@@ -25,7 +25,7 @@ const grab = (start, end) => {
 };
 const E = (s) => String(s || '').includes('مؤكدة');
 const code = [
-  grab('const x = e =>', '\n\n// v419'),
+  grab('const korvexNormDay = e =>', '\n\n// v419'),
   grab('const korvexIdentityOf', '\nfunction M('),
   grab('function M(', '\n\nconst I ='),
   grab('function Wa(', '\nfunction za('),

@@ -1,4 +1,4 @@
-import { nowIso, getSetting, setSetting, addEvent } from './db.js';
+import { nowIso, getSetting, setSetting, addEvent, normalizeStoredDay } from './db.js';
 // «لم يتم التأكيد» و«غير مؤكدة» و«مؤكدة ثم ملغاة» ليست مؤكدة رغم
 // احتوائها كلمة التأكيد: النفي والإلغاء يسبقان أي عدّ مؤكدة/أرباح.
 const normStatusText = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -437,8 +437,8 @@ export function splitConfirmedAttributionByDate(db, { skipDelivered = false } = 
       || [o.assigned_to_id, o.worked_by_id, o.confirmed_by_id].some((id) => targetIds.has(id))
       || (!o.assigned_to_id && !o.worked_by_id && !o.confirmed_by_id));
   const dateOf = (o) => {
-    const day = String(o.day || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+    const day = normalizeStoredDay(o.day);
+    if (day) return day;
     return algiersDay(o.confirmed_at || o.created_at || '');
   };
   const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assigned_at=COALESCE(assigned_at,?),
@@ -533,8 +533,8 @@ export function fixDeliveredAttribution85(db) {
       assigned_to_id, worked_by_id, confirmed_by_id, assignment_source FROM orders ORDER BY id`).all()
     .filter((o) => deliveredIds.has(o.id));
   const dateOf = (o) => {
-    const day = String(o.day || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+    const day = normalizeStoredDay(o.day);
+    if (day) return day;
     return algiersDay(o.confirmed_at || o.created_at || '');
   };
   let saved = null;
@@ -709,8 +709,8 @@ export function zeroConf004DeliveredBeforeToday(db) {
   // المحلي الذي قد يكون مزامنة اليوم لمسلمة سابقة.
   for (const o of orders) {
     if (companyDatedOrders.has(o.id)) continue;
-    const day = String(o.day || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) deliveredDayByOrder.set(o.id, day);
+    const day = normalizeStoredDay(o.day);
+    if (day) deliveredDayByOrder.set(o.id, day);
   }
   const upd = db.prepare(`UPDATE orders SET assigned_to_id=?, assignment_source=?,
     worked_by_id=?, confirmed_by_id=? WHERE id=?`);
@@ -1001,8 +1001,7 @@ export function workerStats(db, workerId, from = '', to = '') {
     const ship = candidates.find((x) => x.status_code === 'DTR')
       || candidates.find((x) => x.status_code !== 'RJCT') || candidates[0] || null;
     const companyShip = candidates.find((x) => x.delivered_or_returned_date || x.delivery_date) || ship;
-    const orderDay = /^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '').trim())
-      ? String(o.day).trim() : dayOf(o.created_at);
+    const orderDay = normalizeStoredDay(o.day) || dayOf(o.created_at);
     // تاريخ تسليم/رجوع الشركة وحده يوم التسليم؛ تحديث صف المزامنة ليس
     // تسليمًا، وعند غيابه يبقى يوم الطلبية مرجعًا محافظًا (لا يخلق
     // مسلمة لـSara قبل 2026-12-26 من مزامنة لاحقة).
