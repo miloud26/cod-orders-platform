@@ -117,6 +117,23 @@ const restored = new DatabaseSync(freshPath, { readOnly: true });
 assert.equal(restored.prepare("SELECT COUNT(*) n FROM users WHERE username='miloud26'").get().n, 1);
 restored.close();
 
+// v458: استعادة مفصّلة لنسخة معزولة فارغة بأصل قديم لا تحفظ الفراغ
+{
+  const qPath = join(dir, 'quarantined.db');
+  const q = openDb(qPath);
+  for (const [k, v] of [['__tursoBaseGen', 'old-gen'], ['__tursoBaseVersion', '9999'],
+    ['dbVersion', '1'], ['vapidPublicKey', 'boot-seed']]) {
+    q.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+  }
+  q.close();
+  const tursoQ = await import('../src/turso-backup.js?storefront454=quarantine');
+  const rec = await tursoQ.tursoRestoreDetailed(qPath);
+  assert.equal(rec.status, 'restored', JSON.stringify(rec));
+  assert.equal(rec.conflict, null);
+  const qRestored = new DatabaseSync(qPath, { readOnly: true });
+  assert.equal(qRestored.prepare("SELECT COUNT(*) n FROM users WHERE username='miloud26'").get().n, 1);
+  qRestored.close();
+}
 globalThis.fetch = realFetch;
 // خادم بمزامنة Turso مكسورة: storefront يرد 503 لا «غير موجود»
 let port = 33454;
