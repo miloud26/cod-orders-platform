@@ -134,6 +134,15 @@ async function ensureTables({ claims = false } = {}) {
   if (claims) claimsEnsured = true;
 }
 
+// v462 ميلود: تجهيز جداول الأجزاء استباقيًا عند أول مزامنة ناجحة
+// القراءة، لا عند أول حفظ فقط؛ نسخ قديمة معزولة بحفظ يفشل
+// «no such table: __db_chunks» تُفكّ بمجرد إنشاء الجدول من أي
+// نسخة جديدة، وفشل التجهيز لا يحجب استعادة ممكنة بالأجزاء القديمة.
+async function ensureChunkTablesQuietly() {
+  try { await ensureTables(); }
+  catch (e) { console.warn('تعذر تجهيز جداول أجزاء Turso:', e.message); }
+}
+
 // كاش ميتا قصير + دمج الطلبات المتزامنة: فحص sync ثم backupDb في
 // الطلب نفسه كانا رحلتين؛ الآن backup يعيد استعمال ميتا عمرها أقل
 // من ثانية، وحماية CAS تمنع الكتابة فوق ما تغيّر في الأثناء.
@@ -164,7 +173,9 @@ async function readMeta({ timeoutMs = META_TIMEOUT_MS, maxAgeMs = 0, force = fal
       await ensureTables();
       results = await pipeline([exec(META_SELECT)], timeoutMs);
     }
-    tablesEnsured = true;
+    // v460 ميلود: نجاح قراءة الميتا لا يثبت وجود جداول الأجزاء؛
+    // تعليمها «مؤكدة» هنا جعل حفظ التعارض يفشل حيًا
+    // «no such table: __db_chunks» فتبقى النسخة الفارغة 503.
     const meta = metaFromResult(results[0]);
     setMetaCache(meta);
     return meta;
@@ -426,6 +437,7 @@ function verifyDownloadedDbFile(path, { structuralOnly = false } = {}) {
   } finally { try { check?.close(); } catch { /* مغلقة */ } }
 }
 async function downloadGenerationBuffer(meta, preRequests = []) {
+  await ensureTables();
   const results = await pipeline(
     [...preRequests,
       exec(`SELECT c.chunk FROM __db_gen_chunks g
@@ -507,6 +519,8 @@ async function loadKnownChunkHashes() {
 // إلى نسخة لم تكتمل أجزاؤها.
 const CHUNK_BYTES = 131072;
 async function generationRequests(gen, buf, historyEntries) {
+  // v461: جداول الأجزاء تُجهَّز قبل أي قراءة/كتابة أجزاء دائمًا.
+  await ensureTables();
   const requests = [];
   const now = new Date().toISOString();
   const parts = [];
@@ -955,6 +969,7 @@ export async function tursoSyncIfNewer(db, dbPath, opts = {}) {
       localVersion, durable: false, needsBackup: true,
     });
   }
+  await ensureChunkTablesQuietly();
   const base = readBase(db, dbPath);
   // محلي بلا مستخدمين وميتا موجودة: الاستعادة دائمًا (مع رجوع
   // لآخر جيل فيه مستخدمون إن كان جيل المؤشر فارغًا/تالفًا).

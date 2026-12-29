@@ -33,7 +33,7 @@ src.close();
 process.env.TURSO_DATABASE_URL = 'https://turso.invalid';
 process.env.TURSO_AUTH_TOKEN = 'fake-token-454';
 const contentChunks = new Map(); const genChunks = new Map();
-const history = new Map(); let meta = null;
+const history = new Map(); let meta = null; let chunksTableExists = false; // v461: Turso قديم بلا __db_chunks
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, opts) => {
   const { requests } = JSON.parse(opts.body);
@@ -43,9 +43,11 @@ globalThis.fetch = async (url, opts) => {
     const ok = (rows = [], affected = 0) => ({ type: 'ok', response: { type: 'execute',
       result: { rows: rows.map((row) => row.map((v) => ({ type: 'text', value: String(v) }))),
         affected_row_count: affected } } });
-    if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE')) return ok();
-    if (sql.startsWith('SELECT hash, length(chunk)'))
+    if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE')) { if (sql.includes('__db_chunks')) chunksTableExists = true; return ok(); }
+    if (sql.startsWith('SELECT hash, length(chunk)')) {
+      if (!chunksTableExists) return { type: 'error', error: { message: 'SQLite error: no such table: __db_chunks' } };
       return ok(vals.filter((h) => contentChunks.has(h)).map((h) => [h, contentChunks.get(h).length]));
+    }
     if (sql.startsWith('SELECT hash FROM __db_chunks'))
       return ok([...contentChunks.keys()].map((h) => [h]));
     if (sql.startsWith('INSERT INTO __db_chunks')) { contentChunks.set(vals[0], vals[1]); return ok(); }
