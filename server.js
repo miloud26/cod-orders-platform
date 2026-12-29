@@ -4835,7 +4835,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 456, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 457, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5698,9 +5698,15 @@ const server = createServer(async (req, res) => {
         // محليًا لا يُدّعى إلا بعد مزامنة مثبتة: إعادة مزامنة
         // قسرية مرة، فإن بقيت غير مثبتة فالرد 503 صريح لا 404
         // كاذب، وإن ظهر المالك بعدها تُفتح مساحته في نفس الطلب.
-        let retrySync = await syncDbFromTurso();
-        if (retrySync && retrySync.status === 'error') retrySync = await syncDbFromTurso();
-        wsId = workspaceIdForOwner(owner);
+        // v457: كالدخول في v456 — مهلة ميتا 1.5 ثانية على نسخة
+        // باردة تنتهي قبل رد Turso فتبقى فارغة؛ المتجر يعيد
+        // المزامنة بمهلة واسعة حتى يستعيد قاعدته في نفس الطلب.
+        let retrySync = null;
+        for (let attempt = 0; attempt < 3 && !wsId; attempt++) {
+          retrySync = await syncDbFromTurso(0, { timeoutMs: 10000 });
+          wsId = workspaceIdForOwner(owner);
+          if (retrySync && retrySync.ok !== false) break;
+        }
         if (!wsId && retrySync && retrySync.ok === false && !retrySync.restored) {
           // v456: رمز/سبب المزامنة فقط في الرد للتشخيص الحي،
           // بلا رسائل خطأ خام أو أي بيانات.
@@ -8151,7 +8157,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 456,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 457,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

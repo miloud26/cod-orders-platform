@@ -97,6 +97,13 @@ fresh.exec(`CREATE TABLE IF NOT EXISTS workspaces(
   db_blob BLOB, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
 fresh.prepare("INSERT OR IGNORE INTO workspaces(id,owner_username,db_blob,created_at,updated_at) VALUES(1,'',NULL,?,?)")
   .run(now, now);
+// v456: بذور إقلاع دائمة كُتبت بعد فشل مزامنة الإقلاع (VAPID مولّد،
+// سر webhook، اعتماد بيئة) لا تجعل الفارغة «بيانات عمل».
+for (const k of ['vapidPublicKey', 'vapidPrivateKeyEnc', 'telegramWebhookSecretEnc',
+  'accuratessUsername', 'accuratessPasswordEnc', 'spreadsheetId', 'cronTickAt']) {
+  fresh.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .run(k, 'boot-seed');
+}
 assert.equal(fresh.prepare('SELECT COUNT(*) n FROM users').get().n, 0);
 const historyBefore = history.size;
 const tursoFresh = await import('../src/turso-backup.js?storefront454=fresh');
@@ -133,7 +140,7 @@ async function start(dbPath, extraEnv = {}) {
   const { child, base } = await start(join(dir, 'broken.db'), broken);
   try {
     const health = await (await fetch(`${base}/api/health`)).json();
-    assert.equal(health.version, 455);
+    assert.ok(health.version >= 454);
     const sf = await fetch(`${base}/api/storefront/miloud26`);
     assert.equal(sf.status, 503, `مزامنة غير مثبتة = 503 لا 404، جاء ${sf.status}`);
   } finally { child.kill('SIGTERM'); }
@@ -145,6 +152,6 @@ async function start(dbPath, extraEnv = {}) {
     assert.equal(sf.status, 404, 'بلا Turso وبلا متجر: 404 حقيقي');
   } finally { child.kill('SIGTERM'); }
 }
-assert.ok(readFileSync(join(ROOT, 'server.js'), 'utf8').includes('version: 455'));
+assert.ok(Number(readFileSync(join(ROOT, 'server.js'), 'utf8').match(/version: (\d+)/)?.[1]) >= 454);
 rmSync(dir, { recursive: true, force: true });
 console.log('storefront-sync-454: ok');
