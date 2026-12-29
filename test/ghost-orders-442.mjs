@@ -1,4 +1,4 @@
-// v442: (1) طلبيتان شبحيتان في السايد بار لا توجد في الخادم،
+// v446: (1) طلبيتان شبحيتان في السايد بار لا توجد في الخادم،
 // وحذف يقول «غير موجودة عند الخادم» لكنها تبقى معروضة.
 // (2) اسم عامل التأكيد فقط تحت رقم الطلبية، والضغط يفتح بوب تغيير العامل.
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ ok(!app.includes('}</div>${Ne(e, n)}</td>') && app.includes('Ne(e, n)}</div></di
 ok(app.includes('korvexGoneOrders'), 'قائمة محذوفة/مفقودة عند الخادم تُصفّى من كل جلب');
 ok(app.includes('n.ordersPage?.hasMore') && app.includes('korvexPrevOrders.length <= (n.ordersPage?.total'),
   'استعادة القائمة الكاملة فقط عند اقتطاع الخادم وبحد مجموعه');
-ok((app.match(/korvexGoneOrders\.add/g) || []).length >= 2,
+ok((app.match(/korvexMarkGone\(/g) || []).length >= 2,
   'الحذف النهائي والافتراضي يسجلان المفقودة حتى لا تعود من جلب قديم');
 
 const PORT = 3418, BASE = `http://localhost:${PORT}`;
