@@ -289,8 +289,24 @@ function localHasUsers(db) {
         AND key NOT IN ('dbVersion', '__tursoBaseGen', '__tursoBaseVersion', '__tursoBaseHash')`).all();
     // مفاتيح بذور الإقلاع: ترحيلات/تطهيرات/إصلاحات مؤرخة أو مرقّمة
     // بنسخة (…20261224 / …Purge390 / …Backfill420) لا إعدادات عمل.
+    // v455 ميلود: إن فشلت مزامنة الإقلاع (مهلة باردة) كتب الإقلاع
+    // بعدها بذوره الدائمة: مفاتيح VAPID مولّدة، سر Webhook تيليغرام
+    // مولّد، واعتماد شركة/شيت من متغيرات البيئة. تصنيفها «بيانات
+    // عمل» كان يجبر النسخة الفارغة على تعارض يحفظ فراغها ويفشل،
+    // فتبقى بلا مستخدمين ترد 503 على الدخول للأبد بينما نسخ أخرى
+    // دخلت. هذه المفاتيح وحدها بذور إقلاع: الاستعادة فوقها لا
+    // تفقد شيئًا (المولّد يُستبدل بحقيقي Turso، واعتماد البيئة
+    // يُعاد زرعه)، وأي مفتاح آخر يبقى حارسًا كما كان.
+    const BOOT_SEED_KEYS = new Set([
+      'vapidPublicKey', 'vapidPrivateKeyEnc', 'telegramWebhookSecretEnc',
+      'spreadsheetId', 'sheetName', 'serviceAccountPath',
+      'accuratessEndpoint', 'accuratessUsername', 'accuratessPasswordEnc',
+      'appsScriptUrlEnc', 'appsScriptPushUrlEnc', 'appsScriptTokenEnc',
+      'webhookSecretEnc', 'workspaceId',
+    ]);
     const seedKey = /(?:20\d{6}[a-z]?|v\d{3}|(?:Purge|Backfill|Repair|Migrate|Wipe|Clear|Dedupe|Revert|Baseline|Tombstones|notif\w*Read)\d*)$/i;
-    return settings.some((r) => !seedKey.test(String(r.key || '')));
+    return settings.some((r) => !BOOT_SEED_KEYS.has(String(r.key || ''))
+      && !seedKey.test(String(r.key || '')));
   } catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
 }
 function classify(meta, localVersion, base, db) {
