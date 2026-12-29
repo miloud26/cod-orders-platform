@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=429">
-<link rel="stylesheet" href="/brand.css?v=429">
+<link rel="stylesheet" href="/fonts.css?v=430">
+<link rel="stylesheet" href="/brand.css?v=430">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
@@ -167,10 +167,28 @@ footer p{margin:0}
 .bundle-pick.on{outline:2px solid var(--accent);background:linear-gradient(135deg,#fff3d6,#ffe3e3)}
 .bundle-pick.on .bundle-check{background:var(--accent)}
 .bundle-pick.on .bundle-check::after{content:"✓"}
+.offer-pick{display:grid;gap:var(--sp-3);margin-bottom:var(--sp-4)}
+.offer-title{margin:0;font-size:19px;color:#031A38}
+.offer-card{position:relative;width:100%;text-align:right;cursor:pointer;font-family:inherit;display:flex;gap:var(--sp-3);align-items:center;background:#fff;border:2px solid var(--line);border-radius:14px;padding:var(--sp-4);color:var(--ink)}
+.offer-card:hover{border-color:#FE5905}
+.offer-card.on{border-color:#FE5905;background:rgba(254,89,5,.06);box-shadow:0 8px 22px rgba(254,89,5,.14)}
+.offer-radio{flex:none;width:22px;height:22px;border:2px solid #031A38;border-radius:50%;display:grid;place-content:center}
+.offer-card.on .offer-radio{border-color:#FE5905}
+.offer-card.on .offer-radio::after{content:"";width:12px;height:12px;border-radius:50%;background:#FE5905}
+.offer-info{display:grid;gap:var(--sp-1);flex:1;line-height:1.6}
+.offer-info strong{color:#031A38;font-size:17px}
+.offer-info small{color:var(--muted);font-weight:600}
+.offer-prices{display:grid;gap:var(--sp-1);text-align:left;justify-items:end;line-height:1.5}
+.offer-prices s{color:var(--muted);font-weight:600}
+.offer-prices strong{color:#031A38;font-size:20px}
+.offer-prices small{color:#FE5905;font-weight:800}
+.offer-badge{display:inline-block;width:fit-content;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;line-height:1.6}
+.offer-badge.best{position:absolute;top:-11px;inset-inline-start:14px;background:#FE5905;color:#fff}
+.offer-badge.free{background:rgba(22,163,74,.12);color:#15803d}
 </style>
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=429"></script>
+<script src="/storefront.js?v=430"></script>
 </body>
 </html>

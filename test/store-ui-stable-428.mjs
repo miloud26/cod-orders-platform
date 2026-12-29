@@ -25,8 +25,9 @@ ok('storefront text spacing', shop.includes('.cross-card p{margin:0 0 var(--sp-3
 ok('phone placeholder RTL right', shop.includes('#f-phone::placeholder{direction:rtl;text-align:right}'));
 const sf = readFileSync(new URL('../frontend-src/storefront.js', import.meta.url), 'utf8');
 const srv = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok('bundle pick above price line', sf.indexOf('id="bundle-pick"') > -1 && sf.indexOf('id="bundle-pick"') < sf.indexOf('id="price-label"'));
-ok('bundle not above description', !sf.includes('desc-img') || sf.indexOf('bundle-pick') > sf.indexOf('order-card'));
+ok('bundle pick above price line', sf.indexOf('data-offer="bundle"') > -1 && sf.indexOf('data-offer="bundle"') < sf.indexOf('id="price-label"'));
+ok('bundle not above description', sf.indexOf('data-offer="bundle"') > sf.indexOf('order-card'));
+ok('offer radio cards structure', sf.includes('اختر العرض') && sf.includes('أفضل عرض') && sf.includes('توصيل مجاني لهذا العرض') && sf.includes('<s>${esc(p.bundleRegular)}'));
 ok('bundle applies price and quantity', sf.includes('st.quantity = st.bundle ? Number(p.bundleQuantity) : 1') && sf.includes('st.bundle ? Number(p.bundlePrice)'));
 ok('bundle sent with order', sf.includes('bundle: !!st.bundle'));
 ok('server bundle price/qty from product', srv.includes('const quantity = bundle ? product.bundleQuantity') && srv.includes('bundle ? Number(product.bundlePrice)'));
