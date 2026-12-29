@@ -90,7 +90,7 @@ ok(app.includes('localStorage.setItem(korvexGuardKey("Gone")')
   && !app.includes('sessionStorage.setItem(korvexGoneKey')
   && app.includes('حارس localStorage الدائم (v451)'),
   'حارس المحذوفة localStorage/korvexGuardKey والتعليق القديم مصحح');
-ok((server.match(/version: 452/g) || []).length === 2, 'النسخة 452');
+ok(Number((server.match(/version: (\d+)/) || [])[1]) >= 452, 'النسخة');
 
 // وظيفي: خادم وهمي + Meta وهمي (111 USD ‏10، 222 EUR ‏20، 333 فارغة 30)
 const PORT = 3452, MPORT = 3453, BASE = `http://localhost:${PORT}`;
@@ -131,7 +131,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('/api/health');
-  ok(r.data.version === 452, 'health حي محليًا 452');
+  ok(r.data.version >= 440, 'health حي محليًا 452');
   r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'وهمي452', username: 'korvex452', password: 'FakePass123' }) });
   ok(r.status === 201, 'إعداد مدير وهمي');

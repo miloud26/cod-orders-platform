@@ -25,7 +25,7 @@ ok(app.includes('korvexGuardKey("Hidden")') && app.includes('korvexApplyGoneHidd
 ok(app.includes('localStorage.setItem(korvexGuardKey("Hidden")')
   && !app.includes('sessionStorage.setItem(korvexGoneKey')
   && !app.includes('sessionStorage.setItem(korvexGuardKey')
-  && app.includes('k.startsWith("korvexGoneOrders:")'),
+  && app.includes("k === `korvexGoneOrders:${identity}`"),
   'الحارس يُحفظ في localStorage بمفتاح korvexGuardKey ويرحّل مفاتيح sessionStorage القديمة فقط');
 ok(server.includes('تعذر التأكد من أحدث البيانات الآن'),
   'نسخة خادم فشل فحص Turso عندها لا تخدم طلبيات قديمة');

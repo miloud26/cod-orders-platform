@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+const turso = readFileSync(new URL('../src/turso-backup.js', import.meta.url), 'utf8');
+const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
+const early = readFileSync(new URL('../frontend-src/bootstrap-early.js', import.meta.url), 'utf8');
+assert.ok(Number((server.match(/version: (\d+)/)||[])[1]) >= 459);
+assert.match(turso, /clean-restore', reason: 'local-empty'/);
+assert.match(server, /korvexSync\.ok === false && !korvexSync\.restored/);
+assert.match(server, /path === '\/api\/stats'/);
+assert.match(server, /deletedCodes\.has\(code\)/);
+assert.match(app, /korvexGoneOrders:\$\{identity\}/);
+assert.match(app, /t !== korvexDbVersion/);
+assert.match(early, /AbortSignal\.timeout\(25000\)/);
+assert.doesNotMatch(app, /'kpi-sub">بتاريخ تأكيدها[^']*\$\{/);
+console.log('root-fix-459 ok');

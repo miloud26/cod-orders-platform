@@ -5013,7 +5013,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' || path === '/api/bootstrap'
       || path === '/api/crm/notifications' || path === '/api/orders/page'
       || path === '/api/shipments/page' || path === '/api/stats'
-      || path === '/api/me' || path === '/api/store'
+      || path === '/api/store'
       || path.startsWith('/api/storefront/')
       || path === '/api/orders/bulk-hide' || path === '/api/orders/bulk-delete'
       || (req.method === 'DELETE' && /^\/api\/orders\/\d+$/.test(path))) {
