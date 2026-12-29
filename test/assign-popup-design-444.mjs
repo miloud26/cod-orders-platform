@@ -3,7 +3,7 @@ const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url),
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 let n = 0; const ok = (c, m) => { if (!c) throw new Error(m); n++; };
-ok(server.includes('version: 444'), 'version 444');
+ok(Number(server.match(/ok: true, version: (\d+)/)?.[1]) >= 444, 'version >= 444');
 ok(app.includes('assign-opt-avatar'), 'avatar initial in popup option');
 ok(app.includes('assign-list-head'), 'popup head kept');
 ok(app.includes('korvexWorkerNameOnly(o, t)'), 'name only trigger kept');

@@ -3217,3 +3217,7 @@ body.dark .assign-opt.is-current{background:rgba(254,89,5,.18);border-color:rgba
 body.dark .assign-opt-avatar{background:rgba(255,255,255,.1);color:#DCE8F5}
 body.dark .assign-list-empty{color:#B8C4D4}
 @media(prefers-reduced-motion:reduce){.assign-list{animation:none}.assign-opt{transition:none}}
+
+.assign-list.is-positioned{position:fixed;left:8px;top:8px;right:auto;bottom:auto;transform:none;min-width:0;max-width:calc(100vw - 16px);margin:0;overflow-y:auto;overscroll-behavior:contain;z-index:1200;animation:assign-pop-fixed .18s cubic-bezier(.22,.61,.36,1)}
+@keyframes assign-pop-fixed{from{opacity:0;transform:translateY(-5px) scale(.98)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.assign-list.is-positioned{animation:none}}
