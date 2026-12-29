@@ -1,8 +1,10 @@
-// v446 ميلود: حذف/حذف افتراضي يقول غير موجودة في الخادم ثم تعود
+// v447 ميلود: حذف/حذف افتراضي يقول غير موجودة في الخادم ثم تعود
 // الطلبية في الجدول. كل فقاعة حالة × منتجات متعددة، حذف وإخفاء،
 // رفراشات متكررة، عامل بمفقودة وليست من عمله.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { openDb } from '../src/db.js';
+import { deleteOrders, upsertOrders, dedupeKey } from '../src/orders.js';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -22,8 +24,32 @@ ok(server.includes('تعذر التأكد من أحدث البيانات الآ�
   'نسخة خادم فشل فحص Turso عندها لا تخدم طلبيات قديمة');
 ok(server.includes('notOwnIds'), 'ليست من عملك تُسمّى صراحة لا غير موجودة');
 
-const PORT = 3419, BASE = `http://localhost:${PORT}`;
+
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-ghost446-'));
+// عبور اكتمال الهوية وحدة: كاملة يُفرَّغ منتجها وناقصة يُملأ منتجها
+{
+  const db = openDb(join(tmp, 'cross.db'));
+  const base = { date_raw: '29/12/2026', day: '2026-12-29', hour: 9, wilaya: 'طرابلس',
+    commune: 'طريق المطار', quantity: 1, variant: '', offer: '', price: 100, delevery: 15,
+    total: 115, status: '', calls: '', notes: '', signals: '' };
+  const full = { ...base, sheet_row: 2, product: 'منتج عبور', customer_name: 'زبون عبور', phone: '0922222222' };
+  full.dedupe_key = dedupeKey(full);
+  let r = upsertOrders(db, [full], { source: 'sheet', insertOnly: true });
+  deleteOrders(db, [r.insertedIds[0]], 'admin');
+  const emptied = { ...full, product: '' }; emptied.dedupe_key = dedupeKey(emptied);
+  r = upsertOrders(db, [emptied], { source: 'sheet', insertOnly: true });
+  ok(r.inserted === 0, 'محذوفة كاملة فُرّغ منتجها في الشيت لا تعود');
+  const inc = { ...base, sheet_row: 3, product: '', customer_name: 'زبون ناقص', phone: '0933333333' };
+  inc.dedupe_key = dedupeKey(inc);
+  r = upsertOrders(db, [inc], { source: 'sheet', insertOnly: true });
+  deleteOrders(db, [r.insertedIds[0]], 'admin');
+  const filled = { ...inc, product: 'منتج عبور' }; filled.dedupe_key = dedupeKey(filled);
+  r = upsertOrders(db, [filled], { source: 'sheet', insertOnly: true });
+  ok(r.inserted === 0, 'محذوفة ناقصة مُلئ منتجها في الشيت لا تعود');
+  db.close();
+}
+
+const PORT = 3419, BASE = `http://localhost:${PORT}`;
 let proc = null;
 const jars = new Map();
 const call = async (who, path, opts = {}) => {
@@ -51,7 +77,7 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   let r = await call('admin', '/api/health');
-  ok(r.data.version === 446, 'النسخة 446');
+  ok(r.data.version === 447, 'النسخة 447');
   r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');

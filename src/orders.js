@@ -461,6 +461,25 @@ export function incompleteOrderKey(o) {
 }
 // صيغة ما قبل هذا التطبيع: شواهد حذف قديمة بها تبقى معروفة فلا
 // يضيع منع العودة عند ترقية البصمة.
+// v447 ميلود: عبور حد اكتمال الهوية كان يفلت من الشاهد — كاملة
+// يُفرَّغ منتجها أو ناقصة يُصحَّح هاتفها فتعود ظاهرة. مفاتيح عبور
+// مربوطة بصف الشيت نفسه مع الهاتف/الاسم والتاريخ تُكتب وتُفحص
+// دائمًا معًا، فتغيّر الاكتمال لا يصنع هوية جديدة لنفس الصف.
+function crossIdentityKeys(o) {
+  const keys = [];
+  const row = o?.sheet_row ?? '';
+  const { day, hour } = parseSheetDate(o?.date_raw || '');
+  const dateKey = day ? `${day}|${hour ?? ''}` : collapseSpaces(o?.date_raw);
+  if (row !== '' && dateKey) {
+    const phone = phoneDigitsOnly(o?.phone);
+    if (phone) keys.push('xrow:' + createHash('sha256')
+      .update(`${row}|${phone}|${dateKey}`).digest('hex'));
+    const name = collapseSpaces(o?.customer_name);
+    if (name) keys.push('xrown:' + createHash('sha256')
+      .update(`${row}|${name}|${dateKey}`).digest('hex'));
+  }
+  return keys;
+}
 function incompleteOrderKeyLegacy(o) {
   return 'inc:' + createHash('sha256').update(
     `${String(o.phone || '').replace(/\D/g, '')}|${String(o.product || '').trim()}|${String(o.customer_name || '').trim()}|${String(o.date_raw || '').trim()}`).digest('hex');
@@ -489,7 +508,9 @@ export function deleteOrders(db, ids, actor = '') {
       if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       // ناقصة الهوية شاهدها بصمتها الناقصة، فانزياح صفها لا يعيدها؛
       // والصيغة القديمة معها حتى تبقى الشواهد متبادلة الاعتراف
-      if (!pp) for (const k of new Set([incompleteOrderKey(order), incompleteOrderKeyLegacy(order)]))
+      // v447: شواهد الناقصة والعبور تُكتب دائمًا لا عند غياب pp فقط
+      for (const k of new Set([incompleteOrderKey(order), incompleteOrderKeyLegacy(order),
+        ...crossIdentityKeys(order)]))
         tombstone.run(k, order.channel_id ?? null,
           order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       // لا بقايا حية: شحنات الشركة وتاريخها وملاحظاتها ومهامها
@@ -1145,7 +1166,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   for (const e of poolRows) {
     const pp = phoneProductKey(e);
     if (pp && !identityPool.has(pp)) identityPool.set(pp, e);
-    if (!pp) incompletePool.add(incompleteKey(e));
+    incompletePool.add(incompleteKey(e));
     const fp = orderFingerprint(e);
     if (!fp) continue;
     if (!fpPool.has(fp)) fpPool.set(fp, []);
@@ -1249,7 +1270,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const tomb = source === 'store' ? null
         : findDeleted.get(key) || (fp && findDeleted.get(fp))
         || (pp && findDeleted.get(pp))
-        || (!pp && (findDeleted.get(incompleteKey(o)) || findDeleted.get(incompleteOrderKeyLegacy(o))));
+        || findDeleted.get(incompleteKey(o)) || findDeleted.get(incompleteOrderKeyLegacy(o))
+        || crossIdentityKeys(o).map((k) => findDeleted.get(k)).find(Boolean);
       if (tomb) {
         // الشبح قد يطابق بالهوية/البصمة ومفتاحه مختلف: يُمسح أيًّا كان
         const ghosts = new Map();
@@ -1296,7 +1318,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // بلا هوية هاتف+منتج كاملة (هاتف أو منتج فارغ): بصمة
       // هاتف+منتج+تاريخ تمنع تكرار نفس الصف المنزاح من الشيت،
       // وموجودها لا يُعدَّل من سحب الشيت أيضًا.
-      if (sheetPull && !pp && incompletePool.has(incompleteKey(o))) {
+      if (sheetPull && incompletePool.has(incompleteKey(o))) {
         duplicateSkipped++; skipped++; continue;
       }
       const pool = fp ? fpPool.get(fp) : null;
