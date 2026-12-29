@@ -1991,7 +1991,11 @@ function validAvatarData(v) {
   return magicOk ? String(v) : null;
 }
 
-const allOrders = () => db.prepare('SELECT * FROM orders ORDER BY day DESC, hour DESC, id DESC').all();
+// v465: طلبية بتاريخ مستقبلي (خطأ شيت) كانت تتصدر الترتيب وتدفع
+// طلبيات اليوم خارج أول 1000 فتظهر خانات اليوم ناقصة حتى يكتمل
+// جلب كل الصفحات. اليوم وما قبله أولًا دائمًا، والمستقبلي أخيرًا.
+const allOrders = () => db.prepare(`SELECT * FROM orders
+  ORDER BY (day > date('now','+1 hour')) ASC, day DESC, hour DESC, id DESC`).all();
 const visibleOrders = (user) => { assignUnassignedOrders(db); const rows = allOrders();
   return isConfirmation(user) ? rows.filter((o) => orderBelongsToWorker(o, user.id)) : rows; };
 // v401 ميلود: تحميل الطلبيات بصفحات — bootstrap يحمل الصفحة الأولى
@@ -2011,7 +2015,7 @@ const ordersPageRows = (user, offset, limit) => {
   assignUnassignedOrders(db);
   const w = ordersPageWhere(user);
   return db.prepare(`SELECT * FROM orders ${w.sql}
-    ORDER BY day DESC, hour DESC, id DESC LIMIT ? OFFSET ?`)
+    ORDER BY (day > date('now','+1 hour')) ASC, day DESC, hour DESC, id DESC LIMIT ? OFFSET ?`)
     .all(...w.args, limit, offset);
 };
 // مؤشر ترقيم ثابت (يوم/ساعة/معرف): إدخال أو حذف أثناء الجلب لا
@@ -4094,7 +4098,7 @@ async function syncAllChannels(actor = 'auto', { dueOnly = false, yieldLock = nu
   try {
     // مستحقة إن لم تُسحب قط أو مرّت ~3 دقائق (150 ثانية هامش حتى لا يفوتها
     // مؤقّت الثلاث دقائق بسبب انحراف ثوانٍ فيحوّلها إلى ست دقائق).
-    const dueBefore = Date.now() - 150 * 1000;
+    const dueBefore = Date.now() - 60 * 1000;
     const channels = allChannels().filter((c) => c.active
       && (!dueOnly || !c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore));
     if (!channels.length) return results;
@@ -4134,7 +4138,7 @@ async function runAutomaticChannelSync() {
   try {
     holder.release = await acquireDbLock(120000, -1);
     activateMainDb();
-    const dueBefore = Date.now() - 150 * 1000;
+    const dueBefore = Date.now() - 60 * 1000;
     const mainDue = allChannels().some((c) => c.active && (!c.last_sync_at || Date.parse(c.last_sync_at) <= dueBefore));
     if (mainDue) { const cs = await syncDbFromTurso(30000);
       if (cs && cs.ok === false && !cs.restored) return; }
@@ -4842,7 +4846,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 464, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 465, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5606,6 +5610,12 @@ const server = createServer(async (req, res) => {
       if (body.storeDescription !== undefined) {
         setSetting(db, 'storeMetaDescription', String(body.storeDescription).trim());
       }
+      // v465 ميلود: قالب لا يثبت ويرجع للأصل — الرد لا يُقال ناجحًا
+      // إلا والقيمة المقروءة من القاعدة هي المرسلة حرفيًا.
+      if (body.storeTemplate !== undefined
+        && getSetting(db, 'storeTemplate') !== String(body.storeTemplate).trim()) {
+        return fail(res, 503, 'تعذر تثبيت القالب في قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
+      }
       logAudit(user, 'تخصيص المتجر', 'store', '', '');
       return sendJson(res, 200, storeData(db, getSetting));
     }
@@ -5668,8 +5678,11 @@ const server = createServer(async (req, res) => {
       seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
       const product = await saveProductDurable(
         () => saveStoreProduct(db, body),
-        (saved) => !!db.prepare('SELECT id FROM store_products WHERE code=?')
-          .get(saved?.code));
+        (saved) => { const r = db.prepare(
+            'SELECT cross_sell, cross_sell_code FROM store_products WHERE code=?')
+            .get(saved?.code);
+          return !!r && !!r.cross_sell === !!saved?.crossSell
+            && (r.cross_sell_code || '') === (saved?.crossSellCode || ''); });
       if (!product) return fail(res, 503, 'تعذر حفظ المنتج في قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
       logAudit(user, 'إنشاء منتج متجر', 'store-product', product.code, product.name);
       return sendJson(res, 201, { product, ...storeData(db, getSetting) });
@@ -5685,8 +5698,12 @@ const server = createServer(async (req, res) => {
         const gone = await saveProductDurable(() => {
           db.exec('BEGIN');
           try {
+            const goneCode = db.prepare('SELECT code FROM store_products WHERE id=?').get(id)?.code;
             db.prepare('DELETE FROM store_product_images WHERE product_id=?').run(id);
             db.prepare('DELETE FROM store_products WHERE id=?').run(id);
+            // v465: حذف هدف كروس سيل يفك الروابط المشيرة إليه
+            if (goneCode) db.prepare(`UPDATE store_products
+              SET cross_sell=0, cross_sell_code='' WHERE cross_sell_code=?`).run(goneCode);
             db.exec('COMMIT');
           } catch (e) {
             try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ }
@@ -5699,7 +5716,10 @@ const server = createServer(async (req, res) => {
       }
       const product = await saveProductDurable(
         () => saveStoreProduct(db, body, id),
-        () => !!db.prepare('SELECT id FROM store_products WHERE id=?').get(id));
+        (saved) => { const r = db.prepare(
+            'SELECT cross_sell, cross_sell_code FROM store_products WHERE id=?').get(id);
+          return !!r && !!r.cross_sell === !!saved?.crossSell
+            && (r.cross_sell_code || '') === (saved?.crossSellCode || ''); });
       if (!product) return fail(res, 503, 'تعذر حفظ المنتج في قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
       return sendJson(res, 200, { product, ...storeData(db, getSetting) });
     }
@@ -5803,7 +5823,7 @@ const server = createServer(async (req, res) => {
         const deliveryMethodLabel = deliveryMethod === 'office' ? 'توصيل للمكتب' : 'توصيل للمنزل';
         const variant = [body.color, body.size].map((x) => String(x || '').trim())
           .filter(Boolean).join('/');
-        const cross = !bundle && body.crossSell && product.crossSell
+        const cross = !bundle && quantity === 1 && body.crossSell && product.crossSell
           ? data.products.find((x) => x.code === product.crossSellCode) : null;
         const itemsPrice = bundle ? Number(product.bundlePrice)
           : product.price * quantity + (cross ? cross.price : 0);
@@ -7635,7 +7655,7 @@ const server = createServer(async (req, res) => {
       // معًا كل مرة؛ مرة كل ~3 دقائق تكفي، واليدوي بلا dueOnly فوري.
       if (body.dueOnly && !body.instant) {
         const lastDirect = Date.parse(getSetting(db, 'directSheetLastSyncAt') || '') || 0;
-        if (lastDirect && Date.now() - lastDirect < 150 * 1000) {
+        if (lastDirect && Date.now() - lastDirect < 60 * 1000) {
           return sendJson(res, 200, { path: 'sheet', skipped: true, reason: 'not-due',
             inserted: 0, updated: 0, statusChanged: 0, duplicateSkipped: 0,
             message: 'سحب الشيت غير مستحق بعد' });
@@ -8174,7 +8194,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 464,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 465,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

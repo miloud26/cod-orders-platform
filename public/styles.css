@@ -2996,7 +2996,8 @@ body.korvex-worker .ship-table-scroll{
 .store-nav{flex-direction:row;flex-wrap:wrap}.store-nav-item{width:auto}
 .store-kpis{grid-template-columns:repeat(2,1fr)}.store-cols{grid-template-columns:1fr}}
 body.store-dashboard-mode #sidebar,body.store-dashboard-mode #dorvilo-bar,
-body.store-dashboard-mode .drovia-current-page{display:none}
+body.store-dashboard-mode .drovia-current-page,
+body.store-dashboard-mode #app-footer{display:none}
 body.store-dashboard-mode #main{width:100%}
 body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
 .store-account{padding:0 4px 10px}

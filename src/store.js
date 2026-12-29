@@ -256,6 +256,21 @@ export function saveStoreProduct(db, body, id = null) {
     : existing?.cross_sell_code || '').trim();
   const crossSell = (has('crossSell') ? !!body.crossSell : !!existing?.cross_sell)
     && !!crossSellCode;
+  // v465 ميلود: كروس سيل لا يعمل والطلب يمر مباشرة — الربط بهدف
+  // مخفي/محذوف/نفسه كان يُقبل بصمت ثم لا يجده الزبون في البيانات
+  // العامة فلا بوب أب. الهدف يجب أن يوجد وظاهرًا، وإلا خطأ واضح.
+  if ((has('crossSell') ? !!body.crossSell : !!existing?.cross_sell)) {
+    if (!crossSellCode) throw Object.assign(
+      new Error('اختر المنتج الإضافي للكروس سيل أولًا'), { status: 400 });
+    if (crossSellCode === code) throw Object.assign(
+      new Error('المنتج الإضافي لا يكون المنتج نفسه'), { status: 400 });
+    const target = db.prepare(
+      'SELECT active FROM store_products WHERE code=?').get(crossSellCode);
+    if (!target) throw Object.assign(
+      new Error('المنتج الإضافي للكروس سيل غير موجود — اختر منتجًا آخر'), { status: 400 });
+    if (!target.active) throw Object.assign(
+      new Error('المنتج الإضافي للكروس سيل مخفي عن الزبائن — أظهره أولًا ثم اربطه'), { status: 400 });
+  }
   const categoryId = has('categoryId')
     ? (body.categoryId ? Number(body.categoryId) : null)
     : (existing?.category_id ?? null);
@@ -292,6 +307,11 @@ export function saveStoreProduct(db, body, id = null) {
         bundle_enabled=?, bundle_name=?, bundle_quantity=?, bundle_notes=?,
         bundle_price=?, updated_at=? WHERE id=?`).run(...vals, now(), id);
       if (!info.changes) throw Object.assign(new Error('المنتج غير موجود'), { status: 404 });
+      // v465: تغيير كود منتج يتبعه ربط الكروس سيل المشير إليه،
+      // وإلا صار الربط معلّقًا لا يجده المتجر أبدًا.
+      if (existing.code !== code) db.prepare(
+        'UPDATE store_products SET cross_sell_code=? WHERE cross_sell_code=?')
+        .run(code, existing.code);
       saveProductImages(db, id, images, descriptionImages);
       return storeProductRow(db.prepare('SELECT * FROM store_products WHERE id=?').get(id),
         images, descriptionImages);

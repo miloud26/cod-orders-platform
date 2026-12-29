@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=464">
-<link rel="stylesheet" href="/brand.css?v=464">
+<link rel="stylesheet" href="/fonts.css?v=465">
+<link rel="stylesheet" href="/brand.css?v=465">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
@@ -22,7 +22,7 @@ h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.2;margin:8px 0}
 .lead{color:#66564A;font-size:18px;line-height:1.85}
 .btn{display:inline-block;min-height:50px;padding:12px 30px;border-radius:10px;background:var(--accent);color:#fff;font-size:17px;font-weight:700;border:0;cursor:pointer;font-family:inherit}
 .btn:hover{background:var(--accent-dark)}.btn:disabled{opacity:.6}
-.hero img{border-radius:22px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(120,63,13,.16);width:100%}
+.hero img{aspect-ratio:1/1;object-fit:cover;border-radius:22px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(120,63,13,.16);width:100%}
 .section{padding:34px 0 6px}.section h2{font-size:28px;margin:4px 0 6px}.sub{color:var(--muted);margin:0 0 18px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 10px 26px rgba(72,43,18,.07)}
@@ -45,7 +45,7 @@ h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.2;margin:8px 0}
 .opt{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 16px;cursor:pointer;font-family:inherit;font-weight:700}
 .opt.on{background:var(--accent);color:#fff}
 .total-line{display:flex;justify-content:space-between;padding:8px 0;border-top:1px dashed var(--line);font-weight:700}
-.desc-img{border-radius:16px;border:1px solid var(--line);width:100%}
+.desc-img{border-radius:16px;border:1px solid var(--line);width:100%;height:auto}
 .toast{position:fixed;bottom:22px;inset-inline:0;margin:auto;width:fit-content;max-width:92vw;background:#282018;color:#fff;padding:14px 24px;border-radius:12px;font-weight:700;z-index:50}
 footer{text-align:center;color:var(--muted);padding:30px 16px;border-top:1px solid var(--line)}
 .empty{text-align:center;padding:70px 16px;color:var(--muted);font-size:18px}
@@ -189,6 +189,6 @@ footer p{margin:0}
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=464"></script>
+<script src="/storefront.js?v=465"></script>
 </body>
 </html>
