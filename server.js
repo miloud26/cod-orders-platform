@@ -1186,7 +1186,8 @@ const workMonitorTelegramAttempts = new Map();
 // إصدار قاعدة؛ المؤقّت الدقيقي يقيّم من جديد وينشئ الإشعارات.
 const workMonitorCache = new Map();
 function workMonitorState(user = null) {
-  const cacheKey = `${activeWorkspaceId}|${user?.id || 0}|${user?.role || ''}|${getDbVersionSafe()}|${Math.floor(Date.now()/60000)}`;
+  // v438: بلا دقيقة ساعة في المفتاح؛ TTL 15 ثانية + إصدار القاعدة يكفيان
+  const cacheKey = `${activeWorkspaceId}|${user?.id || 0}|${user?.role || ''}|${getDbVersionSafe()}`;
   const hit = workMonitorCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 15000) return hit.state;
   try {
@@ -1945,7 +1946,7 @@ const ordersForLink = () => db.prepare(`SELECT o.id, o.product, o.phone, o.assig
   FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
   ORDER BY o.day DESC, o.hour DESC, o.id DESC`).all();
 const lightTableCache = new WeakMap();
-function lightTableRows(table, orderBy = '') {
+function lightTableCols(table) {
   let byTable = lightTableCache.get(db);
   if (!byTable) { byTable = new Map(); lightTableCache.set(db, byTable); }
   if (!byTable.has(table)) {
@@ -1953,7 +1954,10 @@ function lightTableRows(table, orderBy = '') {
       .filter((c) => !['raw_json', 'detail_raw_json', 'history_raw_json'].includes(c));
     byTable.set(table, cols);
   }
-  const cols = byTable.get(table);
+  return byTable.get(table);
+}
+function lightTableRows(table, orderBy = '') {
+  const cols = lightTableCols(table);
   // raw_json يُقرأ فقط إن غاب SKU المحفوظ، لاستخراج معرف حقيقي إن وُجد؛
   // غير ذلك لا يغادر قاعدة البيانات ولا يبطئ bootstrap.
   return db.prepare(`SELECT ${cols.join(', ')},
@@ -3952,7 +3956,11 @@ setInterval(() => { void runAutomaticCrmAutomations(); }, 60 * 1000).unref?.();
 const META_AUTO_INTERVAL_MS = Math.max(1000,
   Number(process.env.META_ADS_AUTO_SYNC_INTERVAL_MS) || 5 * 60 * 1000);
 const META_SPEND_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_14d', 'last_30d', 'last_90d', 'maximum'];
-const META_AUTO_PRESETS = ['today', 'yesterday', 'last_3d', 'last_7d', 'last_30d', 'maximum'];
+// v438 إعلانات: الدورة الأوتوماتيكية كانت تسحب ست فترات × كل الحسابات
+// كل خمس دقائق (منها maximum الأثقل) فتقف طلبات الفترة المعروضة
+// والسحب اليدوي خلفها؛ اليوم وآخر شهر أوتوماتيكيًا، وبقية الفترات
+// تُسحب عند اختيارها في الواجهة (فحص الاستحقاق نفسه).
+const META_AUTO_PRESETS = ['today', 'last_30d'];
 // فترات Meta الجاهزة last_3d/last_7d/last_30d تعني أيامًا سابقة بلا
 // اليوم، بينما فترات الواجهة تشمل اليوم (اليوم، آخر 3 أيام = اليوم
 // وقبله يومان…). لذلك يُطلب الإنفاق بنطاق تاريخ صريح مطابق لفترة
@@ -3976,12 +3984,28 @@ const metaSnapshotKey = (preset, from = '', to = '') => {
   const range = metaRangeForPreset(preset, from, to);
   return range ? `${preset}:${range.since}:${range.until}` : preset;
 };
-let metaSyncQueue = Promise.resolve();
 let metaAutoCycleRunning = false;
-function enqueueMetaSync(task) {
-  const run = metaSyncQueue.then(task, task);
-  metaSyncQueue = run.catch(() => {});
-  return run;
+// v438 إعلانات: طابور بأولوية — السحب اليدوي (force) يتقدم على
+// دورات الأوتوماتيكي المنتظرة بدل الوقوف خلف ست فترات × كل الحسابات،
+// وسحب واحد جارٍ في المرة كما كان حرفيًا.
+const metaSyncPending = [];
+let metaSyncRunning = false;
+function enqueueMetaSync(task, priority = 0) {
+  return new Promise((resolve, reject) => {
+    metaSyncPending.push({ task, priority, resolve, reject });
+    if (metaSyncRunning) return;
+    metaSyncRunning = true;
+    (async () => {
+      while (metaSyncPending.length) {
+        let best = 0;
+        for (let i = 1; i < metaSyncPending.length; i++)
+          if (metaSyncPending[i].priority > metaSyncPending[best].priority) best = i;
+        const item = metaSyncPending.splice(best, 1)[0];
+        try { item.resolve(await item.task()); } catch (e) { item.reject(e); }
+      }
+      metaSyncRunning = false;
+    })();
+  });
 }
 const parseJsonArray = (raw) => {
   try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
@@ -4102,6 +4126,21 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
       errors: ['Meta Ads غير مربوط بعد: أضف التوكن وحساباته من قسم التطبيقات'] };
   }
   const accounts = sources.allAccounts || metaSourceAccounts(sources);
+  // v438 إعلانات: فحص الاستحقاق يُعاد داخل الطابور؛ طلبات الخلفية
+  // المتكررة (كل دقيقة/تركيز) لنفس الفترة كانت كلها تسحب من ميتا
+  // تباعًا رغم أن أولها حدّث اللقطة للتو.
+  if (!force && connectionId === null || (!force && connectionId === undefined)) {
+    if (previous && !metaSnapshotDue(previous, accounts)) {
+      let response = null;
+      const release2 = await acquireDbLock();
+      try {
+        await syncDbFromTurso();
+        activateWorkspace(workspaceId);
+        response = metaSnapshotResponse(previous, preset, { cached: true, stale: !previous.fetchedAt });
+      } finally { release2(); }
+      return { configured: true, success: true, snapshot: previous, response, errors: previous.errors || [] };
+    }
+  }
   const graphBaseRaw = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
   let graphBase = '';
   try {
@@ -4253,7 +4292,7 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
   return { configured: true, success, snapshot, response, errors: uniqueErrors };
 }
 const syncMetaSpendPreset = (preset, options = {}) =>
-  enqueueMetaSync(() => performMetaSpendSync(preset, options));
+  enqueueMetaSync(() => performMetaSpendSync(preset, options), options.force ? 1 : 0);
 // دورة أوتوماتيكية: الفترات المستحقة فقط (لقطتها أقدم من 5 دقائق أو
 // حساباتها تغيّرت)، فترة بعد فترة داخل نفس الطابور فلا يتداخل سحبان
 async function runAutomaticMetaSync() {
@@ -4426,7 +4465,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 437 });
+      return sendJson(res, 200, { ok: true, version: 438 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -6092,7 +6131,10 @@ const server = createServer(async (req, res) => {
       checkDeferredDueNotifications();
       ensureCrmTables(db);
       const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p,(SELECT COALESCE(MAX(id),0) FROM notifications) n,(SELECT COUNT(*) FROM notifications WHERE read_at IS NOT NULL) nr").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}|${new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers'}).format(new Date())}|${Math.floor(Date.now()/60000)}`;
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}|${new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers'}).format(new Date())}`;
+      // v438 أرقام: مفتاح الكاش كان يحمل دقيقة الساعة فانتهى كل دقيقة
+      // وأُعيد بناء bootstrap كاملًا رغم TTL خمس دقائق وبلا أي تغيير؛
+      // الإبطال عند أي تعديل + العدّادات + اليوم حدود كافية للحداثة.
       const bootHit = bootstrapCache.get(bootKey);
       // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
       // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
@@ -6120,7 +6162,9 @@ const server = createServer(async (req, res) => {
         hasMore: ordersRaw.length > orders.length };
       const catalog = listCatalog(db);
       const linkedOrders = ordersForLink();
-      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
+      // v438 أرقام: إثراء الشحنات المحلية كلها كان لعرض أول 1000 فقط؛
+      // الإحصائيات والربط يعملان على الخام، والإثراء للصفحة المعروضة.
+      const shipmentsAll = allShipments();
       const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
       const companyAll = enrichCompanyShipments(catalog, allCompanyShipmentsLight(), linkedOrders);
       const companyShipments = visibleCompanyShipments(user, attachShipmentOrderLink(companyAll, linkedOrders, shipmentsAll), ordersRaw, shipments);
@@ -6134,7 +6178,7 @@ const server = createServer(async (req, res) => {
         user: ownAccount(user), orders, ordersPage,
         // v408 ميلود: الشحنات بصفحات مثل الطلبيات — أول 1000 فقط
         // في bootstrap والباقي بالخلفية من /api/shipments/page.
-        shipments: shipmentsForUser(user, shipments.slice(0, ORDERS_PAGE_SIZE)).map(stripNulls),
+        shipments: shipmentsForUser(user, enrichCompanyShipments(catalog, shipments.slice(0, ORDERS_PAGE_SIZE), linkedOrders)).map(stripNulls),
         shipmentsPage: { total: shipments.length, offset: 0, limit: ORDERS_PAGE_SIZE,
           returned: Math.min(shipments.length, ORDERS_PAGE_SIZE),
           cursor: shipments[Math.min(shipments.length, ORDERS_PAGE_SIZE) - 1]?.id ?? null,
@@ -6202,10 +6246,78 @@ const server = createServer(async (req, res) => {
       const limit = Math.min(ORDERS_PAGE_SIZE,
         Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || ORDERS_PAGE_SIZE)));
       const kind = url.searchParams.get('kind') === 'company' ? 'company' : 'local';
+      // v438 أرقام: صفحة شحنات المدير كانت تحمل كل الطلبيات والشحنات
+      // وشحنات الشركة وتثريها كلها لتقطع 1000؛ الآن القطع في SQL
+      // والإثراء والربط للصفحة وحدها، بنفس الترتيب والمؤشر حرفيًا.
+      if (!isConfirmation(user)) {
+        const table = kind === 'company' ? 'company_shipments' : 'shipments';
+        const cols = lightTableCols(table);
+        const total = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n || 0);
+        const rawCursor = url.searchParams.get('cursor');
+        let where = '', args = [], start = offset;
+        if (rawCursor && kind === 'local' && Number.isFinite(Number(rawCursor))) {
+          where = 'WHERE id < ?'; args = [Number(rawCursor)];
+          start = Number(db.prepare('SELECT COUNT(*) AS n FROM shipments WHERE id >= ?')
+            .get(Number(rawCursor))?.n || 0);
+        } else if (rawCursor && kind === 'company') {
+          const cur = decodeCursor(rawCursor);
+          if (Array.isArray(cur)) {
+            where = `WHERE (COALESCE(company_created_at,'') < ?
+              OR (COALESCE(company_created_at,'') = ? AND COALESCE(code,'') < ?))`;
+            args = [String(cur[0] || ''), String(cur[0] || ''), String(cur[1] || '')];
+            start = total - Number(db.prepare(
+              `SELECT COUNT(*) AS n FROM company_shipments ${where}`).get(...args)?.n || 0);
+          }
+        }
+        const orderBy = kind === 'company'
+          ? 'ORDER BY company_created_at DESC, code DESC' : 'ORDER BY id DESC';
+        const sliceRaw = db.prepare(`SELECT ${cols.join(', ')},
+            CASE WHEN COALESCE(sku,'')='' THEN raw_json ELSE '' END AS raw_json
+          FROM ${table} ${where} ${orderBy} LIMIT ? OFFSET ?`)
+          .all(...args, limit, where ? 0 : offset);
+        const catalog = listCatalog(db);
+        // طلبيات الربط للصفحة وحدها: بالمرجع ORD أو بكود الشحنة
+        const refIds = [...new Set(sliceRaw.map((x) =>
+          Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number || ''))?.[1] || 0)).filter(Boolean))];
+        const codes = [...new Set(sliceRaw.map((x) => String(x.code || '').trim()).filter(Boolean))];
+        let linkedOrders = [];
+        if (refIds.length || codes.length) {
+          const conds = [], qargs = [];
+          if (refIds.length) { conds.push(`o.id IN (${refIds.map(() => '?').join(',')})`); qargs.push(...refIds); }
+          if (codes.length) { conds.push(`s.code IN (${codes.map(() => '?').join(',')})`); qargs.push(...codes); }
+          linkedOrders = db.prepare(`SELECT o.id, o.product, o.phone, o.assigned_to_id, o.quantity, o.variant, o.notes,
+              o.sheet_notes, o.status, o.day, o.created_at,
+              CASE WHEN COALESCE(o.variant,'')='' THEN o.sheet_data ELSE '' END AS sheet_data,
+              s.sku AS shipment_sku, s.code AS shipment_code,
+              s.sheet_product_name AS shipment_sheet_product_name
+            FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
+            WHERE ${conds.join(' OR ')}`).all(...qargs);
+        }
+        let slice = enrichCompanyShipments(catalog, sliceRaw, linkedOrders);
+        if (kind === 'company') {
+          slice = attachShipmentOrderLink(slice, linkedOrders, sliceRaw);
+          // ربط هاتف+منتج الوحيد لما لم يُربط بالمرجع/الكود (كما كان)
+          slice = slice.map((x) => {
+            if (x.order_id || !x.recipient_mobile || !x.sheet_product_name) return x;
+            const cands = db.prepare('SELECT id, assigned_to_id, phone FROM orders WHERE product=?')
+              .all(x.sheet_product_name)
+              .filter((o) => normalizePhone(o.phone) === normalizePhone(x.recipient_mobile));
+            return cands.length === 1
+              ? { ...x, order_id: cands[0].id, assigned_to_id: cands[0].assigned_to_id ?? null } : x;
+          });
+        }
+        const pageRows = shipmentsForUser(user, slice).map(stripNulls);
+        const lastRow = slice[slice.length - 1];
+        return sendJson(res, 200, { rows: pageRows,
+          page: { total, offset: start, limit, returned: pageRows.length,
+            cursor: kind === 'local' ? (lastRow?.id ?? null)
+              : (lastRow ? encodeCursor([lastRow.company_created_at || '', lastRow.code || '']) : null),
+            hasMore: start + slice.length < total } });
+      }
       const ordersRaw = visibleOrders(user);
       const catalog = listCatalog(db);
       const linkedOrders = ordersForLink();
-      const shipmentsAll = enrichCompanyShipments(catalog, allShipments(), linkedOrders);
+      const shipmentsAll = allShipments();
       const shipments = visibleShipments(user, shipmentsAll, ordersRaw);
       let rows;
       if (kind === 'company') {
@@ -6228,7 +6340,9 @@ const server = createServer(async (req, res) => {
           start = idx < 0 ? rows.length : idx;
         }
       }
-      const slice = rows.slice(start, start + limit);
+      const sliceRaw = rows.slice(start, start + limit);
+      const slice = kind === 'local'
+        ? enrichCompanyShipments(catalog, sliceRaw, linkedOrders) : sliceRaw;
       const pageRows = shipmentsForUser(user, slice).map(stripNulls);
       const lastRow = slice[slice.length - 1];
       return sendJson(res, 200, { rows: pageRows,
@@ -6405,8 +6519,11 @@ const server = createServer(async (req, res) => {
     if (path === '/api/stats' && req.method === 'GET') {
       if (!need('admin')) return;
       const product = url.searchParams.get('product') || '';
+      // v438 أرقام: visibleOrders كانت تُستدعى مرتين (مسح كامل مضاعف)،
+      // وشحنات منتج محدد كانت من كل الطلبيات لا من طلبياته فاختلفت
+      // أعداد الشحن/التسليم عن أعداد الطلبيات في نفس الرد.
       const orders = visibleOrders(user).filter((o) => !product || o.product === product);
-      const stats = computeStats(orders, visibleShipments(user, allShipments(), visibleOrders(user)));
+      const stats = computeStats(orders, visibleShipments(user, allShipments(), orders));
       return sendJson(res, 200, isConfirmation(user) ? confirmationStats(stats) : stats);
     }
     const eventsMatch = path.match(/^\/api\/orders\/(\d+)\/events$/);
@@ -6614,6 +6731,9 @@ const server = createServer(async (req, res) => {
       if (!db.prepare('SELECT id FROM orders WHERE id=?').get(id)) return fail(res, 404, 'الطلب غير موجود');
       const count = deleteOrders(db, [id], user);
       if (count) logAudit(user, 'حذف نهائي', 'order', id, `حُذفت ${count}`);
+      // كالحذف الجماعي حرفيًا: كاش bootstrap يُفرَّغ هنا صراحة،
+      // لا اعتمادًا على غلاف نهاية الرد وحده
+      invalidateBootstrapCache();
       return sendJson(res, 200, { ok: true, count });
     }
     if (orderMatch && req.method === 'PATCH') {
@@ -7450,7 +7570,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 437,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 438,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

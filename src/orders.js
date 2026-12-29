@@ -406,12 +406,28 @@ export function ensureDeletedOrdersTable(db) {
 
 // بصمة ثانوية بلا قناة ولا رقم صف: تمنع عودة المحذوفة حتى لو تغيّر موضع صفها
 // في الشيت أو حُذفت القناة وأُعيد ربطها بمعرّف جديد (حينها يتغيّر مفتاح dedupe).
+// تطبيع اسم المنتج لهوية الطلبية وحدها: همزات/ة/مسافات، وترقيم
+// طرفي (نقطة أخيرة من الشيت) ولاحقة كمية «×1» لا تصنع منتجًا
+// ثانيًا — كانت نسخة بترقيم مختلف تفلت من شاهد الحذف ومن تجميع
+// الهوية فتعود المحذوفة/المخفية ظاهرة وتكبر الفقاعة مع كل سحب.
+// الترقيم الداخلي يبقى: A-1 وA 1 منتجان مختلفان كما كانا.
+function normalizeProductIdentity(product) {
+  return String(product ?? '').normalize('NFD')
+    .replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, '')
+    .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .toLowerCase().trim().replace(/\s+/g, ' ')
+    .replace(/\s*[×x]\s*\d+$/i, '')
+    .replace(/^[\s.,،؛;:!?؟\-–—_()[\]{}«»"']+|[\s.,،؛;:!?؟\-–—_()[\]{}«»"']+$/g, '')
+    .trim();
+}
 export function orderFingerprint(o) {
   // نفس تطبيع phoneMatchKey: أرقام عربية و00218/+218 لا تصنع بصمة ثانية
   const phone = phoneMatchKey(o.phone);
-  if (!phone || !o.product || !o.date_raw) return '';
+  const product = normalizeProductIdentity(o.product);
+  if (!phone || !product || !o.date_raw) return '';
   return 'fp:' + createHash('sha256')
-    .update(`${phone}|${String(o.product).trim()}|${String(o.date_raw).trim()}`).digest('hex');
+    .update(`${phone}|${product}|${String(o.date_raw).trim()}`).digest('hex');
 }
 
 // معرف الطلبية عند ميلود هو رقم الهاتف مع المنتج: نفس الهاتف ونفس
@@ -421,19 +437,31 @@ export function orderFingerprint(o) {
 // يُطبَّع (همزات/ة/مسافات) حتى لا تمر النسخة بصيغة كتابة مختلفة.
 export function phoneProductKey(o) {
   const phone = phoneMatchKey(o?.phone);
-  // تطبيع عربي للمنتج مع إبقاء الترقيم: A-1 وA 1 منتجان مختلفان
-  const product = String(o?.product ?? '').normalize('NFD')
-    .replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, '')
-    .replace(/[إأآٱ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
-    .replace(/ة/g, 'ه').replace(/ى/g, 'ي')
-    .toLowerCase().trim().replace(/\s+/g, ' ');
+  const product = normalizeProductIdentity(o?.product);
   if (!phone || !product) return '';
   return 'pp:' + createHash('sha256').update(`${phone}|${product}`).digest('hex');
 }
 
 // حذف فعلي نهائي: شاهد بمفتاح dedupe + مسح الطلبية وأحداثها وشحنتها في transaction واحدة.
 // يرجع عدد ما حُذف فعلًا (المعرّفات غير الموجودة أو المكررة لا تُحتسب).
+const collapseSpaces = (v) => String(v || '').trim().replace(/\s+/g, ' ');
+const phoneDigitsOnly = (v) => String(v || '')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+  .replace(/\.0+$/, '').replace(/\D/g, '');
+// بصمة الناقصة الهوية: صيغة التاريخ الخام (ISO مقابل 29/12) ومسافات
+// الاسم المزدوجة لا تصنع طلبية ثانية — كانت المحذوفة/المخفية ناقصة
+// الهاتف تعود ظاهرة عند تغيّر صيغة تاريخها في الشيت. اليوم والساعة
+// المفسَّران وحدهما في البصمة، والخام المنهار المسافات عند تعذّرهما.
 export function incompleteOrderKey(o) {
+  const { day, hour } = parseSheetDate(o?.date_raw || '');
+  const dateKey = day ? `${day}|${hour ?? ''}` : collapseSpaces(o?.date_raw);
+  return 'inc:' + createHash('sha256').update(
+    `${phoneDigitsOnly(o?.phone)}|${normalizeProductIdentity(o?.product)}|${collapseSpaces(o?.customer_name)}|${dateKey}`).digest('hex');
+}
+// صيغة ما قبل هذا التطبيع: شواهد حذف قديمة بها تبقى معروفة فلا
+// يضيع منع العودة عند ترقية البصمة.
+function incompleteOrderKeyLegacy(o) {
   return 'inc:' + createHash('sha256').update(
     `${String(o.phone || '').replace(/\D/g, '')}|${String(o.product || '').trim()}|${String(o.customer_name || '').trim()}|${String(o.date_raw || '').trim()}`).digest('hex');
 }
@@ -459,9 +487,11 @@ export function deleteOrders(db, ids, actor = '') {
       if (fp) tombstone.run(fp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       const pp = phoneProductKey(order);
       if (pp) tombstone.run(pp, order.channel_id ?? null, order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
-      // ناقصة الهوية شاهدها بصمتها الناقصة، فانزياح صفها لا يعيدها
-      if (!pp) tombstone.run(incompleteOrderKey(order), order.channel_id ?? null,
-        order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
+      // ناقصة الهوية شاهدها بصمتها الناقصة، فانزياح صفها لا يعيدها؛
+      // والصيغة القديمة معها حتى تبقى الشواهد متبادلة الاعتراف
+      if (!pp) for (const k of new Set([incompleteOrderKey(order), incompleteOrderKeyLegacy(order)]))
+        tombstone.run(k, order.channel_id ?? null,
+          order.sheet_row ?? null, a.name, a.id, a.code, a.name, nowIso());
       // لا بقايا حية: شحنات الشركة وتاريخها وملاحظاتها ومهامها
       // وإشعاراتها ومحاولاتها تُمحى معها، وأكوادها بشواهد تمنع
       // عودتها بالمزامنة. لقطة الدفع وحدها تبقى منفصلة الرابط.
@@ -1056,8 +1086,10 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           variants.add(v);
         // v437: هاتف مخزن بمسافات/شرطات كان يفلت من التجميع
         // المستهدف فيدخل مكررًا عند سحب الشيت؛ المطابقة بالأرقام
-        // وحدها بعد نزع الفواصل من العمود نفسه.
-        for (const v of [d, '0' + d, '218' + d, '00218' + d]) digitForms.add(v);
+        // وحدها بعد نزع الفواصل من العمود نفسه. والصيغ بلاحقة
+        // «.0» من خلايا الشيت الرقمية معها حتى لا تفلت المخفية.
+        for (const v of [d, '0' + d, '218' + d, '00218' + d,
+          d + '0', '0' + d + '0', '218' + d + '0', '00218' + d + '0']) digitForms.add(v);
       }
     }
     const byId = new Map();
@@ -1069,23 +1101,41 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         .all(...chunk)) byId.set(e.id, e);
     }
     const digits = [...digitForms];
-    const phoneDigitsSql = `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
-      COALESCE(phone,''),' ',''),'-',''),'+',''),'(',''),')','')`;
+    // أرقام عربية/شرقية مخزنة بمسافات أو بمقدمة دولية كانت تفلت من
+    // التجميع المستهدف فتدخل نسخة ظاهرة من طلبية مخفية افتراضيًا؛
+    // تُطبَّع في SQL نفسه إلى أرقام لاتينية بلا فواصل قبل المطابقة.
+    let phoneDigitsSql = "COALESCE(phone,'')";
+    for (const sep of [' ', '-', '+', '(', ')', '.', '/'])
+      phoneDigitsSql = `REPLACE(${phoneDigitsSql},'${sep}','')`;
+    [...'٠١٢٣٤٥٦٧٨٩'].forEach((ch, i) => {
+      phoneDigitsSql = `REPLACE(${phoneDigitsSql},'${ch}','${i}')`;
+    });
+    [...'۰۱۲۳۴۵۶۷۸۹'].forEach((ch, i) => {
+      phoneDigitsSql = `REPLACE(${phoneDigitsSql},'${ch}','${i}')`;
+    });
     for (let i = 0; i < digits.length; i += 400) {
       const chunk = digits.slice(i, i + 400);
       for (const e of db.prepare(
         `SELECT * FROM orders WHERE ${phoneDigitsSql} IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
         .all(...chunk)) byId.set(e.id, e);
     }
-    // الناقصة الهوية: مرشحوها بنفس الاسم والتاريخ الخام
-    const incNames = [...new Set(orders.filter((o) => !phoneProductKey(o))
+    // الناقصة الهوية: مرشحوها بنفس الاسم أو التاريخ الخام أو أرقام
+    // الهاتف المطبَّعة — تغيّر صيغة التاريخ ومسافات الاسم معًا كان
+    // يُفلت المخفية/المحذوفة من التجميع فتعود نسخة ظاهرة.
+    const incOrders = orders.filter((o) => !phoneProductKey(o));
+    const incNames = [...new Set(incOrders
       .map((o) => String(o.customer_name || '').trim()).filter(Boolean))];
-    const incDates = [...new Set(orders.filter((o) => !phoneProductKey(o))
+    const incDates = [...new Set(incOrders
       .map((o) => String(o.date_raw || '').trim()).filter(Boolean))];
-    if (incNames.length || incDates.length) {
+    const incPhones = [...new Set(incOrders.flatMap((o) => {
+      const d = phoneDigitsOnly(o.phone);
+      return d ? [d, d + '0'] : [];
+    }))];
+    if (incNames.length || incDates.length || incPhones.length) {
       const conds = []; const args = [];
       if (incNames.length) { conds.push(`customer_name IN (${incNames.map(() => '?').join(',')})`); args.push(...incNames); }
       if (incDates.length) { conds.push(`date_raw IN (${incDates.map(() => '?').join(',')})`); args.push(...incDates); }
+      if (incPhones.length) { conds.push(`${phoneDigitsSql} IN (${incPhones.map(() => '?').join(',')})`); args.push(...incPhones); }
       for (const e of db.prepare(
         `SELECT * FROM orders WHERE (${conds.join(' OR ')}) ORDER BY id ASC`)
         .all(...args)) byId.set(e.id, e);
@@ -1198,7 +1248,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // بلا طلبية. حماية تكرار المتجر 24 ساعة تحرس الازدواج.
       const tomb = source === 'store' ? null
         : findDeleted.get(key) || (fp && findDeleted.get(fp))
-        || (pp && findDeleted.get(pp)) || (!pp && findDeleted.get(incompleteKey(o)));
+        || (pp && findDeleted.get(pp))
+        || (!pp && (findDeleted.get(incompleteKey(o)) || findDeleted.get(incompleteOrderKeyLegacy(o))));
       if (tomb) {
         // الشبح قد يطابق بالهوية/البصمة ومفتاحه مختلف: يُمسح أيًّا كان
         const ghosts = new Map();
@@ -1404,31 +1455,59 @@ export function ordersToCsv(orders) {
 // --- إحصائيات ---
 export const DELIVERED_CODES = ['DTR'];
 export const RETURNED_CODES = ['RTRN', 'RCV', 'OTR', 'RTS'];
+// v438 أرقام: تصنيف الحالة (تطبيع+تعبيرات) يُخزَّن لكل نص حالة —
+// الحالات المميزة قليلة والطلبيات آلاف، والحساب مرور واحد لا ستة.
+const statusClassCache = new Map();
+function statusClass(status) {
+  const key = String(status ?? '');
+  let v = statusClassCache.get(key);
+  if (!v) {
+    v = { canonical: canonicalStatus(status) || 'بدون حالة',
+      confirmed: isConfirmedStatus(status), cancelled: isCancelledStatus(status),
+      noAnswer: isNoAnswerStatus(status) };
+    if (statusClassCache.size > 500) statusClassCache.clear();
+    statusClassCache.set(key, v);
+  }
+  return v;
+}
 export function computeStats(orders, shipments) {
   const byStatus = {};
-  for (const o of orders) { const k = canonicalStatus(o.status) || 'بدون حالة'; byStatus[k] = (byStatus[k] || 0) + 1; }
   // المؤكدة من أصل الواردة: من أُكّدت ثم رُفعت تبقى مؤكدة في الحساب
-  const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
-  const noAnswer = orders.filter((o) => isNoAnswerStatus(o.status)).length;
-  const orderIds = new Set(orders.map((o) => o.id));
-  const rel = shipments.filter((s) => orderIds.has(s.order_id) && s.status_code !== 'RJCT');
-  const delivered = rel.filter((s) => DELIVERED_CODES.includes(s.status_code));
-  const returned = rel.filter((s) => RETURNED_CODES.includes(s.status_code));
+  let confirmed = 0, cancelled = 0, noAnswer = 0, confirmedValue = 0, totalValue = 0;
+  const orderIds = new Set();
+  for (const o of orders) {
+    orderIds.add(o.id);
+    const c = statusClass(o.status);
+    byStatus[c.canonical] = (byStatus[c.canonical] || 0) + 1;
+    if (c.confirmed) { confirmed++; confirmedValue += o.total; }
+    if (c.cancelled) cancelled++;
+    if (c.noAnswer) noAnswer++;
+    totalValue += o.total;
+  }
+  let shipped = 0, delivered = 0, returned = 0, collected = 0, paidToCustomer = 0;
+  for (const s of shipments) {
+    if (!orderIds.has(s.order_id) || s.status_code === 'RJCT') continue;
+    shipped++;
+    if (DELIVERED_CODES.includes(s.status_code)) delivered++;
+    else if (RETURNED_CODES.includes(s.status_code)) returned++;
+    collected += s.collected_amount || s.delivered_amount || 0;
+    if (s.paid_to_customer) paidToCustomer++;
+  }
   return {
     total: orders.length,
-    confirmed: confirmed.length,
-    confirmationRate: orders.length ? Math.round((confirmed.length / orders.length) * 1000) / 10 : null,
-    cancelled: orders.filter((o) => isCancelledStatus(o.status)).length,
+    confirmed,
+    confirmationRate: orders.length ? Math.round((confirmed / orders.length) * 1000) / 10 : null,
+    cancelled,
     noAnswer,
     byStatus,
-    confirmedValue: confirmed.reduce((a, o) => a + o.total, 0),
-    totalValue: orders.reduce((a, o) => a + o.total, 0),
-    shipped: rel.length,
-    delivered: delivered.length,
-    returned: returned.length,
+    confirmedValue,
+    totalValue,
+    shipped,
+    delivered,
+    returned,
     // نسبة التوصيل = المسلّمة ÷ المرفوعة (شاملة المرفوعة بعد تأكيدها)
-    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : null,
-    collected: rel.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
-    paidToCustomer: rel.filter((s) => s.paid_to_customer).length,
+    deliveryRate: shipped ? Math.round((delivered / shipped) * 1000) / 10 : null,
+    collected,
+    paidToCustomer,
   };
 }

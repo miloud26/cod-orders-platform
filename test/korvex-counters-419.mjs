@@ -48,8 +48,9 @@ check('مؤكدة بلا confirmed_at لا تُحسب بيوم الشيت وال
 
 /* 5) RJCT وحدها تعود للطابور */
 check('RJCT وحدها لا تُخفى كمرفوعة وأي شحنة غيرها تُخفي',
-  app.includes('function Pa(e)') && app.includes('if (t.some(e => "RJCT" !== e.status_code)) return !0;')
-  && app.includes('if (t.length) return !1;'));
+  app.includes('function Pa(e)') && app.includes('korvexPaIndex')
+  && app.includes('if (t?.nonRjct) return !0;')
+  && app.includes('if (t?.any) return !1;'));
 
 /* 7) فصل عدّادي ترقيم الشحنات */
 check('عدّادا ترقيم الشحنات منفصلان: بدء الشركة لا يلغي المحلية',

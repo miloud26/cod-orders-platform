@@ -790,12 +790,26 @@ export function syncPhoneOutcomeHistory(db) {
        OR phone_outcome_history.status_code<>excluded.status_code
        OR (excluded.phone<>'' AND phone_outcome_history.phone<>excluded.phone)`);
   let recorded = 0;
+  // v438 أرقام: النتائج المسجلة بنفس النتيجة/الحالة/الهاتف لا تُكتب
+  // من جديد مع كل إعادة حساب ملفات (آلاف upsert بلا أي تغيير).
+  const existingOutcomes = new Map();
+  try {
+    for (const r of db.prepare('SELECT outcome_key, phone, outcome, status_code FROM phone_outcome_history').all())
+      existingOutcomes.set(r.outcome_key, r);
+  } catch { /* جدول جديد */ }
+  const unchangedOutcome = (key, phone, outcome, statusCode) => {
+    const old = existingOutcomes.get(key);
+    return !!old && old.outcome === outcome && old.status_code === statusCode
+      && (!phone || old.phone === phone);
+  };
   try {
     for (const s of db.prepare(`SELECT s.code, s.order_id, s.status_code, s.updated_at, o.phone
       FROM shipments s LEFT JOIN orders o ON o.id=s.order_id`).all()) {
       const outcome = shipOutcome(s.status_code); if (!outcome) continue;
       const phone = normalizePhone(s.phone); if (!phone && !s.code) continue;
-      recorded += up.run(s.code ? `ship:${s.code}` : `order:${s.order_id}`, phone, outcome,
+      const key = s.code ? `ship:${s.code}` : `order:${s.order_id}`;
+      if (unchangedOutcome(key, phone, outcome, s.status_code)) continue;
+      recorded += up.run(key, phone, outcome,
         s.status_code, s.code || '', s.order_id || null, null, s.updated_at || null, now, now).changes;
     }
   } catch { /* لا جدول شحنات في قاعدة قديمة */ }
@@ -806,6 +820,7 @@ export function syncPhoneOutcomeHistory(db) {
       const outcome = shipOutcome(s.status_code); if (!outcome || !s.code) continue;
       const phone = normalizePhone(s.recipient_mobile);
       const refId = Number(/^ORD-([1-9]\d*)$/.exec(String(s.ref_number || ''))?.[1] || 0) || null;
+      if (unchangedOutcome(`ship:${s.code}`, phone, outcome, s.status_code)) continue;
       recorded += up.run(`ship:${s.code}`, phone, outcome, s.status_code, s.code, refId,
         s.attributed_worker_id || null, s.delivered_or_returned_date || s.updated_at || null, now, now).changes;
     }
@@ -815,6 +830,7 @@ export function syncPhoneOutcomeHistory(db) {
 function phoneProfileSignature(db) {
   try {
     const o = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(id),0) ids, COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(COALESCE(assigned_to_id,0)+COALESCE(worked_by_id,0)+COALESCE(confirmed_by_id,0)),0) owners,
       COALESCE(SUM(LENGTH(COALESCE(status,''))+LENGTH(COALESCE(phone,''))+LENGTH(COALESCE(product,''))
         +LENGTH(COALESCE(customer_name,''))+LENGTH(COALESCE(day,''))+LENGTH(COALESCE(wilaya,''))
         +LENGTH(COALESCE(commune,''))),0) lens FROM orders`).get();
@@ -829,7 +845,7 @@ function phoneProfileSignature(db) {
     let ledger = '';
     try { const l = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') maxu FROM phone_outcome_history`).get();
       ledger = `${l.n}|${l.maxu}`; } catch { /* الجدول يُنشأ عند أول مزامنة */ }
-    return [o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens,ledger].join('|');
+    return [o.n,o.ids,o.maxu,o.owners,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens,ledger].join('|');
   } catch { return ''; }
 }
 export function refreshPhoneProfiles(db, { workerId = null } = {}) {
@@ -838,8 +854,13 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
   const scoped = workerId !== null && workerId !== undefined && workerId !== '';
   // bootstrap قراءة متكررة: بلا تغير حقيقي لا إعادة حساب ولا كتابة،
   // فلا تُفعَّل نسخة Turso كاملة قبل كل رد تحميل.
-  const signature = scoped ? '' : phoneProfileSignature(db);
-  const cached = phoneProfileCache.get(db);
+  // v438 أرقام: ملفات العامل كانت بلا كاش إطلاقًا — كل صفحة طلبيات
+  // تعيد مسح كل الطلبيات/الشحنات ومزامنة سجل النتائج من الصفر.
+  const signature = phoneProfileSignature(db);
+  const cacheKey = scoped ? `w:${workerId}` : 'all';
+  let byKey = phoneProfileCache.get(db);
+  if (!byKey) { byKey = new Map(); phoneProfileCache.set(db, byKey); }
+  const cached = byKey.get(cacheKey);
   if (signature && cached?.signature === signature) return cached.profiles;
   // تتبع النتائج من الآن: كل مستلمة/مرتجعة تُسجَّل في سجل الرقم
   // الدائم قبل الحساب، والنسبة تُحسب من السجل وحده فلا تتكرر ولا تضيع.
@@ -933,7 +954,7 @@ export function refreshPhoneProfiles(db, { workerId = null } = {}) {
       if (!by.has(phone)) db.prepare('DELETE FROM phone_profiles WHERE phone=?').run(phone);
     }
   }
-  if (!scoped && signature) phoneProfileCache.set(db, { signature, profiles: out });
+  if (signature) byKey.set(cacheKey, { signature, profiles: out });
   return out;
 }
 export function workerStats(db, workerId, from = '', to = '') {

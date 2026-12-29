@@ -476,18 +476,40 @@ export function dueCallbacks(db,user=null,now=new Date()){
 }
 
 function outcomeStats(rows){let d=0,r=0;for(const x of rows){if(x.status_code==='DTR')d++;else if(['RTS','OTR','RCV','RTRN','RJCT'].includes(x.status_code))r++;}return{delivered:d,returned:r,decided:d+r,rate:d+r?d/(d+r):null};}
-export function attachOrderRisk(db,orders,user=null){
-  if(!orders?.length)return orders;
+// v438 أرقام: مجاميع المخاطر (ملفات الهواتف + شحنات الشركة كلها)
+// كانت تُحمَّل وتُجمَّع من الصفر مع كل صفحة طلبيات (15 صفحة = 15
+// مسحًا كاملًا). تُخزَّن ببصمة عدّادات/أختام، وأي تغير حقيقي يبطلها.
+const orderRiskCache=new WeakMap();
+function orderRiskAggregates(db){
+  let signature='';
+  try{
+    const c=db.prepare(`SELECT COUNT(*) n,COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(status_code='DTR'),0) d,
+      COALESCE(SUM(status_code IN ('RTS','OTR','RCV','RTRN','RJCT')),0) r,
+      COALESCE(SUM(LENGTH(COALESCE(recipient_mobile,''))+LENGTH(COALESCE(recipient_zone,''))
+        +LENGTH(COALESCE(sheet_product_name,''))+LENGTH(COALESCE(description,''))),0) lens
+      FROM company_shipments`).get();
+    let pr={n:0,maxu:'',s:0};
+    try{pr=db.prepare(`SELECT COUNT(*) n,COALESCE(MAX(updated_at),'') maxu,
+      COALESCE(SUM(COALESCE(delivered,0)+COALESCE(returned,0)),0) s FROM phone_profiles`).get();}catch{}
+    signature=[c.n,c.maxu,c.d,c.r,c.lens,pr.n,pr.maxu,pr.s].join('|');
+  }catch{signature='';}
+  const hit=orderRiskCache.get(db);
+  if(signature&&hit?.signature===signature)return hit.data;
   let profiles=new Map(); try{profiles=new Map(db.prepare('SELECT * FROM phone_profiles').all().map(p=>[p.phone,p]));}catch{}
   let company=[]; try{company=db.prepare(`SELECT status_code,recipient_mobile,recipient_zone,sheet_product_name,description FROM company_shipments`).all();}catch{}
-  // إحصائيات كل هاتف/منطقة/منتج تُحسب مرة واحدة هنا، لا من جديد لكل
-  // طلبية: كان outcomeStats يمسح شحنات المنطقة والمنتج كاملة مع كل
-  // طلبية في bootstrap (طلبات × شحنات) فبطّأ كل رفراش.
   const byPhone=new Map(),byRegion=new Map(),byProduct=new Map();
   const bump=(m,k,code)=>{if(!k)return;let s=m.get(k);if(!s){s={delivered:0,returned:0,decided:0,rate:null};m.set(k,s);}
     if(code==='DTR')s.delivered++;else if(['RTS','OTR','RCV','RTRN','RJCT'].includes(code))s.returned++;
     s.decided=s.delivered+s.returned;s.rate=s.decided?s.delivered/s.decided:null;};
   for(const s of company){bump(byPhone,normalizePhone(s.recipient_mobile),s.status_code);bump(byRegion,s.recipient_zone,s.status_code);bump(byProduct,s.sheet_product_name||s.description,s.status_code);}
+  const data={profiles,byPhone,byRegion,byProduct};
+  if(signature)orderRiskCache.set(db,{signature,data});
+  return data;
+}
+export function attachOrderRisk(db,orders,user=null){
+  if(!orders?.length)return orders;
+  const {profiles,byPhone,byRegion,byProduct}=orderRiskAggregates(db);
   const emptyStats={delivered:0,returned:0,decided:0,rate:null};
   // عامل التأكيد: مجاميع الهاتف من طلبياته وحده لا من كل طلبيات الرقم
   // عند غيره. بلا user (مدير/داخلي) تبقى المجاميع العامة كما هي.

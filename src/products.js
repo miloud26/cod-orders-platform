@@ -9,8 +9,17 @@ import { cleanCampaignNames, normCampaignName } from './meta-ads.js';
 
 // «أسود/XL» في الشيت هي «أسود / XL» المسجلة نفسها: المسافات حول الشرطة
 // لا تفرّق في المطابقة، والعرض يبقى بالاسم المسجل حرفيًا.
-export const normName = (v) => String(v ?? '').trim().toLowerCase()
-  .replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+const normNameCache = new Map();
+export const normName = (v) => {
+  const key = String(v ?? '');
+  let out = normNameCache.get(key);
+  if (out === undefined) {
+    out = key.trim().toLowerCase().replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+    if (normNameCache.size > 4000) normNameCache.clear();
+    normNameCache.set(key, out);
+  }
+  return out;
+};
 // وصف شحنة الشركة غالبًا «اسم المنتج × الكمية»: نأخذ الاسم وحده للمطابقة
 export const baseDescription = (v) => normName(String(v ?? '').replace(/\s*[×x]\s*\d+.*$/i, ''));
 // هوية SKU رقمية واحدة في كل مكان: 00123 و123 معرف واحد، فلا تُنسب
@@ -26,6 +35,9 @@ const COMPANY_PRODUCT_ALIASES = {
   'جيلي رجالي أنيق': ['فيست', 'جيلي'],
   'طقم ليبي ملكي': ['عباية', 'طقم عجل', 'ليبي ملكي'],
 };
+// v438 أرقام: أسماء المرادفات مطبّعة مرة واحدة لا مع كل شحنة
+const COMPANY_ALIASES_NORM = Object.entries(COMPANY_PRODUCT_ALIASES)
+  .map(([sheet, aliases]) => ({ sheet, names: [sheet, ...aliases].map(normName) }));
 // مطابقة بالكلمات لا بالنص الحرفي: «عباية أسود 3» و«أسود/3» و«بني/XL»
 // كلها تصل لمتغيرها المسجل «عباية أسود - 3»/«فيست غولف بني - XL» إن كانت
 // وحيدة لا لبس فيها؛ «أسود» وحدها بين 1-4 أو «M» بين الألوان لبس فلا تُخمَّن.
@@ -476,8 +488,7 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     if (!desc) return null;
     const direct = bySheet.get(desc) || byVariantName.get(desc)?.product;
     if (direct) return direct;
-    for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
-      const names = [sheet, ...aliases].map(normName);
+    for (const { sheet, names } of COMPANY_ALIASES_NORM) {
       if (names.some((n) => desc === n || desc.includes(n))) {
         const hit = bySheet.get(normName(sheet));
         if (hit) return hit;
@@ -486,7 +497,15 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
     return null;
   };
   return (shipments || []).map((x) => {
-    const rawSkus = extractShipmentSkus(x.raw_json || x);
+    // v438 أرقام: بلا raw_json لا داعي لمسح كل حقول الشحنة بحثًا عن
+    // SKU متداخل؛ الحقول المباشرة وحدها، والمتداخل إن وُجد فعلًا.
+    const rawSkus = x.raw_json ? extractShipmentSkus(x.raw_json)
+      : ('shipmentProducts' in x || 'shipmentProduct' in x || 'products' in x
+          || 'items' in x || 'lines' in x || 'product' in x
+          || 'productVariant' in x || 'variant' in x)
+        ? extractShipmentSkus(x)
+        : [x.sku, x.product_id, x.productId, x.productCode, x.productSku, x.skuId]
+            .map((v) => String(v ?? '').trim()).filter((v) => /^\d+$/.test(v));
     // ترتيب ميلود حرفيًا: كود التتبع N يُطابَق أولًا مع طلبات قاعدة
     // بياناتنا لاستخراج المتغير التفصيلي ومعرفه؛ وإن لم يكن الكود
     // مسجلًا عندنا، يُقارَن معرف المرتجع القادم من شركة التوصيل
@@ -625,8 +644,8 @@ export function aggregateCatalogStats(catalog, companyShipments = [], orders = [
           || (desc && byVariantName.get(desc)?.product)
           || bySheet.get(normName(x.sheet_product_name)) || null;
         if (!product && desc) {
-          for (const [sheet, aliases] of Object.entries(COMPANY_PRODUCT_ALIASES)) {
-            if ([sheet, ...aliases].map(normName).some((n) => desc === n || desc.includes(n))) {
+          for (const { sheet, names } of COMPANY_ALIASES_NORM) {
+            if (names.some((n) => desc === n || desc.includes(n))) {
               product = bySheet.get(normName(sheet)) || null;
               break;
             }
