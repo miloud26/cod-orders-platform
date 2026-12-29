@@ -52,10 +52,11 @@ ok(app.includes('حفظ وربط') && app.includes('data-telegram-feature')
   && app.includes('telegram-copy-code-btn') && app.includes('تم الربط وتفعيل الخصائص'),
   'بوب أب الخصائص وحفظ وربط ونسخ الكود');
 ok(server.includes('normalizeTelegramFeatures(body.features)')
-  && server.includes('telegramFeatureEnabled(mainDb, activeWorkspaceId, event.feature)')
+  && server.includes('filterTelegramEventForFeatures(rawEvent,')
+  && server.includes('telegramFeatureEnabled(mainDb, activeWorkspaceId, f)')
   && server.includes("new_order: 'new_orders'"),
   'الخادم يحفظ الخصائص ولا يرسل إلا المفعّلة');
 ok(wm.includes("feature: 'new_idle'") && wm.includes("feature: 'other_statuses'"),
   'أحداث مراقبة العمل موسومة بخصائصها');
-ok(server.includes('version: 411'), 'health v377');
+ok(server.includes('version: 420'), 'health v420');
 console.log(`\n${n} فحصًا ناجحًا`);

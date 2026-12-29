@@ -62,7 +62,9 @@ ok(st.telegramEvents.some((x) => x.body.includes('لا يعمل الآن') && x.
 ok(st.bubbleAlerts['مؤكدة'] && st.counts.confirmedOver30 === 2, 'أنيميشن فقاعة المؤكدة بعد نصف ساعة');
 ok(st.telegramEvents.some((x) => x.body.includes('<b>1</b> طلبية مؤكدة لم تُرفع')), 'تيليغرام بعدد المؤكدة غير المرفوعة بعد ساعة');
 ok(st.bubbleAlerts['مؤكدة مؤجلة'] && st.bubbleAlerts['مؤجلة'], 'أنيميشن مؤكدة مؤجلة والمؤجلة بعد نصف ساعة من موعدهما');
-ok(st.telegramEvents.some((x) => x.title.includes('مؤكدة مؤجلة')) && st.telegramEvents.some((x) => x.title.includes('مؤجلة لإعادة الاتصال')), 'تيليغرام المؤجلة بنوعيها بعد ساعة');
+ok(!st.telegramEvents.some((x) => x.feature === 'deferred_confirmed')
+  && st.telegramEvents.some((x) => x.title.includes('مؤجلة لإعادة الاتصال')),
+  'تيليغرام مؤجلة الاتصال بعد ساعة، والمؤكدة المؤجلة مسارها الوحيد deferred_due (v420)');
 ok(st.bubbleAlerts['لم يتم الرد'] && !('popups' in st)
   && st.telegramEvents.some((x) => x.body.includes('<b>6</b> ساعات')), 'لم يتم الرد: 3 ساعات أنيميشن و4 إشعار عادي و6 تيليغرام بلا بوب أب');
 const notifs = db.prepare("SELECT COUNT(*) n FROM notifications WHERE type LIKE 'work_monitor%'").get().n;

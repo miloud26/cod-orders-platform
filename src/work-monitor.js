@@ -201,11 +201,31 @@ const cappedLines = (lines) => lines.length <= TELEGRAM_GROUP_MAX_LINES
   : [...lines.slice(0, TELEGRAM_GROUP_MAX_LINES),
      `… و${tgBold(lines.length - TELEGRAM_GROUP_MAX_LINES)} أخرى في المنصة`].join('\n\n');
 const refsText = (rows) => cappedLines(rows.map(orderRefLine));
-function telegramGroupEvent({ feature, groupKey, legacyPrefix, icon, title, intro, hint, items, refs }) {
-  return { feature, groupKey, legacyPrefix, icon: icon || '⚠️', title, intro, hint: hint || '', items,
+function telegramGroupEvent({ feature, features, groupKey, legacyPrefix, legacyPrefixes, icon, title, intro, hint, items, refs }) {
+  return { feature: feature || (features || [])[0] || '', features: features || (feature ? [feature] : []),
+    groupKey, legacyPrefix, legacyPrefixes: legacyPrefixes || (legacyPrefix ? [legacyPrefix] : []),
+    icon: icon || '⚠️', title, intro, hint: hint || '', items,
     refs: refs || [], key: `work-monitor:telegram:group:${groupKey}`,
     body: formatTelegramMessage({ icon: icon || '⚠️', title, summary: intro,
       lines: [cappedLines(items.map((i) => i.line))], hint: hint || '' }) };
+}
+// حدث مجموعة بأكثر من خاصية (مشاكل الشحنات: عالقة+بلا تحديث):
+// يُرسل مرة واحدة بما فعّله صاحب البزنس من خصائصه فقط، فخاصية
+// معطلة لا تسحب أعضاءها إلى الرسالة ولا تُرسل وحدها ثانية.
+export function filterTelegramEventForFeatures(event, enabledFeatures) {
+  const enabled = new Set(enabledFeatures || []);
+  const features = event?.features?.length ? event.features : (event?.feature ? [event.feature] : []);
+  if (!features.length) return event;
+  const on = features.filter((f) => enabled.has(f));
+  if (!on.length) return null;
+  if (on.length === features.length) return event;
+  const items = (event.items || []).filter((i) => !i.facets?.length
+    || i.facets.some((f) => enabled.has(f)));
+  if (!items.length) return null;
+  return { ...event, feature: on[0], features: on, items,
+    body: formatTelegramMessage({ icon: event.icon || '⚠️', title: event.title,
+      summary: event.intro, lines: [cappedLines(items.map((i) => i.line))],
+      hint: event.hint || '' }) };
 }
 
 export function evaluateWorkMonitor(db, {
@@ -272,8 +292,11 @@ export function evaluateWorkMonitor(db, {
     if (!createPlatformNotifications || !trk.platformNotifications) return;
     const workerIds = event.workerIds || (event.workerId ? [event.workerId] : []);
     createNotificationBothRoles(db, { workerIds: workerIds.length ? workerIds : null,
-      url: '/orders', entity: 'order', entityId: event.orderId || event.entityId || '',
-      type: event.type, title: event.title, body: event.body, dedupeKey: event.dedupeKey });
+      url: event.url || '/orders', entity: event.entity || 'order',
+      entityId: event.orderId || event.entityId || '',
+      type: event.type, title: event.title, body: event.body, dedupeKey: event.dedupeKey,
+      memberKeys: event.memberKeys || null, telegramGroup: event.telegramGroup || '',
+      telegramMemberIds: event.telegramMemberIds || null });
   };
   // إشعار جماعي بنفس النص والعدد للأدمن والعامل حرفيًا (v389):
   // كان الأدمن يرى المجموع والعامل عدد طلبياته وحده فاختلف الجرسان
@@ -284,11 +307,13 @@ export function evaluateWorkMonitor(db, {
     const rows = event.rows.map((row) => row.o || row);
     const workerIds = [...new Set(rows.flatMap((row) => ownerIds(row)))];
     createNotificationBothRoles(db, { workerIds: workerIds.length ? workerIds : null,
-      url: '/orders', entity: 'order',
+      url: event.url || '/orders', entity: event.entity || 'order',
       entityId: rows.find((row) => row.order_id || row.id)?.order_id
         || rows.find((row) => row.order_id || row.id)?.id || '',
       type: event.type, title: event.title, body: event.body(rows),
-      dedupeKey: event.dedupeKey });
+      dedupeKey: event.dedupeKey, memberKeys: event.memberKeys || null,
+      telegramGroup: event.telegramGroup || '',
+      telegramMemberIds: event.telegramMemberIds || null });
   };
   const bubble = (status, order) => {
     if (!visibleToUser(order)) return;
@@ -313,6 +338,7 @@ export function evaluateWorkMonitor(db, {
   const idleTelegramItems = [];
   const idleTelegramRefs = [];
   const idleByWorker = new Map();
+  const idleUnassigned = [];
   const idleMinutes = cond('new_idle', 'minutes', 60);
   for (const o of orders) {
     if (statusOf(o) !== 'بدون حالة' || o.worked_at || uploaded(o)) continue;
@@ -333,25 +359,21 @@ export function evaluateWorkMonitor(db, {
       if (trk.priorityFirst && visibleToUser(o)
         && !result.priorityOrderIds.includes(o.id)) result.priorityOrderIds.push(o.id);
     }
-    if (age >= trackMinutes) platform({ type: 'work_monitor_new', orderId: o.id, workerIds: ownerIds(o),
-      title: `طلبية جديدة بلا عمل منذ ${trackMinutes} دقيقة`,
-      body: `${orderLabel(o)} · العامل: ${workerName(wid)} · عمرها في وقت العمل ${Math.floor(age)} دقيقة ولم يتم العمل عليها`,
-      dedupeKey: `work-monitor:new${trackMinutes}:${o.id}:${iso(o.created_at)}` });
+    // v420: لا إشعار طلبية + إشعار عامل لنفس الواقعة (كان المدير
+    // يرى 2 ثم 3 و+2 لكل طلبية إضافية). المسندة لعامل إشعارها
+    // الوحيد «عامل لا يعمل» بمفتاح ثابت يحدث نصه، وغير المسندة
+    // مجموعة واحدة بمفتاح ثابت للمدير والعمال.
+    if (age >= trackMinutes) {
+      if (wid) {
+        if (!idleByWorker.has(wid)) idleByWorker.set(wid, []);
+        idleByWorker.get(wid).push({ o, age, online, trackMinutes });
+      } else idleUnassigned.push({ o, age });
+    }
     if (age >= idleMinutes && !busyOnNewer) {
       idleTelegramItems.push({ id: `${o.id}@${iso(o.created_at)}`,
         line: `${orderRefLine(o)}${o.customer_name ? `\n👤 الزبون: ${escTelegram(o.customer_name)}` : ''}${o.product ? `\n📦 المنتج: ${escTelegram(o.product)}` : ''}\n🧑‍💼 العامل: ${escTelegram(workerName(wid))} · ⏱ ${tgBold(Math.floor(age))} دقيقة بلا عمل` });
       idleTelegramRefs.push(...orderRefs([o]));
-      if (wid) {
-        if (!idleByWorker.has(wid)) idleByWorker.set(wid, []);
-        idleByWorker.get(wid).push({ o, age, online });
-      }
     }
-    // لا بوب أب وسط الشاشة (ميلود 2026-12-27): عند ضعف العتبة
-    // إشعار عادي فقط، وتيليغرام كما كان.
-    if (age >= trackMinutes * 2) platform({ type: 'work_monitor_new', orderId: o.id, workerIds: ownerIds(o),
-      title: 'يرجى العمل على هذه الطلبية',
-      body: `${orderLabel(o)} · عمرها أكثر من ${trackMinutes * 2} دقيقة في وقت العمل (${Math.floor(age)} دقيقة) ولم يتم العمل عليها بعد.`,
-      dedupeKey: `work-monitor:new${trackMinutes * 2}:${o.id}:${iso(o.created_at)}` });
   }
   if (idleTelegramItems.length) result.telegramEvents.push(telegramGroupEvent({
     feature: 'new_idle', groupKey: 'new_idle',
@@ -362,17 +384,33 @@ export function evaluateWorkMonitor(db, {
     items: idleTelegramItems, refs: idleTelegramRefs }));
   // إشعار «عامل لا يعمل» للأدمن وحده (ميلود v392): عند فتحه يرى
   // اسم العامل ومعرفه ومعلومات مهمة، ولا يصل العامل نفسه أبدًا.
+  // v420: مفتاح ثابت لكل عامل، الصف نفسه يحدث نصه بالعدد
+  // والتصعيد، وشاهده هويات الطلبيات بدخولها.
   if (createPlatformNotifications && trk.platformNotifications) {
     for (const [wid, rows] of idleByWorker) {
       const u = users.get(Number(wid)) || {};
       const code = u.person_code || u.worker_code || '';
       const oldest = rows[0];
+      const escalated = oldest.age >= oldest.trackMinutes * 2;
       createNotification(db, { role: 'admin', type: 'worker_idle',
-        title: 'عامل لا يعمل الآن',
-        body: `العامل: ${workerName(wid)}${code ? ` · المعرف: ${code}` : ''}${u.username ? ` · اسم المستخدم: ${u.username}` : ''} · رقم الحساب: ${wid} · ${rows.length} طلبية جديدة بلا عمل منذ أكثر من ${idleMinutes} دقيقة في وقت العمل · أقدمها طلبية #${oldest.o.id}${oldest.o.customer_name ? ' — ' + oldest.o.customer_name : ''}${oldest.o.phone ? ' · الهاتف: ' + oldest.o.phone : ''}${oldest.o.product ? ' · المنتج: ' + oldest.o.product : ''} · عمرها ${Math.floor(oldest.age)} دقيقة · ${oldest.online ? 'متصل الآن' : 'غير متصل الآن'}${u.last_seen_at ? ' · آخر نشاط: ' + u.last_seen_at : ''}`,
+        title: escalated ? 'عامل لا يعمل الآن — يرجى التدخل' : 'عامل لا يعمل الآن',
+        body: `العامل: ${workerName(wid)}${code ? ` · المعرف: ${code}` : ''}${u.username ? ` · اسم المستخدم: ${u.username}` : ''} · رقم الحساب: ${wid} · ${rows.length} طلبية جديدة بلا عمل منذ أكثر من ${oldest.trackMinutes} دقيقة في وقت العمل · أقدمها طلبية #${oldest.o.id}${oldest.o.customer_name ? ' — ' + oldest.o.customer_name : ''}${oldest.o.phone ? ' · الهاتف: ' + oldest.o.phone : ''}${oldest.o.product ? ' · المنتج: ' + oldest.o.product : ''}`,
         url: '/members', entity: 'user', entityId: wid,
-        dedupeKey: `worker-idle:${wid}:${rows.map((r) => r.o.id).join(',')}` });
+        dedupeKey: `worker-idle:${wid}`,
+        memberKeys: rows.map((r) => `new:${r.o.id}@${iso(r.o.created_at)}`),
+        telegramGroup: 'new_idle',
+        telegramMemberIds: rows.filter((r) => r.age >= idleMinutes)
+          .map((r) => `${r.o.id}@${iso(r.o.created_at)}`) });
     }
+    if (idleUnassigned.length) platformGroup({ type: 'work_monitor_new',
+      rows: idleUnassigned.map((x) => x.o),
+      title: `طلبيات جديدة بلا عمل منذ ${trk.thresholds.newIdleMinutes} دقيقة`,
+      body: (rows) => `يوجد ${rows.length} طلبية جديدة غير مسندة بلا عمل منذ أكثر من ${trk.thresholds.newIdleMinutes} دقيقة في وقت العمل`,
+      dedupeKey: 'work-monitor:new-unassigned',
+      memberKeys: idleUnassigned.map((x) => `new:${x.o.id}@${iso(x.o.created_at)}`),
+      telegramGroup: 'new_idle',
+      telegramMemberIds: idleUnassigned.filter((x) => x.age >= idleMinutes)
+        .map((x) => `${x.o.id}@${iso(x.o.created_at)}`) });
   }
   result.counts.newUntouchedOverHour = visibleCount(newUntouched);
 
@@ -382,10 +420,19 @@ export function evaluateWorkMonitor(db, {
   const confirmed30 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= trk.thresholds.confirmedMinutes);
   const confirmed60 = confirmed.filter((o) => workAgeMinutes(statusSince(o), now, cfg) >= confirmedMinutes);
   confirmed30.forEach((o) => bubble('مؤكدة', o));
-  if (confirmed30.length) platformGroup({ type: 'work_monitor_confirmed', rows: confirmed30,
-    title: `مؤكدة لم تُرفع منذ ${trk.thresholds.confirmedMinutes} دقيقة`,
-    body: (rows) => `يوجد ${rows.length} طلبية مؤكدة عمر أقدمها أكثر من ${trk.thresholds.confirmedMinutes} دقيقة ولم تُرفع بعد`,
-    dedupeKey: `work-monitor:confirmed${trk.thresholds.confirmedMinutes}:${confirmed30.map((o) => o.id).join(',')}` });
+  // v420: صف مجموعة واحد بمفتاح ثابت؛ العدد والتصعيد (30 ثم ساعة)
+  // يحدثان الصف نفسه، وشاهده هوية كل تأكيد statusSince.
+  if (confirmed30.length) {
+    const escalated = confirmed60.length > 0;
+    platformGroup({ type: 'work_monitor_confirmed', rows: confirmed30,
+      title: escalated ? 'مؤكدة لم تُرفع منذ ساعة'
+        : `مؤكدة لم تُرفع منذ ${trk.thresholds.confirmedMinutes} دقيقة`,
+      body: (rows) => `يوجد ${rows.length} طلبية مؤكدة عمر أقدمها أكثر من ${escalated ? confirmedMinutes : trk.thresholds.confirmedMinutes} دقيقة ولم تُرفع بعد`,
+      dedupeKey: 'work-monitor:confirmed',
+      memberKeys: confirmed30.map((o) => `confirmed:${o.id}@${statusSince(o)}`),
+      telegramGroup: 'confirmed_unuploaded',
+      telegramMemberIds: confirmed60.map((o) => `${o.id}@${statusSince(o)}`) });
+  }
   if (confirmed60.length) {
     result.telegramEvents.push(telegramGroupEvent({
       feature: 'confirmed_unuploaded', groupKey: 'confirmed_unuploaded',
@@ -395,52 +442,54 @@ export function evaluateWorkMonitor(db, {
       hint: 'ارفعها من صفحة الطلبيات حتى لا يتأخر الشحن.',
       items: confirmed60.map((o) => ({ id: `${o.id}@${statusSince(o)}`, line: orderRefLine(o) })),
       refs: orderRefs(confirmed60) }));
-    platformGroup({ type: 'work_monitor_confirmed', rows: confirmed60,
-      title: 'مؤكدة لم تُرفع منذ ساعة',
-      body: (rows) => `يوجد ${rows.length} طلبية مؤكدة لم يتم رفعها بعد`,
-      dedupeKey: `work-monitor:confirmed60:${confirmed60.map((o) => o.id).join(',')}` });
   }
   result.counts.confirmedOver30 = visibleCount(confirmed30);
   result.counts.confirmedOver60 = visibleCount(confirmed60);
 
-  // 3) مؤكدة مؤجلة من تاريخ رفعها، والمؤجلة غير المؤكدة من تاريخ
-  // إعادة الاتصال المتفق عليه: نصف ساعة أنيميشن، ساعة تيليغرام.
+  // 3) مؤكدة مؤجلة من تاريخ رفعها: فقاعة وعدّاد فقط هنا. إشعارها
+  // الوحيد مسار checkDeferredDueNotifications في الخادم (منصة +
+  // تيليغرام مرة واحدة لكل طلبية وموعد) — كان مسار مراقبة العمل
+  // يضيف مجموعة ثانية ورسالة ثانية وبانر الواجهة ثالثًا (3/3/2).
+  // المؤجلة غير المؤكدة من تاريخ إعادة الاتصال: مجموعة ثابتة واحدة.
   const deferredGroups = [
-    { status: 'مؤكدة مؤجلة', feature: 'deferred_confirmed', label: 'مؤكدة مؤجلة', at: (o) => o.deferred_upload_at,
+    { status: 'مؤكدة مؤجلة', feature: null, label: 'مؤكدة مؤجلة', at: (o) => o.deferred_upload_at,
       rows: orders.filter((o) => statusOf(o) === 'مؤكدة مؤجلة' && !uploaded(o)) },
     { status: 'مؤجلة', feature: 'callback_due', label: 'مؤجلة لإعادة الاتصال', at: (o) => o.callback_at,
       rows: orders.filter((o) => statusOf(o) === 'مؤجلة' && !uploaded(o)) },
   ];
   for (const group of deferredGroups) {
-    const groupMinutes = cond(group.feature, 'minutes', 60);
+    const groupMinutes = group.feature ? cond(group.feature, 'minutes', 60) : 60;
     const over30 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= trk.thresholds.deferredMinutes);
     const over60 = group.rows.filter((o) => group.at(o) && workAgeMinutes(group.at(o), now, cfg) >= groupMinutes);
     over30.forEach((o) => bubble(group.status, o));
-    if (over30.length) platformGroup({ type: 'work_monitor_deferred', rows: over30,
-      title: `${group.label} تحتاج انتباهًا`,
-      body: (rows) => `يوجد ${rows.length} طلبية ${group.label} مرّ على موعدها أكثر من ${trk.thresholds.deferredMinutes} دقيقة في وقت العمل`,
-      dedupeKey: `work-monitor:${group.status}:${trk.thresholds.deferredMinutes}:${over30.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
-    if (over60.length) {
+    if (group.feature && over30.length) {
+      const escalated = over60.length > 0;
+      platformGroup({ type: 'work_monitor_deferred', rows: over30,
+        title: escalated ? `${group.label} منذ ساعة` : `${group.label} تحتاج انتباهًا`,
+        body: (rows) => `يوجد ${rows.length} طلبية ${group.label} مرّ على موعدها أكثر من ${escalated ? groupMinutes : trk.thresholds.deferredMinutes} دقيقة في وقت العمل`,
+        dedupeKey: 'work-monitor:deferred-callback',
+        memberKeys: over30.map((o) => `deferred:${o.id}@${iso(group.at(o))}`),
+        telegramGroup: 'callback_due',
+        telegramMemberIds: over60.map((o) => `${o.id}@${group.at(o)}`) });
+    }
+    if (group.feature && over60.length) {
       result.telegramEvents.push(telegramGroupEvent({
         feature: group.feature, groupKey: group.feature,
         legacyPrefix: `work-monitor:telegram:${group.status}:`,
-        icon: group.feature === 'deferred_confirmed' ? '⏰' : '📞',
+        icon: '📞',
         title: `طلبيات ${group.label} لم يتم التعامل معها`,
         intro: `يوجد ${tgBold(over60.length)} طلبية ${group.label} مرّ على موعدها أكثر من ${tgBold(groupMinutes)} دقيقة في وقت العمل.`,
-        hint: group.feature === 'deferred_confirmed'
-          ? 'حان وقت رفعها لشركة التوصيل.' : 'اتصل بالزبائن في الموعد المتفق عليه.',
+        hint: 'اتصل بالزبائن في الموعد المتفق عليه.',
         items: over60.map((o) => ({ id: `${o.id}@${group.at(o)}`, line: orderRefLine(o) })),
         refs: orderRefs(over60) }));
-      platformGroup({ type: 'work_monitor_deferred', rows: over60,
-        title: `${group.label} منذ ساعة`,
-        body: (rows) => `يوجد ${rows.length} طلبية ${group.label} لم يتم التعامل معها منذ أكثر من ساعة`,
-        dedupeKey: `work-monitor:${group.status}:60:${over60.map((o) => `${o.id}@${group.at(o)}`).join(',')}` });
     }
     result.counts[group.status] = { over30: visibleCount(over30), over60: visibleCount(over60) };
   }
 
   // 4) الحالات الأخرى: 3 ساعات أنيميشن، 4 إشعار عادي، 6 تيليغرام.
-  // لا بوب أب وسط الشاشة أبدًا (ميلود 2026-12-27).
+  // لا بوب أب وسط الشاشة أبدًا (ميلود 2026-12-27). v420: صف واحد
+  // بمفتاح ثابت لكل حالة، التصعيد 180←240←360 يحدث الصف نفسه
+  // لا صفوفًا متراكمة، وشاهده هوية كل حالة statusSince.
   for (const status of OTHER_STATUSES) {
     const rows = orders.filter((o) => statusOf(o) === status && !uploaded(o))
       .map((o) => ({ o, age: workAgeMinutes(statusSince(o), now, cfg) }));
@@ -449,14 +498,17 @@ export function evaluateWorkMonitor(db, {
     const over4 = rows.filter((x) => x.age >= otherMinutes * 2 / 3);
     const over6 = rows.filter((x) => x.age >= otherMinutes);
     over3.forEach(({ o }) => bubble(status, o));
-    if (over3.length) platformGroup({ type: 'work_monitor_other', rows: over3,
-      title: `طلبيات «${status}» منذ ${trk.thresholds.otherHours} ساعات`,
-      body: (rows) => `يوجد ${rows.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من ${trk.thresholds.otherHours} ساعات في وقت العمل`,
-      dedupeKey: `work-monitor:${status}:${trk.thresholds.otherHours * 60}:${over3.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
-    if (over4.length) platformGroup({ type: 'work_monitor_other', rows: over4,
-      title: `طلبيات «${status}» تحتاج عملًا الآن`,
-      body: (rows) => `يوجد ${rows.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من 4 ساعات في وقت العمل. يرجى العمل عليها.`,
-      dedupeKey: `work-monitor:${status}:240:${over4.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
+    if (over3.length) {
+      const stage = over6.length ? 6 : over4.length ? 4 : trk.thresholds.otherHours;
+      platformGroup({ type: 'work_monitor_other', rows: over3,
+        title: stage === 4 ? `طلبيات «${status}» تحتاج عملًا الآن`
+          : `طلبيات «${status}» منذ ${stage} ساعات`,
+        body: (rows) => `يوجد ${rows.length} طلبية «${status}» مرّ على تسجيل حالتها أكثر من ${stage} ساعات في وقت العمل${stage === 4 ? '. يرجى العمل عليها.' : ''}`,
+        dedupeKey: `work-monitor:other:${status}`,
+        memberKeys: over3.map(({ o }) => `other:${status}:${o.id}@${statusSince(o)}`),
+        telegramGroup: `other_statuses:${status}`,
+        telegramMemberIds: over6.map(({ o }) => `${o.id}@${statusSince(o)}`) });
+    }
     if (over6.length) {
       result.telegramEvents.push(telegramGroupEvent({
         feature: 'other_statuses', groupKey: `other_statuses:${status}`,
@@ -466,10 +518,6 @@ export function evaluateWorkMonitor(db, {
         hint: 'أعد الاتصال بها أو غيّر حالتها حسب نتيجة المحاولة.',
         items: over6.map(({ o }) => ({ id: `${o.id}@${statusSince(o)}`, line: orderRefLine(o) })),
         refs: orderRefs(over6.map(({ o }) => o)) }));
-      platformGroup({ type: 'work_monitor_other', rows: over6,
-        title: `طلبيات «${status}» منذ 6 ساعات`,
-        body: (rows) => `يوجد ${rows.length} طلبية «${status}» بلا انتباه منذ أكثر من 6 ساعات`,
-        dedupeKey: `work-monitor:${status}:360:${over6.map(({ o }) => `${o.id}@${statusSince(o)}`).join(',')}` });
     }
     result.counts[status] = { over3h: visibleCount(over3), over4h: visibleCount(over4), over6h: visibleCount(over6) };
   }
@@ -510,53 +558,78 @@ export function evaluateWorkMonitor(db, {
     const byAttempts = Number(s.attempts || 0) >= stuckAttempts;
     return stuckAny ? (byHours || byAttempts) : (byHours && byAttempts);
   });
-  if (stuck.length) {
-    result.telegramEvents.push(telegramGroupEvent({
-      feature: 'shipment_stuck', groupKey: 'shipment_stuck',
-      legacyPrefix: 'work-monitor:telegram:stuck:',
-      icon: '🚚', title: 'شحنات عالقة لم يتم تسليمها',
-      intro: `يوجد ${tgBold(stuck.length)} شحنة عالقة (أكثر من ${tgBold(stuckHours)} ساعة ${stuckAny ? 'أو' : 'و'} ${tgBold(stuckAttempts)} محاولات اتصال فأكثر).`,
-      hint: 'اتصل بالزبائن أو صعّدها لشركة التوصيل قبل أن ترجع.',
-      items: stuck.map((s) => ({ id: s.code,
-        line: `${shipLine(s)}\n📍 الحالة: ${escTelegram(s.status_name || s.status_code)} · 🔁 محاولات الاتصال: ${tgBold(s.attempts || 0)}` })),
-      refs: orderRefs(stuck.map(shipRef)) }));
-  }
-  // إشعار المنصة للعالقة بعتبات بطاقة خصائص التتبع وحدها.
+  const noUpdateHours = cond('shipment_no_update', 'hours', 24);
+  const noUpdate = towardRows.filter((s) => {
+    const updated = Date.parse(s.company_updated_at || s.updated_at || '');
+    return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= noUpdateHours;
+  });
+  // إشعار المنصة بعتبات بطاقة خصائص التتبع وحدها.
   const stuckPlatform = towardRows.filter((s) => {
     const created = Date.parse(s.company_created_at || '');
     const ageHours = Number.isFinite(created) ? (now.getTime() - created) / 3600000 : 0;
     return ageHours >= trk.thresholds.stuckHours
       || Number(s.attempts || 0) >= trk.thresholds.stuckAttempts;
   });
-  if (stuckPlatform.length) platformGroup({ type: 'work_monitor_stuck', rows: stuckPlatform,
-    title: 'شحنات عالقة لم يتم تسليمها',
-    body: (rows) => `يوجد ${rows.length} شحنة عالقة أكثر من ${trk.thresholds.stuckHours} ساعة أو ${trk.thresholds.stuckAttempts} محاولات ولم يتم تسليمها`,
-    dedupeKey: `work-monitor:stuck:${trk.thresholds.stuckHours}h:${trk.thresholds.stuckAttempts}a:${stuckPlatform.map((s) => s.code).join(',')}` });
-  const noUpdateHours = cond('shipment_no_update', 'hours', 24);
-  const noUpdate = towardRows.filter((s) => {
-    const updated = Date.parse(s.company_updated_at || s.updated_at || '');
-    return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= noUpdateHours;
-  });
-  if (noUpdate.length) {
-    result.telegramEvents.push(telegramGroupEvent({
-      feature: 'shipment_no_update', groupKey: 'shipment_no_update',
-      legacyPrefix: 'work-monitor:telegram:no-update:',
-      icon: '📡', title: 'شحنات بلا تحديث من شركة التوصيل',
-      intro: `يوجد ${tgBold(noUpdate.length)} شحنة بلا أي تحديث منذ أكثر من ${tgBold(noUpdateHours)} ساعة.`,
-      hint: 'راجع شركة التوصيل بهذه الأكواد.',
-      items: noUpdate.map((s) => ({ id: s.code,
-        line: `${shipLine(s)}\n📍 آخر حالة: ${escTelegram(s.status_name || s.status_code)}` })),
-      refs: orderRefs(noUpdate.map(shipRef)) }));
-  }
-
   const noUpdatePlatform = towardRows.filter((s) => {
     const updated = Date.parse(s.company_updated_at || s.updated_at || '');
     return Number.isFinite(updated) && (now.getTime() - updated) / 3600000 >= trk.thresholds.noUpdateHours;
   });
-  if (noUpdatePlatform.length) platformGroup({ type: 'work_monitor_no_update', rows: noUpdatePlatform,
-    title: 'شحنات بلا تحديث من شركة التوصيل',
-    body: (rows) => `يوجد ${rows.length} شحنة بلا أي تحديث منذ أكثر من ${trk.thresholds.noUpdateHours} ساعة`,
-    dedupeKey: `work-monitor:no-update:${trk.thresholds.noUpdateHours}h:${noUpdatePlatform.map((s) => s.code).join(',')}` });
+  // v420: عالقة وبلا تحديث مشاكل شحنات واحدة — اجتماعهما كان
+  // إشعارين ورسالتين لنفس الشحنة (2/2/2). الآن صف منصة واحد
+  // بمفتاح ثابت ورسالة تيليغرام واحدة، وكل وجه بهوية شرطه في
+  // الشاهد (عالقة بإنشاء الشركة، بلا تحديث بآخر تحديث منها).
+  const problemUnion = (stuckRows, noUpdateRows) => {
+    const byCode = new Map();
+    for (const s of stuckRows) byCode.set(s.code, { s, stuck: true, noUpdate: false });
+    for (const s of noUpdateRows) {
+      const cur = byCode.get(s.code) || { s, stuck: false, noUpdate: false };
+      cur.noUpdate = true; byCode.set(s.code, cur);
+    }
+    return [...byCode.values()];
+  };
+  const platformProblems = problemUnion(stuckPlatform, noUpdatePlatform);
+  if (platformProblems.length) {
+    const both = stuckPlatform.length > 0 && noUpdatePlatform.length > 0;
+    platformGroup({
+      type: stuckPlatform.length ? 'work_monitor_stuck' : 'work_monitor_no_update',
+      rows: platformProblems.map((x) => x.s), url: '/shipments', entity: 'shipment',
+      title: both ? 'مشاكل شحنات: عالقة وبلا تحديث'
+        : stuckPlatform.length ? 'شحنات عالقة لم يتم تسليمها' : 'شحنات بلا تحديث من شركة التوصيل',
+      body: () => both
+        ? `يوجد ${stuckPlatform.length} شحنة عالقة و${noUpdatePlatform.length} شحنة بلا تحديث من شركة التوصيل (${platformProblems.length} شحنة بمشاكل)`
+        : stuckPlatform.length
+          ? `يوجد ${stuckPlatform.length} شحنة عالقة أكثر من ${trk.thresholds.stuckHours} ساعة أو ${trk.thresholds.stuckAttempts} محاولات ولم يتم تسليمها`
+          : `يوجد ${noUpdatePlatform.length} شحنة بلا أي تحديث منذ أكثر من ${trk.thresholds.noUpdateHours} ساعة`,
+      dedupeKey: 'work-monitor:shipment-problems',
+      memberKeys: platformProblems.flatMap((x) => [
+        ...(x.stuck ? [`stuck:${x.s.code}@${iso(x.s.company_created_at)}`] : []),
+        ...(x.noUpdate ? [`no-update:${x.s.code}@${iso(x.s.company_updated_at || x.s.updated_at)}`] : []),
+      ]),
+      telegramGroup: 'shipment_problems',
+      telegramMemberIds: problemUnion(stuck, noUpdate).map((x) => x.s.code) });
+  }
+  const telegramProblems = problemUnion(stuck, noUpdate);
+  if (telegramProblems.length) {
+    const both = stuck.length > 0 && noUpdate.length > 0;
+    result.telegramEvents.push(telegramGroupEvent({
+      features: ['shipment_stuck', 'shipment_no_update'], groupKey: 'shipment_problems',
+      legacyPrefixes: ['work-monitor:telegram:stuck:', 'work-monitor:telegram:no-update:'],
+      icon: '🚚',
+      title: both ? 'مشاكل شحنات: عالقة وبلا تحديث'
+        : stuck.length ? 'شحنات عالقة لم يتم تسليمها' : 'شحنات بلا تحديث من شركة التوصيل',
+      intro: both
+        ? `يوجد ${tgBold(stuck.length)} شحنة عالقة و${tgBold(noUpdate.length)} شحنة بلا تحديث من شركة التوصيل (${tgBold(telegramProblems.length)} شحنة بمشاكل).`
+        : stuck.length
+          ? `يوجد ${tgBold(stuck.length)} شحنة عالقة (أكثر من ${tgBold(stuckHours)} ساعة ${stuckAny ? 'أو' : 'و'} ${tgBold(stuckAttempts)} محاولات اتصال فأكثر).`
+          : `يوجد ${tgBold(noUpdate.length)} شحنة بلا أي تحديث منذ أكثر من ${tgBold(noUpdateHours)} ساعة.`,
+      hint: 'اتصل بالزبائن أو صعّدها لشركة التوصيل قبل أن ترجع.',
+      items: telegramProblems.map((x) => ({ id: x.s.code,
+        facets: [...(x.stuck ? ['shipment_stuck'] : []), ...(x.noUpdate ? ['shipment_no_update'] : [])],
+        line: `${shipLine(x.s)}\n📍 الحالة: ${escTelegram(x.s.status_name || x.s.status_code)}`
+          + `${x.stuck ? ` · 🔁 محاولات الاتصال: ${tgBold(x.s.attempts || 0)} · عالقة` : ''}`
+          + `${x.noUpdate ? ' · بلا تحديث' : ''}` })),
+      refs: orderRefs(telegramProblems.map((x) => shipRef(x.s))) }));
+  }
 
   // أنيميشن فقاعات التتبع بعد الشحن وأثناء التوصيل (ميلود
   // 2026-12-27): العالقة وبلا تحديث بعتبات بطاقة خصائص التتبع،
@@ -639,9 +712,11 @@ export function planWorkMonitorTelegram(db, event, now = new Date()) {
   const snap = readTelegramSnapshot(db, event.groupKey);
   if (!snap) {
     ensureCrmTables(db);
-    const legacy = event.legacyPrefix && db.prepare(
+    const legacyPrefixes = event.legacyPrefixes?.length ? event.legacyPrefixes
+      : (event.legacyPrefix ? [event.legacyPrefix] : []);
+    const legacy = legacyPrefixes.some((prefix) => db.prepare(
       "SELECT 1 FROM automation_runs WHERE dedupe_key LIKE ? LIMIT 1")
-      .get(`${event.legacyPrefix}%`);
+      .get(`${prefix}%`));
     if (legacy) {
       setSetting(db, telegramSnapshotKey(event.groupKey),
         JSON.stringify({ ids: currentIds, sentAt: now.toISOString() }));

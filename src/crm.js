@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { nowIso, getSetting, setSetting, addEvent, actorSnapshot } from './db.js';
 import { normalizePhone, arabicDigitsToWestern, displayName, personCodeFor, redistributeWorkerOrders, orderBelongsToWorker } from './workers.js';
 
@@ -25,6 +26,15 @@ export function ensureCrmTables(db){
     entity TEXT NOT NULL DEFAULT '', entity_id TEXT NOT NULL DEFAULT '', dedupe_key TEXT NOT NULL DEFAULT '',
     read_at TEXT, created_at TEXT NOT NULL)`);
   try{db.exec('ALTER TABLE notifications ADD COLUMN user_identity TEXT')}catch{}
+  // v420: إشعار المجموعة صف واحد بمفتاح ثابت يحمل هويات أعضاء
+  // شرطه (طلبية@statusSince/deferred_at) ومجموعة تيليغرام المقابلة
+  // وأعضاءها، فقراءته تترك شاهدًا دائمًا بهوية الشرط وتقدّم لقطة
+  // تيليغرام، لا شاهد بادئة يموت بعد 24 ساعة فيعود نفس الشرط.
+  for(const col of ['member_keys','telegram_group','telegram_member_ids'])
+    try{db.exec(`ALTER TABLE notifications ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`)}catch{}
+  db.exec(`CREATE TABLE IF NOT EXISTS notification_read_members(
+    scope_key TEXT NOT NULL, member_key TEXT NOT NULL, deleted_at TEXT NOT NULL,
+    PRIMARY KEY(scope_key, member_key))`);
   // إشعارات قديمة بلا هوية تُربط بصاحبها الحالي مرة واحدة، فحذف حساب
   // وإعادة إنشائه بنفس المعرف لا يورّثه إشعارات سلفه.
   try{db.exec(`UPDATE notifications SET user_identity=(SELECT username||'|'||created_at FROM users WHERE users.id=notifications.user_id)
@@ -145,6 +155,21 @@ export function ensureCrmTables(db){
         .run('notifRealOnlyPurge392',JSON.stringify({purged,at:new Date().toISOString()}));
     }
   }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
+  // v420: إشعارات المجموعات القديمة مفاتيحها تحمل قائمة الأعضاء
+  // فتراكمت صفوفًا لنفس الشرط (مؤكدة 2 ثم 4 ثم 6). تُحذف غير
+  // المقروءة منها مرة واحدة في كل قاعدة، وأول تقييم مراقبة بعدها
+  // يعيد إنشاء صف واحد بمفتاح ثابت إن بقي الشرط قائمًا فعلًا.
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+    const doneGroups=db.prepare('SELECT value FROM settings WHERE key=?').get('notifGroupFixedKeyPurge420');
+    if(!doneGroups){
+      const purged=db.prepare(`DELETE FROM notifications WHERE read_at IS NULL
+        AND type IN ('work_monitor_new','work_monitor_confirmed','work_monitor_deferred',
+          'work_monitor_other','work_monitor_stuck','work_monitor_no_update','worker_idle')`).run().changes;
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+        .run('notifGroupFixedKeyPurge420',JSON.stringify({purged,at:new Date().toISOString()}));
+    }
+  }catch{/* الحذف لا يكسر الإقلاع؛ يعاد في المحاولة التالية */}
   db.exec(`CREATE TABLE IF NOT EXISTS callback_reminders(
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     assignee_id INTEGER, status TEXT NOT NULL DEFAULT '', due_at TEXT NOT NULL,
@@ -211,11 +236,13 @@ export const REAL_NOTIFICATION_TYPES = new Set(['new_order','carrier_pkh','carri
   'work_monitor_new','work_monitor_confirmed','deferred_due','work_monitor_deferred',
   'work_monitor_other','work_monitor_stuck','work_monitor_no_update','carrier_problem',
   'worker_idle']);
-// v410 ميلود: شاهد مجموعة المراقبة بصيغة موحدة بلا رقم العتبة،
-// فقراءة «مؤكدة منذ 30 دقيقة» تمنع عودة نفس المجموعة بصيغة
-// «منذ ساعة» بعد الرفراش، وقراءة حالة بصيغة 3 ساعات تمنع صيغ
-// 4/6 ساعات لنفس الحالة، و«عامل لا يعمل» شاهدها العامل وحده
-// لا قائمة طلبياته المتغيرة. الشاهد 24 ساعة لصاحب النسخة وحده.
+// v420: إشعار المجموعة مفتاحه ثابت بلا قائمة أعضاء (كان تغيّر
+// العضوية يصنع إشعارًا جديدًا ويبقى القديم: مؤكدة 2 ثم 4 ثم 6).
+// الصف غير المقروء نفسه يُحدَّث بالعدد/العتبة الجديدة، وقراءته
+// تترك شاهدًا دائمًا بهوية كل شرط فيه (طلبية@statusSince أو
+// @deferred_at) لصاحب النسخة وحده: نفس الشرط لا يعود ولو بعد
+// 24 ساعة، وشرط جديد بهوية جديدة لا يُحجب. شاهد البادئة القديم
+// (24 ساعة) لم يعد يُستعمل في القرار.
 export function notificationGroupPrefix(dedupeKey){
   const key=String(dedupeKey||'');
   if(key.startsWith('worker-idle:'))return key.split(':').slice(0,2).join(':');
@@ -225,29 +252,82 @@ export function notificationGroupPrefix(dedupeKey){
   const base=seg.replace(/^(new|confirmed)\d+$/,'$1');
   return `work-monitor:${base}`;
 }
-export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
+const parseJsonList=(v)=>{try{const x=JSON.parse(v||'[]');return Array.isArray(x)?x.map(String):[];}catch{return[];}};
+// حجز مفتاح تيليغرام لحدث مفرد قبل الإرسال: نسختا خادم/مزامنتان
+// لا ترسلان نفس الرسالة، والفشل يحرر الحجز فلا يضيع التنبيه.
+export function claimTelegramSentKey(db,key,chatId){
+  if(!key||!chatId)return false;
+  try{
+    db.exec(`CREATE TABLE IF NOT EXISTS telegram_sent_keys(
+      dedupe_key TEXT NOT NULL, chat_id TEXT NOT NULL, sent_at TEXT,
+      PRIMARY KEY(dedupe_key, chat_id))`);
+    return db.prepare(`INSERT OR IGNORE INTO telegram_sent_keys
+      (dedupe_key, chat_id, sent_at) VALUES(?,?,?)`)
+      .run(String(key),String(chatId),nowIso()).changes>0;
+  }catch{return true;}
+}
+export function releaseTelegramSentKey(db,key,chatId){
+  try{db.prepare('DELETE FROM telegram_sent_keys WHERE dedupe_key=? AND chat_id=?')
+    .run(String(key),String(chatId));}catch{}
+}
+// قراءة مجموعة في المنصة تقدّم لقطة تيليغرام بأعضاء المجموعة
+// المقروءة، فالمتراكم أثناء تهدئة الساعتين لا يُرسل بعدها ولو
+// انتهت التهدئة. sentAt لا يتغير: تهدئة الرسائل تحسب من آخر
+// إرسال فعلي، لا من لحظة القراءة.
+export function advanceTelegramGroupSnapshot(db,groupKey,memberIds){
+  if(!groupKey||!memberIds?.length)return;
+  try{
+    const key=`telegramGroupSnapshot:${groupKey}`;
+    let snap=null;try{snap=JSON.parse(getSetting(db,key,'')||'null');}catch{snap=null;}
+    const ids=[...new Set([...(Array.isArray(snap?.ids)?snap.ids.map(String):[]),
+      ...memberIds.map(String)])];
+    setSetting(db,key,JSON.stringify({ids,sentAt:snap?.sentAt||''}));
+  }catch{/* اللقطة لا تكسر القراءة */}
+}
+export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey='',memberKeys=null,telegramGroup='',telegramMemberIds=null}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   // v392: غير الإشعارات الحقيقية لا يُنشأ أبدًا، من أي مسار جاء.
   if (!REAL_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   ensureCrmTables(db);
-  // إشعار قُرئ وحُذف من القاعدة لا يُعاد إنشاؤه أبدًا بنفس المفتاح،
-  // ولو أعاد تقييم المراقبة طلبه في الدقيقة التالية.
-  if(dedupeKey&&db.prepare('SELECT 1 FROM notification_read_keys WHERE dedupe_key=?').get(dedupeKey))
-    return {created:false,id:null};
   const identity=userId?userIdentityOf(db,userId):null;
-  const groupPrefix=notificationGroupPrefix(dedupeKey);
-  if(groupPrefix){
-    const prefix=groupPrefix;
-    const scopeKey=userId?`u:${identity||userId}`:'admin';
-    try{
-      const seen=db.prepare(`SELECT deleted_at FROM notification_read_prefixes
-        WHERE scope_key=? AND prefix=?`).get(scopeKey,prefix);
-      if(seen && Date.now()-Date.parse(seen.deleted_at)<24*3600*1000)
-        return {created:false,id:null};
-    }catch{/* جدول الشواهد لا يكسر إنشاء إشعار */}
+  const scopeKey=userId?`u:${identity||userId}`:'admin';
+  const members=Array.isArray(memberKeys)?[...new Set(memberKeys.map(String).filter(Boolean))]:null;
+  const tgMembers=Array.isArray(telegramMemberIds)?[...new Set(telegramMemberIds.map(String).filter(Boolean))]:null;
+  const bodyText=String(body).slice(0,1000);
+  if(dedupeKey){
+    const existing=db.prepare('SELECT * FROM notifications WHERE dedupe_key=?').get(dedupeKey);
+    if(existing){
+      // صف المجموعة غير المقروء نفسه يُحدَّث بالعدد/التصعيد الجديد
+      // بدل صف متراكم ثانٍ؛ الحدث المفرد المكرر نصه نفسه فلا كتابة.
+      const changed=existing.type!==type||existing.title!==title||existing.body!==bodyText
+        ||existing.url!==url||existing.entity!==entity||existing.entity_id!==String(entityId)
+        ||(members&&existing.member_keys!==JSON.stringify(members))
+        ||(telegramGroup&&existing.telegram_group!==telegramGroup)
+        ||(tgMembers&&existing.telegram_member_ids!==JSON.stringify(tgMembers));
+      if(changed)db.prepare(`UPDATE notifications SET type=?,title=?,body=?,url=?,entity=?,entity_id=?,
+          member_keys=?,telegram_group=?,telegram_member_ids=?,created_at=? WHERE id=?`)
+        .run(type,title,bodyText,url,entity,String(entityId),
+          members?JSON.stringify(members):(existing.member_keys||''),
+          telegramGroup||existing.telegram_group||'',
+          tgMembers?JSON.stringify(tgMembers):(existing.telegram_member_ids||''),nowIso(),existing.id);
+      return {created:false,updated:changed,id:existing.id};
+    }
+    // مجموعة قُرئت: إن كانت كل شروطها الحالية مشهودة لهذا الصاحب
+    // فهي نفس الشرط لا تعود أبدًا؛ عضو شرط جديد واحد يكفي لعودتها.
+    if(members&&members.length){
+      try{
+        const seen=new Set(db.prepare(`SELECT member_key FROM notification_read_members
+          WHERE scope_key=?`).all(scopeKey).map((r)=>r.member_key));
+        if(members.every((m)=>seen.has(m)))return {created:false,id:null};
+      }catch{/* جدول الشواهد لا يكسر إنشاء إشعار */}
+    }else if(db.prepare('SELECT 1 FROM notification_read_keys WHERE dedupe_key=?').get(dedupeKey)){
+      // حدث مفرد قُرئ وحُذف لا يُعاد إنشاؤه بنفس المفتاح أبدًا.
+      return {created:false,id:null};
+    }
   }
-  const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(userId,identity,role,type,title,String(body).slice(0,1000),url,entity,String(entityId),dedupeKey,nowIso());
+  const info=db.prepare(`INSERT OR IGNORE INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,member_keys,telegram_group,telegram_member_ids,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(userId,identity,role,type,title,bodyText,url,entity,String(entityId),dedupeKey,
+      members?JSON.stringify(members):'',telegramGroup||'',tgMembers?JSON.stringify(tgMembers):'',nowIso());
   return {created:info.changes>0,id:info.changes?Number(info.lastInsertRowid):null};
 }
 // إشعار مشترك واحد يُسجَّل في قاعدة البيانات نسخةً للأدمن ونسخةً
@@ -255,22 +335,24 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
 // الأدمن والعامل (بعامل واحد: نفس الإشعارات ونفس العدد). بلا
 // عامل معني محدد يصل كل عمال التأكيد النشطين، فلا يضيع إشعار
 // طلبية غير مسندة عن العامل ولا يبقى عند الأدمن وحده.
-export function createNotificationBothRoles(db,{workerIds=null,type,title,body='',url='/overview',entity='',entityId='',dedupeKey=''}) {
+export function createNotificationBothRoles(db,{workerIds=null,type,title,body='',url='/overview',entity='',entityId='',dedupeKey='',memberKeys=null,telegramGroup='',telegramMemberIds=null}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type) || !REAL_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   const base=String(dedupeKey||'').replace(/:(admin|u\d+|worker:\d+)$/,'')
     || `notif:${Date.now()}:${Math.random().toString(36).slice(2,8)}`;
-  const admin=createNotification(db,{role:'admin',type,title,body,url,entity,entityId,dedupeKey:`${base}:admin`});
-  let created=admin.created;
+  const shared={type,title,body,url,entity,entityId,memberKeys,telegramGroup,telegramMemberIds};
+  const admin=createNotification(db,{...shared,role:'admin',dedupeKey:`${base}:admin`});
+  let created=admin.created, updated=!!admin.updated;
   if(!ADMIN_ONLY_NOTIFICATION_TYPES.has(type)){
     let ids=Array.isArray(workerIds)?[...new Set(workerIds.map(Number).filter(Boolean))]:[];
     if(!ids.length){ensureCrmTables(db);
       try{ids=db.prepare(`SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1`)
         .all().map((r)=>Number(r.id));}catch{ids=[];}}
-    for(const wid of ids)
-      created=createNotification(db,{userId:wid,type,title,body,url,entity,entityId,
-        dedupeKey:`${base}:u${wid}`}).created||created;
+    for(const wid of ids){
+      const r=createNotification(db,{...shared,userId:wid,dedupeKey:`${base}:u${wid}`});
+      created=r.created||created; updated=!!r.updated||updated;
+    }
   }
-  return {created,id:admin.id};
+  return {created,updated,id:admin.id};
 }
 export function listNotifications(db,user,limit=100){
   ensureCrmTables(db); const scope=notificationScope(db,user);
@@ -290,44 +372,37 @@ export function markNotificationsRead(db,user,ids=null){
   const hiddenSql=hidden.length?` AND type NOT IN (${hidden.map(()=>'?').join(',')})`:'';
   // أمر ميلود 2026-12-27 (v389): الإشعار المقروء يُحذف من قاعدة
   // البيانات نفسها حتى نتأكد أنه لن يظهر مرة أخرى، في حساب الأدمن
-  // وحساب العامل معًا. مفتاحه يبقى شاهدًا صغيرًا حتى لا يعيد تقييم
-  // المراقبة إنشاءه، ونسخة الدور الآخر لا تُمسّ بقراءة صاحبه.
+  // وحساب العامل معًا، ونسخة الدور الآخر لا تُمسّ بقراءة صاحبه.
+  // v420: الحذف بالمعرف وحده — كان تطابق النص يحذف دفعة ثانية
+  // بنفس المبلغ لم يقرأها أحد. شاهد المجموعة هويات شروطها الدائمة،
+  // وقراءة المدير للمجموعة تقدّم لقطة تيليغرام فلا رسالة متراكمة.
   const deleteRows=(rows)=>{
     if(!rows.length)return 0;
+    const identity=userIdentityOf(db,user.id);
+    const scopeKey=user.role==='admin'?'admin':`u:${identity||user.id}`;
     const tomb=db.prepare('INSERT OR IGNORE INTO notification_read_keys(dedupe_key,deleted_at) VALUES(?,?)');
     for(const r of rows)if(r.dedupe_key)tomb.run(r.dedupe_key,nowIso());
-    // v408: شاهد بادئة مجموعة المراقبة لصاحب هذه النسخة وحده،
-    // فلا تعود بعد الرفراش بمفتاح قائمة مختلف، ونسخة الدور الآخر
-    // تبقى حتى يقرأها صاحبها.
     try{
-      const identity=userIdentityOf(db,user.id);
-      const scopeKey=user.role==='admin'?'admin':`u:${identity||user.id}`;
-      const pref=db.prepare(`INSERT INTO notification_read_prefixes(scope_key,prefix,deleted_at)
-        VALUES(?,?,?) ON CONFLICT(scope_key,prefix) DO UPDATE SET deleted_at=excluded.deleted_at`);
-      for(const r of rows){const p=notificationGroupPrefix(r.dedupe_key);
-        if(p)pref.run(scopeKey,p,nowIso());}
+      const mem=db.prepare(`INSERT OR IGNORE INTO notification_read_members(scope_key,member_key,deleted_at)
+        VALUES(?,?,?)`);
+      for(const r of rows)for(const m of parseJsonList(r.member_keys))mem.run(scopeKey,m,nowIso());
     }catch{/* الشاهد لا يكسر القراءة */}
+    if(user.role==='admin')
+      for(const r of rows)if(r.telegram_group)
+        advanceTelegramGroupSnapshot(db,r.telegram_group,parseJsonList(r.telegram_member_ids));
     const q=rows.map(()=>'?').join(',');
     return db.prepare(`DELETE FROM notifications WHERE id IN (${q})`)
       .run(...rows.map((r)=>r.id)).changes;
   };
+  const cols='id,dedupe_key,member_keys,telegram_group,telegram_member_ids';
   if(Array.isArray(ids)&&ids.length){
     const q=ids.map(()=>'?').join(',');
-    // اللوحة تعرض المكرر حرفيًا (نوع+عنوان+نص) سطرًا واحدًا،
-    // فقراءة السطر تحذف كل نسخه معه؛ وإلا طفت نسخة أخرى مكانه
-    // ولم يختفِ الإشعار ولم ينقص عدّاد الجرس.
-    const targets=db.prepare(`SELECT DISTINCT type,title,body FROM notifications
+    const rows=db.prepare(`SELECT ${cols} FROM notifications
       WHERE id IN (${q}) AND ${scope.sql}${hiddenSql}`)
       .all(...ids.map(Number),...scope.args,...hidden);
-    if(!targets.length)return 0;
-    const dupSql=targets.map(()=>' (type=? AND title=? AND body=?)').join(' OR');
-    const dupArgs=targets.flatMap((t)=>[t.type,t.title,t.body]);
-    const rows=db.prepare(`SELECT id,dedupe_key FROM notifications
-      WHERE ${scope.sql}${hiddenSql} AND (id IN (${q}) OR (${dupSql}))`)
-      .all(...scope.args,...hidden,...ids.map(Number),...dupArgs);
     return deleteRows(rows);
   }
-  const rows=db.prepare(`SELECT id,dedupe_key FROM notifications WHERE ${scope.sql}${hiddenSql}`)
+  const rows=db.prepare(`SELECT ${cols} FROM notifications WHERE ${scope.sql}${hiddenSql}`)
     .all(...scope.args,...hidden);
   return deleteRows(rows);
 }
@@ -618,7 +693,10 @@ export function notifyCourierNote(db,{code,note,order=null}){
   // ملاحظة الساعي معلومة من شركة التوصيل تظهر إشعارًا وبوب أب
   // جانبيًا بمعلومات الطلب، لا قاعدة أتمتة بمفتاح.
   ensureCrmTables(db);
-  const key=`courier-note:${code}:${Buffer.from(String(note)).toString('base64url').slice(0,80)}`;
-  return createNotificationBothRoles(db,{workerIds:[order?.assigned_to_id,order?.worked_by_id].filter(Boolean),type:'courier_note',title:'ملاحظة ساعي جديدة',
+  // v420: بصمة كاملة للنص — أول 80 حرفًا كانت تدمج ملاحظتين
+  // مختلفتين بنفس البداية في إشعار واحد وتضيع الثانية.
+  const key=`courier-note:${code}:${createHash('sha256').update(String(note)).digest('hex')}`;
+  const r=createNotificationBothRoles(db,{workerIds:[order?.assigned_to_id,order?.worked_by_id].filter(Boolean),type:'courier_note',title:'ملاحظة ساعي جديدة',
     body:`${code}: ${String(note).slice(0,300)}`,url:'/shipments',entity:'shipment',entityId:code,dedupeKey:key});
+  return {...r,dedupeKey:key};
 }

@@ -1,6 +1,6 @@
 // v387 (ميلود 2026-12-27): أي إشعار يُقرأ يختفي وينقص من جرس
 // الإشعارات فورًا — من اللوحة والعدّاد والبانر، ولا يعود من
-// الخادم، ونسخه المكررة حرفيًا تُقرأ معه فلا تطفو مكانه.
+// الخادم. v420: الحذف بالمعرف وحده، فمطابق النص لا يُحذف معه.
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
@@ -27,13 +27,14 @@ let rows = listNotifications(db, admin, 50);
 ok(rows.length === 3, 'المدير يرى إشعاراته الثلاثة غير المقروءة');
 const dup = rows.find((r) => r.type === 'new_order');
 const changed = markNotificationsRead(db, admin, [dup.id]);
-ok(changed === 2, 'قراءة السطر تعلّم نسخته المكررة حرفيًا مقروءة معه');
+ok(changed === 1, 'قراءة السطر تحذفه وحده بالمعرف (v420)');
 rows = listNotifications(db, admin, 50);
-ok(rows.length === 1 && rows[0].type === 'carrier_problem',
-  'المقروء اختفى من قائمة الخادم ولم تطفُ نسخته، والعدّاد نقص');
+ok(rows.length === 2 && rows.some((r) => r.type === 'new_order')
+  && rows.some((r) => r.type === 'carrier_problem'),
+  'المقروء اختفى ومطابق النص بقي، والعدّاد نقص واحدًا');
 ok(listNotifications(db, worker, 50).length === 1,
   'إشعار العامل المطابق نصًا لم يُمسّ بقراءة المدير');
-markNotificationsRead(db, admin, [rows[0].id]);
+markNotificationsRead(db, admin, rows.map((r) => r.id));
 ok(listNotifications(db, admin, 50).length === 0,
   'قراءة آخر إشعار تصفّر القائمة فيختفي عدّاد الجرس');
 ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').get().c === 0
@@ -42,13 +43,11 @@ ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(server.includes('version: 411'), 'health v387');
-ok(app.includes('state.notifications = (state.notifications || []).filter((x) =>')
-  && app.includes("x.id !== n.id && `${x.type}|${x.title}|${x.body}` !== dupKey"),
-  'الواجهة تحذف المقروء ونسخه من الحالة فورًا');
-ok(app.includes('renderTopbar();\n  const orderId = notifOrderId(n);'),
-  'الشريط يُعاد رسمه لحظيًا فينقص عدّاد الجرس عند القراءة');
-ok(app.includes('el.dataset.notifBanner = n.id;')
-  && app.includes('document.querySelectorAll(`[data-notif-banner="${n.id}"]`)'),
-  'بانر الإشعار المقروء يختفي معه');
+ok(server.includes('version: 420'), 'health v420');
+ok(app.includes('K.notifications = (K.notifications || []).filter(a => a.id !== e.id)'),
+  'الواجهة تحذف المقروء وحده بالمعرف من الحالة فورًا (v420)');
+ok(app.includes('document.querySelectorAll(`[data-notif-banner="${e.id}"]`)'),
+  'بانر المقروء يختفي معه');
+ok(app.includes('s.dataset.notifBanner = e.id'),
+  'بانر الإشعار مربوط بمعرفه');
 console.log(`\n${n} ناجح، 0 فاشل`);

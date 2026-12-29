@@ -56,13 +56,13 @@ const conditions = normalizeTelegramFeatures({
   shipment_no_update: { enabled: true, hours: 24 },
 });
 const st = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map(), conditions });
-const stuck = st.telegramEvents.find((x) => x.feature === 'shipment_stuck');
+const stuck = st.telegramEvents.find((x) => x.items?.some((i) => i.facets?.includes('shipment_stuck')));
 ok(stuck && stuck.body.includes('#10') && stuck.body.includes('0912345678')
   && stuck.body.includes('كود التتبع: <code>N7049999</code>') && !stuck.body.includes('N7048888'),
   'العالقة >48 ساعة أو 3 محاولات بمعرف الطلبية والهاتف وكود التتبع، والمسلمة خارجها');
 ok(stuck.refs[0].id === 10 && stuck.refs[0].trackingCode === 'N7049999',
   'مرجع الشحنة يحمل المعرف والهاتف وكود التتبع');
-const noUpdate = st.telegramEvents.find((x) => x.feature === 'shipment_no_update');
+const noUpdate = st.telegramEvents.find((x) => x.items?.some((i) => i.facets?.includes('shipment_no_update')));
 ok(noUpdate && noUpdate.body.includes('N7049999'), 'بلا تحديث منذ شرط صاحب البزنس');
 ok(!st.telegramEvents.some((x) => x.feature === 'low_stock'),
   'مخزون قليل محذوف نهائيًا (v392)');
@@ -76,7 +76,7 @@ ok(idle.body.includes('<b>30</b> دقيقة'), 'عتبة الجديدة دينا
 const strict = evaluateWorkMonitor(db, { now, user: { id: 1, role: 'admin' }, presence: new Map(),
   conditions: normalizeTelegramFeatures({
     shipment_stuck: { enabled: true, hours: 100, attempts: 5, modeAny: 0 } }) });
-ok(!strict.telegramEvents.some((x) => x.feature === 'shipment_stuck'),
+ok(!strict.telegramEvents.some((x) => x.items?.some((i) => i.facets?.includes('shipment_stuck'))),
   'تغيير الشروط يغيّر الإرسال فعلًا');
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
@@ -93,5 +93,5 @@ ok(server.includes('conditions: telegramFeaturesForWorkspace')
 ok(app.includes('data-telegram-param') && app.includes('shipment_stuck')
   && app.includes('رُفضت شحنة أو تعذّر تسليمها') && app.includes('شحنة تم تسليمها'),
   'بوب أب تيليغرام فيه كل الخصائص وحقول شروطها');
-ok(server.includes('version: 411'), 'health v377');
+ok(server.includes('version: 420'), 'health v420');
 console.log(`\n${n} فحصًا ناجحًا`);

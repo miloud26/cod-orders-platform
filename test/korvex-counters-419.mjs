@@ -211,7 +211,7 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
   let r = await call('/api/health');
-  check('health النسخة 419', r.status === 200 && r.data.version === 419,
+  check('health النسخة 419 فأحدث', r.status === 200 && r.data.version >= 419,
     `version=${r.data.version}`);
   r = await call('/api/setup', { method: 'POST',
     body: { fullName: 'مدير وهمي', username: 'admin419', password: 'admin-pass-419' } });

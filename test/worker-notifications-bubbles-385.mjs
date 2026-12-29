@@ -43,14 +43,14 @@ ok(st.counts.newUntouchedOverHour === 1 && st.counts.confirmedOver30 === 1
   && st.counts.shipmentNoUpdate === 1 && st.counts.shipmentFailed === 1,
   'عدادات المراقبة للعامل بعدد طلبياته وحده، لا مجموع كل العمال');
 const mine = db.prepare('SELECT type,title,body,entity_id FROM notifications WHERE user_id=3 ORDER BY id').all();
-ok(mine.some((x) => x.type === 'work_monitor_new' && x.entity_id === '4'),
-  'إشعار الطلبية الجديدة بلا عمل يصل العامل ب');
-ok(mine.filter((x) => x.type === 'work_monitor_confirmed').length === 2
+ok(!mine.some((x) => x.type === 'work_monitor_new' || x.type === 'worker_idle'),
+  'جديدة بلا عمل مسندة: لا إشعار طلبية للعامل، إشعار العامل الواحد للمدير (v420)');
+ok(mine.filter((x) => x.type === 'work_monitor_confirmed').length === 1
   && mine.every((x) => x.type !== 'work_monitor_confirmed' || x.body.includes('يوجد 2')),
-  'إشعارا المؤكدة يصلان العامل ب بنفس نص وعدد الأدمن حرفيًا (v389)');
-ok(mine.some((x) => x.type === 'work_monitor_stuck' && x.entity_id === '5')
-  && mine.some((x) => x.type === 'work_monitor_no_update' && x.entity_id === '5'),
-  'إشعارا الشحنة العالقة وبلا تحديث يصلان عاملها، لا المدير وحده');
+  'إشعار المؤكدة الواحد يصل العامل ب بنفس نص وعدد الأدمن حرفيًا (v420)');
+ok(mine.filter((x) => x.type === 'work_monitor_stuck' || x.type === 'work_monitor_no_update').length === 1
+  && mine.some((x) => x.body.includes('عالقة') && x.body.includes('بلا تحديث')),
+  'إشعار مشاكل الشحنة الواحد (عالقة+بلا تحديث) يصل عاملها، لا المدير وحده (v420)');
 const admin = db.prepare("SELECT type,body FROM notifications WHERE role='admin'").all();
 ok(admin.some((x) => x.type === 'work_monitor_confirmed' && x.body.includes('يوجد 2')),
   'المدير والعامل يريان المجموع نفسه في الإشعار (v389)');
@@ -61,8 +61,8 @@ ok(server.indexOf('const bootWorkMonitor = workMonitorState(user);')
     < server.indexOf('notifications: listNotifications(db,user,50)'),
   'Bootstrap يقيّم المراقبة قبل قراءة الإشعارات فأول تحميل يحملها');
 ok(server.includes('notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user)')
-  && app.includes('applyPresenceNotifications(r.notifications, r.callbacksDue)')
-  && app.includes('dingNewNotifications(rows);'),
+  && app.includes('fa(e.notifications, e.callbacksDue)')
+  && app.includes('ka(e), Gt()'),
   'نبضة الحضور تحمل الإشعارات والواجهة تعرض البانر والصوت والجرس لحظيًا');
-ok(server.includes('version: 411'), 'health v387');
+ok(server.includes('version: 420'), 'health v420');
 console.log(`\n${n} فحصًا ناجحًا`);

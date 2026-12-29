@@ -35,11 +35,11 @@ const conditions = normalizeTelegramFeatures({
   shipment_stuck: { enabled: true, hours: 48, attempts: 3, modeAny: 1 } });
 const stuckEvent = (now) => evaluateWorkMonitor(db,
   { now, user: { id: 1, role: 'admin' }, presence: new Map(), conditions })
-  .telegramEvents.find((x) => x.feature === 'shipment_stuck');
+  .telegramEvents.find((x) => x.features?.includes('shipment_stuck'));
 
 const t0 = new Date('2026-12-27T14:00:00.000Z');
 let ev = stuckEvent(t0);
-ok(ev && ev.items.length === 55 && ev.groupKey === 'shipment_stuck',
+ok(ev && ev.items.length === 55 && ev.groupKey === 'shipment_problems',
   '55 شحنة عالقة في حدث جماعي واحد بمفتاح ثابت');
 let plan = planWorkMonitorTelegram(db, ev, t0);
 ok(plan.send && plan.first, 'أول مرة: ملخص واحد يُرسل');

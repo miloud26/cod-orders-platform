@@ -16,8 +16,9 @@ const appJs = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 const swJs = readFileSync(join(ROOT, 'frontend-src/sw.js'), 'utf8');
 
 check('لا Push من notifyEvent/القنوات/الأتمتة', !/notifyPushLater\(\{/.test(serverJs));
-check('حارس الطلب الوهمي: هاتف+منتج+يوم حديث', serverJs.includes('طلب وهمي لا يُشعِر')
-  && serverJs.includes('realPhone') && serverJs.includes('2 * 864e5'));
+check('حارس الطلب الوهمي: هاتف+منتج+طابع كامل ≤60 وخط أساس صامت (v420)',
+  serverJs.includes('sheetOrderNotifyDecision') && serverJs.includes('realPhone')
+  && serverJs.includes('baseline_done'));
 check('بانر للحديث فقط في الواجهة', appJs.includes('10 * 60 * 1000'));
 check('لا إشعار حاسوب في Service Worker', !swJs.includes('showNotification'));
 check('إلغاء اشتراك Push القديم عند الدخول', appJs.includes('sub.unsubscribe()'));

@@ -6,7 +6,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
-import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders } from './src/orders.js';
+import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders, sheetOrderNotifyDecision } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
 import { attributeCampaignSpend, listMetaConnections, publicMetaConnection, saveMetaConnection, deleteMetaConnection } from './src/meta-ads.js';
 import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.js';
@@ -16,10 +16,10 @@ import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification } from './src/crm.js';
+import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification, claimTelegramSentKey, releaseTelegramSentKey } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
 import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
-import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
+import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, STORE_SETTING_KEYS } from './src/store.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
@@ -1088,9 +1088,15 @@ function workMonitorState(user = null) {
     const telegram = publicTelegramStatus(mainDb, activeWorkspaceId);
     const telegramChatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
       || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
-    for (const event of state.telegramEvents || []) {
+    for (const rawEvent of state.telegramEvents || []) {
       if (!telegramChatId) continue;
-      if (event.feature && !telegramFeatureEnabled(mainDb, activeWorkspaceId, event.feature)) continue;
+      // مجموعة بأكثر من خاصية (مشاكل الشحنات) ترسل مرة واحدة بما
+      // فعّله صاحب البزنس من خصائصها فقط، لا رسالة لكل خاصية.
+      const eventFeatures = rawEvent.features?.length ? rawEvent.features
+        : (rawEvent.feature ? [rawEvent.feature] : []);
+      const event = filterTelegramEventForFeatures(rawEvent,
+        eventFeatures.filter((f) => telegramFeatureEnabled(mainDb, activeWorkspaceId, f)));
+      if (!event) continue;
       // التغييرات فقط: خطة الإرسال تقارن بلقطة آخر مجموعة أُرسلت،
       // فلا تُعاد قائمة كاملة لتغيّر صغير، وبتهدئة ساعتين للمجموعة.
       const plan = planWorkMonitorTelegram(db, event);
@@ -1227,18 +1233,8 @@ function notifyEvent(event) {
       // منع تكرار تيليغرام بمفتاح ثابت للحدث: يُحجز المفتاح قبل
       // الإرسال فلا ترسل نسختا خادم/مزامنتان نفس الرسالة، ويُحرَّر
       // الحجز إن فشل الإرسال فعلًا حتى لا يضيع التنبيه.
-      let telegramClaimed = false;
-      if (chatId && event.dedupeKey) {
-        try {
-          db.exec(`CREATE TABLE IF NOT EXISTS telegram_sent_keys(
-            dedupe_key TEXT NOT NULL, chat_id TEXT NOT NULL, sent_at TEXT,
-            PRIMARY KEY(dedupe_key, chat_id))`);
-          telegramClaimed = db.prepare(`INSERT OR IGNORE INTO telegram_sent_keys
-            (dedupe_key, chat_id, sent_at) VALUES(?,?,?)`)
-            .run(event.dedupeKey, String(chatId), nowIso()).changes > 0;
-        } catch { telegramClaimed = true; }
-        if (!telegramClaimed) return;
-      }
+      if (chatId && event.dedupeKey
+        && !claimTelegramSentKey(db, event.dedupeKey, chatId)) return;
       if (chatId) {
         // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
@@ -1256,15 +1252,9 @@ function notifyEvent(event) {
         void sendTelegramNotification(text, process.env, chatId)
           .then((r) => {
             if (r.blocked) markTelegramChatInactive(mainDb, chatId);
-            if (!r.sent && claimKey) {
-              try { claimDb.prepare('DELETE FROM telegram_sent_keys WHERE dedupe_key=? AND chat_id=?')
-                .run(claimKey, String(chatId)); } catch {}
-            }
+            if (!r.sent && claimKey) releaseTelegramSentKey(claimDb, claimKey, chatId);
           }).catch(() => {
-            if (claimKey) {
-              try { claimDb.prepare('DELETE FROM telegram_sent_keys WHERE dedupe_key=? AND chat_id=?')
-                .run(claimKey, String(chatId)); } catch {}
-            }
+            if (claimKey) releaseTelegramSentKey(claimDb, claimKey, chatId);
           });
       }
     }
@@ -1303,17 +1293,19 @@ function checkDeferredDueNotifications(force = false) {
 }
 // إشعار واحد لكل طلبية جديدة/مؤكدة من الشيت بمفتاح ثابت: إعادة
 // المزامنة مهما تكررت لا تُظهر نفس الطلبية «جديدة» عشر مرات.
-function notifySheetOrders(result, sourceLabel) {
+function notifySheetOrders(result, sourceLabel, { baseline = false } = {}) {
+  // v420: الإشعار لدخول الطلب لا لإدخاله في القاعدة. أول سحب لأي
+  // قناة/ربط خط أساس صامت كاملًا، وبعده يشعر فقط طابع شيت كامل
+  // (يوم+ساعة+دقيقة بمنطقة العمل) عمره ≤60 دقيقة؛ طلب أمس والقديم
+  // وبلا تاريخ صالح والمستقبلي يدخل بصمت مهما كان يوم إدخاله.
+  if (baseline) return;
+  const timezone = getWorkMonitorConfig(db).timezone;
+  const now = new Date();
   for (const id of result.insertedIds || []) {
-    const o = db.prepare('SELECT customer_name, product, phone, day FROM orders WHERE id=?').get(id);
-    // طلب وهمي لا يُشعِر (ميلود 2026-12-27): صف ناقص بلا هاتف ليبي
-    // صحيح أو بلا منتج، أو صف قديم دخل عند إعادة سحب/ترميم، يدخل
-    // قاعدة البيانات بصمت ولا يظهر «طلب جديد». الجديد الحقيقي وحده
-    // (هاتف + منتج + يوم شيت حديث) يرنّ ويظهر بانرًا.
+    const o = db.prepare('SELECT customer_name, product, phone, day, date_raw FROM orders WHERE id=?').get(id);
     const realPhone = /^09\d{8}$/.test(String(o?.phone || '')) || /^9\d{8}$/.test(String(o?.phone || ''));
     if (!o || !realPhone || !String(o.product || '').trim()) continue;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || ''))
-      && (Date.now() - Date.parse(`${o.day}T12:00:00Z`)) > 2 * 864e5) continue;
+    if (!sheetOrderNotifyDecision({ dateRaw: o.date_raw, now, timezone })) continue;
     notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
       body: `طلبية #${id}${o?.customer_name ? ' — ' + o.customer_name : ''}${o?.product ? ' · ' + o.product : ''} (${sourceLabel})`,
       url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
@@ -2756,7 +2748,7 @@ function recordDetectedCompanyPayout(candidates) {
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
   const payout = db.prepare('SELECT * FROM payouts WHERE id = ?').get(payoutId);
-  if (payout) notifyEvent({ type: 'payout', amount, title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}` });
+  if (payout) notifyEvent({ type: 'payout', amount, title: 'دفعة مالية جديدة', body: `وصلت دفعة ${amount} من شركة التوصيل · رقم الدفعة #${payout.id}`, url: '/payouts', tag: `payout-${payout.id}`, entity: 'payout', entityId: payout.id, dedupeKey: `payout:${payout.id}` });
   return payout;
 }
 function processPendingCompanyPayouts() {
@@ -3526,6 +3518,10 @@ function applyChannelRows(channel, rows, actor = 'auto') {
       deletedSkipped: 0, testSkipped: 0, metadataOnly: true,
       message: `قناة ${channel.name}: حُذفت أثناء السحب` };
   }
+  // v420: أول تطبيق ناجح لهذه القناة/الربط خط أساس صامت بلا
+  // إشعارات، ويُختم بعد نجاحه وحده فخطأ جلب لا يستهلكه.
+  const baseline = !db.prepare('SELECT baseline_done FROM sales_channels WHERE id=?')
+    .get(channel.id)?.baseline_done;
   const orders = channelRowsToOrders(rows, channel);
   const changesBefore = totalChanges(db);
   const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
@@ -3540,9 +3536,9 @@ function applyChannelRows(channel, rows, actor = 'auto') {
     + (result.duplicateSkipped ? ` (منها ${result.duplicateSkipped} نفس الهاتف والمنتج)` : '')
     + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '')
     + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
-  db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, updated_at=? WHERE id=?')
+  db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, baseline_done=1, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
-  notifySheetOrders(result, channel.name);
+  notifySheetOrders(result, channel.name, { baseline });
   return { ...result, metadataOnly, message: `قناة ${channel.name}: ${msg}` };
 }
 async function syncChannel(channel, actor = 'auto', yieldLock = null) {
@@ -4156,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 419 });
+      return sendJson(res, 200, { ok: true, version: 420 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5110,10 +5106,18 @@ const server = createServer(async (req, res) => {
         const courierNote = notifyCourierNote(db,{code:whCode,note:String(body.notes),order:linkedOrder});
         if (courierNote?.created && telegramFeatureEnabled(mainDb, activeWorkspaceId, 'courier_notes')) {
           const chatId = telegramChatIdForWorkspace(activeWorkspaceId);
-          if (chatId) void sendTelegramNotification(formatTelegramMessage({ icon: '📝', title: 'ملاحظة ساعي جديدة',
-            summary: `<blockquote>${escTelegram(String(body.notes).slice(0, 300))}</blockquote>`,
-            lines: [telegramRefCard({ id: linkedOrder?.id || null, phone: linkedOrder?.phone || '', trackingCode: whCode })] }), process.env, chatId)
-            .then((r) => { if (r.blocked) markTelegramChatInactive(mainDb, chatId); }).catch(() => {});
+          // حجز مفتاح تيليغرام كالأحداث المفردة: تكرار الويبهوك أو
+          // نسختا خادم لا ترسلان نفس الملاحظة مرتين، والفشل يحرره.
+          if (chatId && claimTelegramSentKey(db, courierNote.dedupeKey, chatId)) {
+            const claimDb = db;
+            void sendTelegramNotification(formatTelegramMessage({ icon: '📝', title: 'ملاحظة ساعي جديدة',
+              summary: `<blockquote>${escTelegram(String(body.notes).slice(0, 300))}</blockquote>`,
+              lines: [telegramRefCard({ id: linkedOrder?.id || null, phone: linkedOrder?.phone || '', trackingCode: whCode })] }), process.env, chatId)
+              .then((r) => {
+                if (r.blocked) markTelegramChatInactive(mainDb, chatId);
+                if (!r.sent) releaseTelegramSentKey(claimDb, courierNote.dedupeKey, chatId);
+              }).catch(() => releaseTelegramSentKey(claimDb, courierNote.dedupeKey, chatId));
+          }
         }
       }
       if (whCode && body.shipmentStatusCode && !replayRegression
@@ -6249,11 +6253,16 @@ const server = createServer(async (req, res) => {
           try { await assertSafeOutboundUrl(String(body.fetchUrl).trim(), { label: 'رابط سحب الداتا' }); }
           catch (e) { return fail(res, e.status || 400, e.message); }
         }
-        db.prepare('UPDATE sales_channels SET name=?, fetch_url=?, fetch_url_enc=?, start_row=?, active=?, updated_at=? WHERE id=?')
+        const nextFetchUrl = String(body.fetchUrl ?? channel.fetch_url).trim() || channel.fetch_url;
+        // تغيير رابط السحب ربط جديد: أول سحب بعده خط أساس صامت.
+        const relinked = nextFetchUrl !== String(channel.fetch_url || '');
+        db.prepare(`UPDATE sales_channels SET name=?, fetch_url=?, fetch_url_enc=?, start_row=?, active=?,
+            baseline_done=CASE WHEN ? THEN 0 ELSE baseline_done END, updated_at=? WHERE id=?`)
           .run(String(body.name ?? channel.name).trim() || channel.name, '',
-            encryptSecret(APP_SECRET, String(body.fetchUrl ?? channel.fetch_url).trim() || channel.fetch_url),
+            encryptSecret(APP_SECRET, nextFetchUrl),
             Math.max(2, Number(body.startRow ?? channel.start_row) || 2),
-            body.active === undefined ? channel.active : (body.active ? 1 : 0), nowIso(), channel.id);
+            body.active === undefined ? channel.active : (body.active ? 1 : 0),
+            relinked ? 1 : 0, nowIso(), channel.id);
         return sendJson(res, 200, { channel: publicChannel(db.prepare('SELECT * FROM sales_channels WHERE id=?').get(channel.id)) });
       }
       if (req.method === 'DELETE') {
@@ -6317,7 +6326,16 @@ const server = createServer(async (req, res) => {
       const changesBeforeUpsert = totalChanges(db);
       const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
       if (totalChanges(db) === changesBeforeUpsert) metadataOnlyChange = true;
-      notifySheetOrders(result, 'الشيت');
+      // v420: أول سحب لربط الشيت المباشر خط أساس صامت، وبصمة
+      // الربط (معرف/رابط/ورقة) تغييرها يعيد خط الأساس. ربط مسحوب
+      // قبل هذا الإصلاح خط أساسه منجز فلا يصمت سحبه التالي.
+      const directLinkKey = createHash('sha256')
+        .update(`${cfg.spreadsheetId || ''}|${cfg.sheetName || ''}|${cfg.appsScriptUrl || ''}`).digest('hex');
+      let directBaseline = getSetting(db, 'directSheetBaselineDone') !== directLinkKey;
+      if (directBaseline && !getSetting(db, 'directSheetBaselineDone')
+        && getSetting(db, 'directSheetLastSyncAt')) directBaseline = false;
+      notifySheetOrders(result, 'الشيت', { baseline: directBaseline });
+      setSetting(db, 'directSheetBaselineDone', directLinkKey);
       setSetting(db, 'directSheetLastSyncAt', nowIso());
       if (isConfirmation(user)) return sendJson(res, 200, { ok: true, dueOnly: true, path: 'sheet' });
       return sendJson(res, 200, { path: 'sheet', ...result, message: `مزامنة الشيت: ${result.inserted} جديد`
@@ -6699,8 +6717,8 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 419,
-        // v419: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 420,
+        // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
         identity: `${activeWorkspaceId}:${String(user.username || '').trim().toLowerCase()}`,

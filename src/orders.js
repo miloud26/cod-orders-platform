@@ -144,6 +144,76 @@ export function parseSheetDate(raw, ref = new Date()) {
   return { day, hour: h === undefined ? null : Number(h) };
 }
 
+// v420: طابع الشيت الكامل يوم+ساعة+دقيقة لحظة واحدة، لا يومًا
+// وحده بظهر UTC. بلا ساعة ودقيقة صالحتين لا طابع أصلًا (null)
+// فلا يُشعِر طلب بلا تاريخ كأنه وصل الآن. الصيغ: «15/12 - 14H :
+// 11M» بمنطقة عمل المنصة، وISO بوقت (بمنطقته إن حملها، وإلا
+// بمنطقة العمل). تاريخ مستحيل (31/02، ساعة 25) مرفوض كاملًا.
+const sheetTzFormatters = new Map();
+function sheetZonedToUtc({ year, month, day, hour, minute }, timezone) {
+  let fmt = sheetTzFormatters.get(timezone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric',
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', hourCycle: 'h23' });
+    sheetTzFormatters.set(timezone, fmt);
+  }
+  let guess = Date.UTC(year, month - 1, day, hour, minute);
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(fmt.formatToParts(new Date(guess))
+      .filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]));
+    const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day,
+      parts.hour % 24, parts.minute, parts.second || 0);
+    const diff = Date.UTC(year, month - 1, day, hour, minute) - asUtc;
+    if (!diff) break;
+    guess += diff;
+  }
+  return new Date(guess);
+}
+export function parseSheetTimestamp(raw, { now = new Date(), timezone = 'Africa/Algiers' } = {}) {
+  const s = String(raw ?? '')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).trim();
+  if (!s) return null;
+  const valid = (y, mo, d, h, mi) => {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return false;
+    const c = new Date(Date.UTC(y, mo - 1, d));
+    return c.getUTCFullYear() === y && c.getUTCMonth() === mo - 1 && c.getUTCDate() === d;
+  };
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  if (iso) {
+    const [, y, mo, d, h, mi, sec, zone] = iso;
+    if (!valid(+y, +mo, +d, +h, +mi) || (sec && +sec > 59)) return null;
+    if (zone) {
+      const t = Date.parse(s.replace(' ', 'T'));
+      return Number.isFinite(t) ? new Date(t) : null;
+    }
+    const at = sheetZonedToUtc({ year: +y, month: +mo, day: +d, hour: +h, minute: +mi }, timezone);
+    return new Date(at.getTime() + (Number(sec) || 0) * 1000);
+  }
+  const m = s.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?\s*-\s*(\d{1,2})H\s*:\s*(\d{1,2})M$/i)
+    || s.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?[ ]+(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return null;
+  const [, d, mo, yRaw, h, mi] = m;
+  let year = yRaw ? Number(yRaw) : now.getFullYear();
+  if (!yRaw) {
+    const candidate = new Date(year, Number(mo) - 1, Number(d));
+    if (candidate.getTime() - now.getTime() > 31 * 864e5) year -= 1;
+  }
+  if (!valid(year, +mo, +d, +h, +mi)) return null;
+  return sheetZonedToUtc({ year, month: +mo, day: +d, hour: +h, minute: +mi }, timezone);
+}
+// قرار إشعار «طلب جديد من الشيت» وحده: أول سحب لأي قناة/ربط خط
+// أساس صامت مهما كان الطابع، وبعده يشعر فقط طابع كامل عمره
+// 0..60 دقيقة؛ القديم وبلا تاريخ صالح والمستقبلي يدخل بصمت.
+export function sheetOrderNotifyDecision({ baseline = false, dateRaw = '', now = new Date(), timezone = 'Africa/Algiers' } = {}) {
+  if (baseline) return false;
+  const at = parseSheetTimestamp(dateRaw, { now, timezone });
+  if (!at) return false;
+  const ageMs = now.getTime() - at.getTime();
+  return ageMs >= 0 && ageMs <= 60 * 60 * 1000;
+}
+
 // الأرقام العربية (٠١٢٣) تُحوَّل لغربية حتى لا تصفّر الأسعار/الكمية
 // ولا يضيع الهاتف من بصمة الحذف والتكرار.
 const clean = (v) => String(v ?? '')

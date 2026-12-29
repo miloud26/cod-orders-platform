@@ -462,6 +462,19 @@ try { db.exec(`UPDATE sessions SET
     session_epoch=(SELECT COALESCE(u.session_epoch,0) FROM users u WHERE u.id=sessions.user_id)
   WHERE user_identity IS NULL OR user_identity=''`); } catch { /* قاعدة بلا أعمدة هوية بعد */ }
 try { db.exec("ALTER TABLE sales_channels ADD COLUMN fetch_url_enc TEXT NOT NULL DEFAULT ''"); } catch { /* موجود */ }
+// v420: أول سحب لأي قناة/ربط خط أساس صامت بلا إشعارات «طلب جديد»
+// لطلبيات الأمس التي دخلت الآن. القنوات المسحوبة قبل هذا الإصلاح
+// خط أساسها منجز أصلًا فلا يصمت سحبها التالي؛ الجديدة تبدأ صفرًا
+// ولا يُختم إلا بعد أول تطبيق ناجح (خطأ الجلب لا يستهلكه).
+try { db.exec('ALTER TABLE sales_channels ADD COLUMN baseline_done INTEGER NOT NULL DEFAULT 0'); } catch { /* موجود */ }
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
+  if (!db.prepare("SELECT value FROM settings WHERE key='channelBaselineBackfill420'").get()) {
+    db.exec('UPDATE sales_channels SET baseline_done=1 WHERE last_sync_at IS NOT NULL');
+    db.prepare("INSERT INTO settings(key,value) VALUES('channelBaselineBackfill420',?)")
+      .run(new Date().toISOString());
+  }
+} catch { /* يعاد في الفتح التالي */ }
 try { db.exec('ALTER TABLE company_shipments ADD COLUMN attributed_worker_id INTEGER'); } catch { /* موجود */ }
 db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,
