@@ -3005,3 +3005,15 @@ body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
 .store-topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px}
 .store-topbar h2{margin:0;font-size:20px;color:var(--ink)}
 .store-topbar-actions{margin-inline-start:auto;display:flex;gap:8px}
+
+.store-bars{display:flex;align-items:flex-end;gap:12px;height:140px;padding-top:10px}
+.store-bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
+.store-bar i{display:block;width:70%;background:linear-gradient(180deg,#FE5905,#031A38);border-radius:6px 6px 0 0}
+.store-meter{flex:1;height:8px;background:rgba(3,26,56,.1);border-radius:99px;overflow:hidden;margin:0 10px}
+.store-meter i{display:block;height:100%;background:#FE5905}
+.store-quick{display:flex;flex-wrap:wrap;gap:8px}
+.store-status-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.store-status-tabs .chip{cursor:pointer;border:1px solid var(--border)}
+.store-cat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.store-cat-add{border:2px dashed var(--border);border-radius:14px;background:none;min-height:110px;font:inherit;font-weight:800;color:var(--ink);cursor:pointer}
+.store-cat-add:hover{border-color:#FE5905;color:#FE5905}
