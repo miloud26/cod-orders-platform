@@ -106,9 +106,9 @@ function nextRoundRobin(db, key, workers) {
   }
   setSetting(db,key,String(cursor)); return null;
 }
-export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null } = {}) {
+export function assignOrder(db, order, { sourcePrefix = '', fromWorker = null, workers: givenWorkers = null } = {}) {
   if (!order || order.assigned_to_id) return order?.assigned_to_id || null;
-  const workers = activeWorkers(db);
+  const workers = givenWorkers || activeWorkers(db);
   if (!workers.length) return null;
   const validProductsOf = (w) => workerProducts(w).map((p) => productKey(p)).filter(Boolean);
   const orderProduct = productKey(order.product);
@@ -150,9 +150,17 @@ export function assignUnassignedOrders(db) {
   // أي إسناد قديم لعامل معطّل/محذوف/لم يعد عامل تأكيد يُعاد توجيهه
   // وحده أولًا، فلا تبقى طلبية قابلة للعمل عالقة عند من لا يعمل.
   redistributeInactiveWorkerOrders(db);
+  // v431: العمال يُجلبون مرة واحدة لا لكل طلبية، وبلا عمال لا مسح،
+  // والإسناد الجماعي في معاملة واحدة.
+  const workers = activeWorkers(db);
+  if (!workers.length) return 0;
   const rows = db.prepare('SELECT * FROM orders WHERE assigned_to_id IS NULL ORDER BY id ASC').all();
   let n = 0;
-  for (const o of rows) if (assignOrder(db, o)) n++;
+  db.exec('BEGIN');
+  try {
+    for (const o of rows) if (assignOrder(db, o, { workers })) n++;
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
   return n;
 }
 // تعطيل عامل التأكيد (مرض/إيقاف عن العمل): طلبياته غير المنجزة القابلة
@@ -805,11 +813,11 @@ function phoneProfileSignature(db) {
         +LENGTH(COALESCE(recipient_name,''))+LENGTH(COALESCE(sheet_product_name,''))
         +LENGTH(COALESCE(description,''))+LENGTH(COALESCE(company_created_at,''))),0) lens
       FROM company_shipments`).get();
-    const changes = db.prepare('SELECT total_changes() AS n').get().n;
+    // v431: total_changes خارج البصمة؛ كتابة مشتقة لا تبطل الكاش.
     let ledger = '';
     try { const l = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') maxu FROM phone_outcome_history`).get();
       ledger = `${l.n}|${l.maxu}`; } catch { /* الجدول يُنشأ عند أول مزامنة */ }
-    return [changes,o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens,ledger].join('|');
+    return [o.n,o.ids,o.maxu,o.lens,sh.n,sh.maxu,sh.lens,cs.n,cs.maxu,cs.lens,ledger].join('|');
   } catch { return ''; }
 }
 export function refreshPhoneProfiles(db, { workerId = null } = {}) {

@@ -185,6 +185,7 @@ const tenantBlobHashes = new Map();
 // workspace_db_pages وتُركَّب فوق الأساسية عند الفتح. آخر نسخة
 // محفوظة في الذاكرة للمقارنة صفحةً صفحة بلا قراءة الأساسية كل مرة.
 const tenantPersistedBuffers = new Map();
+const tenantPersistedChanges = new Map();
 function ensureWorkspaceRegistry() {
   mainDb.exec(`CREATE TABLE IF NOT EXISTS workspaces(
     id INTEGER PRIMARY KEY AUTOINCREMENT, owner_username TEXT NOT NULL UNIQUE,
@@ -276,6 +277,11 @@ function reconstructTenantBuffer(workspaceId) {
 }
 function persistActiveWorkspace() {
   if (activeWorkspaceId <= 1 || !tenantDb) return;
+  // v431: بلا أي تغيير منذ آخر حفظ لا checkpoint ولا قراءة ملف ولا هاش.
+  const persistedMark = tenantPersistedChanges.get(activeWorkspaceId);
+  if (persistedMark && persistedMark.db === tenantDb
+      && persistedMark.changes === totalChanges(tenantDb)
+      && tenantPersistedBuffers.has(activeWorkspaceId)) return;
   try { tenantDb.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* بلا WAL */ }
   const blob = readFileSync(tenantDbPath);
   ensureWorkspaceRegistry();
@@ -286,6 +292,7 @@ function persistActiveWorkspace() {
   const prev = tenantPersistedBuffers.get(id) || reconstructTenantBuffer(id);
   if (prev && prev.equals(blob)) {
     tenantPersistedBuffers.set(id, blob);
+    tenantPersistedChanges.set(id, { db: tenantDb, changes: totalChanges(tenantDb) });
     return; // لا تغيير: لا كتابة ولا مزامنة سجل من جديد
   }
   const changed = [];
@@ -322,6 +329,7 @@ function persistActiveWorkspace() {
     throw e;
   }
   tenantPersistedBuffers.set(id, blob);
+  tenantPersistedChanges.set(id, { db: tenantDb, changes: totalChanges(tenantDb) });
   tenantBlobHashes.set(id, createHash('sha256').update(blob).digest('hex'));
   syncRegistryUsersFromTenant();
 }
@@ -456,15 +464,15 @@ function subscriptionState() {
   const plan = SUBSCRIPTION_PLANS.find((p) => p.id === row?.plan || p.name === row?.plan) || null;
   const renewsAt = row?.renews_at || '';
   const expired = !!(renewsAt && Date.parse(renewsAt) <= Date.now());
-  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
+  const monthStartIsoValue = monthStartIso();
   let ordersThisMonth = 0, workers = 0;
   try { ordersThisMonth = Number(db.prepare(
-    'SELECT COUNT(*) n FROM orders WHERE created_at>=?').get(monthStart.toISOString())?.n || 0); } catch {}
+    'SELECT COUNT(*) n FROM orders WHERE created_at>=?').get(monthStartIsoValue)?.n || 0); } catch {}
   try { workers = Number(db.prepare(
     "SELECT COUNT(*) n FROM users WHERE role='confirmation' AND COALESCE(active,1)=1").get()?.n || 0); } catch {}
   const c = deliveryCredentials();
   const carriersLinked = (c.username && c.password ? 1 : 0)
-    + (getSetting(db, 'almayarUsername') && getSetting(db, 'almayarPasswordEnc') ? 1 : 0);
+    + (getSetting(db, 'almayarPasswordEnc') && getSetting(db, 'almayarVerified') === '1' ? 1 : 0);
   return {
     current: { plan: plan?.name || row?.plan || '', planId: plan?.id || '',
       status: expired ? 'expired' : (row?.status || 'pending'),
@@ -478,20 +486,54 @@ function subscriptionState() {
     whatsapp: '+213777651022',
   };
 }
-// حد الخطة على مساحة صاحبها وحدها، ولا بوابة تقفل العمل: بلا اشتراك
-// مفعّل أو في مساحة ميلود الأصلية لا منع إطلاقًا.
-function planLimitBlock(kind) {
-  if (activeWorkspaceId === 1) return '';
+// v431: حدود الباقات مطبقة كلها. بلا اشتراك مفعّل أو منتهٍ حد أدنى
+// أضيق من الأساسية (50 طلبية/عامل/شركة) لا بلا حدود، والمنع على
+// الزيادة وحدها: الموجود لا يُعطَّل ولا يُحذف ولا يُقفل العمل أبدًا.
+// مساحة ميلود (الأصلية أو مستأجر باسمه) بلا حدود دائمًا.
+const FREE_LIMITS = { ordersPerMonth: 50, workers: 1, carriers: 1 };
+function isPlatformOwnerWorkspace() {
+  if (activeWorkspaceId === 1) return true;
+  try {
+    const owner = String(workspaceOwnerUsername(activeWorkspaceId) || '').trim().toLowerCase();
+    const platformOwner = String(workspaceOwnerUsername(1) || '').trim().toLowerCase();
+    return !!owner && owner === platformOwner;
+  } catch { return false; }
+}
+function monthStartIso() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers',
+    year: 'numeric', month: '2-digit' }).formatToParts(new Date());
+  const y = parts.find((x) => x.type === 'year').value;
+  const m = parts.find((x) => x.type === 'month').value;
+  return new Date(`${y}-${m}-01T00:00:00+01:00`).toISOString();
+}
+function effectivePlanLimits() {
+  if (isPlatformOwnerWorkspace()) return null;
   const st = subscriptionState();
-  if (st.current.status !== 'active') return '';
   const plan = SUBSCRIPTION_PLANS.find((p) => p.id === st.current.planId);
-  if (!plan) return '';
-  if (kind === 'workers' && st.usage.workers >= plan.limits.workers)
-    return `وصلت حد باقة ${plan.name}: ${plan.limits.workers} عمال تأكيد. رقِّ الباقة من الاشتراكات لإضافة عامل آخر.`;
-  if (kind === 'carriers' && plan.limits.carriers != null
-      && st.usage.carriersLinked >= plan.limits.carriers)
-    return `وصلت حد باقة ${plan.name}: ${plan.limits.carriers} شركة توصيل مربوطة. رقِّ الباقة من الاشتراكات لربط شركة أخرى.`;
+  if (st.current.status === 'active' && plan)
+    return { limits: plan.limits, planName: plan.name, active: true, usage: st.usage };
+  return { limits: FREE_LIMITS, planName: '', active: false, usage: st.usage };
+}
+function planLimitBlock(kind) {
+  const eff = effectivePlanLimits();
+  if (!eff) return '';
+  const { limits, usage } = eff;
+  const tail = eff.active
+    ? `باقة ${eff.planName}. رقِّ الباقة من الاشتراكات`
+    : 'الحد المجاني. فعّل باقتك من الاشتراكات';
+  if (kind === 'workers' && usage.workers >= limits.workers)
+    return `وصلت حد ${tail} لإضافة عامل تأكيد آخر (${limits.workers}).`;
+  if (kind === 'carriers' && limits.carriers != null
+      && usage.carriersLinked >= limits.carriers)
+    return `وصلت حد ${tail} لربط شركة توصيل أخرى (${limits.carriers}).`;
+  if (kind === 'orders' && usage.ordersThisMonth >= limits.ordersPerMonth)
+    return `وصلت حد ${tail} لطلبيات هذا الشهر (${limits.ordersPerMonth}).`;
   return '';
+}
+// خيارات حد الطلبيات الشهرية لنقطة الإدخال الوحيدة upsertOrders.
+function planOrderOpts() {
+  const eff = effectivePlanLimits();
+  return eff ? { monthlyOrderLimit: eff.limits.ordersPerMonth, monthStartIso: monthStartIso() } : {};
 }
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const PUBLIC_BASE_DOMAIN = String(process.env.PUBLIC_BASE_DOMAIN || 'korvex-solution.vercel.app').toLowerCase();
@@ -636,10 +678,11 @@ function reopenDb(version = 0) {
 // والقراءات والمؤقّتات تقبل فحصًا عمره ثوانٍ فلا تتزاحم على القفل.
 let lastTursoSyncCheckAt = 0;
 async function syncDbFromTurso(maxAgeMs = 0) {
+  if (!tursoConfigured()) return null;
+  // v431: الفحص المهدّأ لا يفكك قاعدة المستأجر ولا يعيد بناءها.
+  if (maxAgeMs > 0 && Date.now() - lastTursoSyncCheckAt < maxAgeMs) return null;
   if (activeWorkspaceId > 1) { persistActiveWorkspace(); activateMainDb(); }
   ensureWorkspaceRegistry();
-  if (!tursoConfigured()) return null;
-  if (maxAgeMs > 0 && Date.now() - lastTursoSyncCheckAt < maxAgeMs) return null;
   lastTursoSyncCheckAt = Date.now();
   const result = await tursoSyncIfNewer(db, DB_PATH);
   if (result.dbClosed) reopenDb(result.version);
@@ -1744,16 +1787,19 @@ const visibleShipments = (user, rows, orders) => { if (!isConfirmation(user)) re
 const attachShipmentOrderLink = (rows, orders, localShipments) => {
   const byCode = new Map((localShipments || []).filter((x) => x.code && x.order_id).map((x) => [x.code, x.order_id]));
   const byId = new Map((orders || []).map((o) => [o.id, o]));
+  // v431: خريطة هاتف+منتج مرة واحدة بدل ترشيح كل الطلبيات لكل شحنة.
+  const byPhoneProduct = new Map();
+  for (const o of orders || []) {
+    const k = `${normalizePhone(o.phone)}|${o.product}`;
+    if (!byPhoneProduct.has(k)) byPhoneProduct.set(k, new Map());
+    byPhoneProduct.get(k).set(o.id, o);
+  }
+  for (const [k, m] of byPhoneProduct) byPhoneProduct.set(k, [...m.values()]);
   return (rows || []).map((x) => {
     let orderId = byCode.get(x.code) || Number(/^ORD-([1-9]\d*)$/.exec(String(x.ref_number || ''))?.[1] || 0) || null;
     if (!orderId && x.recipient_mobile && x.sheet_product_name) {
-      // هاتف+منتج وحيد لا لبس فيه فقط: بلا اسم منتج لا ربط،
-      // وتكرار صف الطلبية من JOIN الشحنات لا يصنع لبسًا وهميًا.
-      const phone = normalizePhone(x.recipient_mobile);
-      const cands = [...new Map((orders || [])
-        .filter((o) => normalizePhone(o.phone) === phone
-          && o.product === x.sheet_product_name)
-        .map((o) => [o.id, o])).values()];
+      const cands = byPhoneProduct.get(
+        `${normalizePhone(x.recipient_mobile)}|${x.sheet_product_name}`) || [];
       if (cands.length === 1) orderId = cands[0].id;
     }
     const order = orderId ? byId.get(orderId) : null;
@@ -1923,6 +1969,15 @@ async function almayarRequest(pathname, { method = 'GET', body, idempotencyKey }
   }
   return data?.data ?? data;
 }
+// v431: مبلغ التحصيل هو مجموع الطلبية حرفيًا دائمًا عند كل شركة،
+// لا إعادة حساب سعر+شحن ولا رسم منطقة بديلًا عن delevery المتفق.
+function collectionTotal(order) {
+  const total = Number(order?.total);
+  if (!Number.isFinite(total) || total <= 0) {
+    throw httpError(400, `الطلب ${order?.id}: مجموع الطلبية غير معروف أو صفر — لم تُرفع حتى لا يُحصَّل مبلغ مخترع`);
+  }
+  return Math.round(total * 100) / 100;
+}
 async function shipOrderAlmayar(order, params, actor) {
   if (!isConfirmedStatus(order.status)) {
     throw httpError(409, `الطلب ${order.id} غير مؤكد (حالته: ${order.status || 'بدون حالة'})`);
@@ -1942,13 +1997,7 @@ async function shipOrderAlmayar(order, params, actor) {
   const shippingFee = order.delevery !== null && order.delevery !== undefined && order.delevery !== ''
     ? Number(order.delevery)
     : (Number.isFinite(Number(resolvedZone.subzone.fee)) ? Number(resolvedZone.subzone.fee) : null);
-  const productPrice = order.price !== null && order.price !== undefined && order.price !== ''
-    ? Math.max(0, Number(order.price))
-    : (shippingFee === null ? null : Math.max(0, (Number(order.total) || 0) - shippingFee));
-  if (productPrice === null || !Number.isFinite(productPrice)) {
-    throw httpError(400, `الطلب ${order.id}: سعر المنتج أو شحن المنطقة غير معروف`);
-  }
-  const finalPrice = productPrice + (shippingFee || 0);
+  const finalPrice = collectionTotal(order);
   const cities = await almayarRequest('/cities');
   const cityList = Array.isArray(cities) ? cities : (cities?.items || []);
   const city = cityList.find((c) => normalizeArName(c.name) === normalizeArName(zoneName))
@@ -2213,19 +2262,11 @@ async function shipOrder(order, params, actor) {
   const recipientCandidates = recipientZoneCandidates(order, params, resolvedZone);
   // تكلفة شحن المنطقة لكل زوج مرشح: رسم الفرعية في قائمة أسعار العميل،
   // والشحن المجاني (delevery=0 أو freeShipping) يبقى صفرًا كما هو.
-  const shippingCostFor = (cand) => {
-    if (params.freeShipping || deliveryFee === 0) return 0;
-    const fee = Number(cand?.subzone?.fee);
-    return Number.isFinite(fee) && fee >= 0 ? fee : deliveryFee;
-  };
-  const finalPriceFor = (cand) => {
-    const cost = shippingCostFor(cand);
-    return cost === null || cost === undefined || !Number.isFinite(Number(cost))
-      ? null : Math.round((productPrice + Number(cost)) * 100) / 100;
-  };
-  if (finalPriceFor(resolvedZone) === null) {
-    throw httpError(400, `الطلب ${order.id}: تكلفة شحن المنطقة غير معروفة — حدّد المنطقة الفرعية من قائمة أسعار العميل أولًا`);
-  }
+  // v431: التحصيل = مجموع الطلبية حرفيًا مهما كان مرشح المنطقة،
+  // وfreeShipping ملاحظة فقط لا يغير المبلغ (المجاني delevery=0 في المجموع).
+  const finalPrice = collectionTotal(order);
+  const shippingCostFor = () => (deliveryFee === null ? null : deliveryFee);
+  const finalPriceFor = () => finalPrice;
   // v309: قائمة أسعار العميل مربوطة بالخدمة؛ خدمة 1 المفروضة قد لا
   // تكون خدمة الحساب النشطة فترفض الشركة كل منطقة. خدمات الحساب
   // النشطة مرشحة عند رفض منطقة صريح (قبل الإنشاء، لا تكرار).
@@ -3524,7 +3565,7 @@ function applyChannelRows(channel, rows, actor = 'auto') {
     .get(channel.id)?.baseline_done;
   const orders = channelRowsToOrders(rows, channel);
   const changesBefore = totalChanges(db);
-  const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true });
+  const result = upsertOrders(db, orders, { source: 'channel', actor, insertOnly: true, ...planOrderOpts() });
   // لا جديد ولا تأكيد ولا أي كتابة طلبية: التغيير الوحيد ختم آخر
   // سحب، فلا نسخ كامل للقاعدة إلى Turso قبل الرد ولا إفراغ كاش
   // bootstrap — هذا وحده كان يضيف ثواني لكل ضغطة تحديث بلا جديد.
@@ -4152,7 +4193,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 430 });
+      return sendJson(res, 200, { ok: true, version: 431 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4313,7 +4354,9 @@ const server = createServer(async (req, res) => {
     // التالي يعيد الإدخال)؛ الفحص القسري كان رحلة شبكة قبل كل ضغطة.
     else if (path === '/api/sync/sheet' || path === '/api/shipments/refresh') await syncDbFromTurso(30000);
     else await syncDbFromTurso();
-    activateMainDb(); ensureWorkspaceRegistry();
+    // v431: لا تفكيك لقاعدة المستأجر في كل طلب؛ السجل يُقرأ من
+    // mainDb مباشرة، والتبديل يحدث فقط عند اختلاف المساحة.
+    ensureWorkspaceRegistry();
     const registryUser = sessionUserFromRequest(mainDb, req);
     requestWorkspaceId = Number(registryUser?.workspaceId) || 1;
     // v404: ليبيا فقط؛ أي مساحة فرعية قديمة ترجع لمساحة صاحبها الأصلية
@@ -4326,6 +4369,12 @@ const server = createServer(async (req, res) => {
     let sessionUser = registryUser;
     if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
       activateWorkspace(requestWorkspaceId);
+    } else if (activeWorkspaceId > 1
+        && (requestWorkspaceId <= 1 || path === '/api/login'
+          || path === '/api/signup' || path === '/api/signup/username-check')) {
+      activateMainDb();
+    }
+    if (requestWorkspaceId > 1 && path !== '/api/login' && path !== '/api/signup' && path !== '/api/signup/username-check') {
       const tenantRow = db.prepare('SELECT id, username, role, active FROM users WHERE lower(username)=lower(?)').get(registryUser.username);
       sessionUser = tenantRow && tenantRow.active ? { id: tenantRow.id, username: tenantRow.username, role: tenantRow.role, active: !!tenantRow.active, workspaceId: requestWorkspaceId } : null;
     }
@@ -4338,16 +4387,23 @@ const server = createServer(async (req, res) => {
     // إلى Turso ولا يفرّغ كاش bootstrap قبل الرد؛ الختم وحده إن ضاع
     // بموت النسخة يعني سحبًا مستحقًا أبكر، لا ضياع بيانات أبدًا.
     let metadataOnlyChange = false;
+    // v431: تعديل تحقق المعالج نفسه من بقائه بعد النسخ الدائم؛
+    // لا نسخ ثانٍ في نهاية الرد إن لم يتغير شيء بعده، فلا تعارض
+    // متأخر يمحو منتجًا قيل عنه «حُفظ».
+    let durableAtChanges = null, durableAtMainChanges = null;
     const end = res.end.bind(res);
     res.end = (...args) => {
       if (ended) return res;
       ended = true;
       (async () => {
         try {
-          if (path !== '/api/presence' && path !== '/api/login' && path !== '/api/logout' && !metadataOnlyChange && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
+          const alreadyDurable = durableAtChanges !== null
+            && totalChanges(db) === durableAtChanges
+            && totalChanges(mainDb) === durableAtMainChanges;
+          if (path !== '/api/presence' && path !== '/api/login' && path !== '/api/logout' && !metadataOnlyChange && !alreadyDurable && (totalChanges(db) !== changesAtStart || totalChanges(mainDb) !== mainChangesAtStart)) {
             // أي تعديل فعلي يفرّغ كاش bootstrap قبل خروج الرد، فلا
             // يقدّم الطلب التالي بيانات قبل التعديل مهما كان مصدره.
-            invalidateBootstrapCache();
+            invalidateBootstrapCache(requestWorkspaceId);
             bumpDbVersion(db);
             await backupDb();
           }
@@ -4619,30 +4675,39 @@ const server = createServer(async (req, res) => {
         sheetLinked: getSetting(db, 'storeSheetDisabled') !== '1'
           && !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
           || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
-        stats: (() => {
-          const agg = db.prepare(`SELECT COUNT(*) AS n,
-            COALESCE(SUM(total),0) AS revenue,
-            SUM(CASE WHEN substr(created_at,1,10)=date('now') THEN 1 ELSE 0 END) AS today
-            FROM orders WHERE source='store'`).get() || {};
-          const n = Number(agg.n || 0);
+        // v431: مبيعات المتجر بلا ملغاة — الملغاة لا تدخل المبيعات
+        // ولا العدد ولا المتوسط ولا اليومي ولا الأكثر طلبًا، وتبقى
+        // ظاهرة في أحدث الطلبيات بحالتها للمراجعة.
+        ...(() => {
+          const rows = db.prepare(`SELECT product, total, status, created_at
+            FROM orders WHERE source='store'`).all()
+            .filter((o) => !isCancelledStatus(o.status));
+          const today = new Date().toISOString().slice(0, 10);
+          const revenue = rows.reduce((a, o) => a + (Number(o.total) || 0), 0);
+          const daily = new Map(), top = new Map();
+          for (const o of rows) {
+            const day = String(o.created_at || '').slice(0, 10);
+            if (day) daily.set(day, (daily.get(day) || 0) + 1);
+            const t = top.get(o.product) || { product: o.product, orders: 0, revenue: 0 };
+            t.orders++; t.revenue += Number(o.total) || 0; top.set(o.product, t);
+          }
           return {
-            products: data.products.length,
-            activeProducts: data.products.filter((x) => x.active).length,
-            categories: data.categories.length,
-            storeOrders: n,
-            ordersToday: Number(agg.today || 0),
-            revenue: Number(agg.revenue || 0),
-            avgOrder: n ? Math.round(Number(agg.revenue || 0) / n) : 0,
+            stats: {
+              products: data.products.length,
+              activeProducts: data.products.filter((x) => x.active).length,
+              categories: data.categories.length,
+              storeOrders: rows.length,
+              ordersToday: rows.filter((o) => String(o.created_at || '').slice(0, 10) === today).length,
+              revenue,
+              avgOrder: rows.length ? Math.round(revenue / rows.length) : 0,
+            },
+            dailyOrders: [...daily.entries()].sort().map(([day, n]) => ({ day, n })),
+            topProducts: [...top.values()].sort((a, b) => b.orders - a.orders).slice(0, 5),
           };
         })(),
-        dailyOrders: db.prepare(`SELECT substr(created_at,1,10) AS day, COUNT(*) AS n
-          FROM orders WHERE source='store' GROUP BY day ORDER BY day`).all(),
         recentOrders: db.prepare(`SELECT id, customer_name, phone, product,
           quantity, wilaya, commune, total, status, created_at
-          FROM orders WHERE source='store' ORDER BY id DESC LIMIT 50`).all(),
-        topProducts: db.prepare(`SELECT product, COUNT(*) AS orders,
-          COALESCE(SUM(total),0) AS revenue FROM orders WHERE source='store'
-          GROUP BY product ORDER BY orders DESC LIMIT 5`).all() });
+          FROM orders WHERE source='store' ORDER BY id DESC LIMIT 50`).all() });
     }
     if (path === '/api/store/shipping' && req.method === 'PUT') {
       if (!need('admin')) return;
@@ -4742,10 +4807,37 @@ const server = createServer(async (req, res) => {
       }
       return sendJson(res, 200, storeData(db, getSetting));
     }
+    // v431: منتج لوحة المتجر لا يُقال عنه حُفظ إلا بعد نسخه إلى
+    // القاعدة الدائمة والتحقق من بقائه؛ إن استُعيدت نسخة أحدث
+    // ومحته أُعيد تطبيقه مرة، وإن تعذر الحفظ رُد خطأ واضح لا نجاح وهمي.
+    const saveProductDurable = async (apply, verify) => {
+      let product = apply();
+      if (!tursoConfigured()) return product;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const wsId = requestWorkspaceId;
+        const result = await backupDb();
+        activateWorkspace(wsId);
+        ensureStoreTables(db);
+        const still = verify(product);
+        if (result?.ok && result.action !== 'restored' && still) {
+          durableAtChanges = totalChanges(db);
+          durableAtMainChanges = totalChanges(mainDb);
+          return product;
+        }
+        if (attempt === 0 && !still) { product = apply(); continue; }
+        if (attempt === 0 && !result?.ok) continue;
+        return null;
+      }
+      return null;
+    };
     if (path === '/api/store/products' && req.method === 'POST') {
       if (!need('admin')) return;
       seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
-      const product = saveStoreProduct(db, body);
+      const product = await saveProductDurable(
+        () => saveStoreProduct(db, body),
+        (saved) => !!db.prepare('SELECT id FROM store_products WHERE code=?')
+          .get(saved?.code));
+      if (!product) return fail(res, 503, 'تعذر حفظ المنتج في قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
       logAudit(user, 'إنشاء منتج متجر', 'store-product', product.code, product.name);
       return sendJson(res, 201, { product, ...storeData(db, getSetting) });
     }
@@ -4755,11 +4847,18 @@ const server = createServer(async (req, res) => {
       ensureStoreTables(db);
       const id = Number(storeProdMatch[1]);
       if (req.method === 'DELETE') {
-        db.prepare('DELETE FROM store_product_images WHERE product_id=?').run(id);
-        db.prepare('DELETE FROM store_products WHERE id=?').run(id);
+        const gone = await saveProductDurable(() => {
+          db.prepare('DELETE FROM store_product_images WHERE product_id=?').run(id);
+          db.prepare('DELETE FROM store_products WHERE id=?').run(id);
+          return true;
+        }, () => !db.prepare('SELECT id FROM store_products WHERE id=?').get(id));
+        if (!gone) return fail(res, 503, 'تعذر حذف المنتج من قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
         return sendJson(res, 200, storeData(db, getSetting));
       }
-      const product = saveStoreProduct(db, body, id);
+      const product = await saveProductDurable(
+        () => saveStoreProduct(db, body, id),
+        () => !!db.prepare('SELECT id FROM store_products WHERE id=?').get(id));
+      if (!product) return fail(res, 503, 'تعذر حفظ المنتج في قاعدة البيانات الآن، أعد المحاولة بعد لحظات');
       return sendJson(res, 200, { product, ...storeData(db, getSetting) });
     }
     // واجهة الزبائن العامة: بلا تسجيل دخول، بيانات المتجر النشطة
@@ -4826,12 +4925,38 @@ const server = createServer(async (req, res) => {
           ? `${product.bundleName || 'عرض الباندل'} (${quantity} قطع بـ ${itemsPrice} دل)` : '';
         const orderName = bundle ? `${product.name} — ${bundleLabel}`
           : cross ? `${product.name} + ${cross.name}` : product.name;
-        if (prot.storeProtectDuplicate !== '0') {
-          const dup = db.prepare(`SELECT id FROM orders WHERE source='store'
-            AND phone=? AND product=? AND created_at >= datetime('now','-1 day')
-            ORDER BY id DESC LIMIT 1`).get(phone, orderName);
-          if (dup) return fail(res, 409, 'طلبك مسجل من قبل بنفس الرقم والمنتج، سنتصل بك للتأكيد');
+        // v431: حد طلبيات الباقة قبل أي توجيه، برسالة عامة للزبون
+        // لا تكشف باقة البائع.
+        if (planLimitBlock('orders')) {
+          return fail(res, 503, 'المتجر غير متاح لاستقبال طلبيات جديدة الآن، يرجى المحاولة لاحقًا');
         }
+        // v431: منع التكرار من الخادم بسجل حارس ذري بنفس الرقم وكود
+        // المنتج، يعمل في مسار الشيت والمنصة معًا (طلب الشيت لا يدخل
+        // orders أصلًا فكان الفحص القديم لا يراه أبدًا)، و24 ساعة
+        // حرفية بمعامل ISO، والمطالبة قبل الإرسال فلا سباق متوازٍ.
+        let guardClaim = null;
+        if (prot.storeProtectDuplicate !== '0') {
+          ensureStoreTables(db);
+          const phoneKey = phone.replace(/\D/g, '').slice(-9);
+          const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+          const claimedAt = nowDate.toISOString();
+          const info = db.prepare(`INSERT INTO store_order_guard(phone_key, product_code, claimed_at)
+            VALUES(?,?,?) ON CONFLICT(phone_key, product_code)
+            DO UPDATE SET claimed_at=excluded.claimed_at, route='', order_id=NULL
+            WHERE store_order_guard.claimed_at <= ?`)
+            .run(phoneKey, product.code, claimedAt, cutoff);
+          if (!info.changes) {
+            return fail(res, 409, 'طلبك مسجل من قبل بنفس الرقم والمنتج، سنتصل بك للتأكيد');
+          }
+          guardClaim = { phoneKey, code: product.code, claimedAt };
+        }
+        const releaseGuard = () => {
+          if (!guardClaim) return;
+          try { db.prepare(`DELETE FROM store_order_guard
+            WHERE phone_key=? AND product_code=? AND claimed_at=?`)
+            .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt); } catch { /* */ }
+          guardClaim = null;
+        };
         // v424 توجيه الشيت بأمر ميلود: شيت مربوط = الطلب للشيت فقط
         // ولا يمر إلى KORVEX، وبلا شيت = للمنصة مباشرة افتراضيًا.
         const sheetUrl = getSetting(db, 'storeSheetDisabled') === '1' ? ''
@@ -4856,9 +4981,13 @@ const server = createServer(async (req, res) => {
                 subzone_name: subzone.name,
               }, deliveryZonesStatic.zones || []);
           } catch (e) {
+            releaseGuard();
             console.warn('تعذر إرسال طلب المتجر للشيت:', e.message);
             return fail(res, 502, 'تعذر إرسال الطلب، يرجى المحاولة مرة أخرى');
           }
+          if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='sheet'
+            WHERE phone_key=? AND product_code=? AND claimed_at=?`)
+            .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
           return sendJson(res, 201, { ok: true, success: true, orderId: null,
             routed: 'sheet', total: itemsPrice + fee, delevery: fee });
         }
@@ -4874,8 +5003,12 @@ const server = createServer(async (req, res) => {
           total: itemsPrice + fee, status: '', calls: '',
           notes: bundle ? bundleLabel : '', signals: '',
           channel_id: null, channel_name: 'المتجر',
-        }], { source: 'store', actor: 'storefront' });
+        }], { source: 'store', actor: 'storefront', ...planOrderOpts() });
         const orderId = result.insertedIds?.[0] || null;
+        if (!orderId) releaseGuard();
+        else if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='platform', order_id=?
+          WHERE phone_key=? AND product_code=? AND claimed_at=?`)
+          .run(orderId, guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
         if (orderId) {
           try {
             db.prepare(`UPDATE orders SET zone_id=?, subzone_id=?,
@@ -4890,6 +5023,9 @@ const server = createServer(async (req, res) => {
             url: '/orders', entity: 'order', entityId: orderId,
             dedupeKey: `store-order:${orderId}` });
           // بلا شيت مربوط: الطلب دخل المنصة مباشرة كما أمر ميلود.
+        }
+        if (result.planSkipped) {
+          return fail(res, 503, 'المتجر غير متاح لاستقبال طلبيات جديدة الآن، يرجى المحاولة لاحقًا');
         }
         return sendJson(res, 201, { ok: true, success: true, orderId,
           total: itemsPrice + fee, delevery: fee });
@@ -6434,7 +6570,7 @@ const server = createServer(async (req, res) => {
       } finally { await reacquireDbLock(30000); }
       const orders = rows.slice(1).map((r, i) => rowToOrder(r, i + 2)).filter((o) => o.date_raw || o.phone);
       const changesBeforeUpsert = totalChanges(db);
-      const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true });
+      const result = upsertOrders(db, orders, { source: 'sheet', actor: user, insertOnly: true, ...planOrderOpts() });
       if (totalChanges(db) === changesBeforeUpsert) metadataOnlyChange = true;
       // v420: أول سحب لربط الشيت المباشر خط أساس صامت، وبصمة
       // الربط (معرف/رابط/ورقة) تغييرها يعيد خط الأساس. ربط مسحوب
@@ -6462,20 +6598,20 @@ const server = createServer(async (req, res) => {
       if (user.role === 'admin') {
         const { orders, rejected } = parseExternalOrdersCsv(body.csv);
         const result = upsertOrders(db, orders,
-          { source: 'csv', actor: user, insertOnly: true });
+          { source: 'csv', actor: user, insertOnly: true, ...planOrderOpts() });
         const rejectedText = rejected.length
           ? `، رُفض ${rejected.length} صف غير مطابق (${rejected.map((x) => `صف ${x.row}: ${x.reason}`).join('؛ ')})`
           : '';
         const deletedText = result.deletedSkipped
           ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '';
         return sendJson(res, 200, { ...result, rejected,
-          message: `استيراد خارجي: ${result.inserted} جديد، ${result.duplicateSkipped} مكرر هاتف+منتج لم يدخل، الموجود لم يتغير${deletedText}${rejectedText}` });
+          message: `استيراد خارجي: ${result.inserted} جديد، ${result.duplicateSkipped} مكرر هاتف+منتج لم يدخل، الموجود لم يتغير${result.planSkipped ? `، ${result.planSkipped} تجاوز حد طلبيات الباقة الشهري لم يدخل` : ''}${deletedText}${rejectedText}` });
       }
       const orders = csvToOrders(body.csv).filter((o) => o.date_raw || o.phone);
       // قاعدة البيانات مصدر الحقيقة للكل: الاستيراد إدخال أول مرة فقط،
       // فلا يعدّل عاملٌ بملفٍ طلبيات موجودة (له أو لغيره) ولا حالاتها.
-      const result = upsertOrders(db, orders, { source: 'csv', actor: user, insertOnly: true });
-      return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد فقط، والموجود لم يتغير` });
+      const result = upsertOrders(db, orders, { source: 'csv', actor: user, insertOnly: true, ...planOrderOpts() });
+      return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد فقط، والموجود لم يتغير${result.planSkipped ? `، ${result.planSkipped} تجاوز حد طلبيات الباقة الشهري لم يدخل` : ''}` });
     }
     if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
       if (!need('read')) return;
@@ -6827,7 +6963,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 430,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 431,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
@@ -7028,6 +7164,13 @@ const server = createServer(async (req, res) => {
         }
         compensationPlan = { type, basis, amount, currency: String(c.currency || 'LYD').slice(0,10) };
       }
+      // v431: إعادة تفعيل عامل أو تحويل مدير لعامل تأكيد زيادة تخضع
+      // لحد الباقة، وتعديل عامل نشط أصلًا يبقى مسموحًا فوق الحد.
+      if (role === 'confirmation' && active
+          && !(target.role === 'confirmation' && target.active)) {
+        const block = planLimitBlock('workers');
+        if (block) return fail(res, 403, block);
+      }
       if (body.fullName !== undefined) {
         db.prepare('UPDATE users SET full_name=? WHERE id=?').run(cleanFullName(body.fullName), target.id);
       }
@@ -7184,11 +7327,26 @@ const server = createServer(async (req, res) => {
             && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(body.almayarEndpoint.trim()))) {
         return fail(res, 400, 'رابط المعيار يجب أن يبدأ بـ https://');
       }
-      // حد شركات الخطة على مساحة صاحبها وحدها عند ربط شركة جديدة
-      if ((body.almayarUsername || body.almayarPassword)
-          && !getSetting(db, 'almayarPasswordEnc')) {
-        const block = planLimitBlock('carriers');
-        if (block) return fail(res, 403, block);
+      // v431: حد الشركات على انتقال مجموعة المربوطة بأي ترتيب:
+      // الفرسان ثم المعيار أو العكس أو الاثنان في طلب واحد، وتدوير
+      // بيانات شركة مربوطة أصلًا مسموح عند الحد وفوقه.
+      {
+        const creds = deliveryCredentials();
+        const forsanBefore = !!(creds.username && creds.password);
+        const almayarBefore = !!(getSetting(db, 'almayarPasswordEnc')
+          && getSetting(db, 'almayarVerified') === '1');
+        const forsanAfter = forsanBefore
+          || !!((body.accuratessUsername || creds.username) && body.accuratessPassword);
+        const almayarAfter = almayarBefore || !!body.almayarPassword;
+        const before = (forsanBefore ? 1 : 0) + (almayarBefore ? 1 : 0);
+        const after = (forsanAfter ? 1 : 0) + (almayarAfter ? 1 : 0);
+        if (after > before) {
+          const eff = effectivePlanLimits();
+          if (eff && eff.limits.carriers != null && after > eff.limits.carriers) {
+            return fail(res, 403, planLimitBlock('carriers')
+              || `وصلت حد شركات التوصيل المربوطة (${eff.limits.carriers}). رقِّ الباقة من الاشتراكات لربط شركة أخرى.`);
+          }
+        }
       }
       if (body.productWeights !== undefined) {
         if (!isPlainObject(body.productWeights)) return fail(res, 400, 'productWeights يجب أن تكون كائنًا');

@@ -45,7 +45,11 @@ export function ensureStoreTables(db) {
     kind TEXT NOT NULL DEFAULT 'gallery', sort_order INTEGER NOT NULL DEFAULT 0,
     image TEXT NOT NULL, created_at TEXT);
   CREATE TABLE IF NOT EXISTS store_zone_fees(
-    zone_id INTEGER PRIMARY KEY, fee REAL NOT NULL, updated_at TEXT);`);
+    zone_id INTEGER PRIMARY KEY, fee REAL NOT NULL, updated_at TEXT);
+  CREATE TABLE IF NOT EXISTS store_order_guard(
+    phone_key TEXT NOT NULL, product_code TEXT NOT NULL,
+    claimed_at TEXT NOT NULL, route TEXT DEFAULT '', order_id INTEGER,
+    PRIMARY KEY(phone_key, product_code));`);
   // v422: أعمدة الباندل على قواعد موجودة بلا مساس بالبيانات.
   const cols = new Set(db.prepare('PRAGMA table_info(store_products)').all().map((c) => c.name));
   for (const [name, ddl] of [
@@ -109,7 +113,7 @@ export function storeSettings(db, getSetting) {
   if (!out.storeDeliveryOffice) out.storeDeliveryOffice = '0';
   if (!STORE_TEMPLATES.includes(out.storeTemplate)) out.storeTemplate = 'general';
   for (const k of STORE_PROTECTION_KEYS) {
-    if (!out[k]) out[k] = k === 'storeProtectDuplicate' ? '0' : '1';
+    if (!out[k]) out[k] = '1'; // v431: كل الحماية مفعلة افتراضيًا ومنها منع التكرار
   }
   return out;
 }

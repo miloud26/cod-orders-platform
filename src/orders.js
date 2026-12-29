@@ -972,10 +972,21 @@ export function isTestCustomerName(name) {
 // CSV اليدوي لغير المدير يحدّث بيانات الموجودة لكنه لا يغيّر حالتها
 // أبدًا؛ واستيراد المدير الخارجي insertOnly كسحب الشيت حرفيًا:
 // الموجود (هاتف+منتج) لا يُلمس إطلاقًا ولا تتغير حالته.
-export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false } = {}) {
+export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertOnly = false, monthlyOrderLimit = null, monthStartIso = null } = {}) {
   ensureDeletedOrdersTable(db);
   const sheetPull = insertOnly || source === 'sheet' || source === 'channel';
-  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0, testSkipped = 0;
+  let inserted = 0, updated = 0, statusChanged = 0, skipped = 0, deletedSkipped = 0, duplicateSkipped = 0, testSkipped = 0, planSkipped = 0;
+  // v431: حد الباقة الشهري عند نقطة الإدخال الوحيدة؛ الإدخال الحقيقي
+  // وحده يستهلك، والمكرر/الموجود لا يُمنع ولا يستهلك، والزائد يُتخطى
+  // بلا شاهد حذف فيدخل بعد الترقية أو الشهر التالي عند السحب التالي.
+  let planRemaining = null;
+  if (monthlyOrderLimit != null && monthStartIso) {
+    try {
+      const used = Number(db.prepare('SELECT COUNT(*) n FROM orders WHERE created_at>=?')
+        .get(monthStartIso)?.n || 0);
+      planRemaining = Math.max(0, monthlyOrderLimit - used);
+    } catch { planRemaining = null; }
+  }
   const insertedIds = [];
   const statusChangedIds = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
@@ -1158,6 +1169,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           continue;
         }
       }
+      if (planRemaining !== null && planRemaining <= 0) { planSkipped++; skipped++; continue; }
       // v419: created_at لحظة دخول النظام، وهي بديل confirmed_at
       // الوحيد عند غيابه؛ يوم الشيت day لا يُحسب به تأكيد أبدًا.
       const enteredAt = nowIso();
@@ -1185,12 +1197,13 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       }
       insertedIds.push(newId);
       inserted++;
+      if (planRemaining !== null) planRemaining--;
     }
     for (const id of insertedIds) assignOrder(db, db.prepare('SELECT * FROM orders WHERE id=?').get(id));
     if (insertedIds.length || statusChanged) refreshPhoneProfiles(db);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, statusChanged, insertedIds, statusChangedIds, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, planSkipped, statusChanged, insertedIds, statusChangedIds, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

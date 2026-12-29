@@ -12,7 +12,7 @@ ok(app.includes('>عرض المتجر</a>'), 'زر عرض المتجر باقٍ 
 ok(!app.includes('${a(location.host+i)}'), 'رابط المتجر محذوف من الشريط والسايد بار');
 ok(app.includes('data-store-period') && app.includes('storePerfPeriod')
   && app.includes('dailyOrders'), 'فلتر فترة الأداء مربوط بالبيانات اليومية');
-ok(server.includes('dailyOrders') && server.includes("source='store' GROUP BY day"),
+ok(server.includes('dailyOrders') && server.includes("isCancelledStatus(o.status)"),
   'الخادم يرجع طلبات المتجر يومًا بيوم');
-ok(server.includes('version: 421'), 'النسخة 421');
+ok(/version: (42[1-9]|43\d)/.test(server), 'النسخة 421 فأحدث');
 console.log(`store-home-clean-421: ${n}/${n}`);
