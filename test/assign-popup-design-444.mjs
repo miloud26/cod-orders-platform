@@ -1,0 +1,11 @@
+import { readFileSync } from 'node:fs';
+const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
+const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+let n = 0; const ok = (c, m) => { if (!c) throw new Error(m); n++; };
+ok(server.includes('version: 444'), 'version 444');
+ok(app.includes('assign-opt-avatar'), 'avatar initial in popup option');
+ok(app.includes('assign-list-head'), 'popup head kept');
+ok(app.includes('korvexWorkerNameOnly(o, t)'), 'name only trigger kept');
+for (const s of ['.assign-list-head{padding:12px 16px', '#031A38', '#FE5905', '.assign-opt-avatar{', '.assign-opt-check{flex:none;width:22px', 'body.dark .assign-list{', 'prefers-reduced-motion']) ok(css.includes(s), 'css ' + s);
+console.log(`assign-popup-design-444 ${n}/${n}`);
