@@ -16,8 +16,8 @@ const vercel = JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8'));
 const navStore = app.indexOf("view: 'store', icon: 'store'");
 const navOverview = app.indexOf("view: 'overview'", navStore);
 ok(navStore > 0 && navOverview > navStore, 'تاب المتجر فوق نظرة عامة في الجانب');
-ok(app.includes("renderStore") && app.includes('عرض مباشر للمتجر'),
-  'واجهة تحكم المتجر وزر عرض مباشر');
+ok(app.includes("renderStore") && app.includes('عرض المتجر') && !app.includes('عرض مباشر للمتجر'),
+  'واجهة تحكم المتجر وزر عرض المتجر بلا عرض مباشر');
 const cronWf = readFileSync(join(ROOT, '.github/workflows/korvex-cron.yml'), 'utf8');
 ok(cronWf.includes('/api/cron/tick') && vercel.crons?.[0]?.path === '/api/cron/tick'
   && vercel.rewrites.some((r) => r.source === '/store')

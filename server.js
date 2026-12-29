@@ -4152,7 +4152,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 420 });
+      return sendJson(res, 200, { ok: true, version: 421 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -4624,6 +4624,8 @@ const server = createServer(async (req, res) => {
             avgOrder: n ? Math.round(Number(agg.revenue || 0) / n) : 0,
           };
         })(),
+        dailyOrders: db.prepare(`SELECT substr(created_at,1,10) AS day, COUNT(*) AS n
+          FROM orders WHERE source='store' GROUP BY day ORDER BY day`).all(),
         recentOrders: db.prepare(`SELECT id, customer_name, phone, product,
           quantity, wilaya, commune, total, status, created_at
           FROM orders WHERE source='store' ORDER BY id DESC LIMIT 50`).all(),
@@ -6717,7 +6719,7 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 420,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 421,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

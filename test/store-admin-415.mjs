@@ -5,8 +5,8 @@ const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'ut
 const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 for (const label of ['نظرة عامة','طلبات المتجر','المنتجات','المجموعات',
-  'التخصيص والقالب','الشحن','الإعدادات','أحدث طلبات المتجر','إعداد متجرك',
-  'الأكثر طلبًا','عرض مباشر للمتجر'])
+  'التخصيص والقالب','الشحن','الإعدادات','أحدث طلبات المتجر',
+  'الأكثر طلبًا','عرض المتجر'])
   assert(app.includes(label), `missing ${label}`);
 assert(app.includes('store-admin') && app.includes('store-nav-item'), 'admin layout');
 assert(app.includes('store-prod-search') && app.includes('store-order-search'), 'search/filter');

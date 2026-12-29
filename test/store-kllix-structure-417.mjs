@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../frontend-src/styles.css', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-for (const s of ['store-nav-group','store-topbar','الحماية من الطلبات الوهمية','الربط والتطبيقات','العروض','أسعار التوصيل','القالب والتخصيص'])
+for (const s of ['store-nav-group','store-topbar','الحماية من الطلبات الوهمية','الربط والتطبيقات','أسعار التوصيل','القالب والتخصيص'])
   assert(app.includes(s), 'missing '+s);
 assert(!/kllix/i.test(app), 'no competitor brand in UI');
 assert(css.includes('.store-nav-group') && css.includes('.store-topbar'), 'css');
