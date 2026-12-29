@@ -4346,7 +4346,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 434 });
+      return sendJson(res, 200, { ok: true, version: 435 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5827,14 +5827,13 @@ const server = createServer(async (req, res) => {
                 confirmed_at=CASE WHEN ? THEN COALESCE(confirmed_at, ?) WHEN ? THEN NULL ELSE confirmed_at END,
                 confirmed_by_id=CASE WHEN ? THEN NULL ELSE confirmed_by_id END,
                 cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
-                hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+                hidden_from_table=hidden_from_table,
                 updated_at=? WHERE id=?`)
                 .run(target,
                   isConfirmedStatus(target) && !isConfirmedStatus(current.status) ? 1 : 0, at,
                   !isConfirmedStatus(target) && isConfirmedStatus(current.status) ? 1 : 0,
                   !isConfirmedStatus(target) && isConfirmedStatus(current.status) ? 1 : 0,
                   isCancelledStatus(target) ? 1 : 0, at,
-                  (!isCancelledStatus(target) && isCancelledStatus(current.status)) ? 1 : 0,
                   at, o.id);
               addEvent(db, o.id, { type: 'status', from: current.status || '', to: target,
                 source: 'restore', actor: user, note: `استرجاع حالات من جيل ${gen}` });
@@ -6010,7 +6009,7 @@ const server = createServer(async (req, res) => {
       // مفتاح الكاش إصدار القاعدة + العدّادات وأي تعديل يفرّغه، فلا
       // حاجة لانتهاء 20 ثانية كان يجعل كل رفراش بعدها يعيد بناء
       // bootstrap كاملًا (~نصف ثانية) رغم أن البيانات لم تتغير.
-      if (bootHit && Date.now() - bootHit.at < 60000) {
+      if (bootHit && Date.now() - bootHit.at < 300000) { // v435: المفتاح إصدار+عدّادات+يوم، فلا إعادة بناء كل دقيقة بلا تغيير؛ تنبيهات الوقت تصل بالنبضة
         // الرد المضغوط نفسه من الكاش: لا أتمتة ولا صيانة ولا
         // JSON.stringify ولا gzip من جديد (الأتمتة لها مؤقّتها كل دقيقة)
         const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
@@ -6449,14 +6448,14 @@ const server = createServer(async (req, res) => {
           cancelled_at=CASE WHEN ? THEN ? ELSE NULL END,
           manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
           deferred_upload_at=?, callback_at=?,
-          hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+          hidden_from_table=hidden_from_table,
           updated_at=? WHERE id=?`)
           .run(status, (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, at, leavingConfirm ? 1 : 0,
             leavingConfirm ? 1 : 0, isCancelledStatus(status) ? 1 : 0, at,
             status === MANUAL_UPLOADED_STATUS ? 1 : 0, at,
             status !== MANUAL_UPLOADED_STATUS && before.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
             bulkDeferredAt, bulkCallbackAt,
-            (!isCancelledStatus(status) && isCancelledStatus(before.status)) ? 1 : 0, at, id);
+            at, id);
         count++; changed.push({ ...before, status });
         markWorked(db,id,user,status,confirmTransition);
         scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(id),status);
@@ -6662,7 +6661,7 @@ const server = createServer(async (req, res) => {
         cancelled_at=CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE cancelled_at END,
         manual_uploaded_at=CASE WHEN ? THEN COALESCE(manual_uploaded_at, ?) WHEN ? THEN NULL ELSE manual_uploaded_at END,
         deferred_upload_at=?, callback_at=?,
-        hidden_from_table=CASE WHEN ? THEN 0 ELSE hidden_from_table END,
+        hidden_from_table=hidden_from_table,
         updated_at=? WHERE id=?`)
         .run(status, calls, notes, orderNotes, quantity, variant, price, zoneDelevery, zoneTotal, zoneWilaya, zoneCommune, zoneSubzoneName, zoneId, subzoneId, canonicalZoneId, canonicalSubzoneId,
           (confirmTransition || status === CONFIRMED_DEFERRED_STATUS) ? 1 : 0, patchAt, leavingConfirm ? 1 : 0, leavingConfirm ? 1 : 0,
@@ -6671,7 +6670,6 @@ const server = createServer(async (req, res) => {
           status === MANUAL_UPLOADED_STATUS && status !== order.status ? 1 : 0, patchAt,
           status !== MANUAL_UPLOADED_STATUS && order.status === MANUAL_UPLOADED_STATUS ? 1 : 0,
           deferredUploadAt, callbackAt,
-          (!isCancelledStatus(status) && isCancelledStatus(order.status)) ? 1 : 0,
           patchAt, order.id);
       if (price !== (order.price ?? null) || zoneDelevery !== (order.delevery ?? null) || zoneTotal !== order.total) {
         const money = (p, d, t) => `منتج ${p ?? '—'} + شحن ${d ?? '—'} = ${t ?? '—'}`;
@@ -6896,11 +6894,62 @@ const server = createServer(async (req, res) => {
       const result = upsertOrders(db, orders, { source: 'csv', actor: user, insertOnly: true, ...planOrderOpts() });
       return sendJson(res, 200, { ...result, message: `استيراد CSV: ${result.inserted} جديد فقط، والموجود لم يتغير${result.planSkipped ? `، ${result.planSkipped} تجاوز حد طلبيات الباقة الشهري لم يدخل` : ''}` });
     }
+    // v435 ميلود: تصدير منتجات وحسابات أيضًا، وطلبيات بفلتر/فترة —
+    // للمدير فقط، والمحتوى من القاعدة حرفيًا بلا أرقام مخترعة.
+    if ((path === '/api/export/products.csv' || path === '/api/export/payouts.csv')
+      && req.method === 'GET') {
+      if (!need('admin')) return;
+      const escCsv = (v) => { let x = String(v ?? '');
+        if (/^\s*[=+\-@\t\r]/.test(x)) x = `'${x}`;
+        return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+      let head, lines, filename;
+      if (path.endsWith('products.csv')) {
+        head = ['المنتج', 'المتغير', 'SKU', 'سعر الشراء', 'المخزون'];
+        lines = [];
+        for (const pr of listCatalog(db)) {
+          if (!pr.variants?.length) lines.push([pr.sheet_name, '', '', pr.purchase_price ?? '', '']);
+          for (const v of pr.variants || [])
+            lines.push([pr.sheet_name, v.name || '', v.sku || '',
+              v.effective_purchase_price ?? '', v.stock_qty ?? '']);
+        }
+        filename = 'products.csv';
+      } else {
+        const from = url.searchParams.get('from') || '';
+        const to = url.searchParams.get('to') || '';
+        head = ['التاريخ', 'المبلغ', 'الحالة', 'ملاحظات'];
+        lines = allPayouts(false)
+          .filter((x) => (!from || String(x.payout_date || '') >= from)
+            && (!to || String(x.payout_date || '') <= to))
+          .map((x) => [x.payout_date || '', x.amount ?? '', x.status || '', x.notes || '']);
+        filename = 'payouts.csv';
+      }
+      logAudit(user, 'تصدير', filename, '', `تصدير ${lines.length} صفًا`);
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'X-Exported-Count': String(lines.length) });
+      return res.end('\uFEFF' + [head.join(','), ...lines.map((l) => l.map(escCsv).join(','))].join('\n'));
+    }
     if (path === '/api/export/csv' && (req.method === 'GET' || req.method === 'POST')) {
       if (!need('read')) return;
       // v342: التصدير للمدير فقط؛ عامل التأكيد لا يرى زره ولا يصدّر.
       if (isConfirmation(user)) return fail(res, 403, 'تصدير الطلبات غير متاح لعامل التأكيد');
       if (user.role === 'admin') {
+        const filter = req.method === 'POST' && body.filter && typeof body.filter === 'object'
+          ? body.filter : null;
+        if (filter) {
+          const orders = allOrders().filter((o) =>
+            (!filter.status || (o.status || 'بدون حالة') === filter.status
+              || (filter.status === 'مؤكدة' && isConfirmedStatus(o.status)))
+            && (!filter.product || o.product === filter.product)
+            && (!filter.from || String(o.day || '') >= filter.from)
+            && (!filter.to || String(o.day || '') <= filter.to)
+            && (filter.includeHidden === true || !o.hidden_from_table)).slice(0, 10000);
+          logAudit(user, 'تصدير', 'orders-filter', '', `تصدير ${orders.length} طلبية بالفلتر`);
+          res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="orders-filter.csv"',
+            'X-Exported-Count': String(orders.length), 'X-Missing-Count': '0' });
+          return res.end(ordersToCsv(orders));
+        }
         const rawIds = req.method === 'POST'
           ? (Array.isArray(body.ids) ? body.ids : [])
           : String(url.searchParams.get('ids') || '').split(',');
@@ -7297,7 +7346,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 434,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 435,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
