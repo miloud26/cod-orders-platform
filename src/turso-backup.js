@@ -1388,6 +1388,14 @@ export async function tursoRestoreDetailed(dbPath, opts = {}) {
   }
   const localVersion = safeVersion(db);
   const base = readBase(db, dbPath);
+  // v458 ميلود: استعادة نسخة معزولة فارغة (بلا مستخدمين وبلا
+  // بيانات عمل، بذور إقلاع فقط) كانت تدخل تصنيف تعارض/تقدّم
+  // محلي فتُجبَر على حفظ فراغها كجيل قبل الاستعادة، وأي فشل حفظ
+  // يبقيها معزولة ترد 503 على كل API. الفارغة حقًا استعادة
+  // نظيفة مباشرة هنا كما في tursoSyncIfNewer حرفيًا.
+  if (countUsersInDb(db) === 0 && !localHasUsers(db)) {
+    return restoreRemote({ db, dbPath, meta, base, localVersion });
+  }
   const cls = classify(meta, localVersion, base, db);
   if (cls.kind === 'current') {
     const result = adoptCurrent(db, dbPath, meta, localVersion);
