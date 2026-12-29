@@ -739,7 +739,7 @@ const phoneProfileCache = new WeakMap();
 // الشحنة مرة واحدة، من الشحنات المحلية وشحنات الشركة معًا، فلا
 // تتكرر الشحنة الواحدة ولا تضيع نتيجتها إن حُذفت لاحقًا. يُزامَن
 // عند كل حساب ملفات، فما كان موجودًا في القاعدة يُبنى عليه من الآن.
-export const RETURNED_SHIP_CODES = ['RTS', 'OTR', 'RCV', 'RTRN', 'RJCT'];
+export const RETURNED_SHIP_CODES = ['RTS', 'OTR', 'RCV', 'RTRN']; // v419: RJCT مرفوضة لا مرتجعة
 export const shipOutcome = (code) => code === 'DTR' ? 'delivered'
   : RETURNED_SHIP_CODES.includes(code || '') ? 'returned' : '';
 export function ensurePhoneOutcomeHistory(db) {
@@ -754,6 +754,7 @@ export function ensurePhoneOutcomeHistory(db) {
 }
 export function syncPhoneOutcomeHistory(db) {
   ensurePhoneOutcomeHistory(db);
+  try { db.prepare("DELETE FROM phone_outcome_history WHERE status_code='RJCT'").run(); } catch {}
   const now = nowIso();
   const up = db.prepare(`INSERT INTO phone_outcome_history
     (outcome_key,phone,outcome,status_code,shipment_code,order_id,attributed_worker_id,event_at,recorded_at,updated_at)
@@ -950,7 +951,8 @@ export function workerStats(db, workerId, from = '', to = '') {
       localShip?.code ? companyByCode.get(localShip.code) : null].filter(Boolean);
     // المسلمة عند الشركة قد تكون DTR في company_shipments بينما صف
     // الشحنة المحلي أقدم؛ نأخذ DTR إن وجدت حتى لا تختفي من الأرباح.
-    const ship = candidates.find((x) => x.status_code === 'DTR') || candidates[0] || null;
+    const ship = candidates.find((x) => x.status_code === 'DTR')
+      || candidates.find((x) => x.status_code !== 'RJCT') || candidates[0] || null;
     const companyShip = candidates.find((x) => x.delivered_or_returned_date || x.delivery_date) || ship;
     const orderDay = /^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '').trim())
       ? String(o.day).trim() : dayOf(o.created_at);
@@ -959,8 +961,14 @@ export function workerStats(db, workerId, from = '', to = '') {
     // مسلمة لـSara قبل 2026-12-26 من مزامنة لاحقة).
     const deliveredDay = dayOf(companyShip?.delivered_or_returned_date || companyShip?.delivery_date, orderDay);
     const shipAt = companyShip?.delivered_or_returned_date || companyShip?.delivery_date || '';
-    const uploadAt = ship?.company_created_at || ship?.created_at || '';
-    const uploadDay = dayOf(uploadAt, orderDay);
+    // v419: المرفوعة = شحنة غير RJCT بتاريخ إنشائها عند الشركة، أو
+    // يدوية بتاريخها اليدوي وبديله confirmed_at ثم created_at (لا updated_at).
+    const uploadShip = candidates.filter((x) => x.status_code !== 'RJCT')
+      .find((x) => x.company_created_at) || candidates.find((x) => x.status_code !== 'RJCT') || null;
+    const isManual = normStatusText(o.status) === 'تم الرفع الي شركه التوصيل يدويا';
+    const uploadAt = uploadShip?.company_created_at || uploadShip?.created_at
+      || (isManual ? (o.manual_uploaded_at || o.confirmed_at || o.created_at || '') : '');
+    const uploadDay = dayOf(uploadAt, dayOf(o.created_at));
     // مالك واحد للأرباح: المؤكِّد أولًا ثم العامل عليها ثم المسندة إليه.
     // طلبية أكّدها عامل وأُسندت لآخر لا تُحسب مؤكدة/مسلمة للاثنين.
     const ownerId = o.confirmed_by_id || o.worked_by_id || o.assigned_to_id;
@@ -978,19 +986,19 @@ export function workerStats(db, workerId, from = '', to = '') {
     // عبر effectiveFrom، فلا بوابة بيوم دخول الطلبية تحجب حدثًا لاحقًا.
     // والمرفوعة للشركة فعلًا أو يدويًا تبقى مؤكدة في العدد للحساب.
     if (isAssigned && inRange(assignedDay) && (allDelivered || afterReset(o.assigned_at, o.created_at))) assigned++;
-    const confirmedDay = dayOf(o.confirmed_at, orderDay);
+    const confirmedDay = dayOf(o.confirmed_at || o.created_at);
     // مؤكدة ثم ملغاة لا تُحسب مؤكدة أبدًا ولو بقي confirmed_by عليها.
     if (isOwner && !isCancelledStatusText(o.status)
-      && (isConfirmedStatus(o.status) || !!ship)
+      && (isConfirmedStatus(o.status) || !!uploadShip)
       && inRange(confirmedDay)
-      && (allDelivered || afterReset(o.confirmed_at || o.updated_at, o.created_at))) confirmed++;
+      && (allDelivered || afterReset(o.confirmed_at || o.created_at, o.created_at))) confirmed++;
     const cancelledDay = dayOf(o.cancelled_at, orderDay);
     if (isOwner && isCancelledStatusText(o.status) && inRange(cancelledDay)
       && afterReset(o.cancelled_at || o.updated_at, o.created_at)) cancelled++;
-    if (isOwner && ship && inRange(uploadDay) && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
+    if (isOwner && (uploadShip || isManual) && inRange(uploadDay) && (allDelivered || afterReset(uploadAt, o.created_at))) uploaded++;
     if (isOwner && ship?.status_code === 'DTR' && inRange(deliveredDay)
       && (allDelivered || afterReset(shipAt, o.updated_at || o.created_at))) delivered++;
-    if (isOwner && ['RTS','OTR','RCV','RTRN','RJCT'].includes(ship?.status_code || '')
+    if (isOwner && ['RTS','OTR','RCV','RTRN'].includes(ship?.status_code || '')
       && inRange(deliveredDay) && afterReset(shipAt, o.updated_at || o.created_at)) returned++;
   }
   // شحنات شركة مسلمة منسوبة للعامل بلا طلبية محلية مرتبطة: تُحسب

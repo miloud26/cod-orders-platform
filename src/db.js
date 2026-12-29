@@ -725,10 +725,10 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
   db.exec('BEGIN');
   try {
     for (const o of orders) {
-      const day = String(o.day || '').trim();
-      const validDay = /^\d{4}-\d{2}-\d{2}$/.test(day)
-        && !Number.isNaN(Date.parse(`${day}T00:00:00.000Z`));
-      const dayProxy = validDay ? `${day}T00:00:00.000Z` : null;
+      // v419: بديل confirmed_at الوحيد تاريخ دخول النظام created_at؛
+      // يوم الشيت day لا يُستخدم بديلًا أبدًا.
+      const dayProxy = o.created_at && !Number.isNaN(Date.parse(o.created_at))
+        ? o.created_at : null;
       const shipAt = shippedAt.get(o.id) || null;
       const genAt = genuine.get(o.id) || null;
       const sheetAt = sheetSeen.get(o.id) || null;
@@ -746,17 +746,9 @@ export function repairConfirmedAtBackfill(db, { force = false } = {}) {
       else if (shipAt) { chosen = shipAt; kind = 'shipment'; }
       else if (anyAt) { chosen = anyAt; kind = 'event'; }
       if (!chosen) { kept++; continue; }
-      // السقف: لا تأكيد بعد رفع الشحنة عند الشركة أبدًا.
-      if (shipAt && Date.parse(chosen) > Date.parse(shipAt)) {
-        chosen = dayProxy && Date.parse(dayProxy) <= Date.parse(shipAt) ? dayProxy : shipAt;
-        kind = chosen === shipAt ? 'shipment' : 'day';
-      }
-      // ختم حالي قريب من يوم الشيت ومعقول يبقى بوقته الدقيق، ما لم
-      // يتجاوز سقف الشحنة أو يكون حدثًا حقيقيًا أقدم منه مثبتًا.
+      // لا سقف بتاريخ الشحنة ولا إبقاء ختم يوم شيت: البديل created_at.
       const cur = o.confirmed_at ? Date.parse(o.confirmed_at) : NaN;
-      if (kind === 'day' && !Number.isNaN(cur)
-        && cur >= Date.parse(chosen) - 864e5 && cur <= Date.parse(chosen) + 2 * 864e5
-        && (!shipAt || cur <= Date.parse(shipAt))) { kept++; continue; }
+      if (kind === 'day' && !Number.isNaN(cur) && o.confirmed_at === chosen) { kept++; continue; }
       if (o.confirmed_at === chosen) { kept++; continue; }
       upd.run(chosen, o.id); changed++;
       if (kind === 'event') fromEvent++; else if (kind === 'day') fromDay++; else fromShipment++;

@@ -1283,10 +1283,12 @@ function parseDeferredUploadAt(value) {
 // لكل طلبية وموعد (مفتاح ثابت)، للمدير وعاملها صاحبها. يُفحص عند
 // فتح المنصة (bootstrap) بلا مؤقتات خارجية؛ والواجهة تعرض البانر
 // والأنيميشن ما دامت مستحقة ولم تُرفع.
-let lastDeferredDueCheckAt = 0;
+const lastDeferredDueCheckAtByWorkspace = new Map();
 function checkDeferredDueNotifications(force = false) {
+  // v419: مؤقّت الفحص لكل مساحة على حدة؛ فحص مساحة لا يحجب أخرى 30 ثانية.
+  const lastDeferredDueCheckAt = lastDeferredDueCheckAtByWorkspace.get(activeWorkspaceId) || 0;
   if (!force && Date.now() - lastDeferredDueCheckAt < 30000) return;
-  lastDeferredDueCheckAt = Date.now();
+  lastDeferredDueCheckAtByWorkspace.set(activeWorkspaceId, Date.now());
   try {
     const due = db.prepare(`SELECT id, customer_name, product, deferred_upload_at FROM orders
       WHERE status=? AND deferred_upload_at IS NOT NULL AND deferred_upload_at<=?
@@ -1859,10 +1861,11 @@ const catalogWithStats = (orders, companyShipments, opts = {}) => {
 // رفع فعلي = شحنة محلية أو مرجع ORD-<id> عند الشركة. نص الحالة وحده
 // لا يثبت رفعًا، ووجود الشحنة يجمّد حالة الطلبية عند «مرفوعة».
 function orderCarrierShipment(orderId) {
-  const local = db.prepare('SELECT * FROM shipments WHERE order_id=? ORDER BY id LIMIT 1').get(orderId);
+  // v419: RJCT وحدها ليست رفعًا؛ لا تجمّد الحالة ولا تمنع إعادة الرفع.
+  const local = db.prepare("SELECT * FROM shipments WHERE order_id=? AND COALESCE(status_code,'')<>'RJCT' ORDER BY id LIMIT 1").get(orderId);
   if (local) return local;
   try {
-    return db.prepare('SELECT * FROM company_shipments WHERE ref_number=? ORDER BY company_created_at LIMIT 1')
+    return db.prepare("SELECT * FROM company_shipments WHERE ref_number=? AND COALESCE(status_code,'')<>'RJCT' ORDER BY company_created_at LIMIT 1")
       .get(`ORD-${orderId}`) || null;
   } catch { return null; }
 }
@@ -1873,13 +1876,24 @@ function ensureShipmentAttempts() {
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
 }
 function markOrderUploaded(orderId, companyCreatedAt = null, actor = 'system', code = '') {
-  const order = db.prepare('SELECT id, status FROM orders WHERE id=?').get(orderId);
-  if (!order || order.status === UPLOADED_STATUS) return false;
-  const at = companyCreatedAt && Number.isFinite(Date.parse(companyCreatedAt))
-    ? companyCreatedAt : nowIso();
-  db.prepare(`UPDATE orders SET status=?, confirmed_at=COALESCE(confirmed_at, ?),
+  const order = db.prepare('SELECT id, status, created_at FROM orders WHERE id=?').get(orderId);
+  if (!order) return false;
+  if (!orderCarrierShipment(orderId)) {
+    // شحنة وحيدة RJCT (أو لا شحنة غير مرفوضة): ترجع بانتظار الرفع.
+    if (order.status === UPLOADED_STATUS) {
+      db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), orderId);
+      addEvent(db, orderId, { type: 'status', from: UPLOADED_STATUS, to: 'مؤكدة',
+        source: 'delivery', actor,
+        note: code ? `شحنة ${code} مرفوضة RJCT: رجعت بانتظار إعادة الرفع` : 'لا شحنة غير مرفوضة: رجعت بانتظار الرفع' });
+    }
+    return false;
+  }
+  if (order.status === UPLOADED_STATUS) return false;
+  // v419: بديل confirmed_at الوحيد تاريخ دخول النظام created_at،
+  // لا يوم الشيت ولا تاريخ إنشاء الشحنة عند الشركة.
+  db.prepare(`UPDATE orders SET status=?, confirmed_at=COALESCE(confirmed_at, created_at),
     cancelled_at=NULL, updated_at=? WHERE id=?`)
-    .run(UPLOADED_STATUS, at, nowIso(), orderId);
+    .run(UPLOADED_STATUS, nowIso(), orderId);
   addEvent(db, orderId, { type: 'status', from: order.status || '', to: UPLOADED_STATUS,
     source: 'delivery', actor,
     note: code ? `شحنة شركة التوصيل ${code}` : 'شحنة موجودة عند شركة التوصيل' });
@@ -3072,8 +3086,8 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
     // بعد سحب كامل: «مرفوعة» بلا شحنة ولا مرجع شركة رفع وهمي قديم
     // يرجع مؤكدة بانتظار الرفع الفعلي فلا يبقى محبوسًا مخفيًا.
     for (const o of syncComplete ? db.prepare(`SELECT id FROM orders WHERE status=?
-      AND id NOT IN (SELECT order_id FROM shipments)
-      AND ('ORD-' || id) NOT IN (SELECT ref_number FROM company_shipments)`).all(UPLOADED_STATUS) : []) {
+      AND id NOT IN (SELECT order_id FROM shipments WHERE COALESCE(status_code,'')<>'RJCT')
+      AND ('ORD-' || id) NOT IN (SELECT ref_number FROM company_shipments WHERE COALESCE(status_code,'')<>'RJCT')`).all(UPLOADED_STATUS) : []) {
       db.prepare("UPDATE orders SET status='مؤكدة', updated_at=? WHERE id=?").run(nowIso(), o.id);
       addEvent(db, o.id, { type: 'status', from: UPLOADED_STATUS, to: 'مؤكدة',
         source: 'delivery', actor,
@@ -4142,7 +4156,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 418 });
+      return sendJson(res, 200, { ok: true, version: 419 });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5544,6 +5558,7 @@ const server = createServer(async (req, res) => {
       // فيرجع أول Bootstrap للعامل بلا إشعاراته رغم إنشائها.
       const bootWorkMonitor = workMonitorState(user);
       const bootPayload = {
+        dbVersion: getDbVersionSafe(),
         user: ownAccount(user), orders, ordersPage,
         // v408 ميلود: الشحنات بصفحات مثل الطلبيات — أول 1000 فقط
         // في bootstrap والباقي بالخلفية من /api/shipments/page.
@@ -6684,7 +6699,11 @@ const server = createServer(async (req, res) => {
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 418,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 419,
+        // v419: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
+        // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
+        dbVersion: getDbVersionSafe(),
+        identity: `${activeWorkspaceId}:${String(user.username || '').trim().toLowerCase()}`,
         forceRefresh: forceRefreshSignal(), workMonitor: presenceWorkMonitor,
         notifications: listNotifications(db, user, 50), callbacksDue: dueCallbacks(db, user) });
     }

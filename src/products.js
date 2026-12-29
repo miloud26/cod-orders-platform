@@ -525,6 +525,8 @@ export function enrichCompanyShipments(catalog, shipments = [], orders = []) {
 }
 
 const RETURNED_CODES = ['RTRN', 'RTS', 'RCV', 'OTR'];
+// v419: تعريف «قيد التوصيل» واحد في كل مكان (نفس قائمة ببلز الشحنات).
+export const IN_TRANSIT_CODES = ['PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR'];
 const emptyStats = () => ({
   uploaded: 0, delivered: 0, returned: 0, inTransit: 0,
   due: 0, collected: 0, returnFees: 0, deliveryRate: null,
@@ -544,11 +546,12 @@ export function effectiveDue(x) {
   return Number(x.customer_due) || 0;
 }
 function addShipment(stats, x) {
+  if (x.status_code === 'RJCT') return; // مرفوضة: لا مرفوعة ولا مرتجعة
   stats.uploaded++;
   if (x.status_code === 'DTR') stats.delivered++;
   else if (RETURNED_CODES.includes(x.status_code)) stats.returned++;
   // قيد التوصيل نحو الزبون فقط: المرفوضة RJCT ليست قيد توصيل أيضًا
-  else if (x.status_code && x.status_code !== 'RJCT') stats.inTransit++;
+  else if (IN_TRANSIT_CODES.includes(x.status_code)) stats.inTransit++;
   stats.due += effectiveDue(x);
   stats.collected += Number(x.collected_amount ?? x.delivered_amount) || 0;
   stats.returnFees += Number(x.return_fees) || 0;
@@ -760,7 +763,7 @@ function addInventoryMovement(inv, x, pieces) {
     inv.returnedPieces += pieces;
     inv.warehouseReturnedPieces += pieces;
   } else if (['RTS', 'OTR'].includes(x.status_code)) inv.returningPieces += pieces;
-  else if (x.status_code && x.status_code !== 'RJCT') inv.inTransitPieces += pieces;
+  else if (IN_TRANSIT_CODES.includes(x.status_code)) inv.inTransitPieces += pieces;
 }
 function finishInventory(inv) {
   if (inv.initial !== null && inv.initial !== undefined) {

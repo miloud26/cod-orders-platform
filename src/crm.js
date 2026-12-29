@@ -568,9 +568,9 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
   if(enabled('confirmed_no_upload')){
     const hours=Number(cfg('confirmed_no_upload').hours)||24,cutoff=new Date(now-hours*3600000).toISOString();
     const rows=db.prepare(`SELECT o.* FROM orders o WHERE o.status='مؤكدة' AND COALESCE(o.hidden_from_table,0)=0
-      AND COALESCE(o.confirmed_at,o.updated_at)<? AND NOT EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id)
-      AND NOT EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id)`).all(cutoff);
-    for(const o of rows){const key=`confirmed-no-upload:${o.id}:${String(o.confirmed_at||o.updated_at).slice(0,10)}`;
+      AND COALESCE(o.confirmed_at,o.created_at)<? AND NOT EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id AND COALESCE(s.status_code,'')<>'RJCT')
+      AND NOT EXISTS(SELECT 1 FROM company_shipments cs WHERE cs.ref_number='ORD-'||o.id AND COALESCE(cs.status_code,'')<>'RJCT')`).all(cutoff);
+    for(const o of rows){const key=`confirmed-no-upload:${o.id}:${String(o.confirmed_at||o.created_at).slice(0,10)}`;
       if(createNotificationBothRoles(db,{workerIds:[o.assigned_to_id,o.worked_by_id,o.confirmed_by_id].filter(Boolean),type:'confirmed_no_upload',title:'مؤكدة بلا رفع',body:`طلبية #${o.id} مؤكدة منذ أكثر من ${hours} ساعة ولم تُرفع`,url:'/orders',entity:'order',entityId:o.id,dedupeKey:key}).created){
         automationLog(db,'confirmed_no_upload','order',o.id,'تنبيه مؤكدة بلا رفع',`${hours} ساعة`,key);actions.push({rule:'confirmed_no_upload',orderId:o.id});}}
   }
@@ -579,7 +579,7 @@ export function runAutomations(db,{now=new Date(),inventory=[]}={}){
     const cutoff=new Date(now-hours*3600000).toISOString();
     let rows=[];try{rows=db.prepare(`SELECT cs.*,o.id AS order_id,o.assigned_to_id,o.customer_name,o.phone FROM company_shipments cs
       LEFT JOIN orders o ON cs.ref_number='ORD-'||o.id
-      WHERE cs.status_code IN ('PKR','PKM','PKH','PKD','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR')
+      WHERE cs.status_code IN ('PKR','PKM','PKH','PKD','RITS','PRP','PRPD','BMT','BMR','STD','OTD','DEX','HTR')
       AND (COALESCE(cs.company_updated_at,cs.updated_at)<? OR COALESCE(cs.attempts,0)>=?)`).all(cutoff,attempts);}catch{}
     for(const s of rows){const key=`stuck:${s.code}:${s.status_code}:${String(s.company_updated_at||s.updated_at||'').slice(0,10)}`;
       if(automationLog(db,'stuck_shipment_task','shipment',s.code,'إنشاء مهمة متابعة طرد متعثر',`${s.status_name||s.status_code} · محاولات ${s.attempts||0}`,key)){

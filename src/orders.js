@@ -510,7 +510,7 @@ export function cleanupDuplicateOrders(db, actor = 'system-dedupe') {
           note: 'حالة مدمجة من نسخة مكررة فارغة' });
         if (isConfirmedStatus(g.mergedFields.status)) {
           db.prepare('UPDATE orders SET confirmed_at=COALESCE(confirmed_at, ?) WHERE id=?')
-            .run(nowIso(), g.keeper.id);
+            .run(g.keeper.created_at || nowIso(), g.keeper.id);
         }
         if (isCancelledStatus(g.mergedFields.status)) {
           db.prepare('UPDATE orders SET cancelled_at=COALESCE(cancelled_at, ?) WHERE id=?')
@@ -921,7 +921,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     channel_id=COALESCE(channel_id, ?),
     channel_name=CASE WHEN COALESCE(channel_name, '') = '' THEN ? ELSE channel_name END,
     updated_at=? WHERE id=?`);
-  const hasShipment = db.prepare('SELECT id FROM shipments WHERE order_id = ?');
+  const hasShipment = db.prepare("SELECT id FROM shipments WHERE order_id = ? AND COALESCE(status_code,'')<>'RJCT'");
   // هويات هاتف+منتج الموجودة أصلًا في قاعدة البيانات، وتُضاف إليها كل
   // طلبية تدخل في هذه الدفعة نفسها فلا تمر نسختها الثانية داخلها.
   const identityPool = new Map();
@@ -984,27 +984,23 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       return false;
     }
     if (isConfirmedStatus(existing.status) || isCancelledStatus(existing.status)) {
-      const sheetDay2 = /^\d{4}-\d{2}-\d{2}$/.test(String(existing.day || o.day || ''))
-        ? String(existing.day || o.day) : '';
+      // v419: بديل confirmed_at الوحيد تاريخ دخول النظام created_at؛
+      // يوم الشيت لا يُحسب به تأكيد أبدًا.
       db.prepare(`UPDATE orders SET sheet_status=?,
         confirmed_at=CASE WHEN ? AND confirmed_at IS NULL
           THEN COALESCE(NULLIF(?, ''), ?) ELSE confirmed_at END WHERE id=?`)
         .run(o.sheet_status || o.status || 'مؤكدة',
           isConfirmedStatus(existing.status) ? 1 : 0,
-          sheetDay2 ? `${sheetDay2}T00:00:00.000Z` : '', nowIso(), existing.id);
+          existing.created_at || '', nowIso(), existing.id);
       existing.sheet_status = o.sheet_status || o.status || 'مؤكدة';
       return false;
     }
-    // لحظة ملاحظة تأكيد الشيت ليست لحظة التأكيد لطلبية قديمة مؤكدة
-    // في الشيت منذ زمن (v295: 47 مؤكدة اليوم/335.7%): القديمة
-    // بيوم شيتها، والقريبة من يومها بلحظة الملاحظة.
+    // v419: تأكيد الشيت بلا confirmed_at يُحسب بتاريخ دخول النظام
+    // created_at وحده، لا بيوم الشيت ولا بلحظة ملاحظة المزامنة.
     const seenAt = nowIso();
-    const sheetDay = /^\d{4}-\d{2}-\d{2}$/.test(String(existing.day || o.day || ''))
-      ? String(existing.day || o.day) : '';
-    const at = sheetDay && (Date.parse(seenAt.slice(0, 10)) - Date.parse(sheetDay)) > 2 * 864e5
-      ? `${sheetDay}T00:00:00.000Z` : seenAt;
+    const at = existing.created_at || seenAt;
     const hasCompanyRef = (() => { try {
-      return !!db.prepare("SELECT code FROM company_shipments WHERE ref_number=? LIMIT 1")
+      return !!db.prepare("SELECT code FROM company_shipments WHERE ref_number=? AND COALESCE(status_code,'')<>'RJCT' LIMIT 1")
         .get(`ORD-${existing.id}`);
     } catch { return false; } })();
     const target = (hasShipment.get(existing.id) || hasCompanyRef)
@@ -1092,18 +1088,10 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
           continue;
         }
       }
-      // created_at لحظة دخول النظام من الشيت (لا تاريخ الشيت day).
-      // وإن دخلت مؤكدة وهي جديدة (يومها قريب من دخولها) فتأكيدها
-      // لحظة دخولها؛ أما القديمة الداخلة مؤكدة عند إعادة سحب جماعي
-      // فتأكيدها قبل دخولها بزمن، وختمها بلحظة الدخول هو ما جعل كل
-      // المرفوعة تاريخيًا «مؤكدة آخر 3 أيام» (324/395.1%، v294)،
-      // فيُؤخذ يوم الشيت بديلًا أصدق لها.
+      // v419: created_at لحظة دخول النظام، وهي بديل confirmed_at
+      // الوحيد عند غيابه؛ يوم الشيت day لا يُحسب به تأكيد أبدًا.
       const enteredAt = nowIso();
-      const enteredDay = enteredAt.slice(0, 10);
-      const sheetDay = /^\d{4}-\d{2}-\d{2}$/.test(String(o.day || '')) ? o.day : '';
-      const confirmedAtOnEntry = !isConfirmedStatus(o.status) ? null
-        : (sheetDay && (Date.parse(enteredDay) - Date.parse(sheetDay)) > 2 * 864e5
-          ? `${sheetDay}T00:00:00.000Z` : enteredAt);
+      const confirmedAtOnEntry = !isConfirmedStatus(o.status) ? null : enteredAt;
       // «مرفوعة/تم التسليم» في صف جديد بلا شحنة عندنا: تُحفظ مؤكدة
       // بانتظار الرفع الفعلي، لا مرفوعة وهمية محبوسة مخفية.
       const entryStatus = canonicalStatus(o.status) === UPLOADED_STATUS
@@ -1249,13 +1237,13 @@ export function computeStats(orders, shipments) {
   const confirmed = orders.filter((o) => isConfirmedStatus(o.status));
   const noAnswer = orders.filter((o) => isNoAnswerStatus(o.status)).length;
   const orderIds = new Set(orders.map((o) => o.id));
-  const rel = shipments.filter((s) => orderIds.has(s.order_id));
+  const rel = shipments.filter((s) => orderIds.has(s.order_id) && s.status_code !== 'RJCT');
   const delivered = rel.filter((s) => DELIVERED_CODES.includes(s.status_code));
   const returned = rel.filter((s) => RETURNED_CODES.includes(s.status_code));
   return {
     total: orders.length,
     confirmed: confirmed.length,
-    confirmationRate: orders.length ? Math.round((confirmed.length / orders.length) * 1000) / 10 : 0,
+    confirmationRate: orders.length ? Math.round((confirmed.length / orders.length) * 1000) / 10 : null,
     cancelled: orders.filter((o) => isCancelledStatus(o.status)).length,
     noAnswer,
     byStatus,
@@ -1265,7 +1253,7 @@ export function computeStats(orders, shipments) {
     delivered: delivered.length,
     returned: returned.length,
     // نسبة التوصيل = المسلّمة ÷ المرفوعة (شاملة المرفوعة بعد تأكيدها)
-    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : 0,
+    deliveryRate: rel.length ? Math.round((delivered.length / rel.length) * 1000) / 10 : null,
     collected: rel.reduce((a, s) => a + (s.collected_amount || s.delivered_amount || 0), 0),
     paidToCustomer: rel.filter((s) => s.paid_to_customer).length,
   };
