@@ -781,7 +781,11 @@ let lastTursoSyncDiag = null;
 const recordSyncDiag = (r) => {
   if (!r) return;
   lastTursoSyncDiag = { ok: !!r.ok, status: r.status || '', action: r.action || '',
-    errorCode: r.errorCode || null, restored: !!r.restored, at: Date.now() };
+    errorCode: r.errorCode || null, restored: !!r.restored, at: Date.now(),
+    // v460: رسالة خطأ Turso مقصوصة ومجرّدة من أي سلاسل طويلة
+    // للتشخيص الحي (رمز SQL وحده لا يحسم السبب).
+    error: r.error ? String(r.error).replace(/[A-Za-z0-9+/=_-]{40,}/g, '…').slice(0, 200) : null,
+    reason: r.conflict?.reason || null };
 };
 // v451 ميلود: نسخة خادم تفرّعت (تعديل محلي فشل نسخه الدائم) لا
 // تخدم الطلبيات ولا تنسخ فرعها فوق Turso أبدًا: تعود لحقيقة Turso
@@ -4838,7 +4842,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 459, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 460, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -8170,7 +8174,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 459,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 460,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
