@@ -265,15 +265,17 @@ function localHasUsers(db) {
   // الإقلاع وحدها ليست بيانات عمل: الفارغة حقًا استعادة نظيفة
   // مباشرة، وأي إعداد عمل حقيقي (اعتماد/رابط/اسم متجر) يبقى حارسًا.
   try {
+    // v457 ميلود: جداول الأثر وحدها (تدقيق/إشعارات/أحداث/مهام/
+    // شواهد حذف/هاتف) تكتبها مؤقتات نسخة فارغة فتصنّفها «بيانات
+    // عمل» وتجبرها على تعارض حفظ فراغ يفشل TURSO_SQL، فتبقى بلا
+    // مستخدمين ترد 503 على الدخول. بيانات العمل الحقيقية وحدها
+    // حارس: مستخدمون/طلبيات/شحنات/منتجات/قنوات/متجر/سحبات/اشتراك.
     for (const table of ['users', 'orders', 'shipments', 'company_shipments',
       'products', 'product_variants', 'payouts', 'payout_shipments',
       'company_paid_shipments', 'company_payout_pending', 'sales_channels',
       'workspace_db_pages', 'store_products', 'store_categories',
-      'store_product_images', 'store_zone_fees', 'audit_log', 'crm_tasks',
-      'subscription_payments', 'workspace_subscription', 'meta_ads_connections',
-      'meta_spend_snapshots', 'notifications', 'phone_outcome_history',
-      'phone_profiles', 'deleted_orders', 'deleted_company_shipments',
-      'telegram_links', 'worker_compensation', 'order_events']) {
+      'store_product_images', 'store_zone_fees',
+      'subscription_payments', 'workspace_subscription']) {
       try {
         if (Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n) > 0) return true;
       } catch { /* جدول غائب في مخطط أقدم */ }
@@ -304,14 +306,26 @@ function localHasUsers(db) {
       'appsScriptUrlEnc', 'appsScriptPushUrlEnc', 'appsScriptTokenEnc',
       'webhookSecretEnc', 'workspaceId', 'cronTickAt',
       'directSheetLastSyncAt', 'companyShipmentsLastSyncAt', 'companyFullSyncLastAt',
+      'metaAdsLastAttemptAt', 'metaAdsLastSuccessAt', 'metaAdsLastError', 'metaAdsCooldowns',
+      'directSheetBaselineDone', 'almayarUsername', 'almayarEndpoint', 'almayarPasswordEnc',
+      'almayarVerified', 'storeSeededLibya',
     ]);
     const seedKey = /(?:20\d{6}[a-z]?|v\d{3}|(?:Purge|Backfill|Repair|Migrate|Wipe|Clear|Dedupe|Revert|Baseline|Tombstones|notif\w*Read)\d*)$/i;
-    return settings.some((r) => !BOOT_SEED_KEYS.has(String(r.key || ''))
-      && !seedKey.test(String(r.key || '')));
+    void settings; void BOOT_SEED_KEYS; void seedKey;
+    // v457: بلا بيانات عمل أساسية أعلاه، settings وحدها (بذور إقلاع
+    // ومؤقتات تكتب مفاتيح جديدة باستمرار) ليست فرع عمل يُحفظ؛
+    // الاستعادة النظيفة هي الحقيقة، وحارس الإعدادات كان يبقي
+    // النسخة الفارغة في تعارض حفظ فراغ فاشل ترد 503 على الدخول.
+    return false;
   } catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
 }
 function classify(meta, localVersion, base, db) {
   if (!meta) return { kind: 'no-meta' };
+  // v459: فارغة بلا مستخدمين وبلا بيانات عمل لا شيء فيها يُحفظ،
+  // فاستعادة نظيفة مهما كان إصدار بذور الإقلاع أو الأصل المجهول.
+  if (db && countUsersInDb(db) === 0 && !localHasUsers(db)) {
+    return { kind: 'clean-restore', reason: 'local-empty' };
+  }
   if (base?.gen === meta.gen) {
     if (localVersion === meta.version) return { kind: 'current' };
     if (localVersion > meta.version) return { kind: 'local-ahead' };

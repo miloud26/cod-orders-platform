@@ -16,7 +16,7 @@ const hourly = read('frontend-src', 'cache-hourly.js');
 let n = 0, bad = 0;
 const check = (name, ok) => { n++; if (!ok) { bad++; console.log('❌', name); } else console.log('✅', name); };
 
-check('health+presence v452', (server.match(/version: 452/g) || []).length === 2);
+check('health+presence v452', (server.match(/version: 459/g) || []).length === 2);
 
 // --- منطق البصمات الفعلي المستخرج من app.js ---
 const helpers = app.slice(app.indexOf('const korvexWorkMonitorSig'),

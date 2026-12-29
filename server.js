@@ -2402,11 +2402,13 @@ async function syncAlmayarShipments() {
     return Number.isFinite(n) && n >= 0 && n <= 1000000 ? n : null;
   };
   ensureShipmentAttempts();
+  let deletedCodes = new Set();
+  try { deletedCodes = new Set(db.prepare('SELECT code FROM deleted_company_shipments').all().map((r) => String(r.code))); } catch { /* */ }
   for (const item of list) {
     const code = String(item?.code || item?.tracking_code || '').trim();
-    if (!code) continue;
+    if (!code || deletedCodes.has(code)) continue; // v459 شاهد الحذف كالفرسان
     const rawStatus = String(item?.stage || item?.status || '').trim();
-    const statusCode = ALMAYAR_STATUS_MAP[rawStatus.toLowerCase()] || rawStatus || 'pending';
+    const statusCode = ALMAYAR_STATUS_MAP[rawStatus.toLowerCase()] || 'PKR'; // v459 مجهولة = قيد توصيل لا اختفاء
     const statusName = String(item?.status_label || item?.status_name || rawStatus || statusCode);
     const collected = money(item?.collected_amount ?? item?.cod_collected ?? null);
     const deliveryFees = money(item?.delivery_fees ?? item?.delivery_fee ?? null);
@@ -4836,7 +4838,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 458, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 459, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5006,7 +5008,9 @@ const server = createServer(async (req, res) => {
     let preSyncResult = null;
     if (path === '/api/presence' || path === '/api/bootstrap'
       || path === '/api/crm/notifications' || path === '/api/orders/page'
-      || path === '/api/shipments/page'
+      || path === '/api/shipments/page' || path === '/api/stats'
+      || path === '/api/me' || path === '/api/store'
+      || path.startsWith('/api/storefront/')
       || path === '/api/orders/bulk-hide' || path === '/api/orders/bulk-delete'
       || (req.method === 'DELETE' && /^\/api\/orders\/\d+$/.test(path))) {
       // v446 ميلود: حذف يقول غير موجودة ثم تعود الطلبية في الجدول —
@@ -5016,9 +5020,9 @@ const server = createServer(async (req, res) => {
       // لا تخدم قديمًا أبدًا: إعادة فحص مرة، فإن فشل ردّ صريح 503
       // يعيد العميل المحاولة بدل جدول كاذب.
       let korvexSync = await syncDbFromTurso();
-      if (korvexSync && korvexSync.status === 'error') korvexSync = await syncDbFromTurso();
+      if (korvexSync && korvexSync.ok === false && !korvexSync.restored) korvexSync = await syncDbFromTurso();
       preSyncResult = korvexSync;
-      if (korvexSync && korvexSync.status === 'error') {
+      if (korvexSync && korvexSync.ok === false && !korvexSync.restored) {
         return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
       }
     }
@@ -8166,7 +8170,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 458,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 459,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

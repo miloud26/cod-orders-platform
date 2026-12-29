@@ -26,7 +26,7 @@ ok(server.includes('dbForkQuarantine') && server.includes('recoverForkedInstance
   'عزل النسخة المتفرعة والعودة لحقيقة Turso في الخادم');
 ok(server.includes('alreadyUploaded: true') && app.includes('مرفوعة مسبقًا'),
   'الرفع الجماعي يبلّغ المرفوع مسبقًا نجاحًا بعلامة');
-ok((server.match(/version: 452/g) || []).length === 2, 'النسخة 452');
+ok((server.match(/version: 459/g) || []).length === 2, 'النسخة 452');
 
 // محاكاة Turso (Hrana HTTP) قابلة للإطفاء
 const chunks = new Map(), contentChunks = new Map(), genChunks = new Map(), history = new Map();
