@@ -3149,3 +3149,33 @@ body.store-dashboard-mode #content{max-width:1400px;margin:0 auto;padding:18px}
 .store-account-row{display:flex;align-items:center;gap:var(--sp-4,16px);padding:var(--sp-4,16px) 0}
 .store-account-avatar{width:72px;height:72px;border-radius:50%;object-fit:cover}
 .store-account-avatar.fallback{display:grid;place-items:center;background:#031A38;color:#fff;font-size:30px;font-weight:800}
+
+.store-admin{line-height:1.7}
+.store-admin h2,.store-admin h3,.store-admin h4{line-height:1.45}
+.store-admin p{margin:0 0 var(--sp-3,12px);line-height:1.85}
+.store-admin p:last-child{margin-bottom:0}
+.store-admin .cell-sub{margin-top:var(--sp-1,4px);line-height:1.7}
+.store-admin .chip{margin-inline:var(--sp-1,4px);vertical-align:middle}
+.store-row-actions{display:flex;gap:var(--sp-2,8px);flex-wrap:wrap;align-items:center}
+.store-admin td .btn+.btn,.store-admin td a.btn+button,.store-admin td button+a.btn{margin-inline-start:var(--sp-2,8px)}
+.store-row-actions .btn{margin-inline-start:0!important}
+.store-admin .modal-foot{display:flex;gap:var(--sp-3,12px);flex-wrap:wrap;align-items:center}
+.store-cat-card .modal-foot>span:last-child{display:inline-flex;gap:var(--sp-2,8px);flex-wrap:wrap}
+.store-brand>div{display:grid;gap:var(--sp-1,4px);line-height:1.6}
+.store-account{line-height:1.7}
+.store-nav-item{line-height:1.5}
+.store-step>span:first-child{line-height:1.7}
+.store-app-card p,.store-tpl p{margin:0;line-height:1.85}
+.store-app-open .field{margin-top:var(--sp-3,12px)}
+.store-admin .field small,.store-admin .field .cell-sub{display:block;margin-top:var(--sp-2,8px)}
+.store-admin label>input,.store-admin label>select,.store-admin label>textarea{margin-top:var(--sp-2,8px)}
+.store-protect-list .sp-check{line-height:1.6}
+.modal.store-product-modal,.modal.store-cat-modal{line-height:1.7}
+.modal.store-product-modal p,.modal.store-cat-modal p{margin:0 0 var(--sp-3,12px);line-height:1.85}
+.modal.store-product-modal p:last-child,.modal.store-cat-modal p:last-child{margin-bottom:0}
+.sp-grid .field .cell-sub,.modal.store-cat-modal .field .cell-sub{display:block;margin-top:var(--sp-2,8px);line-height:1.7}
+.sp-section .sp-checks{margin-top:var(--sp-3,12px)}
+.sp-panel .sp-grid{margin-top:var(--sp-3,12px)}
+.sp-bundle-calc span{line-height:1.7}
+.modal .modal-foot{display:flex;gap:var(--sp-3,12px);flex-wrap:wrap;align-items:center}
+.sp-img figcaption{line-height:1.5;padding:var(--sp-1,4px) var(--sp-2,8px)}

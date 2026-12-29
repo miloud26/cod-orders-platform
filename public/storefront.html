@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>المتجر — الدفع عند الاستلام</title>
 <meta name="description" content="تسوّق أونلاين مع الدفع عند الاستلام والتوصيل إلى مدينتك.">
-<link rel="stylesheet" href="/fonts.css?v=427">
-<link rel="stylesheet" href="/brand.css?v=427">
+<link rel="stylesheet" href="/fonts.css?v=428">
+<link rel="stylesheet" href="/brand.css?v=428">
 <style>
 :root{--cream:#FBF6EE;--ink:#282018;--accent:#B96C20;--accent-dark:#8A4E12;--line:#EADBC8;--muted:#8D7865;--surface:#FFFDF8}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif}
@@ -131,10 +131,40 @@ body.tpl-supplements{--cream:#EEF6F9;--ink:#10262E;--line:#C4DEE8;--surface:#FFF
 body.tpl-supplements .topbar{background:#07303F;border-bottom-color:#1B9AAA}
 body.tpl-supplements .card,body.tpl-supplements .order-card{border-radius:14px}
 body.tpl-supplements .why div{border-top:4px solid var(--accent)}
+
+/* v428 فصل العناصر والكتابات الملتصقة في المتجر */
+body{line-height:1.7}
+h1,h2,h3{line-height:1.45}
+p{line-height:1.85}
+.card-body{display:grid;gap:var(--sp-2);align-content:start}
+.card-body h3{margin:0}
+.card-body .badge{margin:0;justify-self:start}
+.card-body .price{line-height:1.4}
+.price .old,.old{margin-inline-start:var(--sp-2)}
+.hero .eyebrow{display:block;margin-bottom:var(--sp-2)}
+.hero h1{margin:0 0 var(--sp-3)}
+.why h3{margin:0 0 var(--sp-2)}
+.why p{margin:0}
+.product h1{margin:0 0 var(--sp-3)}
+.product .price{display:block;margin-bottom:var(--sp-4)}
+.field small,.field .cell-sub{display:block;margin-top:var(--sp-2);line-height:1.7}
+.total-line{gap:var(--sp-3)}
+.summary-box>div+div{margin-top:var(--sp-2)}
+.two-banner{line-height:1.8}
+.two-banner .free-chip{margin:var(--sp-2) 0}
+.bundle-card{line-height:1.7}
+.cross-card h2,.cross-card h3{margin:0 0 var(--sp-3)}
+.cross-card p{margin:0 0 var(--sp-3)}
+.cross-eyebrow{display:block;margin-bottom:var(--sp-2)}
+.desc-html p{margin:0 0 var(--sp-3)}
+.desc-html li+li{margin-top:var(--sp-1)}
+footer p{margin:0}
+#f-phone{direction:rtl;text-align:right}
+#f-phone::placeholder{direction:rtl;text-align:right}
 </style>
 </head>
 <body>
 <div id="app"><div class="empty">جارٍ تحميل المتجر…</div></div>
-<script src="/storefront.js?v=427"></script>
+<script src="/storefront.js?v=428"></script>
 </body>
 </html>
