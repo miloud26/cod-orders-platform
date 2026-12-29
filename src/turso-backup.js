@@ -257,11 +257,18 @@ const errorResult = (e, extra = {}) => makeResult({
 function localHasUsers(db) {
   // «فارغة» تعني غياب بيانات العمل كلها لا المستخدمين وحدهم: طلبات
   // أو إعدادات محلية بلا مستخدمين فرع يُحفظ كتعارض لا يُستبدل بصمت.
+  // v454 ميلود: نسخة خادم جديدة فارغة كانت تُصنَّف «بيانات بلا
+  // مستخدمين» لأن إقلاعها يزرع مفاتيح ترحيل/تطهير مؤرخة في settings
+  // وصف سجل مساحة (id=1 بلا صاحب/قاعدة) في workspaces، فتُجبَر على
+  // مسار تعارض يحفظ الفراغ كجيل في Turso قبل أي استعادة، وأي فشل
+  // فيه يتركها فارغة ترد «المتجر غير موجود» لمتجر موجود. بذور
+  // الإقلاع وحدها ليست بيانات عمل: الفارغة حقًا استعادة نظيفة
+  // مباشرة، وأي إعداد عمل حقيقي (اعتماد/رابط/اسم متجر) يبقى حارسًا.
   try {
     for (const table of ['users', 'orders', 'shipments', 'company_shipments',
       'products', 'product_variants', 'payouts', 'payout_shipments',
       'company_paid_shipments', 'company_payout_pending', 'sales_channels',
-      'workspaces', 'workspace_db_pages', 'store_products', 'store_categories',
+      'workspace_db_pages', 'store_products', 'store_categories',
       'store_product_images', 'store_zone_fees', 'audit_log', 'crm_tasks',
       'subscription_payments', 'workspace_subscription', 'meta_ads_connections',
       'meta_spend_snapshots', 'notifications', 'phone_outcome_history',
@@ -271,9 +278,19 @@ function localHasUsers(db) {
         if (Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n) > 0) return true;
       } catch { /* جدول غائب في مخطط أقدم */ }
     }
+    try {
+      // سجل المساحة الأصلية الفارغ وحده بذرة إقلاع؛ صاحب أو قاعدة
+      // مستأجر أو مساحة إضافية بيانات حقيقية دائمًا.
+      if (Number(db.prepare(`SELECT COUNT(*) AS n FROM workspaces
+        WHERE id <> 1 OR owner_username <> '' OR db_blob IS NOT NULL`).get().n) > 0) return true;
+    } catch { /* جدول غائب في مخطط أقدم */ }
     const settings = db.prepare(
-      "SELECT COUNT(*) AS n FROM settings WHERE key NOT IN ('dbVersion') AND value <> ''").get();
-    return Number(settings.n) > 0;
+      `SELECT key FROM settings WHERE value <> ''
+        AND key NOT IN ('dbVersion', '__tursoBaseGen', '__tursoBaseVersion', '__tursoBaseHash')`).all();
+    // مفاتيح بذور الإقلاع: ترحيلات/تطهيرات/إصلاحات مؤرخة أو مرقّمة
+    // بنسخة (…20261224 / …Purge390 / …Backfill420) لا إعدادات عمل.
+    const seedKey = /(?:20\d{6}[a-z]?|v\d{3}|(?:Purge|Backfill|Repair|Migrate|Wipe|Clear|Dedupe|Revert|Baseline|Tombstones|notif\w*Read)\d*)$/i;
+    return settings.some((r) => !seedKey.test(String(r.key || '')));
   } catch { return true; } // مجهول = بيانات محتملة، لا نستبدل بصمت
 }
 function classify(meta, localVersion, base, db) {
@@ -352,11 +369,16 @@ function verifyDownloadedDbFile(path, { structuralOnly = false } = {}) {
         'TURSO_CORRUPT', false);
     }
     if (structuralOnly) return;
-    const fk = check.prepare('PRAGMA foreign_key_check').all();
-    if (fk.length) {
-      throw tursoError(`نسخة Turso فيها ${fk.length} مرجع خارجي مكسور`,
-        'TURSO_CORRUPT', false);
-    }
+    // v454 ميلود: مراجع خارجية يتيمة (شحنة/سحب يشير لطلبية محذوفة
+    // عمدًا) حالة بيانات تطبيق مشروعة في قاعدة حقيقية، لا تلف
+    // بنيوي؛ جعلها بوابة استعادة في v450 كان يرفض كل جيل حقيقي
+    // ويترك نسخة الخادم الفارغة بلا مستخدمين وبلا متجر. السلامة
+    // البنيوية integrity_check أعلاه هي بوابة التلف، واليتامى
+    // يُسجَّلون فقط ولا يمنعون تركيب نسخة سليمة البنية والبصمة.
+    try {
+      const fk = check.prepare('PRAGMA foreign_key_check').all();
+      if (fk.length) console.warn(`نسخة Turso فيها ${fk.length} مرجع خارجي يتيم؛ تُستعاد كما هي بلا حذف`);
+    } catch { /* فحص إرشادي فقط */ }
     const tables = new Set(check.prepare(
       "SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
     for (const required of ['users', 'orders', 'settings']) {
@@ -571,6 +593,7 @@ async function downloadFallbackGeneration(corruptMeta, dbPath) {
   const results = await pipeline([
     exec('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history ORDER BY updated_at DESC, gen DESC'),
   ], SMALL_WRITE_TIMEOUT_MS);
+  let fallbackAttempts = 0;
   for (const r of rowsOf(results[0])) {
     const entry = {
       gen: cell(r, 0), sha256: cell(r, 1), size: Number(cell(r, 2)),
@@ -578,6 +601,9 @@ async function downloadFallbackGeneration(corruptMeta, dbPath) {
       label: cell(r, 5) || '',
     };
     if (entry.gen === corruptMeta.gen || entry.label) continue;
+    // v454: لا تنزيل كل الأجيال المحفوظة في طلب واحد؛ أحدث خمسة
+    // أجيال عادية تكفي للرجوع، والباقي للمحاولة التالية/اليدوية.
+    if (++fallbackAttempts > 5) break;
     let downloaded = null;
     try {
       downloaded = await downloadToTmp(entry, dbPath);

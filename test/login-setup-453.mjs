@@ -86,5 +86,5 @@ const src = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 assert.ok(src.includes('K.setupRequired = !0 === e.setupRequired'));
 assert.ok(src.includes('K.setupRequired = !1, St()'));
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
-assert.ok(server.includes('version: 453'));
+assert.ok(Number(server.match(/version: (\d+)/)?.[1]) >= 453);
 console.log('login-setup-453: ok');

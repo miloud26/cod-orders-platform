@@ -775,6 +775,14 @@ function reopenDb(version = 0) {
 // التعديلات تفرض الفحص (maxAgeMs=0) حتى لا تُبنى على نسخة قديمة،
 // والقراءات والمؤقّتات تقبل فحصًا عمره ثوانٍ فلا تتزاحم على القفل.
 let lastTursoSyncCheckAt = 0;
+// v454: آخر نتيجة مزامنة (رمز/حالة فقط، بلا رسائل أو بيانات) تظهر
+// في /api/health حتى يُشخَّص فشل Turso حيًا بدل تخمين سببه.
+let lastTursoSyncDiag = null;
+const recordSyncDiag = (r) => {
+  if (!r) return;
+  lastTursoSyncDiag = { ok: !!r.ok, status: r.status || '', action: r.action || '',
+    errorCode: r.errorCode || null, restored: !!r.restored, at: Date.now() };
+};
 // v451 ميلود: نسخة خادم تفرّعت (تعديل محلي فشل نسخه الدائم) لا
 // تخدم الطلبيات ولا تنسخ فرعها فوق Turso أبدًا: تعود لحقيقة Turso
 // فورًا، وإن تعذرت الاستعادة تبقى معزولة 503 حتى تنجح.
@@ -794,6 +802,7 @@ async function syncDbFromTurso(maxAgeMs = 0) {
   if (keepTenantId) { persistActiveWorkspace(); db = mainDb; }
   ensureWorkspaceRegistry();
   const result = await tursoSyncIfNewer(mainDb, DB_PATH);
+  recordSyncDiag(result);
   if (result.ok || result.restored) lastTursoSyncCheckAt = Date.now();
   else lastTursoSyncCheckAt = 0;
   if (result.dbClosed) reopenDb(result.version);
@@ -4823,7 +4832,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 453 });
+      return sendJson(res, 200, { ok: true, version: 454, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5667,7 +5676,21 @@ const server = createServer(async (req, res) => {
     const storefrontMatch = path.match(/^\/api\/storefront\/([A-Za-z0-9_.-]+)(\/order)?$/);
     if (storefrontMatch) {
       const owner = decodeURIComponent(storefrontMatch[1]);
-      const wsId = workspaceIdForOwner(owner);
+      let wsId = workspaceIdForOwner(owner);
+      if (!wsId && tursoConfigured()) {
+        // v454 ميلود: نسخة خادم فارغة فشلت مزامنتها كانت ترد
+        // «المتجر غير موجود» 404 لمتجر موجود فعلًا. غياب المالك
+        // محليًا لا يُدّعى إلا بعد مزامنة مثبتة: إعادة مزامنة
+        // قسرية مرة، فإن بقيت غير مثبتة فالرد 503 صريح لا 404
+        // كاذب، وإن ظهر المالك بعدها تُفتح مساحته في نفس الطلب.
+        let retrySync = await syncDbFromTurso();
+        if (retrySync && retrySync.status === 'error') retrySync = await syncDbFromTurso();
+        wsId = workspaceIdForOwner(owner);
+        if (!wsId && retrySync && retrySync.ok === false && !retrySync.restored) {
+          return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
+        }
+        if (wsId) requestWorkspaceId = wsId;
+      }
       if (!wsId) return fail(res, 404, 'المتجر غير موجود');
       activateWorkspace(wsId);
       seedStoreIfOwner(db, wsId, getSetting, setSetting);
@@ -8106,7 +8129,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 453,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 454,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
