@@ -787,7 +787,7 @@ const recordSyncDiag = (r) => {
 // تخدم الطلبيات ولا تنسخ فرعها فوق Turso أبدًا: تعود لحقيقة Turso
 // فورًا، وإن تعذرت الاستعادة تبقى معزولة 503 حتى تنجح.
 let dbForkQuarantine = false;
-async function syncDbFromTurso(maxAgeMs = 0) {
+async function syncDbFromTurso(maxAgeMs = 0, opts = {}) {
   if (!tursoConfigured()) return null;
   if (dbForkQuarantine && !(await recoverForkedInstance())) {
     return { ok: false, status: 'error', restored: false,
@@ -801,7 +801,7 @@ async function syncDbFromTurso(maxAgeMs = 0) {
   const keepTenantId = activeWorkspaceId > 1 && tenantDb ? activeWorkspaceId : 0;
   if (keepTenantId) { persistActiveWorkspace(); db = mainDb; }
   ensureWorkspaceRegistry();
-  const result = await tursoSyncIfNewer(mainDb, DB_PATH);
+  const result = await tursoSyncIfNewer(mainDb, DB_PATH, opts);
   recordSyncDiag(result);
   if (result.ok || result.restored) lastTursoSyncCheckAt = Date.now();
   else lastTursoSyncCheckAt = 0;
@@ -972,7 +972,10 @@ if (bootDbError) {
   db = openDb(DB_PATH); mainDb = db; activeWorkspaceId = 1;
   ensureWorkspaceRegistry();
 }
-const bootSync = await syncDbFromTurso();
+// v456 ميلود: مزامنة الإقلاع على نسخة باردة بمهلة ميتا 1.5 ثانية
+// كانت تنتهي قبل رد Turso فتبقى النسخة فارغة ترد 503 على الدخول؛
+// الإقلاع ينتظر بمهلة واسعة مرة واحدة.
+const bootSync = await syncDbFromTurso(0, { timeoutMs: 10000 });
 ensureDbVersion(db, bootSync?.version || 0);
 backfillCanonicalOrderIds(db, 'LY');
 const bootChanges = totalChanges(db);
@@ -4832,7 +4835,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 455, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 456, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5035,7 +5038,17 @@ const server = createServer(async (req, res) => {
       || (path === '/api/meta/spend' && url.searchParams.get('force') === '1');
     if (isMutationRequest
         && preSyncResult && preSyncResult.ok === false && !preSyncResult.restored) {
-      return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — لم يُنفَّذ شيء، أعد المحاولة بعد لحظات');
+      // v456: الدخول على نسخة فارغة يعيد المزامنة بمهلة واسعة قبل
+      // أي 503، فمهلة الميتا الباردة وحدها كانت تحجب المدير والعامل.
+      if (path === '/api/login') {
+        for (let attempt = 0; attempt < 3
+          && preSyncResult && preSyncResult.ok === false && !preSyncResult.restored; attempt++) {
+          preSyncResult = await syncDbFromTurso(0, { timeoutMs: 10000 });
+        }
+      }
+      if (preSyncResult && preSyncResult.ok === false && !preSyncResult.restored) {
+        return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — لم يُنفَّذ شيء، أعد المحاولة بعد لحظات');
+      }
     }
     // v431: لا تفكيك لقاعدة المستأجر في كل طلب؛ السجل يُقرأ من
     // mainDb مباشرة، والتبديل يحدث فقط عند اختلاف المساحة.
@@ -5184,11 +5197,13 @@ const server = createServer(async (req, res) => {
       let hasUsers = platformHasUsers();
       if (!hasUsers && tursoConfigured()) {
         let syncResult = preSyncResult;
-        if (!syncResult || syncResult.ok === false) {
-          syncResult = await syncDbFromTurso();
-          if (syncResult && syncResult.status === 'error') {
-            syncResult = await syncDbFromTurso();
-          }
+        // v456: نسخة فارغة مهلة ميتا القصيرة تنتهي قبل رد Turso
+        // البارد (503 في ~3 ثوانٍ = مهلتان)؛ الدخول يعيد بمهلة
+        // واسعة حتى تستعيد النسخة قاعدتها فعلًا.
+        for (let attempt = 0; attempt < 3
+          && (!syncResult || (syncResult.ok === false && !syncResult.restored)); attempt++) {
+          syncResult = await syncDbFromTurso(0, { timeoutMs: 10000 });
+          if (platformHasUsers()) break;
         }
         if (!syncResult || (syncResult.ok === false && !syncResult.restored)) {
           return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
@@ -5687,7 +5702,14 @@ const server = createServer(async (req, res) => {
         if (retrySync && retrySync.status === 'error') retrySync = await syncDbFromTurso();
         wsId = workspaceIdForOwner(owner);
         if (!wsId && retrySync && retrySync.ok === false && !retrySync.restored) {
-          return fail(res, 503, 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات');
+          // v456: رمز/سبب المزامنة فقط في الرد للتشخيص الحي،
+          // بلا رسائل خطأ خام أو أي بيانات.
+          return sendJson(res, 503, {
+            error: 'تعذر التأكد من أحدث البيانات الآن — أعد المحاولة بعد لحظات',
+            sync: { status: retrySync.status || '', action: retrySync.action || '',
+              errorCode: retrySync.errorCode || null,
+              reason: retrySync.conflict?.reason || null },
+          });
         }
         if (wsId) requestWorkspaceId = wsId;
       }
@@ -8129,7 +8151,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 455,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 456,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

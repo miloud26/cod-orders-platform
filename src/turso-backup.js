@@ -289,7 +289,7 @@ function localHasUsers(db) {
         AND key NOT IN ('dbVersion', '__tursoBaseGen', '__tursoBaseVersion', '__tursoBaseHash')`).all();
     // مفاتيح بذور الإقلاع: ترحيلات/تطهيرات/إصلاحات مؤرخة أو مرقّمة
     // بنسخة (…20261224 / …Purge390 / …Backfill420) لا إعدادات عمل.
-    // v455 ميلود: إن فشلت مزامنة الإقلاع (مهلة باردة) كتب الإقلاع
+    // v456 ميلود: إن فشلت مزامنة الإقلاع (مهلة باردة) كتب الإقلاع
     // بعدها بذوره الدائمة: مفاتيح VAPID مولّدة، سر Webhook تيليغرام
     // مولّد، واعتماد شركة/شيت من متغيرات البيئة. تصنيفها «بيانات
     // عمل» كان يجبر النسخة الفارغة على تعارض يحفظ فراغها ويفشل،
@@ -302,7 +302,8 @@ function localHasUsers(db) {
       'spreadsheetId', 'sheetName', 'serviceAccountPath',
       'accuratessEndpoint', 'accuratessUsername', 'accuratessPasswordEnc',
       'appsScriptUrlEnc', 'appsScriptPushUrlEnc', 'appsScriptTokenEnc',
-      'webhookSecretEnc', 'workspaceId',
+      'webhookSecretEnc', 'workspaceId', 'cronTickAt',
+      'directSheetLastSyncAt', 'companyShipmentsLastSyncAt', 'companyFullSyncLastAt',
     ]);
     const seedKey = /(?:20\d{6}[a-z]?|v\d{3}|(?:Purge|Backfill|Repair|Migrate|Wipe|Clear|Dedupe|Revert|Baseline|Tombstones|notif\w*Read)\d*)$/i;
     return settings.some((r) => !BOOT_SEED_KEYS.has(String(r.key || ''))
