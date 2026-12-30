@@ -132,7 +132,7 @@ try {
   }
   let r = await call('/api/health');
   ok(r.data.version >= 440, 'health حي محليًا 452');
-  r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     fullName: 'وهمي452', username: 'korvex452', password: 'FakePass123' }) });
   ok(r.status === 201, 'إعداد مدير وهمي');
   r = await call('/api/apps/meta-ads', { method: 'POST', body: JSON.stringify({

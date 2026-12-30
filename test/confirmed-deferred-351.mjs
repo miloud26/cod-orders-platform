@@ -51,7 +51,7 @@ try {
   }
   let r = await call('/api/health');
   check('health v365', r.data.version >= 374, JSON.stringify(r.data));
-  r = await call('/api/setup', { method: 'POST', body: {
+  r = await call('/api/signup', { method: 'POST', body: {
     username: 'deferred-admin-351', password: 'Admin-pass-351', fullName: 'مدير مؤجلة' } });
   const admin = r.cookie;
   const db = new DatabaseSync(dbPath);

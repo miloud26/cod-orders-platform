@@ -125,7 +125,7 @@ try {
     try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 200));
   }
-  let r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  let r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     fullName: 'وهمي', username: 'korvex451', password: 'FakePass123' }) });
   ok(r.status === 201, `إعداد مدير وهمي مع Turso وهمي (${r.status})`);
 

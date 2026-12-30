@@ -32,7 +32,7 @@ try {
   }
   let r = await call('/api/health');
   ok(r.data.version >= 433, 'النسخة 433 فأحدث');
-  await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner433', password: 'Owner-pass-433', fullName: 'مالك وهمي' }) });
   r = await call('/api/store/products', { method: 'POST', body: JSON.stringify({
     name: 'منتج اختبار', code: 'p433', price: 100, clr: 'أحمر - أزرق', size: 'M - L' }) });

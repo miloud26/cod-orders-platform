@@ -40,7 +40,7 @@ const brokenTurso = { TURSO_DATABASE_URL: 'https://127.0.0.1:9', TURSO_AUTH_TOKE
     const body = await me.json();
     assert.equal(me.status, 503, `me with unverified empty local must 503, got ${me.status} ${JSON.stringify(body)}`);
     assert.notEqual(body.setupRequired, true);
-    const setup = await fetch(`${base}/api/setup`, { method: 'POST',
+    const setup = await fetch(`${base}/api/signup`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fullName: 'Fake Admin', username: 'fakeadmin', password: 'FakePass123' }) });
     assert.equal(setup.status, 503);
@@ -55,16 +55,16 @@ const db2 = join(tmp2, 'app.db');
   try {
     const me = await (await fetch(`${base}/api/me`)).json();
     assert.equal(me.setupRequired, true, 'truly empty db must require setup');
-    const setup = await fetch(`${base}/api/setup`, { method: 'POST',
+    const setup = await fetch(`${base}/api/signup`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fullName: 'Fake Admin', username: 'fakeadmin', password: 'FakePass123' }) });
     assert.equal(setup.status, 201, await setup.text().catch(() => ''));
     const me2 = await (await fetch(`${base}/api/me`)).json();
     assert.equal(me2.setupRequired, false, 'after setup, cards not setup');
-    const again = await fetch(`${base}/api/setup`, { method: 'POST',
+    const again = await fetch(`${base}/api/signup`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fullName: 'Other Admin', username: 'otheradmin', password: 'FakePass123' }) });
-    assert.equal(again.status, 409);
+    assert.equal(again.status, 400, 'second no-phone signup is not a first manager');
   } finally { child.kill('SIGTERM'); }
 }
 
@@ -85,6 +85,9 @@ assert.ok(html.includes('الدخول كعامل') && html.includes('الدخو�
 const src = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
 assert.ok(src.includes('K.setupRequired = !0 === e.setupRequired'));
 assert.ok(src.includes('K.setupRequired = !1, St()'));
+assert.ok(!src.includes('إعداد أول مدير') && !src.includes('/api/setup'), 'no setup interface or route');
+assert.ok(src.includes('firstManager ? "/api/signup"'), 'first manager via owner card signup');
+assert.ok(src.includes('e("#auth-roles").hidden = !1'), 'login cards always visible');
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 assert.ok(Number(server.match(/version: (\d+)/)?.[1]) >= 453);
 console.log('login-setup-453: ok');

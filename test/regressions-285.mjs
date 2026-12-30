@@ -19,7 +19,7 @@ const server=spawn('node',['server.js'],{cwd:ROOT,env:{PATH:process.env.PATH,HOM
  ACCURATESS_PASSWORD:'',MetaToken:'',META_ACCESS_TOKEN:'',APPS_SCRIPT_URL:'',APPS_SCRIPT_PUSH_URL:'',TURSO_DATABASE_URL:'',TURSO_AUTH_TOKEN:''},stdio:['ignore','pipe','pipe']});
 try{
  for(let i=0;i<80;i++){try{const r=await fetch(BASE+'/api/me');if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,200));}
- let r=await call('/api/setup',{method:'POST',body:{username:'reg-main-285',password:'Main-pass-285',fullName:'مدير رئيسي'}});
+ let r=await call('/api/signup',{method:'POST',body:{username:'reg-main-285',password:'Main-pass-285',fullName:'مدير رئيسي'}});
  const mainAdmin=r.cookie; check('إعداد مدير مساحة 1',r.status===201,`status=${r.status}`);
  r=await call('/api/signup',{method:'POST',body:{fullName:'مالك اختبار',phone:'0700000001',username:'reg-owner-285',password:'Owner-pass-285'}});
  check('signup مستأجر',r.status===201,`status=${r.status}`);

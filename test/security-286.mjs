@@ -134,7 +134,7 @@ try {
     check(`${page}: لا script مضمّن ولا معالج inline`,
       !/<script(?![^>]*\bsrc=)/i.test(html) && !/\son(click|load|error|submit)=/i.test(html));
   }
-  r = await call('/api/setup', { method: 'POST', body: { username: 'sec-admin', password: 'Admin-pass-286', fullName: 'مدير أمن' } });
+  r = await call('/api/signup', { method: 'POST', body: { username: 'sec-admin', password: 'Admin-pass-286', fullName: 'مدير أمن' } });
   const admin = r.cookie;
   check('setup: كوكي HttpOnly فقط بلا sessionToken في JSON',
     r.status === 201 && !!admin && !('sessionToken' in r.data) && /HttpOnly/i.test(r.setCookie) && /SameSite=Lax/i.test(r.setCookie),

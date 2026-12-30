@@ -30,7 +30,7 @@ async function call(path, { method = 'GET', body, cookie } = {}) {
 const server = spawn('node', ['server.js'], { cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(PORT), DB_PATH: join(tmp, 'main.db'), APP_SECRET: 'zones300-secret-0123456789abcdef0123456789' }, stdio: ['ignore', 'pipe', 'pipe'] });
 try {
   for (let i = 0; i < 80; i++) { try { const r = await fetch(BASE + '/api/me'); if (r.ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
-  let r = await call('/api/setup', { method: 'POST', body: { username: 'zones-admin-300', password: 'Admin-pass-300', fullName: 'مدير مناطق' } });
+  let r = await call('/api/signup', { method: 'POST', body: { username: 'zones-admin-300', password: 'Admin-pass-300', fullName: 'مدير مناطق' } });
   const admin = r.cookie; check('إعداد مدير', r.status === 201, `status=${r.status}`);
   r = await call('/api/delivery/zones?full=1', { cookie: admin });
   check('API المناطق = قائمة العميل فقط', r.status === 200 && r.data.zones.length === 133

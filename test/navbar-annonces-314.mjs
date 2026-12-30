@@ -35,7 +35,7 @@ try {
   check('health v365', r.data.version >= 374, JSON.stringify(r.data));
   r = await call('/annonces');
   check('annonces بلا دخول يحوّل للدخول', r.status === 302, `status=${r.status}`);
-  r = await call('/api/setup', { method: 'POST', body: {
+  r = await call('/api/signup', { method: 'POST', body: {
     username: 'navbar-admin-314', password: 'Admin-pass-314', fullName: 'زبون مسجل' } });
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);

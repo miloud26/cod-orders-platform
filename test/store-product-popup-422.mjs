@@ -43,7 +43,7 @@ try {
     try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 250));
   }
-  let r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  let r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner422', password: 'Owner-pass-422', fullName: 'مالك وهمي' }) });
   ok(r.status === 200 || r.status === 201, 'مساحة وهمية جاهزة');
   r = await call('/api/store/categories', { method: 'POST',

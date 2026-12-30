@@ -248,7 +248,7 @@ try {
   }
   let r = await call('/api/me');
   check('إعداد أول مدير مطلوب', r.data.setupRequired === true);
-  r = await call('/api/setup', { method: 'POST', body: { fullName: 'المدير الرئيسي', username: 'admin', password: 'admin-pass-1' } });
+  r = await call('/api/signup', { method: 'POST', body: { fullName: 'المدير الرئيسي', username: 'admin', password: 'admin-pass-1' } });
   check('إنشاء المدير بالاسم الكامل والمعرف الثابت', r.status === 201 && r.data.user.role === 'admin' && r.data.user.fullName === 'المدير الرئيسي' && r.data.user.displayName === 'المدير الرئيسي' && /^ADM-\d{3}$/.test(r.data.user.personCode) && r.data.user.personalPath === '/admin');
   const admin = r.cookie;
   r = await call('/api/users', { method: 'POST', cookie: admin, body: { fullName: 'عامل التأكيد الأول', username: 'worker1', password: 'worker-pass-1', role: 'confirmation' } });

@@ -54,7 +54,7 @@ try {
     try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 200));
   }
-  let r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
+  let r = await call('admin', '/api/signup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss442', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');
   const csv = 'Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب\n'

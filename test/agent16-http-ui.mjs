@@ -162,7 +162,7 @@ try {
   // تدفق API اصطناعي كامل: إعداد، دخول، عامل، استيراد، حالة، حضور، خروج
   let r = await api('/api/me');
   check('قاعدة فارغة تطلب إعداد أول مدير', r.data.setupRequired === true && !r.data.user);
-  r = await api('/api/setup', { method: 'POST',
+  r = await api('/api/signup', { method: 'POST',
     body: { fullName: 'مدير اصطناعي', username: 'agent16admin', password: 'agent16-pass-1' } });
   check('إنشاء مدير اصطناعي + كوكي جلسة HttpOnly SameSite=Lax',
     r.status === 201 && r.data.user?.role === 'admin'

@@ -62,7 +62,7 @@ try {
   }
   let r = await call('/api/health');
   check('health v365', r.data.version >= 374, JSON.stringify(r.data));
-  r = await call('/api/setup', { method: 'POST', body: {
+  r = await call('/api/signup', { method: 'POST', body: {
     username: 'manual-admin-336', password: 'Admin-pass-336', fullName: 'مدير ربط' } });
   const admin = r.cookie;
   const mkWorker = async (username) => {

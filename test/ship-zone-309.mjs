@@ -84,7 +84,7 @@ try {
   }
   let r = await call('/api/health');
   check('health v365', r.data.version >= 374, JSON.stringify(r.data));
-  r = await call('/api/setup', { method: 'POST', body: {
+  r = await call('/api/signup', { method: 'POST', body: {
     username: 'zone-admin-309', password: 'Admin-pass-309', fullName: 'مدير منطقة' } });
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);

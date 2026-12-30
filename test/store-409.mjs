@@ -60,7 +60,7 @@ const call = async (path, opts = {}) => {
 try {
   start(); await waitUp();
   // مساحة المالك (1): منتجات libya-store منقولة حرفيًا
-  let r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  let r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner409', password: 'Owner-pass-409', fullName: 'مالك' }) });
   ok(r.status === 200 || r.status === 201, 'إعداد المالك');
   r = await call('/api/store');

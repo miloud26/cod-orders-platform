@@ -2070,7 +2070,7 @@ function validateMutationRequest(req, res, path) {
   return true;
 }
 function bodyLimitFor(path) {
-  if (['/api/login','/api/signup','/api/setup','/api/logout'].includes(path)) return 32 * 1024;
+  if (['/api/login','/api/signup','/api/logout'].includes(path)) return 32 * 1024;
   if (path === '/api/webhooks/accuratess' || path === '/api/telegram/webhook') return 128 * 1024;
   if (path === '/api/import/csv') return 10 * 1024 * 1024;
   if (path === '/api/account') return 1024 * 1024;
@@ -5046,7 +5046,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 468,
+      return sendJson(res, 200, { ok: true, version: 469,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -5163,10 +5163,6 @@ const server = createServer(async (req, res) => {
     if (path === '/api/signup' && req.method === 'POST') {
       if (!enforceRate(res, `signup:${clientIp(req)}`, 20, 60 * 60 * 1000)) return;
       recordRate(`signup:${clientIp(req)}`, 60 * 60 * 1000);
-    }
-    if (path === '/api/setup' && req.method === 'POST') {
-      if (!enforceRate(res, `setup:${clientIp(req)}`, 10, 60 * 60 * 1000)) return;
-      recordRate(`setup:${clientIp(req)}`, 60 * 60 * 1000);
     }
     // جسم الطلب يُقرأ قبل قفل القاعدة: عميل بطيء/خبيث لا يحجز المنصة
     // كلها أثناء إرسال جسمه، والحد يختلف حسب حساسية المسار.
@@ -5434,8 +5430,9 @@ const server = createServer(async (req, res) => {
       }
       return sendJson(res, 200, { setupRequired: !hasUsers, user: ownAccount(user) });
     }
-    if (path === '/api/setup' && req.method === 'POST') {
-      if (platformHasUsers()) return fail(res, 409, 'الإعداد الأول تم مسبقًا');
+    if (path === '/api/signup' && req.method === 'POST' && !platformHasUsers()) {
+      // v469 ميلود: لا واجهة ولا مسار إعداد منفصل؛ أول مدير يُنشأ من
+      // بطاقة التسجيل كصاحب بزنس في login نفسها عبر التسجيل.
       activateMainDb(); requestWorkspaceId = 1;
       const { username, password } = body;
       const setupUsernameError = usernameError(username);
@@ -8439,7 +8436,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 468,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 469,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

@@ -27,7 +27,7 @@ async function call(path, { method = 'GET', body, cookie } = {}) {
 const server = spawn('node', ['server.js'], { cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(PORT), DB_PATH: join(tmp, 'main.db'), APP_SECRET: 'event-319-test-secret-0123456789abcdef' }, stdio: ['ignore', 'pipe', 'pipe'] });
 try {
   for (let i = 0; i < 80; i++) { try { const r = await fetch(BASE + '/api/health'); if (r.ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
-  let r = await call('/api/setup', { method: 'POST', body: { username: 'event-admin-319', password: 'Admin-pass-319', fullName: 'مدير أحداث' } });
+  let r = await call('/api/signup', { method: 'POST', body: { username: 'event-admin-319', password: 'Admin-pass-319', fullName: 'مدير أحداث' } });
   const admin = r.cookie;
   check('إعداد مدير', r.status === 201, `status=${r.status}`);
   const csv = ['Date,Product,full name,Phone,Wilaya,Commune,Quantity,Variant,price,delevery,total,حالة الطلب',

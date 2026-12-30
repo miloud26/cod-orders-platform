@@ -85,7 +85,7 @@ try {
   }
   let r = await call('admin', '/api/health');
   ok(r.data.version >= 440, 'النسخة 452');
-  r = await call('admin', '/api/setup', { method: 'POST', body: JSON.stringify({
+  r = await call('admin', '/api/signup', { method: 'POST', body: JSON.stringify({
     fullName: 'مدير وهمي', username: 'boss446', password: 'BossPass123' }) });
   ok(r.status === 201, 'مدير وهمي');
   // كل فقاعة × كل منتج: طلبيتان لكل تركيبة، واحدة حذف نهائي وواحدة افتراضي

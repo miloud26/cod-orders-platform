@@ -167,7 +167,7 @@ const call = async (path, opts = {}) => {
 };
 try {
   start(); await waitUp();
-  let r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  let r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     fullName: 'أرقام', username: 'numbers438', password: 'NumbersPass123' }) });
   ok(r.status === 201, 'إعداد مدير وهمي');
   proc.kill(); await new Promise((res) => proc.once('exit', res));

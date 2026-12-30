@@ -76,7 +76,7 @@ try {
   start(); await waitUp();
   let r = await call('/api/health');
   ok(r.data.version >= 431, 'النسخة 431 فأحدث');
-  await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner431', password: 'Owner-pass-431', fullName: 'مالك وهمي' }) });
 
   // منتج لوحة المتجر + تكرار افتراضي + مبيعات بلا ملغاة

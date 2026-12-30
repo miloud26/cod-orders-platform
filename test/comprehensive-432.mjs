@@ -167,7 +167,7 @@ try {
   start(); await waitUp();
   let r = await call('/api/health');
   ok(r.data.version >= 432, 'النسخة 432');
-  await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner432', password: 'Owner-pass-432', fullName: 'مالك وهمي' }) });
   r = await call('/api/login', { method: 'POST', body: JSON.stringify({
     username: 'owner432', password: 'Owner-pass-432' }) });

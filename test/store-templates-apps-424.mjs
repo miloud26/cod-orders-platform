@@ -67,7 +67,7 @@ try {
   }
   let r = await call('/api/health');
   ok(r.data.version >= 424, 'النسخة 424 فأحدث');
-  r = await call('/api/setup', { method: 'POST', body: JSON.stringify({
+  r = await call('/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner424', password: 'Owner-pass-424', fullName: 'مالك وهمي' }) });
   ok(r.status === 200 || r.status === 201, 'مساحة وهمية جاهزة');
   r = await call('/api/store/products', { method: 'POST', body: JSON.stringify({

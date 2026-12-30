@@ -215,7 +215,7 @@ try {
   let r = await call('/api/health');
   check('health النسخة 419 فأحدث', r.status === 200 && r.data.version >= 419,
     `version=${r.data.version}`);
-  r = await call('/api/setup', { method: 'POST',
+  r = await call('/api/signup', { method: 'POST',
     body: { fullName: 'مدير وهمي', username: 'admin419', password: 'admin-pass-419' } });
   const admin = r.cookie;
   check('إعداد مدير وهمي', r.status === 201, `status=${r.status}`);
