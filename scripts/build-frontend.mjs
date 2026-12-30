@@ -13,7 +13,7 @@ const OUT = join(ROOT, 'public');
 const JS = ['app.js', 'boot-route.js', 'boot-skeleton.js', 'bootstrap-early.js',
   'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js', 'storefront.js'];
 const CSS = ['styles.css', 'brand.css', 'brand-dark.css'];
-const HTML = ['index.html', 'landing.html', 'pricing.html', 'signup.html', 'storefront.html'];
+const HTML = ['index.html', 'landing.html', 'pricing.html', 'privacy.html', 'signup.html', 'storefront.html'];
 // v312: إصدار الأصول يتبع إصدار الخادم دائمًا؛ بقاء ?v= قديم مع
 // immutable cache كان يخفي أزرارًا جديدة رغم دفعها (زر حذف الشركة).
 const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')

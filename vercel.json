@@ -169,6 +169,14 @@
       "destination": "/pricing.html"
     },
     {
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/privacy/",
+      "destination": "/privacy.html"
+    },
+    {
       "source": "/signup",
       "destination": "/api/app-page?view=signup"
     },

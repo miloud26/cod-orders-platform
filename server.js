@@ -1997,7 +1997,7 @@ const usernameError = (v) => {
 };
 // اسم مستخدم التسجيل هو رابط صاحب البزنس الفرعي نفسه، فصيغته واحدة
 // في الفحص اللحظي أثناء الكتابة وفي التسجيل النهائي حتى لا يختلفا.
-const RESERVED_SIGNUP_USERNAMES = new Set(['www', 'api', 'admin', 'login', 'signup', 'pricing', 'overview', 'orders', 'support', 'annonces', 'korvex', 'cod-orders-platform']);
+const RESERVED_SIGNUP_USERNAMES = new Set(['www', 'api', 'admin', 'login', 'signup', 'pricing', 'privacy', 'overview', 'orders', 'support', 'annonces', 'korvex', 'cod-orders-platform']);
 const signupUsernameError = (username) => (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(username) || RESERVED_SIGNUP_USERNAMES.has(username))
   ? 'اسم المستخدم يكون بالإنجليزية الصغيرة وأرقام وشرطة فقط، 3 إلى 30 حرفًا، لأنه سيكون رابطك الشخصي'
   : '';
@@ -4939,7 +4939,7 @@ const server = createServer(async (req, res) => {
       // v407 ميلود: بادئة مكررة /miloud26/miloud26/login لا تبقى
       // أبدًا؛ تُصحَّح فورًا لرابط واحد نظيف ثم يحسمه منطق المسار.
       if (decodedSegs.length >= 2 && seg && decodedSegs[1] === seg
-        && !SPA_ROUTES.includes(seg) && !['product', 'pricing', 'signup'].includes(seg)
+        && !SPA_ROUTES.includes(seg) && !['product', 'pricing', 'privacy', 'signup'].includes(seg)
         && !seg.includes('.')) {
         const dupView = decodedSegs[2] || 'overview';
         const dupUser = (dupView === 'login' || dupView === 'signup')
@@ -4953,7 +4953,7 @@ const server = createServer(async (req, res) => {
       const authView = (decodedSegs.length === 1 && ['login', 'signup'].includes(seg)) ? seg
         : (decodedSegs.length === 2 && ['login', 'signup'].includes(decodedSegs[1]) && seg
           && !SPA_ROUTES.includes(seg) && seg !== 'product'
-          && !['pricing', 'signup'].includes(seg) && !isStaticFile) ? decodedSegs[1] : '';
+          && !['pricing', 'privacy', 'signup'].includes(seg) && !isStaticFile) ? decodedSegs[1] : '';
       let authFile = '';
       if (authView) {
         const readAccess = () => decodedSegs.length === 2
@@ -4974,7 +4974,7 @@ const server = createServer(async (req, res) => {
       // لا يُفتح إلا إن كانت مساحة العمل موجودة فعلًا، ولا يحوّل
       // صاحب جلسة أخرى صامتًا إلى لوحته من رابط غيره أو رابط وهمي.
       const tenantRoute = !!seg && !authView && !SPA_ROUTES.includes(seg) && seg !== 'product'
-        && !['pricing', 'signup'].includes(seg) && !isStaticFile
+        && !['pricing', 'privacy', 'signup'].includes(seg) && !isStaticFile
         && (decodedSegs.length === 1
           || (decodedSegs.length === 2 && SPA_ROUTES.includes(decodedSegs[1]))
           || (decodedSegs.length === 3 && decodedSegs[1] === 'product' && !!decodedSegs[2]));
@@ -5006,13 +5006,13 @@ const server = createServer(async (req, res) => {
       if (/\.(map|env|ya?ml|toml|lock|md|mjs|cjs|ts|tsx|jsx)$/i.test(staticFile) || staticFile.startsWith('.')) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      if (['index.html','landing.html','pricing.html','signup.html','storefront.html'].includes(staticFile)) {
+      if (['index.html','landing.html','pricing.html','privacy.html','signup.html','storefront.html'].includes(staticFile)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
       // v409: واجهة متجر الزبائن العامة /shop/<username> وصفحة
       // منتجه /shop/<username>/product/<code> بلا تسجيل دخول.
       const isShop = isSubShop || (seg === 'shop' && decodedSegs.length >= 2 && !!decodedSegs[1]);
-      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
+      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/privacy' || path === '/privacy/' ? 'privacy.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
@@ -5020,7 +5020,7 @@ const server = createServer(async (req, res) => {
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
-        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'signup.html' || file === 'storefront.html' ? 'no-cache' : 'public, max-age=3600';
+        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'privacy.html' || file === 'signup.html' || file === 'storefront.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
       // عند كل فتح، خاصة app.js وbrand.css الكبيرين.
       let entry = staticCache.get(full);
@@ -5046,7 +5046,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 469,
+      return sendJson(res, 200, { ok: true, version: 470,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -8436,7 +8436,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 469,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 470,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
