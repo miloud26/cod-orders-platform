@@ -8,9 +8,9 @@ import { readLimitedJson } from './url-safety.js';
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 let tokenCache = { token: '', expires: 0, email: '' };
 
-export function loadServiceAccount({ json = '', path = '' } = {}) {
-  const raw = json || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
-  const file = path || process.env.GOOGLE_SERVICE_ACCOUNT_PATH || '';
+export function loadServiceAccount({ json = '', path = '', env = process.env } = {}) {
+  const raw = json || env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
+  const file = path || env.GOOGLE_SERVICE_ACCOUNT_PATH || '';
   try {
     if (raw) return JSON.parse(raw);
     if (file) return JSON.parse(readFileSync(file, 'utf8'));

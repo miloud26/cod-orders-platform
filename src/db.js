@@ -2,6 +2,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
+// v467 ميلود (2026-12-30): تصفير قاعدة KORVEX كلها حرفيًا بأمر صريح
+// جديد يلغي منع التصفير السابق. العلامة وحدها تمنع إعادة التصفير بعد
+// دخول بيانات جديدة، وتمنع بذورًا قديمة (متجر/تجربة هاتف/بيئة) من
+// إعادة تعبئة القاعدة الفارغة. البنية والجداول والفهارس والمحفزات
+// تبقى كما هي؛ الصفوف وحدها تُحذف.
+export const FULL_WIPE_20261230_KEY = 'fullWipe20261230v467';
+export const FULL_WIPE_20261230_PURGE_KEY = 'fullWipePurge20261230v467';
+export function hasFullWipeMarker(db) {
+  try {
+    return !!db.prepare('SELECT value FROM settings WHERE key = ?')
+      .get(FULL_WIPE_20261230_KEY)?.value;
+  } catch { return false; }
+}
+
 // v448 ميلود: واردة/مؤكدة اليوم صفر — day مخزن بصيغة شهر/يوم
 // («2026-29-12») يطابق شكل التاريخ لكنه فاسد تقويميًا فيخرج من
 // كل فترة. التطبيع الواحد لكل الحسابات: تبديل عند استحالة الشهر،
@@ -1015,6 +1029,9 @@ export function repairUploadedDate20261227(db) {
 export const PHONE_RELIABILITY_TEST_20261227_KEY = 'phoneReliabilityTestSeed20261227';
 export function seedPhoneReliabilityTest20261227(db) {
   const result = { inserted: 0, delivered: 0, returned: 0, skipped: false };
+  // بعد التصفير الكامل لا تعود صفوف تجربة قديمة ولو أُعيد إنشاء
+  // اسم المستخدم نفسه؛ البيانات الجديدة وحدها تُبنى من الصفر.
+  if (hasFullWipeMarker(db)) { result.skipped = true; return result; }
   const phone = '0945736470';
   const variants = [phone, '945736470', '+218945736470', '218945736470', '00218945736470'];
   const marks = variants.map(() => '?').join(',');
@@ -1143,4 +1160,136 @@ export function bumpDbVersion(db) {
 }
 export function totalChanges(db) {
   try { return Number(db.prepare('SELECT total_changes() AS n').get().n || 0); } catch { return 0; }
+}
+
+// تصفير كل صفوف كل الجداول مع بقاء المخطط حرفيًا. لا DROP لأي جدول
+// أو فهرس؛ محفزات منع حذف السحبات تُرفع داخل المعاملة وحدها ثم
+// تُعاد قبل الالتزام، والمعرفات التلقائية ترجع للصفر. الباقي
+// المقصود: صف مساحة أصلية فارغ (هيكل التقسيم) وعلامات تقنية في
+// settings تمنع إعادة التصفير/البذور القديمة، وإصدار قاعدة أعلى
+// من السابق حتى لا تستعيد مزامنة Turso جيلًا قديمًا فوق الفراغ.
+export function wipeAllPlatformData(db, { version = 0 } = {}) {
+  const quote = (name) => `"${String(name).replaceAll('"', '""')}"`;
+  const tables = db.prepare(`SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+    .all().map((r) => r.name);
+  const tableSet = new Set(tables);
+  const countRows = () => Object.fromEntries(tables.map((table) => [
+    table,
+    Number(db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n || 0),
+  ]));
+  const before = countRows();
+  const deletedRows = Object.values(before).reduce((sum, n) => sum + n, 0);
+  const nextVersion = Math.max(getDbVersion(db), Number(version) || 0) + 1;
+  const now = new Date().toISOString();
+  const deleteTriggers = [
+    ['trg_payouts_no_delete', 'payouts',
+      `CREATE TRIGGER trg_payouts_no_delete
+        BEFORE DELETE ON payouts
+        BEGIN SELECT RAISE(ABORT, 'حذف السحبات ممنوع: السحبات محفوظة في قاعدة البيانات ولا تُحذف'); END`],
+    ['trg_payout_shipments_no_delete', 'payout_shipments',
+      `CREATE TRIGGER trg_payout_shipments_no_delete
+        BEFORE DELETE ON payout_shipments
+        BEGIN SELECT RAISE(ABORT, 'حذف تفاصيل السحبات ممنوع'); END`],
+    ['trg_company_paid_no_delete', 'company_paid_shipments',
+      `CREATE TRIGGER trg_company_paid_no_delete
+        BEFORE DELETE ON company_paid_shipments
+        BEGIN SELECT RAISE(ABORT, 'حذف شحنات السحبات المدفوعة ممنوع'); END`],
+  ].filter(([, table]) => tableSet.has(table));
+
+  db.exec('PRAGMA secure_delete = ON');
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const [trigger] of deleteTriggers) {
+        db.exec(`DROP TRIGGER IF EXISTS ${quote(trigger)}`);
+      }
+      for (const table of tables) db.exec(`DELETE FROM ${quote(table)}`);
+      try { db.exec('DELETE FROM sqlite_sequence'); } catch { /* لا معرفات تلقائية */ }
+
+      if (tableSet.has('workspaces')) {
+        db.prepare(`INSERT INTO workspaces
+          (id, owner_username, db_blob, created_at, updated_at)
+          VALUES (1, '', NULL, ?, ?)`).run(now, now);
+      }
+      if (tableSet.has('settings')) {
+        const markers = {
+          [FULL_WIPE_20261230_KEY]: now,
+          dbVersion: String(nextVersion),
+          // بذور/ترحيلات قديمة منجزة: لا تعبئة متجر ولا تجربة هاتف
+          // ولا إعادة أي تصفير/تنظيف مؤرخ بعد دخول بيانات جديدة.
+          storeSeededLibya: '1',
+          phoneReliabilityTestSeed20261227: '1',
+          channelBaselineBackfill420: now,
+          repairConfirmedAtBackfill20261226v295: '1',
+          repairUploadedDate20261227: '1',
+          deleteOrders20261219b: '1',
+          wipeForChannels20261219: '1',
+          revertOneConfirmed20261216: '1',
+          migrateConfirmed20261216: '1',
+          clearLegacyProductField20261219: '1',
+          wipeOrdersRealWork20261219b: '1',
+          wipeOrdersRealWork20261219c: '1',
+          wipeOrdersAndCompany20261223: '1',
+          clearDeletedOrdersTombstones20261223: '1',
+          dedupeDuplicateOrders20261224: '{"deleted":0,"fullWipe":true}',
+          restorePhone913260203ToTable_20261224_v6: '{"fullWipe":true}',
+          fixTodayCounts20261224_26incoming1confirmed: '{"fullWipe":true}',
+          forceRefreshAllAccounts20261224:
+            JSON.stringify({ id: '2026-12-30-full-wipe-v467', issuedAt: now }),
+          annoncesBadgePurge20261227: '1',
+          notifDupPurge20261227: '1',
+          notifOrderStatusPurge390: '1',
+          notifEqualDeleteRead389: '1',
+          notifRealOnlyPurge392: '1',
+          notifGroupFixedKeyPurge420: '1',
+          companyPayoutBackfill20261220: now,
+        };
+        const insertMarker = db.prepare(
+          'INSERT INTO settings(key, value) VALUES (?, ?)');
+        for (const [key, value] of Object.entries(markers)) {
+          insertMarker.run(key, value);
+        }
+      }
+      for (const [, , sql] of deleteTriggers) db.exec(sql);
+      db.exec('COMMIT');
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ }
+      throw e;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+
+  // إعادة بناء الملف تمحو صفحات البيانات المحذوفة من القرص، لا
+  // تتركها في freelist/WAL. المخطط والعلامات وحدها تبقى.
+  try { db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); } catch { /* */ }
+  db.exec('VACUUM');
+  try { db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); } catch { /* */ }
+
+  const after = countRows();
+  const unexpected = Object.entries(after)
+    .filter(([table, n]) => n !== 0 && table !== 'settings' && table !== 'workspaces');
+  if (unexpected.length) {
+    throw new Error(`بقيت صفوف بعد التصفير: ${unexpected.map(([t, n]) => `${t}=${n}`).join(', ')}`);
+  }
+  if (tableSet.has('workspaces') && after.workspaces !== 1) {
+    throw new Error('هيكل المساحة الأصلية الفارغة لم يثبت بعد التصفير');
+  }
+  const integrity = db.prepare('PRAGMA integrity_check').all()
+    .map((r) => Object.values(r)[0]);
+  if (!integrity.length || integrity.some((v) => v !== 'ok')) {
+    throw new Error(`فحص سلامة القاعدة بعد التصفير فشل: ${integrity.join('; ')}`);
+  }
+  return {
+    tables: tables.length,
+    deletedRows,
+    version: nextVersion,
+    remaining: {
+      settings: after.settings || 0,
+      workspaces: after.workspaces || 0,
+    },
+    counts: after,
+  };
 }

@@ -55,11 +55,13 @@ globalThis.fetch = async (url, opts) => {
     }
     if (sql.startsWith('INSERT INTO __db_backup_meta')) {
       if (meta) return ok([], 0);
-      meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4] }; return ok([], 1);
+      meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4], fullWipe: Number(vals[5] || 0) }; return ok([], 1);
     }
     if (sql.startsWith('UPDATE __db_backup_meta')) {
-      if (!meta || meta.gen !== vals[5] || (vals[6] !== undefined && meta.version !== Number(vals[6]))) return ok([], 0);
-      meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4] }; return ok([], 1);
+      const oldGen = sql.includes('full_wipe_20261230') ? vals[6] : vals[5];
+      const oldVersion = sql.includes('full_wipe_20261230') ? vals[7] : vals[6];
+      if (!meta || meta.gen !== oldGen || (oldVersion !== undefined && meta.version !== Number(oldVersion))) return ok([], 0);
+      meta = { gen: vals[0], sha256: vals[1], size: vals[2], version: Number(vals[3]), updatedAt: vals[4], fullWipe: Number(vals[5] || 0) }; return ok([], 1);
     }
     if (sql.startsWith('DELETE FROM __db_backup_v2')) {
       for (const k of [...chunks.keys()]) {
@@ -77,10 +79,10 @@ globalThis.fetch = async (url, opts) => {
     if (sql.startsWith('SELECT gen FROM __db_backup_history')) {
       return ok([...history.values()].sort((a, b) => String(b[4]).localeCompare(String(a[4]))).map((r) => [r[0]]));
     }
-    if (sql.startsWith('SELECT gen, sha256, size, db_version, updated_at, label FROM __db_backup_history')) {
+    if (sql.startsWith('SELECT gen, sha256, size, db_version, updated_at, label')) {
       return ok([...history.values()].sort((a, b) => String(b[4]).localeCompare(String(a[4]))));
     }
-    if (sql.startsWith('SELECT gen, sha256, size, db_version')) return ok(meta ? [[meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || '']] : []);
+    if (sql.startsWith('SELECT gen, sha256, size, db_version')) return ok(meta ? [[meta.gen, meta.sha256, meta.size, meta.version, meta.updatedAt || '', meta.fullWipe || 0]] : []);
     if (sql.startsWith('SELECT chunk')) {
       const rows = [...chunks.entries()]
         .filter(([k]) => k.startsWith(`${vals[0]}:`))

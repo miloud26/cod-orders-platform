@@ -75,6 +75,9 @@ function inTransaction(db, fn) {
 export function seedStoreIfOwner(db, workspaceId, getSetting, setSetting) {
   ensureStoreTables(db);
   if (Number(workspaceId) !== 1) return false;
+  // v467: بعد تصفير ميلود الكامل يبدأ المتجر فارغًا؛ لا تعود
+  // منتجات libya-store المزروعة قديمًا من تلقاء نفسها.
+  if (getSetting(db, 'fullWipe20261230v467')) return false;
   if (getSetting(db, 'storeSeededLibya') === '1') return false;
   const count = db.prepare('SELECT COUNT(*) AS n FROM store_products').get().n;
   if (count > 0) { setSetting(db, 'storeSeededLibya', '1'); return false; }

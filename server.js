@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, statSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, statSync, openSync, fsyncSync, closeSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, normalizeStoredDay, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY } from './src/db.js';
+import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, normalizeStoredDay, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY, hasFullWipeMarker, wipeAllPlatformData, FULL_WIPE_20261230_PURGE_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders, sheetOrderNotifyDecision } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
@@ -14,7 +14,7 @@ import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } fro
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
 import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
-import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow, tursoRestoreDetailed } from './src/turso-backup.js';
+import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow, tursoRestoreDetailed, tursoPurgeAllExceptCurrent, tursoWipeResidueCounts } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, countNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification, claimTelegramSentKey, releaseTelegramSentKey } from './src/crm.js';
 import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' };
@@ -519,6 +519,7 @@ function baseWorkspaceId(workspaceId) {
 // كاش bootstrap قصير لكل مستخدم وإصدار قاعدة: أي تعديل يرفع dbVersion
 // ويفرّغ الكاش فورًا، فلا بيانات قديمة ولا حساب ثقيل متكرر بلا تغيير.
 const bootstrapCache = new Map();
+const workMonitorCache = new Map();
 // v408 ميلود (السرعة): تعديل في مساحة يفرّغ كاش مساحته وحدها، لا
 // كاش كل المساحات؛ مفتاح الكاش يبدأ برقم المساحة حرفيًا.
 const invalidateBootstrapCache = (workspaceId = null) => {
@@ -856,7 +857,7 @@ async function recoverForkedInstance() {
   try {
     const r = await tursoRestoreDetailed(DB_PATH);
     recordSyncDiag(r);
-    if (r.restored || r.action === 'current') {
+    if (r.restored || r.action === 'current' || r.action === 'local-newer') {
       reopenDb(r.version || 0);
       dbForkQuarantine = false;
       lastTursoSyncCheckAt = Date.now();
@@ -982,6 +983,93 @@ if (bootDbError) {
 // الإقلاع ينتظر بمهلة واسعة مرة واحدة.
 const bootSync = await syncDbFromTurso(0, { timeoutMs: 10000 });
 ensureDbVersion(db, bootSync?.version || 0);
+// v467 ميلود (2026-12-30): أمر صريح جديد بتصفير قاعدة KORVEX
+// كلها حرفيًا، كل البيانات صفر ولا داتا تبقى، والبنية والهيكل
+// والتقسيم واستقبال البيانات كما هي. يعمل مرة واحدة عند أول
+// إقلاع إنتاجي بعد النشر، بعد مزامنة Turso مثبتة وقبل أي مؤقّت
+// أو بذرة بيئة أو خدمة طلب: تُحذف صفوف كل الجداول ومساحات كل
+// المستأجرين وملفاتهم المحلية، يُنسخ الفراغ إلى Turso، ثم تُحذف
+// كل أجياله وحجوزات أسمائه القديمة. فشل أي خطوة يفشل الإقلاع
+// مغلقًا بدل خدمة بيانات قديمة أو ادعاء تصفير غير دائم.
+const fullWipeEnabled = IS_VERCEL
+  || process.env.KORVEX_FULL_WIPE_20261230 === '1';
+if (fullWipeEnabled && !hasFullWipeMarker(db)) {
+  if (IS_VERCEL && !tursoConfigured()) {
+    throw new Error('تصفير KORVEX الكامل متوقف: Turso غير مربوط في الإنتاج');
+  }
+  if (tursoConfigured() && !bootSync?.ok) {
+    throw new Error('تصفير KORVEX الكامل متوقف: مزامنة Turso قبل التصفير غير مثبتة');
+  }
+  activateMainDb();
+  ensureWorkspaceRegistry();
+  ensureCrmTables(db);
+  ensureStoreTables(db);
+  ensureSubscriptionTables();
+  ensureTelegramTables(mainDb);
+  const wipeResult = wipeAllPlatformData(db, { version: bootSync?.version || 0 });
+  reopenDb(wipeResult.version);
+  ensureCrmTables(db);
+  ensureStoreTables(db);
+  ensureSubscriptionTables();
+  const tenantsDir = join(DATA_DIR, 'tenants');
+  if (existsSync(tenantsDir)) {
+    for (const entry of readdirSync(tenantsDir)) {
+      rmSync(join(tenantsDir, entry), { recursive: true, force: true });
+    }
+  }
+  let purgeCounts = null;
+  if (tursoConfigured()) {
+    const backup = await backupDb();
+    if (!backup?.ok || !hasFullWipeMarker(db)) {
+      throw new Error('تصفير KORVEX الكامل لم يثبت في Turso؛ لا خدمة قبل إثباته');
+    }
+    await tursoPurgeAllExceptCurrent();
+    activateMainDb();
+    setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
+    const finalBackup = await backupDb();
+    if (!finalBackup?.ok || !hasFullWipeMarker(db)) {
+      throw new Error('تصفير KORVEX الكامل لم يثبت نهائيًا في Turso');
+    }
+    purgeCounts = (await tursoPurgeAllExceptCurrent()).counts;
+  } else {
+    setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
+  }
+  console.log(`تصفير KORVEX الكامل v467: حُذفت ${wipeResult.deletedRows} صفًا من ${wipeResult.tables} جدولًا، `
+    + `الباقي settings=${wipeResult.remaining.settings} workspaces=${wipeResult.remaining.workspaces}، `
+    + `إصدار القاعدة ${wipeResult.version}`
+    + (purgeCounts ? `، أجيال Turso الباقية ${purgeCounts.historyGenerations} وحجوزات الأسماء ${purgeCounts.usernameClaims}` : ''));
+} else if (fullWipeEnabled && tursoConfigured() && hasFullWipeMarker(db)) {
+  // إعادة محاولة حذف أجيال ما قبل التصفير إن توقفت بعد نسخ الفراغ،
+  // وتنظيف بقايا سباق نشر v466 قبل إنشاء الحساب الأول فقط:
+  // النسخ أولًا حتى يكون الحالي هو الفراغ، ثم الحذف والختم والنسخ.
+  const countTable = (table) => {
+    try { return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); }
+    catch { return 0; }
+  };
+  const stillZero = countTable('users') === 0 && countTable('orders') === 0
+    && countTable('store_products') === 0;
+  const purgeSealed = !!getSetting(db, FULL_WIPE_20261230_PURGE_KEY);
+  if (!purgeSealed || stillZero) {
+    const residue = await tursoWipeResidueCounts();
+    if (!purgeSealed || !residue?.currentFullWipe
+        || residue.historyGenerations > 1 || residue.otherGenerationChunks > 0
+        || residue.legacyChunks > 0 || residue.usernameClaims > 0) {
+      const backup = await backupDb();
+      if (!backup?.ok || !hasFullWipeMarker(db)) {
+        throw new Error('إكمال حذف أجيال ما قبل تصفير KORVEX متوقف: النسخ غير مثبت');
+      }
+      await tursoPurgeAllExceptCurrent();
+      activateMainDb();
+      setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
+      const finalBackup = await backupDb();
+      if (!finalBackup?.ok || !hasFullWipeMarker(db)) {
+        throw new Error('إكمال حذف أجيال ما قبل تصفير KORVEX لم يثبت نهائيًا');
+      }
+      const counts = (await tursoPurgeAllExceptCurrent()).counts;
+      console.log(`تصفير KORVEX v467: نظّفت بقايا سباق النشر، أجيال Turso الباقية ${counts.historyGenerations} وحجوزات الأسماء ${counts.usernameClaims}`);
+    }
+  }
+}
 backfillCanonicalOrderIds(db, 'LY');
 const bootChanges = totalChanges(db);
 // ترميم confirmed_at التاريخي (v294) بعد مزامنة Turso حتى تُحفظ
@@ -1135,14 +1223,22 @@ if (APP_SECRET.length < 32 || WEAK_APP_SECRETS.has(APP_SECRET.toLowerCase())) {
   // بصوت عالٍ في السجلات ونكمل، والتدوير إلى سر ≥32 يتم بخطة هجرة واعية.
   console.error('تحذير أمني: APP_SECRET أقصر من 32 حرفًا أو placeholder؛ دوّره إلى سر عشوائي طويل مع هجرة الأسرار المشفرة');
 }
+// v467: بعد التصفير الكامل لا تعود تكاملات البيئة القديمة من
+// تلقاء نفسها (شيت/شركة توصيل/Meta/تيليغرام/مدير env)، وإلا
+// امتلأت القاعدة الصفرية فورًا. الربط الجديد يكون من إعدادات
+// قاعدة البيانات نفسها بعد إنشاء الحساب الأول.
+const envIntegrationAllowed = () => !hasFullWipeMarker(mainDb);
+const envValue = (name) => envIntegrationAllowed() ? process.env[name] : undefined;
+const telegramStatus = (workspaceId) => publicTelegramStatus(mainDb, workspaceId,
+  { ...process.env, TELEGRAM_CHAT_ID: envValue('TELEGRAM_CHAT_ID') || '' });
 // إعدادات افتراضية من env عند أول تشغيل
 for (const [key, env] of [['spreadsheetId', 'SPREADSHEET_ID'], ['sheetName', 'SHEET_NAME'],
   ['serviceAccountPath', 'GOOGLE_SERVICE_ACCOUNT_PATH'], ['accuratessEndpoint', 'ACCURATESS_ENDPOINT'],
   ['accuratessUsername', 'ACCURATESS_USERNAME']]) {
-  if (process.env[env] && !getSetting(db, key)) setSetting(db, key, process.env[env]);
+  if (envValue(env) && !getSetting(db, key)) setSetting(db, key, envValue(env));
 }
-if (process.env.ACCURATESS_PASSWORD && !getSetting(db, 'accuratessPasswordEnc')) {
-  setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, process.env.ACCURATESS_PASSWORD));
+if (envValue('ACCURATESS_PASSWORD') && !getSetting(db, 'accuratessPasswordEnc')) {
+  setSetting(db, 'accuratessPasswordEnc', encryptSecret(APP_SECRET, envValue('ACCURATESS_PASSWORD')));
 }
 // روابط الشيتات والتوكنات تُحفظ مشفرة بمفتاح البيئة، والقديم الصريح
 // يُهاجر مرة واحدة ثم يُمسح صريحه، مع توافق رجعي عند القراءة.
@@ -1159,11 +1255,11 @@ try {
       .run(encryptSecret(APP_SECRET, ch.fetch_url), '', ch.id);
   }
 } catch { /* قاعدة قديمة قبل عمود التشفير */ }
-// أول مدير من env
-if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD &&
+// أول مدير من env (لا بعد تصفير v467: الإعداد الأول فارغ حقًا)
+if (envValue('ADMIN_USERNAME') && envValue('ADMIN_PASSWORD') &&
     !db.prepare('SELECT id FROM users LIMIT 1').get()) {
   db.prepare('INSERT INTO users(username, full_name, password_hash, role, original_role, active, created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(process.env.ADMIN_USERNAME, String(process.env.ADMIN_FULL_NAME || '').trim(), hashPassword(process.env.ADMIN_PASSWORD), 'admin', 'admin', 1, nowIso());
+    .run(envValue('ADMIN_USERNAME'), String(envValue('ADMIN_FULL_NAME') || '').trim(), hashPassword(envValue('ADMIN_PASSWORD')), 'admin', 'admin', 1, nowIso());
   console.log('تم إنشاء أول مدير من متغيرات البيئة');
 }
 ensurePersonCodes(db); ensureCrmTables(db);
@@ -1185,8 +1281,8 @@ if (totalChanges(db) !== bootChanges) {
 // الإعدادات المشفرة أو متغيرات البيئة فقط، والغياب يفشل مغلقًا.
 function deliveryCredentials() {
   const storedUsername = String(getSetting(db, 'accuratessUsername') || '').trim();
-  const envUsername = String(process.env.ACCURATESS_USERNAME || '').trim();
-  const envPassword = String(process.env.ACCURATESS_PASSWORD || '').trim();
+  const envUsername = String(envValue('ACCURATESS_USERNAME') || '').trim();
+  const envPassword = String(envValue('ACCURATESS_PASSWORD') || '').trim();
   // v298: بيانات البيئة لصاحب المنصة وحده. مساحته قد تكون الرئيسية (1)
   // أو مساحة مستأجر باسمه نفسه (رابطه الشخصي)، فحصرها في 1 كان يجعل
   // المزامنة تقول «غير مربوطة» رغم v297. مستأجر آخر لا يرثها أبدًا،
@@ -1261,7 +1357,7 @@ const notifyPushLater = (event) => { void notifyPush(event); };
 // حتى لا يضيع إن لم يكن مربوطًا بعد؛ وبعد نهاية العمل لا شيء منها.
 const telegramChatIdForWorkspace = (workspaceId = activeWorkspaceId) =>
   telegramLinkForWorkspace(mainDb, workspaceId)?.chat_id
-  || (Number(workspaceId) === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
+  || (Number(workspaceId) === 1 ? envValue('TELEGRAM_CHAT_ID') || '' : '');
 function telegramWebhookSecret(create = false) {
   ensureWorkspaceRegistry();
   const fromEnv = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
@@ -1302,7 +1398,8 @@ const workMonitorTelegramAttempts = new Map();
 // يُعاد مع كل نبضة حضور (15 ثانية) وكل bootstrap فتتكدس النبضات
 // خلف القفل التسلسلي. النتيجة تُحفظ 45 ثانية لكل مساحة/مستخدم/
 // إصدار قاعدة؛ المؤقّت الدقيقي يقيّم من جديد وينشئ الإشعارات.
-const workMonitorCache = new Map();
+// (التعريف أعلى قرب bootstrapCache لأن ترحيل التصفير v467 يعيد فتح
+// القاعدة قبل الوصول إلى هنا، وإبطال الكاش يحتاجه فورًا.)
 function workMonitorState(user = null) {
   // v438: بلا دقيقة ساعة في المفتاح؛ TTL 15 ثانية + إصدار القاعدة يكفيان
   const cacheKey = `${activeWorkspaceId}|${user?.id || 0}|${user?.role || ''}|${getDbVersionSafe()}`;
@@ -1311,9 +1408,9 @@ function workMonitorState(user = null) {
   try {
     autoHideCancelledOrders(db);
     const state = evaluateWorkMonitor(db, { user, presence: presenceSeen, workspaceId: activeWorkspaceId, conditions: telegramFeaturesForWorkspace(mainDb, activeWorkspaceId) });
-    const telegram = publicTelegramStatus(mainDb, activeWorkspaceId);
+    const telegram = telegramStatus(activeWorkspaceId);
     const telegramChatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
-      || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
+      || (activeWorkspaceId === 1 ? envValue('TELEGRAM_CHAT_ID') || '' : '');
     for (const rawEvent of state.telegramEvents || []) {
       if (!telegramChatId) continue;
       // مجموعة بأكثر من خاصية (مشاكل الشحنات) ترسل مرة واحدة بما
@@ -1358,7 +1455,7 @@ function workMonitorState(user = null) {
       shipmentWorkerBubbleAlerts: {}, animatedShipmentCodes: [] };
     if (user && user.role !== 'admin') return fallback;
     return { ...fallback, config: getWorkMonitorConfig(db), tracking: getTrackingConfig(db),
-      telegramConfigured: false, telegram: publicTelegramStatus(mainDb, activeWorkspaceId) };
+      telegramConfigured: false, telegram: telegramStatus(activeWorkspaceId) };
   }
 }
 async function notifyAllChannels(event){
@@ -1366,7 +1463,7 @@ async function notifyAllChannels(event){
   // الإشعارات داخل المنصة فقط بأمر ميلود: لا Push على الحاسوب أبدًا.
   if (event.telegram) {
     const chatId = telegramLinkForWorkspace(mainDb, activeWorkspaceId)?.chat_id
-      || (activeWorkspaceId === 1 ? process.env.TELEGRAM_CHAT_ID || '' : '');
+      || (activeWorkspaceId === 1 ? envValue('TELEGRAM_CHAT_ID') || '' : '');
     if (chatId) {
       const r = await sendTelegramNotification(formatTelegramMessage({ icon: '🔔', title: event.title, summary: escTelegram(event.body || '') }), process.env, chatId);
       if (r.blocked) markTelegramChatInactive(mainDb, chatId);
@@ -1551,10 +1648,13 @@ function sheetConfig() {
   return {
     spreadsheetId: getSetting(db, 'spreadsheetId'),
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
-    sa: activeWorkspaceId > 1 ? null : loadServiceAccount({ path: getSetting(db, 'serviceAccountPath') }),
-    appsScriptUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc')) || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_URL || ''),
-    appsScriptToken: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc')) || getSetting(db, 'appsScriptToken') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_TOKEN || ''),
-    appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : process.env.APPS_SCRIPT_PUSH_URL || ''),
+    sa: activeWorkspaceId > 1
+      || (!envIntegrationAllowed() && !getSetting(db, 'serviceAccountPath'))
+      ? null : loadServiceAccount({ path: getSetting(db, 'serviceAccountPath'),
+        env: envIntegrationAllowed() ? process.env : {} }),
+    appsScriptUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc')) || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId > 1 ? '' : envValue('APPS_SCRIPT_URL') || ''),
+    appsScriptToken: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc')) || getSetting(db, 'appsScriptToken') || (activeWorkspaceId > 1 ? '' : envValue('APPS_SCRIPT_TOKEN') || ''),
+    appsScriptPushUrl: decryptSecret(APP_SECRET, getSetting(db, 'appsScriptPushUrlEnc')) || getSetting(db, 'appsScriptPushUrl') || (activeWorkspaceId > 1 ? '' : envValue('APPS_SCRIPT_PUSH_URL') || ''),
   };
 }
 // كتابة حالة/اتصالات/ملاحظات في الشيت الرئيسي لطلبات الشيت وحده
@@ -1610,9 +1710,9 @@ function publicSettings() {
   const appAccounts = metaApps.filter((a) => a.active).flatMap((a) => a.adAccounts);
   return {
     sheetName: getSetting(db, 'sheetName', 'Sheet1'),
-    appsScriptConfigured: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
-    appsScriptTokenSet: !!(getSetting(db, 'appsScriptTokenEnc') || getSetting(db, 'appsScriptToken') || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_TOKEN)),
-    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || process.env.APPS_SCRIPT_URL || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_PATH))),
+    appsScriptConfigured: !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || (activeWorkspaceId === 1 && envValue('APPS_SCRIPT_URL'))),
+    appsScriptTokenSet: !!(getSetting(db, 'appsScriptTokenEnc') || getSetting(db, 'appsScriptToken') || (activeWorkspaceId === 1 && envValue('APPS_SCRIPT_TOKEN'))),
+    sheetConfigured: activeWorkspaceId > 1 ? !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')) : !!(getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl') || envValue('APPS_SCRIPT_URL') || (getSetting(db, 'spreadsheetId') && (getSetting(db, 'serviceAccountPath') || envValue('GOOGLE_SERVICE_ACCOUNT_JSON') || envValue('GOOGLE_SERVICE_ACCOUNT_PATH')))),
     accuratessEndpoint: getSetting(db, 'accuratessEndpoint', 'https://forsan.lg.accuratess.com:8443/graphql'),
     accuratessUsername: deliveryCredentials().username,
     deliveryConfigured: (() => { const c = deliveryCredentials(); return !!(c.username && c.password); })(),
@@ -1647,8 +1747,8 @@ function publicSettings() {
     workMonitor: getWorkMonitorConfig(db),
     workMonitorTimezones: WORK_MONITOR_TIMEZONES,
     tracking: getTrackingConfig(db),
-    telegram: publicTelegramStatus(mainDb, activeWorkspaceId),
-    metaConfigured: !!((activeWorkspaceId === 1 && (process.env.MetaToken || process.env.META_ACCESS_TOKEN))
+    telegram: telegramStatus(activeWorkspaceId),
+    metaConfigured: !!((activeWorkspaceId === 1 && (envValue('MetaToken') || envValue('META_ACCESS_TOKEN')))
       || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
   };
 }
@@ -4313,7 +4413,7 @@ function collectMetaSources() {
       sources.push({ token, accounts: pub.adAccounts, connectionId: conn.id, connectionName: pub.name });
     }
   }
-  const envToken = activeWorkspaceId > 1 ? '' : process.env.MetaToken || process.env.META_ACCESS_TOKEN;
+  const envToken = activeWorkspaceId > 1 ? '' : envValue('MetaToken') || envValue('META_ACCESS_TOKEN');
   if (envToken) {
     let legacyAccounts = [];
     try { legacyAccounts = JSON.parse(getSetting(db, 'adAccounts', '[]')); } catch { /* */ }
@@ -4846,7 +4946,7 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 466, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      return sendJson(res, 200, { ok: true, version: 467, turso: tursoConfigured(), sync: lastTursoSyncDiag });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -5493,7 +5593,7 @@ const server = createServer(async (req, res) => {
         sheetLinked: getSetting(db, 'storeSheetDisabled') !== '1'
           && !!(getSetting(db, 'storeSheetReceiverUrlEnc')
           || getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
-          || (activeWorkspaceId === 1 && process.env.APPS_SCRIPT_URL)),
+          || (activeWorkspaceId === 1 && envValue('APPS_SCRIPT_URL'))),
         // v431: مبيعات المتجر بلا ملغاة — الملغاة لا تدخل المبيعات
         // ولا العدد ولا المتوسط ولا اليومي ولا الأكثر طلبًا، وتبقى
         // ظاهرة في أحدث الطلبيات بحالتها للمراجعة.
@@ -5875,12 +5975,12 @@ const server = createServer(async (req, res) => {
           : decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverUrlEnc'))
           || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
           || getSetting(db, 'appsScriptUrl')
-          || (wsId === 1 ? process.env.APPS_SCRIPT_URL : '');
+          || (wsId === 1 ? envValue('APPS_SCRIPT_URL') : '');
         if (sheetUrl) {
           const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverTokenEnc'))
             || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
             || getSetting(db, 'appsScriptToken')
-            || (wsId === 1 ? process.env.APPS_SCRIPT_TOKEN : '');
+            || (wsId === 1 ? envValue('APPS_SCRIPT_TOKEN') : '');
           try {
             releaseDbLockTemporarily();
             try {
@@ -6650,7 +6750,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/crm/notifications' && req.method === 'GET') {
       if (!need('read')) return;
       return sendJson(res,200,{notifications:listNotifications(db,user,100),callbacksDue:dueCallbacks(db,user),
-        telegramConfigured:user.role==='admin'&&publicTelegramStatus(mainDb,activeWorkspaceId).botConfigured&&publicTelegramStatus(mainDb,activeWorkspaceId).linked,telegram:publicTelegramStatus(mainDb,activeWorkspaceId)});
+        telegramConfigured:user.role==='admin'&&telegramStatus(activeWorkspaceId).botConfigured&&telegramStatus(activeWorkspaceId).linked,telegram:telegramStatus(activeWorkspaceId)});
     }
     if (path === '/api/crm/notifications/read' && req.method === 'POST') {
       if (!need('read')) return;
@@ -6671,7 +6771,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/telegram/status' && req.method === 'GET') {
       if (!need('admin')) return;
-      return sendJson(res, 200, { telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+      return sendJson(res, 200, { telegram: telegramStatus(activeWorkspaceId) });
     }
     if (path === '/api/telegram/link' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -6688,14 +6788,14 @@ const server = createServer(async (req, res) => {
         'telegram', activeWorkspaceId, owner);
       return sendJson(res, 200, { ok: true, code, expiresAt, features,
         url: `https://t.me/${botUsername}`,
-        telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+        telegram: telegramStatus(activeWorkspaceId) });
     }
     if (path === '/api/telegram/link' && req.method === 'DELETE') {
       if (!need('admin')) return;
       const removed = unlinkTelegramWorkspace(mainDb, activeWorkspaceId);
       logAudit(user, 'إلغاء ربط تيليغرام', 'telegram', activeWorkspaceId, removed ? 'أُلغي' : 'لم يكن مربوطًا');
       return sendJson(res, 200, { ok: true, removed,
-        telegram: publicTelegramStatus(mainDb, activeWorkspaceId) });
+        telegram: telegramStatus(activeWorkspaceId) });
     }
     if (path === '/api/telegram/webhook/setup' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -6714,7 +6814,7 @@ const server = createServer(async (req, res) => {
       if (result.blocked) markTelegramChatInactive(mainDb, chatId);
       logAudit(user,'اختبار تنبيه تلغرام','telegram',activeWorkspaceId,result.sent?'أُرسل':(result.reason||'لم يُرسل'));
       return sendJson(res,result.sent?200:400,{result,error:result.sent?'':(result.reason||'تعذر إرسال تلغرام'),
-        telegram: publicTelegramStatus(mainDb, activeWorkspaceId)});
+        telegram: telegramStatus(activeWorkspaceId)});
     }
     // --- البيانات ---
     if (path === '/api/bootstrap' && req.method === 'GET') {
@@ -8238,7 +8338,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 466,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 467,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
