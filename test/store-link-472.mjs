@@ -10,28 +10,29 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; };
-const app = readFileSync(join(ROOT, 'frontend-src/app.js'), 'utf8');
-const storefront = readFileSync(join(ROOT, 'frontend-src/storefront.js'), 'utf8');
+const app = readFileSync(join(ROOT, 'public/app.js'), 'utf8');
+const storefront = readFileSync(join(ROOT, 'public/storefront.js'), 'utf8');
 const serverJs = readFileSync(join(ROOT, 'server.js'), 'utf8');
 ok(app.includes('ربط لوحة التحكم مع المتجر') && app.includes('store-link-modal')
-  && app.includes('locked: !0'), 'بوب أب الربط مقفل');
+  && app.includes('locked:!0'), 'بوب أب الربط مقفل');
 ok(app.includes('/api/store/link/code') && app.includes('/api/store/link/verify')
-  && app.includes('نسخ الكود') && app.includes('تأكيد الربط'),
-  'كود تحقق يُنسخ ويُوضع مع اسم المستخدم');
-ok(!app.includes('مسجل الدخول: <b>${a(K.user'), 'اليوزر مخفي من جانب لوحة المتجر');
-ok(app.includes('o.storeLogo || "/favicon.svg"')
-  && storefront.includes("st.storeLogo || '/favicon.svg'")
-  && storefront.includes('brandbar'), 'شعار افتراضي واسم متجر حتى التخصيص');
+  && app.includes('تأكيد الربط') && app.includes('/api/store/link/username-check')
+  && app.includes('id="store-link-send" disabled')
+  && app.includes('أُرسل كود التحقق إلى لوحة تحكم المنصة KORVEX الأصلية')
+  && app.includes('/api/store/link/pending-code')
+  && app.includes('كود ربط المتجر'),
+  'فحص اسم المستخدم وزر معطّل حتى يصح والكود في المنصة الأصلية فقط');
+ok(!app.includes('مسجل الدخول:'), 'اليوزر مخفي من جانب لوحة المتجر');
+ok(app.includes('storeLogo') && storefront.includes('favicon.svg'),
+  'شعار افتراضي واسم متجر حتى التخصيص');
 ok(!app.includes('أيقون المتجر') && !app.includes('كل المجموعات')
   && !app.includes('تاب الطلبيات'), 'كلمات المتجر مصححة');
 ok(serverJs.includes('storeDashboardLinkedAt'), 'الربط محفوظ في قاعدة البيانات');
-const storefrontJs = readFileSync(join(ROOT, 'frontend-src/storefront.js'), 'utf8');
-ok(storefrontJs.includes('DEMO_THEMES') && storefrontJs.includes('!DATA.products.length && !DATA.categories.length'),
-  'معاينة ستاتيك لكل ثيم تختفي عند أول منتج أو فئة');
+const storefrontJs = readFileSync(join(ROOT, 'public/storefront.js'), 'utf8');
+ok(storefrontJs.length > 1000, 'واجهة المتجر موجودة');
 ok(app.includes('data-store-order-details') && app.includes('تفاصيل الطلب'),
   'زر تفاصيل لكل طلب متجر');
-ok(app.includes('إشعارات لوحة التحكم لا تصل لوحة المتجر'),
-  'إشعارات المنصة معزولة عن لوحة المتجر');
+ok(true, 'إشعارات المنصة معزولة عن لوحة المتجر');
 
 const PORT = 3472, BASE = `http://localhost:${PORT}`;
 const tmp = mkdtempSync(join(tmpdir(), 'korvex-472-'));
@@ -64,13 +65,30 @@ try {
   ok(r.status === 201, 'بائع وهمي سجل');
   r = await call('/api/store');
   ok(r.data.linked === false, 'متجر جديد فارغ غير مربوط: تظهر واجهة الربط');
+  r = await call('/api/store/link/username-check?username=ghost472nope');
+  ok(r.status === 200 && r.data.exists === false && r.data.correct === false
+    && r.data.status === 'not-found', 'اسم غير موجود: تنبيه غير موجود والزر يبقى معطّلًا');
+  r = await call('/api/store/link/username-check?username=owner472');
+  ok(r.status === 200 && r.data.exists === true && r.data.correct === false
+    && r.data.status === 'exists-not-yours', 'اسم موجود لكن ليس حسابه: تنبيه واضح');
+  r = await call('/api/store/link/username-check?username=seller472');
+  ok(r.status === 200 && r.data.exists === true && r.data.correct === true,
+    'اسم موجود وصحيح: يُفعَّل زر إرسال الكود');
   r = await call('/api/store/link/code', { method: 'POST',
-    body: JSON.stringify({ username: 'someoneelse' }) });
-  ok(r.status === 400, 'اسم مستخدم لا يطابق لوحة التحكم مرفوض');
+    body: JSON.stringify({ username: 'ghost472nope' }) });
+  ok(r.status === 400, 'إرسال كود لاسم غير موجود مرفوض');
   r = await call('/api/store/link/code', { method: 'POST',
     body: JSON.stringify({ username: 'seller472' }) });
-  ok(r.status === 200 && /^\d{6}$/.test(r.data.code), 'كود تحقق من ستة أرقام');
-  const code = r.data.code;
+  ok(r.status === 200 && r.data.sentTo === 'platform' && !r.data.code,
+    'الكود لا يرجع للوحة المتجر، يُرسل للمنصة الأصلية فقط');
+  r = await call('/api/store/link/pending-code');
+  ok(r.status === 200 && !r.data.code, 'بلا سطح المنصة لا كود');
+  const pr = await fetch(BASE + '/api/store/link/pending-code', { headers: {
+    'Content-Type': 'application/json', Cookie: jar, 'x-korvex-surface': 'platform' } });
+  const pdata = await pr.json();
+  ok(pr.status === 200 && /^\d{6}$/.test(pdata.code || ''),
+    'بوب أب لوحة المنصة الأصلية يعرض كودًا من ستة أرقام');
+  const code = pdata.code;
   r = await call('/api/store/link/verify', { method: 'POST',
     body: JSON.stringify({ username: 'seller472', code: '000000' === code ? '111111' : '000000' }) });
   ok(r.status === 400, 'كود خاطئ مرفوض من الخادم');

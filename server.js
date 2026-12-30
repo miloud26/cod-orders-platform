@@ -5088,7 +5088,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 473,
+      return sendJson(res, 200, { ok: true, version: 474,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -5784,23 +5784,72 @@ const server = createServer(async (req, res) => {
     // اسم المستخدم المسجل في لوحة التحكم فيتحقق الخادم ويربط.
     // بعد الربط تسجيل دخول واحد وتوجيه مباشر للوحة المتجر، ولا
     // طريق من المتجر للوحة المنصة (أزرار العكس محذوفة v465).
+    // v474 ميلود: فحص اسم المستخدم قبل إرسال الكود — موجود في
+    // قواعد البيانات أو لا، وزر الإرسال معطّل حتى اسم صحيح.
+    const storeLinkUsernameState = (username) => {
+      const mine = [user.username, workspaceOwnerUsername(activeWorkspaceId)]
+        .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+      let exists = false;
+      try {
+        ensureWorkspaceRegistry();
+        exists = !!mainDb.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)
+          || !!mainDb.prepare('SELECT id FROM workspaces WHERE lower(owner_username) = ?').get(username);
+      } catch { exists = mine.includes(username); }
+      return { exists, correct: exists && mine.includes(username) };
+    };
+    if (path === '/api/store/link/username-check' && req.method === 'GET') {
+      if (!need('admin')) return;
+      if (!enforceRate(res, `store-link-usercheck:${user.id}`, 120, 60 * 1000)) return;
+      recordRate(`store-link-usercheck:${user.id}`, 60 * 1000);
+      const username = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      if (!username) return sendJson(res, 200, { username, exists: false, correct: false,
+        status: 'empty', message: '' });
+      const { exists, correct } = storeLinkUsernameState(username);
+      return sendJson(res, 200, { username, exists, correct,
+        status: correct ? 'correct' : exists ? 'exists-not-yours' : 'not-found',
+        message: correct ? '✓ اسم المستخدم موجود وصحيح'
+          : exists ? '✕ اسم المستخدم موجود لكنه ليس حساب لوحة تحكمك'
+          : '✕ اسم المستخدم غير موجود في قواعد البيانات' });
+    }
+    // v474 ميلود: الكود لا يظهر في لوحة تحكم المتجر أبدًا؛ يُرسل
+    // إلى لوحة منصة KORVEX الأصلية وحدها في بوب أب هناك، لضمان
+    // الربط الصحيح والتأكد من اليوزر.
     if (path === '/api/store/link/code' && req.method === 'POST') {
       if (!need('admin')) return;
       if (!enforceRate(res, `store-link-code:${user.id}`, 10, 60 * 60 * 1000)) return;
       recordRate(`store-link-code:${user.id}`, 60 * 60 * 1000);
       const username = String(body.username || '').trim().toLowerCase();
-      const mine = [user.username, workspaceOwnerUsername(activeWorkspaceId)]
-        .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
-      if (!username || !mine.includes(username)) {
-        return fail(res, 400, 'اسم المستخدم لا يطابق حساب لوحة التحكم المسجل');
+      const { exists, correct } = storeLinkUsernameState(username);
+      if (!exists) {
+        return fail(res, 400, 'اسم المستخدم غير موجود في قواعد البيانات');
+      }
+      if (!correct) {
+        return fail(res, 400, 'اسم المستخدم موجود لكنه ليس حساب لوحة تحكمك');
       }
       const code = String(randomInt(100000, 1000000));
       setSetting(db, 'storeLinkCodeHash',
         createHash('sha256').update(`${username}:${code}`).digest('hex'));
+      setSetting(db, 'storeLinkCodePlain', code);
       setSetting(db, 'storeLinkCodeUsername', username);
       setSetting(db, 'storeLinkCodeExpiresAt', String(Date.now() + 10 * 60 * 1000));
       setSetting(db, 'storeLinkCodeAttempts', '0');
-      return sendJson(res, 200, { ok: true, code, expiresInSeconds: 600 });
+      return sendJson(res, 200, { ok: true, sentTo: 'platform', expiresInSeconds: 600,
+        message: 'أُرسل كود التحقق إلى لوحة تحكم المنصة KORVEX الأصلية، ستجده هناك في بوب أب' });
+    }
+    if (path === '/api/store/link/pending-code' && req.method === 'GET') {
+      if (!need('admin')) return;
+      // البوب أب في لوحة المنصة الأصلية وحدها، لا لوحة المتجر.
+      if (String(req.headers['x-korvex-surface'] || '') !== 'platform') {
+        return sendJson(res, 200, { ok: true, code: null });
+      }
+      const username = getSetting(db, 'storeLinkCodeUsername') || '';
+      const code = getSetting(db, 'storeLinkCodePlain') || '';
+      const expiresAt = Number(getSetting(db, 'storeLinkCodeExpiresAt')) || 0;
+      const { correct } = username ? storeLinkUsernameState(username) : { correct: false };
+      if (!code || !correct || Date.now() > expiresAt) {
+        return sendJson(res, 200, { ok: true, code: null });
+      }
+      return sendJson(res, 200, { ok: true, code, username, expiresAt });
     }
     if (path === '/api/store/link/verify' && req.method === 'POST') {
       if (!need('admin')) return;
@@ -5832,6 +5881,7 @@ const server = createServer(async (req, res) => {
       setSetting(db, 'storeDashboardLinkedAt', nowIso());
       setSetting(db, 'storeDashboardLinkedUsername', username);
       setSetting(db, 'storeLinkCodeHash', '');
+      setSetting(db, 'storeLinkCodePlain', '');
       setSetting(db, 'storeLinkCodeExpiresAt', '');
       setSetting(db, 'storeLinkCodeAttempts', '0');
       logAudit(user, 'ربط لوحة التحكم مع المتجر', 'store-link', '', username);
@@ -8536,7 +8586,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 473,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 474,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
