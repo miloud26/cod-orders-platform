@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, statSync, openSync, fsyncSync, closeSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, randomInt, createHash, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, normalizeStoredDay, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY, hasFullWipeMarker, wipeAllPlatformData, FULL_WIPE_20261230_PURGE_KEY, restorePhoneRatios, PHONE_RATIOS_PRESERVED_20261230_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
@@ -4563,7 +4563,11 @@ function metaSnapshotResponse(snapshot, preset, extra = {}) {
     accountTotals,
     currencies: [...new Set(accountTotals.map((t) => t.currency).filter(Boolean))],
     range: metaRangeForPreset(preset, extra.from || '', extra.to || ''),
-    byProduct: attribution.byProduct, unassigned: attribution.unassigned,
+    // v472: الرد كان يكرر كل حملة ثلاث مرات (campaigns وداخل
+    // byProduct وunassigned) والواجهة لا تستعمل من byProduct إلا
+    // اسم المنتج وإنفاقه؛ تُرسل المجاميع فقط بنفس الأرقام.
+    byProduct: attribution.byProduct.map(({ campaigns: _c, ...rest }) => rest),
+    unassigned: [],
     totalSpend: metaGrossSpend(accountTotals) === null ? null : attribution.totalSpend,
     unassignedSpend: metaGrossSpend(accountTotals) === null ? null : attribution.unassignedSpend,
     autoSyncIntervalMs: META_AUTO_INTERVAL_MS,
@@ -4662,35 +4666,66 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
     return { configured: true, success: false, snapshot: previous,
       errors: ['رابط Meta Graph في إعدادات الخادم غير آمن أو غير صالح'] };
   }
-  const attempted = new Set();
   const successful = new Set();
   const failedOrSkipped = new Set();
   const freshCampaigns = [];
   const freshAccountTotals = [];
   let errors = [];
   const cooldownUpdates = new Map(); // مفتاح -> {until,error} أو null للمسح
+  // v472: الحسابات كانت تُسحب تسلسليًا حسابًا بعد حساب، وكل حساب
+  // ينتظر صفحات حملاته ثم طلب مجموع الحساب بعده، فتتضاعف المهلة
+  // بعدد الحسابات. الآن: حتى 3 حسابات بالتوازي، ومجموع الحساب
+  // يُطلب بالتوازي مع صفحات حملاته، وصفحات الحملات 500 بدل 200.
+  // الأرقام والحسابات نفسها حرفيًا: نفس الطلبات والمجاميع ومنع
+  // التكرار والتهدئة، واتصال ثانٍ لنفس الحساب يبقى احتياطًا يُجرَّب
+  // فقط إن فشل الأول كما كان، وترتيب النتائج بترتيب الحسابات الأول.
+  const metaJobs = [];
+  const metaJobByAccount = new Map();
   for (const source of sources) {
     for (const acc of source.accounts) {
       const id = String(acc).replace(/^act_/, '');
-      if (attempted.has(`${source.connectionId ?? 'env'}:${id}`) || successful.has(id)) continue;
+      let job = metaJobByAccount.get(id);
+      if (!job) { job = { id, attempts: [] }; metaJobByAccount.set(id, job); metaJobs.push(job); }
+      if (!job.attempts.some((s) => (s.connectionId ?? 'env') === (source.connectionId ?? 'env')))
+        job.attempts.push(source);
+    }
+  }
+  const runMetaAccountJob = async (job) => {
+    const id = job.id;
+    const jobErrors = [];
+    for (const source of job.attempts) {
       const cooldownKey = `${source.connectionId ?? 'env'}:${id}`;
       const cooldown = cooldowns[cooldownKey];
       if (automatic && !force && cooldown && Date.parse(cooldown.until || '') > Date.now()) {
         // تهدئة خطأ توكن/حد طلبات: لا طلب لميتا لهذا الحساب في هذه الدورة
-        failedOrSkipped.add(id);
-        if (cooldown.error) errors.push(cooldown.error);
+        if (cooldown.error) jobErrors.push(cooldown.error);
         continue;
       }
-      attempted.add(`${source.connectionId ?? 'env'}:${id}`);
       const accountCampaigns = [];
-      let accountTotal = null;
       let accountError = null;
       const metaRange = metaRangeForPreset(preset, from, to);
       const dateQuery = metaRange
         ? `time_range=${encodeURIComponent(JSON.stringify(metaRange))}`
         : `date_preset=${preset}`;
-      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions,account_currency&${dateQuery}&limit=200`;
-      // كل صفحات الحملات، لا أول 200 فقط، وتسلسليًا حسابًا بعد حساب
+      // مجموع مستوى الحساب بالتوازي مع صفحات الحملات لا بعدها؛
+      // فشله وحده لا يُسقط الحساب (البديل جمع حملاته أدناه)،
+      // وإن فشلت الحملات يُهمل مجموعه كما كان حرفيًا.
+      const accountTotalPromise = (async () => {
+        try {
+          const ar = await fetch(`${graphBase}/act_${id}/insights?level=account&fields=spend,account_currency&${dateQuery}`,
+            { headers: { Authorization: `Bearer ${source.token}` },
+              signal: AbortSignal.timeout(20000), redirect: 'error' });
+          const aj = await readLimitedJson(ar, 1024 * 1024, 'Meta Ads');
+          if (ar.ok && aj && typeof aj === 'object' && !aj.error && Array.isArray(aj.data)) {
+            return { accountId: id, connectionId: source.connectionId,
+              spend: aj.data.reduce((a, row) => a + (Number(row?.spend) || 0), 0),
+              currency: aj.data.find((row) => row?.account_currency)?.account_currency || '' };
+          }
+        } catch { /* بديل الحملات أدناه */ }
+        return null;
+      })();
+      let nextUrl = `${graphBase}/act_${id}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks,actions,account_currency&${dateQuery}&limit=500`;
+      // كل صفحات الحملات، لا أول صفحة فقط
       for (let page = 0; nextUrl && page < 20; page++) {
         // لا يتبع paging.next لمضيف آخر ومعه التوكن أبدًا
         try {
@@ -4738,48 +4773,52 @@ async function performMetaSpendSync(preset, { force = false, automatic = false, 
             .reduce((a, x) => a + (Number.isFinite(Number(x.value)) ? Number(x.value) : 0), 0) });
         nextUrl = j.paging?.next || null;
       }
-      if (!accountError) {
-        // v439: مجموع الحساب نفسه من Meta (level=account) هو ما يعرضه
-        // Ads Manager كليًا؛ جمع الحملات قد يزيد بتكرار صف أو ينقص
-        // بحملة محذوفة. فشل هذا الطلب وحده لا يُسقط الحساب: البديل
-        // جمع حملاته بعد منع التكرار.
-        try {
-          const ar = await fetch(`${graphBase}/act_${id}/insights?level=account&fields=spend,account_currency&${dateQuery}`,
-            { headers: { Authorization: `Bearer ${source.token}` },
-              signal: AbortSignal.timeout(20000), redirect: 'error' });
-          const aj = await readLimitedJson(ar, 1024 * 1024, 'Meta Ads');
-          if (ar.ok && aj && typeof aj === 'object' && !aj.error && Array.isArray(aj.data)) {
-            accountTotal = { accountId: id, connectionId: source.connectionId,
-              spend: aj.data.reduce((a, row) => a + (Number(row?.spend) || 0), 0),
-              currency: aj.data.find((row) => row?.account_currency)?.account_currency
-                || accountCampaigns.find((c) => c.currency)?.currency || '' };
-          }
-        } catch { /* بديل الحملات أدناه */ }
-        if (!accountTotal) {
-          accountTotal = metaAccountTotalsFromCampaigns(accountCampaigns)[0]
-            || { accountId: id, connectionId: source.connectionId, spend: 0, currency: '' };
-          accountTotal.connectionId = source.connectionId;
-        }
-      }
       if (accountError) {
-        failedOrSkipped.add(id);
-        errors.push(accountError.text);
+        jobErrors.push(accountError.text);
         if (accountError.cooldownMs) {
           cooldownUpdates.set(cooldownKey, {
             until: new Date(Date.now() + accountError.cooldownMs).toISOString(),
             error: accountError.text,
           });
         }
-      } else {
-        successful.add(id);
-        failedOrSkipped.delete(id);
-        // نجاح اتصال لاحق يمحو خطأ الاتصال الفاشل لنفس الحساب،
-        // فلا يبقى «سحب جزئي» كاذبًا والبيانات محدثة فعلًا.
-        errors = errors.filter((text) => !text.startsWith(`الحساب ${id}:`));
-        freshCampaigns.push(...accountCampaigns);
-        if (accountTotal) freshAccountTotals.push(accountTotal);
-        cooldownUpdates.set(cooldownKey, null);
+        continue; // اتصال آخر لنفس الحساب إن وجد، كما كان
       }
+      // v439: مجموع الحساب نفسه من Meta (level=account) هو ما يعرضه
+      // Ads Manager كليًا؛ جمع الحملات قد يزيد بتكرار صف أو ينقص
+      // بحملة محذوفة.
+      let accountTotal = await accountTotalPromise;
+      if (accountTotal && !accountTotal.currency)
+        accountTotal.currency = accountCampaigns.find((c) => c.currency)?.currency || '';
+      if (!accountTotal) {
+        accountTotal = metaAccountTotalsFromCampaigns(accountCampaigns)[0]
+          || { accountId: id, connectionId: source.connectionId, spend: 0, currency: '' };
+        accountTotal.connectionId = source.connectionId;
+      }
+      cooldownUpdates.set(cooldownKey, null);
+      return { id, ok: true, campaigns: accountCampaigns, accountTotal, errors: [] };
+    }
+    return { id, ok: false, campaigns: [], accountTotal: null, errors: jobErrors };
+  };
+  const metaJobResults = new Array(metaJobs.length);
+  let metaJobNext = 0;
+  await Promise.all(Array.from(
+    { length: Math.min(3, metaJobs.length) }, async () => {
+      while (metaJobNext < metaJobs.length) {
+        const i = metaJobNext++;
+        metaJobResults[i] = await runMetaAccountJob(metaJobs[i]);
+      }
+    }));
+  for (const result of metaJobResults) {
+    if (result.ok) {
+      successful.add(result.id);
+      // نجاح اتصال لاحق يمحو خطأ الاتصال الفاشل لنفس الحساب،
+      // فلا يبقى «سحب جزئي» كاذبًا والبيانات محدثة فعلًا.
+      errors = errors.filter((text) => !text.startsWith(`الحساب ${result.id}:`));
+      freshCampaigns.push(...result.campaigns);
+      if (result.accountTotal) freshAccountTotals.push(result.accountTotal);
+    } else {
+      failedOrSkipped.add(result.id);
+      errors.push(...result.errors);
     }
   }
   const success = successful.size > 0;
@@ -5690,27 +5729,18 @@ const server = createServer(async (req, res) => {
           fee: data.zoneFees[z.canonicalId] ?? z.subzones[0]?.currentFee ?? 0,
           defaultFee: z.subzones[0]?.currentFee ?? 0,
           subzones: z.subzones.length })),
-        // v472 ميلود: ربط لوحة التحكم مع المتجر — متجر جديد فارغ
-        // غير مربوط تظهر له واجهة الربط المقفلة، ومتجر قائم فيه
-        // منتجات/فئات/تخصيص مربوط أصلًا فلا ينكسر عمل بائع قديم.
-        linked: !!getSetting(db, 'storeDashboardLinkedAt')
-          || data.products.length > 0 || data.categories.length > 0
-          || !!(data.settings.storeLogo || data.settings.storeTagline
-            || (data.settings.storeName
-              && !['متجري', 'المتجر الليبي'].includes(data.settings.storeName))),
-        linkedUsername: getSetting(db, 'storeDashboardLinkedUsername') || '',
         ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
         sheetLinked: getSetting(db, 'storeSheetDisabled') !== '1'
           && !!(getSetting(db, 'storeSheetReceiverUrlEnc')
           || getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
           || (activeWorkspaceId === 1 && envValue('APPS_SCRIPT_URL'))),
-        // v472 ميلود: مبيعات المتجر من جدول طلبات المتجر المستقل
-        // وحده؛ لا طلب متجر يدخل طلبيات لوحة التحكم أبدًا، وقناة
-        // تمريره الوحيدة Google Sheet.
+        // v431: مبيعات المتجر بلا ملغاة — الملغاة لا تدخل المبيعات
+        // ولا العدد ولا المتوسط ولا اليومي ولا الأكثر طلبًا، وتبقى
+        // ظاهرة في أحدث الطلبيات بحالتها للمراجعة.
         ...(() => {
-          ensureStoreTables(db);
-          const rows = db.prepare(`SELECT product_name AS product, total, created_at
-            FROM store_orders WHERE sheet_status='sent'`).all();
+          const rows = db.prepare(`SELECT product, total, status, created_at
+            FROM orders WHERE source='store'`).all()
+            .filter((o) => !isCancelledStatus(o.status));
           const today = algiersToday(); // v450: «اليوم» بتوقيت الجزائر لا UTC
           const revenue = rows.reduce((a, o) => a + (Number(o.total) || 0), 0);
           const daily = new Map(), top = new Map();
@@ -5734,69 +5764,9 @@ const server = createServer(async (req, res) => {
             topProducts: [...top.values()].sort((a, b) => b.orders - a.orders).slice(0, 5),
           };
         })(),
-        recentOrders: db.prepare(`SELECT id, product_code, product_name AS product,
-          customer_name, phone, wilaya, commune, quantity, variant, color, size,
-          delivery_method, bundle_label, cross_sell_name, price, delevery,
-          total, sheet_status, created_at
-          FROM store_orders ORDER BY id DESC LIMIT 100`).all() });
-    }
-    // v472 ميلود: ربط لوحة التحكم مع المتجر بكود تحقق — الضغط
-    // على «ربط» يولّد كودًا يظهر في البوب أب لينسخه، ثم يضعه مع
-    // اسم المستخدم المسجل في لوحة التحكم فيتحقق الخادم ويربط.
-    // بعد الربط تسجيل دخول واحد وتوجيه مباشر للوحة المتجر، ولا
-    // طريق من المتجر للوحة المنصة (أزرار العكس محذوفة v465).
-    if (path === '/api/store/link/code' && req.method === 'POST') {
-      if (!need('admin')) return;
-      if (!enforceRate(res, `store-link-code:${user.id}`, 10, 60 * 60 * 1000)) return;
-      recordRate(`store-link-code:${user.id}`, 60 * 60 * 1000);
-      const username = String(body.username || '').trim().toLowerCase();
-      const mine = [user.username, workspaceOwnerUsername(activeWorkspaceId)]
-        .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
-      if (!username || !mine.includes(username)) {
-        return fail(res, 400, 'اسم المستخدم لا يطابق حساب لوحة التحكم المسجل');
-      }
-      const code = String(randomInt(100000, 1000000));
-      setSetting(db, 'storeLinkCodeHash',
-        createHash('sha256').update(`${username}:${code}`).digest('hex'));
-      setSetting(db, 'storeLinkCodeUsername', username);
-      setSetting(db, 'storeLinkCodeExpiresAt', String(Date.now() + 10 * 60 * 1000));
-      setSetting(db, 'storeLinkCodeAttempts', '0');
-      return sendJson(res, 200, { ok: true, code, expiresInSeconds: 600 });
-    }
-    if (path === '/api/store/link/verify' && req.method === 'POST') {
-      if (!need('admin')) return;
-      if (!enforceRate(res, `store-link-verify:${user.id}`, 20, 60 * 60 * 1000)) return;
-      recordRate(`store-link-verify:${user.id}`, 60 * 60 * 1000);
-      const username = String(body.username || '').trim().toLowerCase();
-      const code = String(body.code || '').trim();
-      const savedHash = getSetting(db, 'storeLinkCodeHash') || '';
-      const savedUser = getSetting(db, 'storeLinkCodeUsername') || '';
-      const expiresAt = Number(getSetting(db, 'storeLinkCodeExpiresAt')) || 0;
-      const attempts = Number(getSetting(db, 'storeLinkCodeAttempts')) || 0;
-      const mine = [user.username, workspaceOwnerUsername(activeWorkspaceId)]
-        .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
-      if (!mine.includes(username) || username !== savedUser) {
-        return fail(res, 400, 'اسم المستخدم لا يطابق حساب لوحة التحكم المسجل');
-      }
-      if (!savedHash || Date.now() > expiresAt) {
-        return fail(res, 400, 'انتهت صلاحية كود التحقق، اطلب كودًا جديدًا');
-      }
-      if (attempts >= 5) {
-        return fail(res, 429, 'محاولات كثيرة، اطلب كود تحقق جديدًا');
-      }
-      const given = createHash('sha256').update(`${username}:${code}`).digest();
-      const saved = Buffer.from(savedHash, 'hex');
-      if (saved.length !== given.length || !timingSafeEqual(given, saved)) {
-        setSetting(db, 'storeLinkCodeAttempts', String(attempts + 1));
-        return fail(res, 400, 'كود التحقق غير صحيح');
-      }
-      setSetting(db, 'storeDashboardLinkedAt', nowIso());
-      setSetting(db, 'storeDashboardLinkedUsername', username);
-      setSetting(db, 'storeLinkCodeHash', '');
-      setSetting(db, 'storeLinkCodeExpiresAt', '');
-      setSetting(db, 'storeLinkCodeAttempts', '0');
-      logAudit(user, 'ربط لوحة التحكم مع المتجر', 'store-link', '', username);
-      return sendJson(res, 200, { ok: true, linked: true, linkedUsername: username });
+        recentOrders: db.prepare(`SELECT id, customer_name, phone, product,
+          quantity, wilaya, commune, total, status, created_at
+          FROM orders WHERE source='store' ORDER BY id DESC LIMIT 50`).all() });
     }
     if (path === '/api/store/shipping' && req.method === 'PUT') {
       if (!need('admin')) return;
@@ -6139,64 +6109,87 @@ const server = createServer(async (req, res) => {
             .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt); } catch { /* */ }
           guardClaim = null;
         };
-        // v472 ميلود: قناة واحدة فقط هي Google Sheet حرفيًا،
-        // بحقول الفورم المتفق عليها. لا تمرير مباشر من المتجر
-        // إلى لوحة التحكم أبدًا ولا إشعار منصة؛ البيع يظهر في
-        // واجهة المتجر من جدول طلبات المتجر المستقل وحده.
+        // v424 توجيه الشيت بأمر ميلود: شيت مربوط = الطلب للشيت فقط
+        // ولا يمر إلى KORVEX، وبلا شيت = للمنصة مباشرة افتراضيًا.
         const sheetUrl = getSetting(db, 'storeSheetDisabled') === '1' ? ''
           : decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverUrlEnc'))
           || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
           || getSetting(db, 'appsScriptUrl')
           || (wsId === 1 ? envValue('APPS_SCRIPT_URL') : '');
-        if (!sheetUrl) {
-          releaseGuard();
-          return fail(res, 503, 'المتجر غير جاهز لاستقبال الطلبات الآن، يرجى المحاولة لاحقًا');
-        }
-        const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverTokenEnc'))
-          || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
-          || getSetting(db, 'appsScriptToken')
-          || (wsId === 1 ? envValue('APPS_SCRIPT_TOKEN') : '');
-        ensureStoreTables(db);
-        const storeOrderInfo = db.prepare(`INSERT INTO store_orders(
-          product_code, product_name, customer_name, phone, wilaya, commune,
-          quantity, variant, color, size, delivery_method, bundle_label,
-          cross_sell_name, price, delevery, total, sheet_status, created_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-          product.code, orderName, name, phone, zone.name, subzone.name,
-          quantity, variant, colorIn, sizeIn, deliveryMethod,
-          bundle ? bundleLabel : '', cross ? cross.name : '',
-          itemsPrice, fee, itemsPrice + fee, 'pending', nowDate.toISOString());
-        const storeOrderId = Number(storeOrderInfo.lastInsertRowid);
-        try {
-          releaseDbLockTemporarily();
+        if (sheetUrl) {
+          const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverTokenEnc'))
+            || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
+            || getSetting(db, 'appsScriptToken')
+            || (wsId === 1 ? envValue('APPS_SCRIPT_TOKEN') : '');
           try {
-          await sendOrderToSheet(sheetUrl, sheetToken,
-            getSetting(db, 'sheetName', 'Sheet1'), {
-              id: `store-${storeOrderId}`, date_raw: nowDate.toISOString(),
-              product: orderName, customer_name: name, phone,
-              wilaya: zone.name, commune: subzone.name, quantity,
-              variant: [variant, bundle ? bundleLabel : '', deliveryMethodLabel].filter(Boolean).join(' | '),
-              bundle: bundle ? bundleLabel : '', offer: bundle ? bundleLabel : '',
-              price: itemsPrice, delevery: fee, total: itemsPrice + fee,
-              zone_id: subzone.companies?.forsan?.zoneId || null,
-              subzone_id: subzone.companies?.forsan?.subzoneId || null,
-              subzone_name: subzone.name,
-            }, deliveryZonesStatic.zones || []);
-          } finally { await reacquireDbLock(30000); activateWorkspace(wsId); }
-        } catch (e) {
-          try { db.prepare("UPDATE store_orders SET sheet_status='failed' WHERE id=?")
-            .run(storeOrderId); } catch { /* */ }
-          releaseGuard();
-          console.warn('تعذر إرسال طلب المتجر للشيت:', e.message);
-          return fail(res, 502, 'تعذر إرسال الطلب، يرجى المحاولة مرة أخرى');
+            releaseDbLockTemporarily();
+            try {
+            await sendOrderToSheet(sheetUrl, sheetToken,
+              getSetting(db, 'sheetName', 'Sheet1'), {
+                id: `store-${Date.now()}`, date_raw: nowDate.toISOString(),
+                product: orderName, customer_name: name, phone,
+                wilaya: zone.name, commune: subzone.name, quantity,
+                variant: [variant, bundle ? bundleLabel : '', deliveryMethodLabel].filter(Boolean).join(' | '),
+                bundle: bundle ? bundleLabel : '', offer: bundle ? bundleLabel : '',
+                price: itemsPrice, delevery: fee, total: itemsPrice + fee,
+                zone_id: subzone.companies?.forsan?.zoneId || null,
+                subzone_id: subzone.companies?.forsan?.subzoneId || null,
+                subzone_name: subzone.name,
+              }, deliveryZonesStatic.zones || []);
+            } finally { await reacquireDbLock(30000); activateWorkspace(wsId); }
+          } catch (e) {
+            releaseGuard();
+            console.warn('تعذر إرسال طلب المتجر للشيت:', e.message);
+            return fail(res, 502, 'تعذر إرسال الطلب، يرجى المحاولة مرة أخرى');
+          }
+          if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='sheet'
+            WHERE phone_key=? AND product_code=? AND claimed_at=?`)
+            .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
+          return sendJson(res, 201, { ok: true, success: true, orderId: null,
+            routed: 'sheet', total: itemsPrice + fee, delevery: fee });
         }
-        db.prepare("UPDATE store_orders SET sheet_status='sent' WHERE id=?")
-          .run(storeOrderId);
-        if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='sheet', order_id=?
+        const result = upsertOrders(db, [{
+          sheet_row: null, date_raw: nowDate.toISOString(),
+          day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers',
+            year: 'numeric', month: '2-digit', day: '2-digit' }).format(nowDate),
+          hour: Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Algiers',
+            hour: '2-digit', hourCycle: 'h23' }).format(nowDate)) % 24,
+          product: orderName, customer_name: name, phone,
+          wilaya: zone.name, commune: subzone.name, quantity,
+          variant, offer: bundle ? bundleLabel : cross
+            ? `عرض خاص: ${product.name} + ${cross.name}، توصيل مجاني` : '01',
+          price: itemsPrice, delevery: fee,
+          total: itemsPrice + fee, status: '', calls: '',
+          notes: [bundle ? bundleLabel : '', deliveryMethodLabel].filter(Boolean).join(' | '), signals: '',
+          channel_id: null, channel_name: 'المتجر',
+        }], { source: 'store', actor: 'storefront', ...planOrderOpts() });
+        const orderId = result.insertedIds?.[0] || null;
+        if (!orderId) releaseGuard();
+        else if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='platform', order_id=?
           WHERE phone_key=? AND product_code=? AND claimed_at=?`)
-          .run(storeOrderId, guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
-        return sendJson(res, 201, { ok: true, success: true, orderId: storeOrderId,
-          routed: 'sheet', total: itemsPrice + fee, delevery: fee });
+          .run(orderId, guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
+        if (orderId) {
+          try {
+            db.prepare(`UPDATE orders SET zone_id=?, subzone_id=?,
+              canonical_zone_id=?, canonical_subzone_id=?, subzone_name=?
+              WHERE id=?`).run(
+              subzone.companies?.forsan?.zoneId || null,
+              subzone.companies?.forsan?.subzoneId || null,
+              zone.canonicalId, subzone.canonicalId, subzone.name, orderId);
+          } catch { /* أعمدة المناطق موجودة في كل القواعد الحالية */ }
+          notifyEvent({ type: 'new_order', title: 'طلب جديد من المتجر',
+            body: `${orderName} · ${name} · ${phone}`,
+            url: '/orders', entity: 'order', entityId: orderId,
+            dedupeKey: `store-order:${orderId}` });
+          // بلا شيت مربوط: الطلب دخل المنصة مباشرة كما أمر ميلود.
+        }
+        if (result.planSkipped) {
+          return fail(res, 503, 'المتجر غير متاح لاستقبال طلبيات جديدة الآن، يرجى المحاولة لاحقًا');
+        }
+        if (!orderId) return fail(res, 409,
+          'طلبك مسجل من قبل بنفس الرقم والمنتج، سنتصل بك للتأكيد');
+        return sendJson(res, 201, { ok: true, success: true, orderId,
+          total: itemsPrice + fee, delevery: fee });
       }
     }
 
