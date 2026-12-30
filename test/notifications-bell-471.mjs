@@ -51,7 +51,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); console.log('✓', m); n++; }
   ok(server.includes('notifSigBeforePresence') && server.includes('bootCounts.nt')
     && !server.includes('Math.random().toString(36).slice(2, 8)}`'),
     'حفظ نبضة ببصمة الجدول وكاش يحمل عدد الإشعارات ولا مفتاح عشوائي');
-  ok(/version: 471/.test(server), 'النسخة 471');
+  ok(Number(server.match(/version: (\d+)/)[1]) >= 471, 'النسخة 471 فأحدث');
 }
 
 // HTTP كامل معزول: وصول، قراءة أوسط، رفراش متكرر، خروج ودخول، إعادة تشغيل
@@ -91,7 +91,7 @@ const dbRows = () => { const db = new DatabaseSync(join(tmp, 's.db'), { readOnly
   db.close(); return { rows, keys }; };
 try {
   start(); const health = await waitUp();
-  ok(health.version === 471, 'health حي محليًا v471');
+  ok(health.version >= 471, 'health حي محليًا v471 فأحدث');
   await call('admin', '/api/signup', { method: 'POST', body: JSON.stringify({
     username: 'owner471', password: 'Owner-pass-471', fullName: 'مالك وهمي' }) });
   await call('admin', '/api/login', { method: 'POST', body: JSON.stringify({
@@ -101,15 +101,22 @@ try {
   ok(r.status < 300, 'أُنشئ عامل التأكيد الوهمي');
   await call('worker', '/api/login', { method: 'POST', body: JSON.stringify({
     username: 'worker471', password: 'Worker-pass-471' }) });
-  await call('admin', '/api/store/products', { method: 'POST', body: JSON.stringify({
-    name: 'منتج فحص', code: 'sp471', price: 100, visible: true }) });
-  for (let i = 0; i < 3; i++) {
-    r = await call(null, '/api/storefront/owner471/order', { method: 'POST', body: JSON.stringify({
-      productCode: 'sp471', customerName: 'زبون ' + i, phone: '09123456' + (70 + i),
-      zoneId: 1, subzoneId: 20, quantity: 1 }) });
-    assert.ok(r.data.success === true, 'طلب متجر ' + i);
-  }
-  ok(true, 'ثلاثة طلبات متجر وهمية دخلت');
+  // v472: طلبات المتجر لا تصل المنصة ولا إشعاراتها؛ إشعارات المنصة
+  // نفسها تُزرع هنا مباشرة لفحص الجرس والقراءة والحذف.
+  { const db = new DatabaseSync(join(tmp, 's.db'));
+    const worker = db.prepare("SELECT id,username,created_at FROM users WHERE username='worker471'").get();
+    const ins = db.prepare(`INSERT INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+    const now = new Date().toISOString();
+    for (let i = 0; i < 3; i++) {
+      ins.run(null, null, 'admin', 'new_order', 'طلب جديد من الشيت', 'طلبية #' + i,
+        '/orders', 'order', String(i), `new-order:471-${i}:admin`, now);
+      ins.run(worker.id, `${worker.username}|${worker.created_at}`, '', 'new_order',
+        'طلب جديد من الشيت', 'طلبية #' + i, '/orders', 'order', String(i),
+        `new-order:471-${i}:u${worker.id}`, now);
+    }
+    db.close(); }
+  ok(true, 'ثلاثة إشعارات منصة وهمية لكل دور');
   const aList = (await call('admin', '/api/crm/notifications')).data.notifications;
   const wList = (await call('worker', '/api/crm/notifications')).data.notifications;
   ok(aList.length === 3 && wList.length === 3,
@@ -185,12 +192,19 @@ try {
   ok(b2.notifications.length === 0 && b2.notificationsTotal === 0
     && (await call('worker', '/api/crm/notifications')).data.notifications.length === 0,
     'بعد إعادة التشغيل: الجرس صفر عند الدورين');
-  r = await call(null, '/api/storefront/owner471/order', { method: 'POST', body: JSON.stringify({
-    productCode: 'sp471', customerName: 'زبون جديد', phone: '0912345699',
-    zoneId: 1, subzoneId: 20, quantity: 1 }) });
-  ok(r.data.success === true
-    && (await call('admin', '/api/crm/notifications')).data.notifications.length === 1
+  { const db = new DatabaseSync(join(tmp, 's.db'));
+    const worker = db.prepare("SELECT id,username,created_at FROM users WHERE username='worker471'").get();
+    const ins = db.prepare(`INSERT INTO notifications(user_id,user_identity,role,type,title,body,url,entity,entity_id,dedupe_key,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+    const now = new Date().toISOString();
+    ins.run(null, null, 'admin', 'new_order', 'طلب جديد من الشيت', 'طلبية #99',
+      '/orders', 'order', '99', 'new-order:471-99:admin', now);
+    ins.run(worker.id, `${worker.username}|${worker.created_at}`, '', 'new_order',
+      'طلب جديد من الشيت', 'طلبية #99', '/orders', 'order', '99',
+      `new-order:471-99:u${worker.id}`, now);
+    db.close(); }
+  ok((await call('admin', '/api/crm/notifications')).data.notifications.length === 1
     && (await call('worker', '/api/crm/notifications')).data.notifications.length === 1,
-    'طلب جديد بعد كل الحذف: إشعار واحد جديد بالضبط لكل دور');
+    'إشعار جديد بعد كل الحذف: واحد بالضبط لكل دور');
 } finally { await stop(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(`notifications-bell-471: ${n}/${n}`);

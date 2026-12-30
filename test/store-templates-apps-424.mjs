@@ -23,8 +23,7 @@ ok(app.includes('store-save-protection') && app.includes('مصيدة البوت�
   'حماية بخصائص تُفعّل وتُعطّل');
 ok(app.includes('["apps","التطبيقات"') && app.includes('Meta Pixel')
   && app.includes('TikTok Pixel')
-  && app.includes('لا تمر إلى KORVEX مباشرة بل إلى الشيت فقط')
-  && app.includes('افتراضيًا تمر الطلبيات للمنصة مباشرة'),
+  && app.includes('طلبات المتجر تمر إلى Google Sheet فقط'),
   'بطاقات التطبيقات وملاحظة توجيه الشيت');
 ok(sf.includes('connect.facebook.net') && sf.includes('analytics.tiktok.com')
   && sf.includes("pixelEvent('Purchase'"),
@@ -86,15 +85,13 @@ try {
   r = await call('/api/store/settings', { method: 'PUT',
     body: JSON.stringify({ storeTemplate: 'nope' }) });
   ok(r.status === 400, 'قالب غير معروف مرفوض');
-  // بلا شيت: الطلب للمنصة مباشرة
+  // v472 بلا شيت: لا طلب ولا منصة، قناة واحدة فقط هي الشيت
   const order = (phone, extra = {}) => call('/api/storefront/owner424/order', {
     method: 'POST', body: JSON.stringify({ productCode: 't-1',
       customerName: 'زبون وهمي', phone, zoneId: 1, subzoneId: 20,
       quantity: 1, ...extra }) });
   r = await order('0912345678');
-  ok(r.status === 201 && r.data.orderId, 'بلا شيت: الطلب دخل المنصة مباشرة');
-  r = await order('0912345678');
-  ok(r.status === 409, 'حماية المكرر مفعّلة: الثاني بنفس الرقم والمنتج مرفوض');
+  ok(r.status === 503, 'بلا شيت: الطلب لا يدخل المنصة أبدًا');
   r = await order('0922345678', { website: 'http://bot.example' });
   ok(r.status === 201 && !r.data.orderId, 'مصيدة البوتات: طلب البوت لم يدخل');
   // ربط الشيت: الطلب للشيت فقط
@@ -110,12 +107,12 @@ try {
     && decodeURIComponent(sheetRows[0]).includes('0932345678'),
     'شيت مربوط: الطلب وصل الشيت');
   r = await call('/api/store');
-  ok(r.data.stats.storeOrders === before,
-    'شيت مربوط: الطلب لم يمر إلى KORVEX');
-  // فصل الشيت: عودة للمنصة
+  ok(r.data.stats.storeOrders === before + 1,
+    'شيت مربوط: البيع في واجهة المتجر لا لوحة التحكم');
+  // فصل الشيت: لا عودة للمنصة أبدًا
   r = await call('/api/store/settings', { method: 'PUT', body: JSON.stringify({
     storeSheetReceiverUrl: '', storeSheetReceiverToken: '' }) });
   r = await order('0942345678');
-  ok(r.status === 201 && r.data.orderId, 'بعد فصل الشيت: الطلب للمنصة مباشرة');
+  ok(r.status === 503, 'بعد فصل الشيت: لا طلب ولا منصة');
   console.log(`\n${n} اختبارًا ناجحًا`);
 } finally { proc.kill(); mock.close(); }

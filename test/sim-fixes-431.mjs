@@ -83,6 +83,10 @@ try {
   r = await call('/api/store/products', { method: 'POST', body: JSON.stringify({
     name: 'منتج بقاء', code: 'stay-431', price: 57.5 }) });
   ok(r.status === 201, 'منتج أُضيف من لوحة المتجر');
+  // v472: قناة واحدة فقط هي الشيت — يُربط قبل أي طلب متجر
+  await call('/api/store/settings', { method: 'PUT', body: JSON.stringify({
+    storeSheetUrl: 'https://docs.google.com/spreadsheets/d/fake',
+    storeSheetReceiverUrl: `http://127.0.0.1:${MOCK}/exec` }) });
   const order = (phone) => call('/api/storefront/owner431/order', { method: 'POST',
     body: JSON.stringify({ productCode: 'stay-431', customerName: 'زبون وهمي',
       phone, zoneId: 1, subzoneId: 20, quantity: 2 }) });
@@ -94,25 +98,22 @@ try {
   r = await order('0922345678');
   ok(r.status === 201, 'طلب ثانٍ برقم آخر');
   r = await call('/api/store');
-  ok(r.data.stats.revenue === 230 && r.data.stats.storeOrders === 2,
-    'مبيعات المتجر 230 قبل الإلغاء');
-  await call(`/api/orders/${firstOrderId}`, { method: 'PATCH',
-    body: JSON.stringify({ status: 'ملغاة' }) });
-  r = await call('/api/store');
-  ok(r.data.stats.revenue === 115 && r.data.stats.storeOrders === 1
-    && r.data.topProducts[0]?.orders === 1
+  ok(r.data.stats.revenue === 230 && r.data.stats.storeOrders === 2
     && r.data.recentOrders.some((o) => o.id === firstOrderId),
-    'الملغاة خرجت من المبيعات والعدد والأكثر طلبًا وبقيت في الأحدث');
+    'مبيعات المتجر 230 في واجهة المتجر وحدها');
+  r = await call('/api/bootstrap');
+  ok(!(r.data.orders || []).some((o) => o.phone === '0912345678'),
+    'طلب المتجر لا يصل لوحة التحكم أبدًا');
 
   // تكرار مسار الشيت: الحارس يرى ما لا يدخل orders
   await call('/api/store/settings', { method: 'PUT', body: JSON.stringify({
     storeSheetUrl: 'https://docs.google.com/spreadsheets/d/fake',
     storeSheetReceiverUrl: `http://127.0.0.1:${MOCK}/exec` }) });
   r = await order('0932345678');
-  ok(r.status === 201 && r.data.routed === 'sheet' && sheetRows.length === 1,
+  ok(r.status === 201 && r.data.routed === 'sheet' && sheetRows.length === 3,
     'طلب الشيت وصل مرة');
   r = await order('0932345678');
-  ok(r.status === 409 && sheetRows.length === 1,
+  ok(r.status === 409 && sheetRows.length === 3,
     'تكرار طلب الشيت ممنوع ولم يصل صف ثانٍ');
   await call('/api/store/settings', { method: 'PUT', body: JSON.stringify({
     storeSheetReceiverUrl: '', storeSheetReceiverToken: '' }) });
