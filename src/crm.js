@@ -290,6 +290,18 @@ export function advanceTelegramGroupSnapshot(db,groupKey,memberIds){
     setSetting(db,key,JSON.stringify({ids,sentAt:snap?.sentAt||''}));
   }catch{/* اللقطة لا تكسر القراءة */}
 }
+// v471 ميلود: إشعار بلا مفتاح صريح كان يُولَّد بمفتاح عشوائي فيتكرر
+// عند كل إعادة تقييم/مزامنة، وحذفه لا يترك شاهدًا يمنع عودته. المفتاح
+// المشتق ثابت من هوية الحدث نفسه: نفس الحدث صف واحد، وبعد قراءته
+// وحذفه من القاعدة يمنع الشاهد إعادة إنشائه، وحدث مختلف بهوية أو نص
+// مختلف لا يُحجب. إشعار المجموعة مفتاحه من نوعه وكيانه لا من نص
+// العدد المتغير، فيُحدَّث صفه نفسه ولا تتراكم صفوف.
+const derivedNotificationKey=({scopeKey,type,title,bodyText,url,entity,entityId,members,telegramGroup})=>{
+  const identity=members?.length||telegramGroup
+    ? [type,entity,String(entityId),telegramGroup||''].join('|')
+    : [type,title,bodyText,url,entity,String(entityId)].join('|');
+  return `auto:${scopeKey}:${createHash('sha256').update(identity).digest('hex')}`;
+};
 export function createNotification(db,{userId=null,role='',type,title,body='',url='/overview',entity='',entityId='',dedupeKey='',memberKeys=null,telegramGroup='',telegramMemberIds=null}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
   // v392: غير الإشعارات الحقيقية لا يُنشأ أبدًا، من أي مسار جاء.
@@ -300,6 +312,7 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
   const members=Array.isArray(memberKeys)?[...new Set(memberKeys.map(String).filter(Boolean))]:null;
   const tgMembers=Array.isArray(telegramMemberIds)?[...new Set(telegramMemberIds.map(String).filter(Boolean))]:null;
   const bodyText=String(body).slice(0,1000);
+  if(!dedupeKey)dedupeKey=derivedNotificationKey({scopeKey,type,title,bodyText,url,entity,entityId,members,telegramGroup});
   if(dedupeKey){
     const existing=db.prepare('SELECT * FROM notifications WHERE dedupe_key=?').get(dedupeKey);
     if(existing){
@@ -343,10 +356,11 @@ export function createNotification(db,{userId=null,role='',type,title,body='',ur
 // طلبية غير مسندة عن العامل ولا يبقى عند الأدمن وحده.
 export function createNotificationBothRoles(db,{workerIds=null,type,title,body='',url='/overview',entity='',entityId='',dedupeKey='',memberKeys=null,telegramGroup='',telegramMemberIds=null}) {
   if (SYSTEM_NOTIFICATION_TYPES.has(type) || !REAL_NOTIFICATION_TYPES.has(type)) return { created: false, id: null };
-  const base=String(dedupeKey||'').replace(/:(admin|u\d+|worker:\d+)$/,'')
-    || `notif:${Date.now()}:${Math.random().toString(36).slice(2,8)}`;
+  // v471: بلا مفتاح صريح لا عشوائية؛ createNotification يشتق مفتاحًا
+  // ثابتًا لكل صاحب نسخة من هوية الحدث، فإعادة نفس الحدث لا تكرر.
+  const base=String(dedupeKey||'').replace(/:(admin|u\d+|worker:\d+)$/,'');
   const shared={type,title,body,url,entity,entityId,memberKeys,telegramGroup,telegramMemberIds};
-  const admin=createNotification(db,{...shared,role:'admin',dedupeKey:`${base}:admin`});
+  const admin=createNotification(db,{...shared,role:'admin',dedupeKey:base?`${base}:admin`:''});
   let created=admin.created, updated=!!admin.updated;
   if(!ADMIN_ONLY_NOTIFICATION_TYPES.has(type)){
     let ids=Array.isArray(workerIds)?[...new Set(workerIds.map(Number).filter(Boolean))]:[];
@@ -354,7 +368,7 @@ export function createNotificationBothRoles(db,{workerIds=null,type,title,body='
       try{ids=db.prepare(`SELECT id FROM users WHERE role='confirmation' AND COALESCE(active,1)=1`)
         .all().map((r)=>Number(r.id));}catch{ids=[];}}
     for(const wid of ids){
-      const r=createNotification(db,{...shared,userId:wid,dedupeKey:`${base}:u${wid}`});
+      const r=createNotification(db,{...shared,userId:wid,dedupeKey:base?`${base}:u${wid}`:''});
       created=r.created||created; updated=!!r.updated||updated;
     }
   }

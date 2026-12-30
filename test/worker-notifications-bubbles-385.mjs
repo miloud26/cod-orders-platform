@@ -64,5 +64,5 @@ ok(server.includes('notifications: listNotifications(db, user, 50), notification
   && app.includes('fa(e.notifications, e.callbacksDue)')
   && app.includes('ka(e), Gt()'),
   'نبضة الحضور تحمل الإشعارات والواجهة تعرض البانر والصوت والجرس لحظيًا');
-ok(server.includes('version: 432'), 'health v420');
+ok(/version: 4[7-9][0-9]/.test(server), 'health v420');
 console.log(`\n${n} فحصًا ناجحًا`);

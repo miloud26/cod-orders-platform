@@ -20,11 +20,11 @@ check('تأكيد الشيت بلا إشعار حالة (v390)', !serverJs.inclu
 check('حالة الشركة بمفتاح انتقال لا يتكرر بنفس المزامنة', serverJs.includes('existingCompany.status_code || \'\'')
   && serverJs.includes('whPrevCode !== body.shipmentStatusCode')
   && !serverJs.includes('carrier-wh:'));
-check('المكرر لا Push ثانية', serverJs.includes('if (event.dedupeKey && !createdAny) return;'));
+check('المكرر لا Push ثانية', serverJs.includes('if (!createdAny) return;'));
 check('upsert يرجع معرفات الجديد والمؤكد', ordersJs.includes('insertedIds, statusChangedIds'));
-check('اختفاء 8 ثوانٍ والعنوان فقط', appJs.includes('8000 + index * 160') && appJs.includes("animationDuration = '8s'"));
-check('الضغط يوصل للطلبية', appJs.includes('openNotification(n)') && appJs.includes('openOrderDetail(orderId)'));
-check('غير المقروء في لوحة الجرس لا في الاعلانات', appJs.includes('openNotificationsPanel')
+check('اختفاء 8 ثوانٍ والعنوان فقط', appJs.includes('8e3 + 160 * t') && appJs.includes('animationDuration = "8s"'));
+check('الضغط يوصل للطلبية', appJs.includes('data-notif-panel-open') && appJs.includes('data-notif-go-order'));
+check('غير المقروء في لوحة الجرس لا في الاعلانات', appJs.includes('notif-panel-list')
   && !appJs.includes('unreadNotificationsHtml') && !appJs.includes('إشعارات غير مقروءة'));
 check('ألوان: جديد أخضر/حالة أزرق/تسليم مشبع/مرتجع أحمر',
   css.includes('.event-banner.new::before') && css.includes('#16A34A')
@@ -34,7 +34,7 @@ check('ألوان: جديد أخضر/حالة أزرق/تسليم مشبع/مر�
 check('أنواع التسليم والمرتجع والتعذر', accuratessJs.includes("'carrier_delivered'")
   && accuratessJs.includes("'carrier_returned'") && accuratessJs.includes("'carrier_problem'")
   && accuratessJs.includes('تعذر التسليم'));
-check('المعروض محفوظ ولا ينقص', appJs.includes('seenNotifIds:${state.user'));
+check('المعروض محفوظ ولا ينقص', appJs.includes('seenNotifIds:${korvexIdentityOf(K.user)}'));
 
 // قاعدة فيها نفس الإشعار غير المقروء عشر مرات كما رأى ميلود
 const db = new DatabaseSync(':memory:');

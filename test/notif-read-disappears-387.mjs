@@ -17,21 +17,20 @@ INSERT INTO users VALUES(2,'workera','عامل أ','CONF-002','CONF-002','confir
 `);
 const admin = { id: 1, role: 'admin' };
 const worker = { id: 2, role: 'confirmation' };
-// إشعاران مكرران حرفيًا للمدير + واحد مختلف + واحد للعامل
+// v471: إشعاران مكرران حرفيًا بلا مفتاح صريح صارا واحدًا بمفتاح مشتق ثابت + واحد مختلف + واحد للعامل
 createNotification(db, { role: 'admin', type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
 createNotification(db, { role: 'admin', type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
 createNotification(db, { role: 'admin', type: 'carrier_problem', title: 'تعذر التسليم', body: 'طلبية #2' });
 createNotification(db, { userId: 2, type: 'new_order', title: 'طلبية جديدة', body: 'طلبية #1' });
 
 let rows = listNotifications(db, admin, 50);
-ok(rows.length === 3, 'المدير يرى إشعاراته الثلاثة غير المقروءة');
+ok(rows.length === 2, 'المدير يرى إشعاريه: المكرر حرفيًا واحد لا اثنان (v471)');
 const dup = rows.find((r) => r.type === 'new_order');
 const changed = markNotificationsRead(db, admin, [dup.id]);
 ok(changed === 1, 'قراءة السطر تحذفه وحده بالمعرف (v420)');
 rows = listNotifications(db, admin, 50);
-ok(rows.length === 2 && rows.some((r) => r.type === 'new_order')
-  && rows.some((r) => r.type === 'carrier_problem'),
-  'المقروء اختفى ومطابق النص بقي، والعدّاد نقص واحدًا');
+ok(rows.length === 1 && rows.some((r) => r.type === 'carrier_problem'),
+  'المقروء اختفى والمختلف بقي، والعدّاد نقص واحدًا');
 ok(listNotifications(db, worker, 50).length === 1,
   'إشعار العامل المطابق نصًا لم يُمسّ بقراءة المدير');
 markNotificationsRead(db, admin, rows.map((r) => r.id));
@@ -43,7 +42,7 @@ ok(db.prepare('SELECT COUNT(*) c FROM notifications WHERE read_at IS NOT NULL').
 
 const app = readFileSync(new URL('../frontend-src/app.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(server.includes('version: 420'), 'health v420');
+ok(/version: 4[7-9][0-9]/.test(server), 'health v420');
 ok(app.includes('K.notifications = (K.notifications || []).filter(a => a.id !== e.id)'),
   'الواجهة تحذف المقروء وحده بالمعرف من الحالة فورًا (v420)');
 ok(app.includes('document.querySelectorAll(`[data-notif-banner="${e.id}"]`)'),

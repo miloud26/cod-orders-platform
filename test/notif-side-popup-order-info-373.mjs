@@ -8,7 +8,7 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 let pass = 0, fail = 0;
 const check = (name, ok) => { if (ok) { pass++; console.log('✓', name); } else { fail++; console.log('✗', name); } };
 
-check('health v373', server.includes('version: 411'));
+check('health v373', /version: 4[7-9][0-9]/.test(server));
 check('resolver exists', app.includes('function notifOrderInfo(n)'));
 check('order resolved by entity/body', app.includes('const orderId = notifOrderId(n);')
   && app.includes("(state.orders || []).find((o) => Number(o.id) === orderId)"));

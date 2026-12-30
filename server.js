@@ -1567,7 +1567,11 @@ async function notifyAllChannels(event){
 // ويظهر بانرًا علويًا، زائد Push للجهاز. شارة الاعلانات ليست له.
 function notifyEvent(event) {
   try {
-    const base = event.dedupeKey || `${event.type || 'event'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    // v471: حدث بلا مفتاح صريح مفتاحه ثابت من هويته، لا عشوائي
+    // يتكرر عند كل مزامنة ويعود بعد قراءته وحذفه من القاعدة.
+    const base = event.dedupeKey || `auto-event:${createHash('sha256')
+      .update([event.type || 'event', event.entity || '', String(event.entityId || ''),
+        event.title || '', event.body || ''].join('|')).digest('hex')}`;
     const roles = event.roles || ['admin', 'confirmation'];
     // حدث تيليغرام فقط (حالة إنشاء الشحنة عند الرفع): صاحب البزنس
     // فعّله بنفسه، ولا بانر داخل المنصة لفعل قام به هو للتو.
@@ -1615,7 +1619,7 @@ function notifyEvent(event) {
         createdAny = createNotificationBothRoles(db,
           { ...payload, workerIds: scopedWorkerIds.length ? scopedWorkerIds : null }).created || createdAny;
     }
-    if (event.dedupeKey && !createdAny) return;
+    if (!createdAny) return;
     // تيليغرام حسب خصائص صاحب البزنس المحفوظة في قاعدة البيانات:
     // لا يُرسل إلا ما فعّله بنفسه في بوب أب ربط تيليغرام.
     // كل حدث لخاصيته وحدها، فلا رسالتان لحدث واحد. حالات شركة
@@ -1648,8 +1652,7 @@ function notifyEvent(event) {
       // منع تكرار تيليغرام بمفتاح ثابت للحدث: يُحجز المفتاح قبل
       // الإرسال فلا ترسل نسختا خادم/مزامنتان نفس الرسالة، ويُحرَّر
       // الحجز إن فشل الإرسال فعلًا حتى لا يضيع التنبيه.
-      if (chatId && event.dedupeKey
-        && !claimTelegramSentKey(db, event.dedupeKey, chatId)) return;
+      if (chatId && !claimTelegramSentKey(db, base, chatId)) return;
       if (chatId) {
         // معرف الطلبية في قاعدة البيانات والهاتف دائمًا، وكود التتبع
         // لو متوفر فقط — بعد الشحن، قبل الشحن غير متوفر فلا يُذكر.
@@ -1663,7 +1666,7 @@ function notifyEvent(event) {
           deferred_confirmed: 'ارفعها لشركة التوصيل الآن.' }[telegramFeature] || '';
         const text = formatTelegramMessage({ icon, title: event.title,
           summary: escTelegram(event.body || ''), lines: refLines, hint });
-        const claimDb = db; const claimKey = event.dedupeKey;
+        const claimDb = db; const claimKey = base;
         void sendTelegramNotification(text, process.env, chatId)
           .then((r) => {
             if (r.blocked) markTelegramChatInactive(mainDb, chatId);
@@ -5046,7 +5049,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 470,
+      return sendJson(res, 200, { ok: true, version: 471,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -6921,8 +6924,11 @@ const server = createServer(async (req, res) => {
       // وملء تفاصيل السحبات لا يحتاج مسحًا عند كل bootstrap/تحديث صامت.
       checkDeferredDueNotifications();
       ensureCrmTables(db);
-      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p,(SELECT COALESCE(MAX(id),0) FROM notifications) n,(SELECT COUNT(*) FROM notifications WHERE read_at IS NOT NULL) nr").get();
-      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr}|${new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers'}).format(new Date())}`;
+      // v471: مفتاح الكاش يحمل عدد الإشعارات الكلي وغير المقروء أيضًا؛
+      // حذف صف أوسط لا يغيّر MAX(id) فكان ممكنًا أن يخدم الكاش جرسًا
+      // فيه المحذوف إن لم يتغير إصدار القاعدة في هذه النسخة.
+      const bootCounts = db.prepare("SELECT (SELECT COUNT(*) FROM orders) o,(SELECT COUNT(*) FROM shipments) s,(SELECT COUNT(*) FROM company_shipments) c,(SELECT COUNT(*) FROM payouts) p,(SELECT COALESCE(MAX(id),0) FROM notifications) n,(SELECT COUNT(*) FROM notifications WHERE read_at IS NOT NULL) nr,(SELECT COUNT(*) FROM notifications) nt,(SELECT COUNT(*) FROM notifications WHERE read_at IS NULL) nu").get();
+      const bootKey = `${activeWorkspaceId}|${user.id}|${user.role}|${getDbVersionSafe()}|${bootCounts.o},${bootCounts.s},${bootCounts.c},${bootCounts.p},${bootCounts.n},${bootCounts.nr},${bootCounts.nt},${bootCounts.nu}|${new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers'}).format(new Date())}`;
       // v438 أرقام: مفتاح الكاش كان يحمل دقيقة الساعة فانتهى كل دقيقة
       // وأُعيد بناء bootstrap كاملًا رغم TTL خمس دقائق وبلا أي تغيير؛
       // الإبطال عند أي تعديل + العدّادات + اليوم حدود كافية للحداثة.
@@ -8428,15 +8434,24 @@ const server = createServer(async (req, res) => {
     if (path === '/api/presence' && req.method === 'POST') {
       if (!need('read')) return;
       touchPresence(user.id, true);
-      const notifCountBeforePresence = countNotifications(db, user);
+      // v471: بصمة جدول الإشعارات كله لا عدد صاحب النبضة وحده؛
+      // تحديث صف مجموعة بنفس العدد، أو إنشاء نسخة العامل أثناء
+      // نبضة المدير، كان يمر بلا حفظ دائم فيمحوه استرجاع نسخة
+      // أخرى ويعود الإشعار بعد قراءته.
+      const notifSig = () => { try { const r = db.prepare(`SELECT COUNT(*) n,
+        COALESCE(MAX(id),0) mx, COALESCE(SUM(id),0) sm,
+        COALESCE(SUM(LENGTH(title)+LENGTH(body)+LENGTH(member_keys)),0) ln,
+        COALESCE(MAX(created_at),'') latest FROM notifications`).get();
+        return `${r.n}|${r.mx}|${r.sm}|${r.ln}|${r.latest}`; } catch { return ''; } };
+      const notifSigBeforePresence = notifSig();
       // النبضة كل 15 ثانية تحمل الإشعارات نفسها بعد تقييم المراقبة:
       // بلا هذا كان البانر والجرس ينتظران تحديث Bootstrap بعد دقائق
       // رغم أن الفقاعات تصل مع النبضة فورًا.
       const presenceWorkMonitor = workMonitorState(user);
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
-      if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 470,
+      if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 471,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

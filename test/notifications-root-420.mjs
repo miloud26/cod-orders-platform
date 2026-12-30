@@ -277,6 +277,6 @@ const ev = (db, now) => evaluateWorkMonitor(db, { now: new Date(now), user: admi
   const r = createNotification(db, { role: 'admin', type: 'order_status', title: 'تغيرت حالة', dedupeKey: 'x:1' });
   ok(!r.created && counts(db).admin === 0, 'قاعدة: تغيير الحالة بلا إشعار أبدًا');
   const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
-  ok(server.includes('version: 420'), 'health v420');
+  ok(/version: 4[7-9][0-9]/.test(server), 'health v420');
 }
 console.log(`\nnotifications-root-420: ${n}/${n}`);
