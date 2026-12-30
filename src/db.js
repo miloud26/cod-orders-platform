@@ -9,6 +9,11 @@ import { dirname, resolve } from 'node:path';
 // تبقى كما هي؛ الصفوف وحدها تُحذف.
 export const FULL_WIPE_20261230_KEY = 'fullWipe20261230v467';
 export const FULL_WIPE_20261230_PURGE_KEY = 'fullWipePurge20261230v467';
+// v468 تعديل ميلود: البيانات صفر عدا نسب التوصيل/الإرجاع لكل رقم.
+// تُحفظ مجاميع مسلمة/مرتجعة لكل هاتف فقط، بلا طلبية أو مستخدم أو
+// اسم أو كود شحنة، فتبقى النسبة وتختفي بقية البيانات حرفيًا.
+export const PHONE_RATIOS_PRESERVED_20261230_KEY =
+  'phoneRatiosPreserved20261230v468';
 export function hasFullWipeMarker(db) {
   try {
     return !!db.prepare('SELECT value FROM settings WHERE key = ?')
@@ -1162,6 +1167,115 @@ export function totalChanges(db) {
   try { return Number(db.prepare('SELECT total_changes() AS n').get().n || 0); } catch { return 0; }
 }
 
+const normalizeRatioPhone = (value) => {
+  let d = String(value ?? '')
+    .replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c))
+    .replace(/[۰-۹]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c))
+    .trim().replace(/\.0+$/, '').replace(/\D/g, '');
+  if (d.startsWith('00218')) d = d.slice(5);
+  else if (d.startsWith('218') && d.length > 10) d = d.slice(3);
+  d = d.replace(/^0+/, '');
+  if (d.length === 9 && d.startsWith('9')) return '0' + d;
+  return d;
+};
+export function aggregatePhoneRatios(db) {
+  const byPhone = new Map();
+  const add = (phone, outcome, count = 1) => {
+    const normalized = normalizeRatioPhone(phone);
+    if (!normalized || !['delivered', 'returned'].includes(outcome)) return;
+    const row = byPhone.get(normalized)
+      || { phone: normalized, delivered: 0, returned: 0 };
+    row[outcome] += Math.max(0, Number(count) || 0);
+    byPhone.set(normalized, row);
+  };
+  try {
+    const seen = new Set();
+    for (const r of db.prepare(`SELECT outcome_key, phone, outcome,
+      shipment_code, order_id FROM phone_outcome_history`).all()) {
+      const key = r.shipment_code ? `ship:${r.shipment_code}`
+        : r.order_id ? `order:${r.order_id}` : String(r.outcome_key || '');
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      add(r.phone, r.outcome);
+    }
+  } catch { /* جدول النسب غير موجود في مخطط أقدم */ }
+  if (!byPhone.size) {
+    try {
+      for (const r of db.prepare(
+        'SELECT phone, delivered, returned FROM phone_profiles').all()) {
+        add(r.phone, 'delivered', r.delivered);
+        add(r.phone, 'returned', r.returned);
+      }
+    } catch { /* لا ملفات هاتف */ }
+  }
+  return [...byPhone.values()]
+    .filter((r) => r.delivered + r.returned > 0)
+    .sort((a, b) => a.phone.localeCompare(b.phone));
+}
+export function restorePhoneRatios(db, ratios, { source = 'preserved', transaction = true } = {}) {
+  const now = new Date().toISOString();
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_outcome_history (
+    outcome_key TEXT PRIMARY KEY, phone TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL, status_code TEXT NOT NULL DEFAULT '',
+    shipment_code TEXT NOT NULL DEFAULT '', order_id INTEGER,
+    attributed_worker_id INTEGER, event_at TEXT,
+    recorded_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_profiles (
+    phone TEXT PRIMARY KEY, names TEXT NOT NULL DEFAULT '[]',
+    total_orders INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0, returned INTEGER NOT NULL DEFAULT 0,
+    cancelled INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0,
+    delivery_rate REAL, flag TEXT NOT NULL DEFAULT '',
+    duplicates TEXT NOT NULL DEFAULT '[]', history TEXT NOT NULL DEFAULT '[]',
+    last_order_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`);
+  let phones = 0, outcomes = 0;
+  if (transaction) db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('DELETE FROM phone_outcome_history');
+    db.exec('DELETE FROM phone_profiles');
+    const insertOutcome = db.prepare(`INSERT INTO phone_outcome_history
+      (outcome_key, phone, outcome, status_code, shipment_code, order_id,
+       attributed_worker_id, event_at, recorded_at, updated_at)
+      VALUES (?, ?, ?, ?, '', NULL, NULL, NULL, ?, ?)`);
+    const insertProfile = db.prepare(`INSERT INTO phone_profiles
+      (phone, names, total_orders, delivered, returned, cancelled, confirmed,
+       delivery_rate, flag, duplicates, history, last_order_at, updated_at)
+      VALUES (?, '[]', ?, ?, ?, 0, 0, ?, ?, '[]', '[]', '', ?)`);
+    for (const ratio of ratios || []) {
+      const phone = normalizeRatioPhone(ratio?.phone);
+      const delivered = Math.max(0, Math.floor(Number(ratio?.delivered) || 0));
+      const returned = Math.max(0, Math.floor(Number(ratio?.returned) || 0));
+      if (!phone || delivered + returned === 0) continue;
+      phones++;
+      for (let i = 1; i <= delivered; i++) {
+        insertOutcome.run(`ratio:${phone}:delivered:${i}`, phone,
+          'delivered', 'DTR', now, now);
+        outcomes++;
+      }
+      for (let i = 1; i <= returned; i++) {
+        insertOutcome.run(`ratio:${phone}:returned:${i}`, phone,
+          'returned', 'RTRN', now, now);
+        outcomes++;
+      }
+      const decided = delivered + returned;
+      const rate = decided ? Math.round((delivered / decided) * 100) : null;
+      const flag = returned >= 2 && rate !== null && rate < 50 ? 'غير موثوق'
+        : delivered >= 3 && rate !== null && rate >= 80 ? 'وفي' : '';
+      insertProfile.run(phone, decided, delivered, returned, rate, flag, now);
+    }
+    db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(PHONE_RATIOS_PRESERVED_20261230_KEY,
+        JSON.stringify({ source, phones, outcomes, at: now }));
+    if (transaction) db.exec('COMMIT');
+  } catch (e) {
+    if (transaction) { try { db.exec('ROLLBACK'); } catch { /* لا معاملة */ } }
+    throw e;
+  }
+  return { phones, outcomes };
+}
+
 // تصفير كل صفوف كل الجداول مع بقاء المخطط حرفيًا. لا DROP لأي جدول
 // أو فهرس؛ محفزات منع حذف السحبات تُرفع داخل المعاملة وحدها ثم
 // تُعاد قبل الالتزام، والمعرفات التلقائية ترجع للصفر. الباقي
@@ -1179,6 +1293,7 @@ export function wipeAllPlatformData(db, { version = 0 } = {}) {
     Number(db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n || 0),
   ]));
   const before = countRows();
+  const phoneRatios = aggregatePhoneRatios(db);
   const deletedRows = Object.values(before).reduce((sum, n) => sum + n, 0);
   const nextVersion = Math.max(getDbVersion(db), Number(version) || 0) + 1;
   const now = new Date().toISOString();
@@ -1252,6 +1367,9 @@ export function wipeAllPlatformData(db, { version = 0 } = {}) {
           insertMarker.run(key, value);
         }
       }
+      const restoredRatios = restorePhoneRatios(db, phoneRatios,
+        { source: 'pre-wipe-db', transaction: false });
+      void restoredRatios;
       for (const [, , sql] of deleteTriggers) db.exec(sql);
       db.exec('COMMIT');
     } catch (e) {
@@ -1270,7 +1388,8 @@ export function wipeAllPlatformData(db, { version = 0 } = {}) {
 
   const after = countRows();
   const unexpected = Object.entries(after)
-    .filter(([table, n]) => n !== 0 && table !== 'settings' && table !== 'workspaces');
+    .filter(([table, n]) => n !== 0 && !['settings', 'workspaces',
+      'phone_outcome_history', 'phone_profiles'].includes(table));
   if (unexpected.length) {
     throw new Error(`بقيت صفوف بعد التصفير: ${unexpected.map(([t, n]) => `${t}=${n}`).join(', ')}`);
   }
@@ -1289,6 +1408,12 @@ export function wipeAllPlatformData(db, { version = 0 } = {}) {
     remaining: {
       settings: after.settings || 0,
       workspaces: after.workspaces || 0,
+      phoneOutcomeHistory: after.phone_outcome_history || 0,
+      phoneProfiles: after.phone_profiles || 0,
+    },
+    preservedPhoneRatios: {
+      phones: phoneRatios.length,
+      outcomes: phoneRatios.reduce((sum, r) => sum + r.delivered + r.returned, 0),
     },
     counts: after,
   };

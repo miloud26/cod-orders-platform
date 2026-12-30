@@ -109,6 +109,24 @@ setSetting(db, 'dbVersion', '41');
 setSetting(db, 'appsScriptUrlEnc', 'enc:old');
 setSetting(db, 'accuratessPasswordEnc', 'enc:old');
 db.exec("UPDATE automation_rules SET enabled = 0, config = '{\"custom\":true}'");
+// نسب هواتف قبل التصفير: تبقى المجاميع فقط، بلا أكواد/طلبية/اسم.
+for (const [key, phone, outcome, code] of [
+  ['ship:OLD-D1', '0912345678', 'delivered', 'OLD-D1'],
+  ['ship:OLD-D2', '0912345678', 'delivered', 'OLD-D2'],
+  ['ship:OLD-R1', '0912345678', 'returned', 'OLD-R1'],
+  ['ship:OLD-R2', '0923456789', 'returned', 'OLD-R2'],
+  ['ship:OLD-R3', '0923456789', 'returned', 'OLD-R3'],
+]) {
+  db.prepare(`INSERT INTO phone_outcome_history
+    (outcome_key, phone, outcome, status_code, shipment_code, order_id,
+     attributed_worker_id, event_at, recorded_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`)
+    .run(key, phone, outcome, outcome === 'delivered' ? 'DTR' : 'RTRN',
+      code, now, now, now);
+}
+db.prepare(`INSERT INTO phone_profiles
+  (phone, names, total_orders, delivered, returned, delivery_rate, history, updated_at)
+  VALUES ('0912345678', '["زبون قديم"]', 3, 2, 1, 67, '[{"id":1}]', ?)`).run(now);
 
 const tablesBefore = db.prepare(`SELECT name FROM sqlite_master
   WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all().map((r) => r.name);
@@ -122,9 +140,23 @@ assert.deepEqual(tablesAfter, tablesBefore, 'كل الجداول باقية بن
 for (const [table, n] of Object.entries(result.counts)) {
   if (table === 'settings') assert.ok(n > 0, 'علامات تقنية فقط في settings');
   else if (table === 'workspaces') assert.equal(n, 1, 'مساحة أصلية فارغة واحدة');
+  else if (table === 'phone_outcome_history') assert.equal(n, 5, 'نتائج النسب محفوظة');
+  else if (table === 'phone_profiles') assert.equal(n, 2, 'ملفات النسب محفوظة');
   else assert.equal(n, 0, `${table} صفر بعد التصفير`);
 }
 assert.equal(db.prepare('SELECT owner_username, db_blob FROM workspaces WHERE id=1').get().owner_username, '');
+assert.deepEqual(result.preservedPhoneRatios, { phones: 2, outcomes: 5 });
+assert.deepEqual(db.prepare(`SELECT phone, delivered, returned, delivery_rate,
+  names, history, total_orders FROM phone_profiles ORDER BY phone`).all(), [
+  { phone: '0912345678', delivered: 2, returned: 1, delivery_rate: 67,
+    names: '[]', history: '[]', total_orders: 3 },
+  { phone: '0923456789', delivered: 0, returned: 2, delivery_rate: 0,
+    names: '[]', history: '[]', total_orders: 2 },
+], 'نسب التوصيل والإرجاع محفوظة بلا أسماء أو تاريخ طلبيات');
+assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM phone_outcome_history
+  WHERE shipment_code <> '' OR order_id IS NOT NULL
+     OR attributed_worker_id IS NOT NULL`).get().n, 0,
+  'لا كود شحنة أو طلبية أو مستخدم في النسب المحفوظة');
 assert.deepEqual(db.prepare('SELECT name, seq FROM sqlite_sequence').all(),
   [{ name: 'workspaces', seq: 1 }],
   'المعرفات التلقائية رجعت للصفر عدا المساحة الأصلية 1');
@@ -170,6 +202,9 @@ assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0,
   'لا مستخدم قديم يرجع من history');
 assert.ok(restored.prepare("SELECT value FROM settings WHERE key='fullWipe20261230v467'").get(),
   'علامة التصفير في الجيل المستعاد');
+assert.equal(restored.prepare(
+  'SELECT COUNT(*) AS n FROM phone_outcome_history').get().n, 5,
+  'نسب الهواتف في جيل Turso المستعاد');
 restored.close();
 
 const purge = await tursoPurgeAllExceptCurrent();

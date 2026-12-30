@@ -4,7 +4,7 @@ import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, normalizeStoredDay, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY, hasFullWipeMarker, wipeAllPlatformData, FULL_WIPE_20261230_PURGE_KEY } from './src/db.js';
+import { openDb, nowIso, getSetting, setSetting, addEvent, actorSnapshot, ensureDbVersion, bumpDbVersion, totalChanges, normalizeStoredDay, repairConfirmedAtBackfill, CONFIRMED_AT_REPAIR_KEY, repairUploadedDate20261227, UPLOADED_DATE_REPAIR_20261227_KEY, hasFullWipeMarker, wipeAllPlatformData, FULL_WIPE_20261230_PURGE_KEY, restorePhoneRatios, PHONE_RATIOS_PRESERVED_20261230_KEY } from './src/db.js';
 import { ROLES, can, hashPassword, verifyPassword, verifyPasswordAsync, createSession, userFromSession, destroySession, revokeUserSessions, encryptSecret, decryptSecret } from './src/auth.js';
 import { PRE_SHIPMENT_STATUSES, UPLOADED_STATUS, MANUAL_UPLOADED_STATUS, CONFIRMED_DEFERRED_STATUS, rowToOrder, upsertOrders, deleteOrders, csvToOrders, parseExternalOrdersCsv, ordersToCsv, computeStats, channelRowsToOrders, isConfirmedStatus, isCancelledStatus, planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY, CONFIRM_PHONE_ONCE_PHONE, planConfirmOrderByPhone, confirmOrderByPhone, TODAY_COUNTS_ONCE_KEY, planTodayDuplicateCounts, fixTodayDuplicateCounts, autoHideCancelledOrders, sheetOrderNotifyDecision } from './src/orders.js';
 import { listCatalog, saveCatalogProduct, deleteCatalogProduct, resolveShipmentVariant, aggregateCatalogStats, saveCatalogStatsSnapshots, enrichCompanyShipments, extractShipmentSkus, setProductStock, setVariantStock, computeCatalogInventory, assertShipmentStockAvailable, buildShipmentInputs, isShipmentProductRejection } from './src/products.js';
@@ -13,7 +13,7 @@ import { loadServiceAccount, readSheetRows, writeOrderBack } from './src/sheets.
 import { fetchRowsViaAppsScript, pushUpdateViaAppsScript, sendOrderToSheet } from './src/appscript.js';
 import { Accuratess, SHIPMENT_STATUS_AR, carrierStatusEvent, courierNoteOf, courierNotesOf } from './src/accuratess.js';
 import { generateVapidKeys, sendWebPush } from './src/push.js';
-import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
+import { ensurePersonCodes, displayName, publicPerson, assignUnassignedOrders, redistributeWorkerOrders, orderBelongsToWorker, orderWritableByWorker, markWorked, refreshPhoneProfiles, syncPhoneOutcomeHistory, normalizePhone, workerEarnings, resetWorkerAccount, splitConfirmedAttributionByDate, zeroConf004DeliveredBeforeToday } from './src/workers.js';
 import { tursoBackupNow, tursoSyncIfNewer, tursoConfigured, tursoListGenerations, tursoDownloadGeneration, tursoSnapshotNow, tursoRestoreDetailed, tursoPurgeAllExceptCurrent, tursoWipeResidueCounts } from './src/turso-backup.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrmTables, scheduleCallback, dueCallbacks, attachOrderRisk, financeDiscrepancies, searchCrm, listNotifications, countNotifications, markNotificationsRead, createNotification, createNotificationBothRoles, notifyCourierNote, sendTelegramNotification, claimTelegramSentKey, releaseTelegramSentKey } from './src/crm.js';
@@ -1006,6 +1006,11 @@ if (fullWipeEnabled && !hasFullWipeMarker(db)) {
   ensureStoreTables(db);
   ensureSubscriptionTables();
   ensureTelegramTables(mainDb);
+  // v468: آخر نتائج مسلمة/مرتجعة من الشحنات المحلية والشركة تدخل
+  // سجل النسب قبل الحذف، ثم تُحفظ مجاميعها لكل رقم وحدها.
+  try { syncPhoneOutcomeHistory(db); } catch (e) {
+    console.warn('تعذرت مزامنة نسب الهواتف قبل التصفير:', e.message);
+  }
   const wipeResult = wipeAllPlatformData(db, { version: bootSync?.version || 0 });
   reopenDb(wipeResult.version);
   ensureCrmTables(db);
@@ -1023,50 +1028,137 @@ if (fullWipeEnabled && !hasFullWipeMarker(db)) {
     if (!backup?.ok || !hasFullWipeMarker(db)) {
       throw new Error('تصفير KORVEX الكامل لم يثبت في Turso؛ لا خدمة قبل إثباته');
     }
-    await tursoPurgeAllExceptCurrent();
-    activateMainDb();
-    setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
-    const finalBackup = await backupDb();
-    if (!finalBackup?.ok || !hasFullWipeMarker(db)) {
-      throw new Error('تصفير KORVEX الكامل لم يثبت نهائيًا في Turso');
-    }
-    purgeCounts = (await tursoPurgeAllExceptCurrent()).counts;
-  } else {
-    setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
-  }
-  console.log(`تصفير KORVEX الكامل v467: حُذفت ${wipeResult.deletedRows} صفًا من ${wipeResult.tables} جدولًا، `
-    + `الباقي settings=${wipeResult.remaining.settings} workspaces=${wipeResult.remaining.workspaces}، `
-    + `إصدار القاعدة ${wipeResult.version}`
-    + (purgeCounts ? `، أجيال Turso الباقية ${purgeCounts.historyGenerations} وحجوزات الأسماء ${purgeCounts.usernameClaims}` : ''));
-} else if (fullWipeEnabled && tursoConfigured() && hasFullWipeMarker(db)) {
-  // إعادة محاولة حذف أجيال ما قبل التصفير إن توقفت بعد نسخ الفراغ،
-  // وتنظيف بقايا سباق نشر v466 قبل إنشاء الحساب الأول فقط:
-  // النسخ أولًا حتى يكون الحالي هو الفراغ، ثم الحذف والختم والنسخ.
-  const countTable = (table) => {
-    try { return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); }
-    catch { return 0; }
-  };
-  const stillZero = countTable('users') === 0 && countTable('orders') === 0
-    && countTable('store_products') === 0;
-  const purgeSealed = !!getSetting(db, FULL_WIPE_20261230_PURGE_KEY);
-  if (!purgeSealed || stillZero) {
-    const residue = await tursoWipeResidueCounts();
-    if (!purgeSealed || !residue?.currentFullWipe
-        || residue.historyGenerations > 1 || residue.otherGenerationChunks > 0
-        || residue.legacyChunks > 0 || residue.usernameClaims > 0) {
-      const backup = await backupDb();
-      if (!backup?.ok || !hasFullWipeMarker(db)) {
-        throw new Error('إكمال حذف أجيال ما قبل تصفير KORVEX متوقف: النسخ غير مثبت');
-      }
+    // حذف أجيال Turso القديمة لا يُسقط المنصة الصفرية إن تعثر:
+    // الحالي صفر ومثبت، والحذف يُعاد في إقلاع لاحق حتى يثبت.
+    try {
       await tursoPurgeAllExceptCurrent();
       activateMainDb();
       setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
       const finalBackup = await backupDb();
       if (!finalBackup?.ok || !hasFullWipeMarker(db)) {
-        throw new Error('إكمال حذف أجيال ما قبل تصفير KORVEX لم يثبت نهائيًا');
+        throw new Error('ختم حذف أجيال ما قبل التصفير لم يثبت في Turso');
       }
-      const counts = (await tursoPurgeAllExceptCurrent()).counts;
-      console.log(`تصفير KORVEX v467: نظّفت بقايا سباق النشر، أجيال Turso الباقية ${counts.historyGenerations} وحجوزات الأسماء ${counts.usernameClaims}`);
+      purgeCounts = (await tursoPurgeAllExceptCurrent()).counts;
+    } catch (e) {
+      console.error('تصفير KORVEX مثبت، وحذف أجيال Turso القديمة سيُعاد:', e.message);
+    }
+  } else {
+    setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
+  }
+  console.log(`تصفير KORVEX الكامل v468: حُذفت ${wipeResult.deletedRows} صفًا من ${wipeResult.tables} جدولًا، `
+    + `الباقي settings=${wipeResult.remaining.settings} workspaces=${wipeResult.remaining.workspaces} `
+    + `ونسب هواتف محفوظة ${wipeResult.preservedPhoneRatios.phones} رقمًا/${wipeResult.preservedPhoneRatios.outcomes} نتيجة، `
+    + `إصدار القاعدة ${wipeResult.version}`
+    + (purgeCounts ? `، أجيال Turso الباقية ${purgeCounts.historyGenerations} وحجوزات الأسماء ${purgeCounts.usernameClaims}` : ''));
+} else if (fullWipeEnabled && hasFullWipeMarker(db)) {
+  // v468: إن نفّذ v467 التصفير قبل تعديل ميلود وضاعت النسب من
+  // القاعدة، تُسترجع مجاميعها من شحنات شركة التوصيل نفسها ببيانات
+  // البيئة مرة واحدة فقط، دون إعادة ربط الشركة أو أي طلبية/مستخدم.
+  // فشل الاسترجاع لا يُسقط المنصة؛ يُختم بصدق في الإعدادات/health.
+  if (!getSetting(db, PHONE_RATIOS_PRESERVED_20261230_KEY)) {
+    const existingOutcomes = (() => {
+      try { return Number(db.prepare(
+        'SELECT COUNT(*) AS n FROM phone_outcome_history').get().n); }
+      catch { return 0; }
+    })();
+    if (existingOutcomes > 0) {
+      const phones = Number(db.prepare(
+        'SELECT COUNT(DISTINCT phone) AS n FROM phone_outcome_history').get().n);
+      setSetting(db, PHONE_RATIOS_PRESERVED_20261230_KEY, JSON.stringify({
+        source: 'existing-db', phones, outcomes: existingOutcomes, at: nowIso() }));
+    } else {
+      try {
+        const username = String(process.env.ACCURATESS_USERNAME || '').trim();
+        const password = String(process.env.ACCURATESS_PASSWORD || '').trim();
+        if (!username || !password) throw new Error('بيانات شركة التوصيل غير موجودة في البيئة لاسترجاع النسب');
+        const client = new Accuratess({
+          endpoint: process.env.ACCURATESS_ENDPOINT
+            || 'https://forsan.lg.accuratess.com:8443/graphql',
+          username, password,
+        });
+        const first = await client.listShipments(1, 100);
+        if (!first || !Array.isArray(first.data)) {
+          throw new Error('رد شركة التوصيل بلا قائمة شحنات لاسترجاع النسب');
+        }
+        const lastPage = Math.min(10000,
+          Number(first.paginatorInfo?.lastPage) || 1);
+        const pages = [first];
+        for (let start = 2; start <= lastPage; start += 4) {
+          const batch = await Promise.all(
+            Array.from({ length: Math.min(4, lastPage - start + 1) },
+              (_, i) => client.listShipments(start + i, 100)));
+          pages.push(...batch);
+        }
+        const byPhone = new Map();
+        const seenCodes = new Set();
+        for (const page of pages) for (const shipment of page?.data || []) {
+          if (!shipment?.code || seenCodes.has(shipment.code)) continue;
+          seenCodes.add(shipment.code);
+          const code = shipment.status?.code || '';
+          const outcome = code === 'DTR' ? 'delivered'
+            : ['RTS', 'OTR', 'RCV', 'RTRN'].includes(code) ? 'returned' : '';
+          const phone = normalizePhone(
+            shipment.recipientMobile || shipment.recipientPhone);
+          if (!outcome || !phone) continue;
+          const row = byPhone.get(phone)
+            || { phone, delivered: 0, returned: 0 };
+          row[outcome]++;
+          byPhone.set(phone, row);
+        }
+        const restored = restorePhoneRatios(db, [...byPhone.values()],
+          { source: 'accuratess-recovery' });
+        if (!restored.outcomes) {
+          throw new Error('لا نتائج مسلمة/مرتجعة عند شركة التوصيل لاسترجاع النسب');
+        }
+        console.log(`نسب هواتف KORVEX v468: استُرجعت ${restored.phones} رقمًا/${restored.outcomes} نتيجة من شركة التوصيل`);
+        if (tursoConfigured()) {
+          const backup = await backupDb();
+          if (!backup?.ok) console.error('نسب الهواتف المسترجعة لم تُنسخ بعد إلى Turso');
+        }
+      } catch (e) {
+        console.error('تعذر استرجاع نسب هواتف KORVEX بعد تصفير v467:', e.message);
+        setSetting(db, PHONE_RATIOS_PRESERVED_20261230_KEY, JSON.stringify({
+          source: 'unavailable', phones: 0, outcomes: 0,
+          error: String(e.message || e).slice(0, 200), at: nowIso() }));
+        if (tursoConfigured()) {
+          try { await backupDb(); } catch { /* يُعاد النسخ لاحقًا */ }
+        }
+      }
+    }
+  }
+  if (tursoConfigured()) {
+    // إعادة محاولة حذف أجيال ما قبل التصفير وتنظيف بقايا سباق
+    // النشر، بلا إسقاط المنصة الصفرية إن تعثر الحذف مؤقتًا.
+    try {
+      const countTable = (table) => {
+        try { return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n); }
+        catch { return 0; }
+      };
+      const stillZero = countTable('users') === 0 && countTable('orders') === 0
+        && countTable('store_products') === 0;
+      const purgeSealed = !!getSetting(db, FULL_WIPE_20261230_PURGE_KEY);
+      if (!purgeSealed || stillZero) {
+        const residue = await tursoWipeResidueCounts();
+        if (!purgeSealed || !residue?.currentFullWipe
+            || residue.historyGenerations > 1 || residue.otherGenerationChunks > 0
+            || residue.legacyChunks > 0 || residue.usernameClaims > 0) {
+          const backup = await backupDb();
+          if (!backup?.ok || !hasFullWipeMarker(db)) {
+            throw new Error('نسخ القاعدة الصفرية غير مثبت قبل حذف الأجيال القديمة');
+          }
+          await tursoPurgeAllExceptCurrent();
+          activateMainDb();
+          setSetting(db, FULL_WIPE_20261230_PURGE_KEY, nowIso());
+          const finalBackup = await backupDb();
+          if (!finalBackup?.ok || !hasFullWipeMarker(db)) {
+            throw new Error('ختم حذف أجيال ما قبل التصفير لم يثبت نهائيًا');
+          }
+          const counts = (await tursoPurgeAllExceptCurrent()).counts;
+          console.log(`تصفير KORVEX v468: نظّفت بقايا سباق النشر، أجيال Turso الباقية ${counts.historyGenerations} وحجوزات الأسماء ${counts.usernameClaims}`);
+        }
+      }
+    } catch (e) {
+      console.error('حذف أجيال Turso قبل تصفير KORVEX سيُعاد في إقلاع لاحق:', e.message);
     }
   }
 }
@@ -4946,7 +5038,16 @@ const server = createServer(async (req, res) => {
     // فيتحقق الخادم من وجود مساحة العمل ومن جلسة صاحبها قبل خدمة
     // هيكل المنصة؛ الرابط الوهمي 404 صريح ولا يدخل لوحة أي حساب.
     if (path === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, version: 467, turso: tursoConfigured(), sync: lastTursoSyncDiag });
+      let phoneRatios = null;
+      try {
+        const raw = getSetting(mainDb, PHONE_RATIOS_PRESERVED_20261230_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed) phoneRatios = { source: parsed.source || '',
+          phones: Number(parsed.phones) || 0,
+          outcomes: Number(parsed.outcomes) || 0 };
+      } catch { /* علامة النسب إضافية في health */ }
+      return sendJson(res, 200, { ok: true, version: 468,
+        turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
       return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
@@ -8338,7 +8439,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (countNotifications(db, user) !== notifCountBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 467,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 468,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
