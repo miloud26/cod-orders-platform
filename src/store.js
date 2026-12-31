@@ -49,16 +49,6 @@ export function ensureStoreTables(db) {
     image TEXT NOT NULL, created_at TEXT);
   CREATE TABLE IF NOT EXISTS store_zone_fees(
     zone_id INTEGER PRIMARY KEY, fee REAL NOT NULL, updated_at TEXT);
-  CREATE TABLE IF NOT EXISTS store_orders(
-    id INTEGER PRIMARY KEY AUTOINCREMENT, product_code TEXT DEFAULT '',
-    product_name TEXT DEFAULT '', customer_name TEXT DEFAULT '',
-    phone TEXT DEFAULT '', wilaya TEXT DEFAULT '', commune TEXT DEFAULT '',
-    quantity INTEGER NOT NULL DEFAULT 1, variant TEXT DEFAULT '',
-    color TEXT DEFAULT '', size TEXT DEFAULT '',
-    delivery_method TEXT DEFAULT 'home', bundle_label TEXT DEFAULT '',
-    cross_sell_name TEXT DEFAULT '', price REAL NOT NULL DEFAULT 0,
-    delevery REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0,
-    sheet_status TEXT DEFAULT '', created_at TEXT);
   CREATE TABLE IF NOT EXISTS store_order_guard(
     phone_key TEXT NOT NULL, product_code TEXT NOT NULL,
     claimed_at TEXT NOT NULL, route TEXT DEFAULT '', order_id INTEGER,
@@ -72,6 +62,10 @@ export function ensureStoreTables(db) {
     ['bundle_notes', "TEXT DEFAULT ''"],
     ['bundle_price', 'REAL'],
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE store_products ADD COLUMN ${name} ${ddl}`);
+  // v481 ميلود: طلبات المتجر لا تُحفظ في قاعدة البيانات لتوفير
+  // المساحة؛ تُمرَّر للشيت وتُسحب منه للعرض. الجدول القديم يُحذف.
+  // كل شيء آخر (منتجات/فئات/تخصيص/قوالب) يبقى في القاعدة كما هو.
+  db.exec('DROP TABLE IF EXISTS store_orders');
   storeEnsuredFor.add(db);
 }
 

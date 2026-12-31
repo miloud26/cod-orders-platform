@@ -21,6 +21,7 @@ import deliveryZonesStatic from './src/deliveryZones.json' with { type: 'json' }
 import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from './src/canonical-zones.js';
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS, STORE_TEMPLATES, STORE_PROTECTION_KEYS } from './src/store.js';
+import { sofizpayConfig, sofizpayAmountDzd, sofizpayCheckoutUrl, verifySofizpayWebhook, sofizpayPaid, SOFIZPAY_PUBLIC_KEY_PEM } from './src/sofizpay.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -555,6 +556,61 @@ function ensureSubscriptionTables() {
     id INTEGER PRIMARY KEY AUTOINCREMENT, plan TEXT NOT NULL,
     duration_months INTEGER NOT NULL, amount_lyd REAL NOT NULL,
     mode TEXT NOT NULL DEFAULT 'trial-no-card', paid_at TEXT NOT NULL)`);
+  for (const col of ['provider TEXT', 'provider_ref TEXT', 'status TEXT',
+    'currency TEXT', 'amount_dzd REAL']) {
+    try { db.exec(`ALTER TABLE subscription_payments ADD COLUMN ${col}`); } catch {}
+  }
+  try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_pay_provider_ref
+    ON subscription_payments(provider_ref) WHERE provider_ref IS NOT NULL`); } catch {}
+}
+// v481 SofizPay: جلسات دفع مركزية في القاعدة الرئيسية تربط مرجع
+// البوابة بالمساحة والباقة والمدة والمبلغ، فالـwebhook بلا جلسة
+// دخول يعرف أي مساحة يفعّل. الحالة تنتقل مرة واحدة (idempotent).
+function ensurePaymentSessions() {
+  ensureWorkspaceRegistry();
+  mainDb.exec(`CREATE TABLE IF NOT EXISTS payment_sessions (
+    ref TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+    workspace_id INTEGER NOT NULL, username TEXT NOT NULL DEFAULT '',
+    plan TEXT NOT NULL, duration_months INTEGER NOT NULL,
+    amount_dzd REAL NOT NULL, amount_lyd REAL NOT NULL,
+    mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    provider TEXT NOT NULL DEFAULT 'sofizpay',
+    provider_transaction_id TEXT, order_number TEXT,
+    created_at TEXT NOT NULL, paid_at TEXT, updated_at TEXT NOT NULL)`);
+}
+const sofizpayWebhookUrl = (token) =>
+  `https://${PUBLIC_BASE_DOMAIN}/api/webhooks/sofizpay?token=${encodeURIComponent(token)}`;
+// التفعيل/التجديد: التمديد من تاريخ الانتهاء الحالي إن كان مستقبليًا
+// فلا تضيع أيام باقية عند التجديد المبكر، وإلا من الآن.
+function activateSubscription(plan, months, { amountLyd, amountDzd = null,
+  mode, providerRef = null }) {
+  ensureSubscriptionTables();
+  const now = new Date();
+  const row = db.prepare('SELECT * FROM workspace_subscription WHERE id=1').get();
+  const currentEnd = row?.renews_at ? Date.parse(row.renews_at) : NaN;
+  const base = Number.isFinite(currentEnd) && currentEnd > now.getTime()
+    && row?.status === 'active' ? new Date(currentEnd) : now;
+  const renews = new Date(base); renews.setMonth(renews.getMonth() + months);
+  db.exec('BEGIN');
+  try {
+    db.prepare(`INSERT INTO workspace_subscription(id,plan,status,duration_months,started_at,renews_at,updated_at)
+      VALUES(1,?,'active',?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET plan=excluded.plan,status='active',
+        duration_months=excluded.duration_months,
+        started_at=CASE WHEN workspace_subscription.status='active'
+          AND workspace_subscription.renews_at>excluded.updated_at
+          THEN workspace_subscription.started_at ELSE excluded.started_at END,
+        renews_at=excluded.renews_at,updated_at=excluded.updated_at`)
+      .run(plan.id, months, now.toISOString(), renews.toISOString(), now.toISOString());
+    db.prepare(`INSERT OR IGNORE INTO subscription_payments
+      (plan,duration_months,amount_lyd,mode,paid_at,provider,provider_ref,status,currency,amount_dzd)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run(plan.id, months, amountLyd, mode, now.toISOString(),
+        providerRef ? 'sofizpay' : null, providerRef,
+        'paid', amountDzd != null ? 'DZD' : 'LYD', amountDzd);
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  return renews.toISOString();
 }
 function subscriptionState() {
   ensureSubscriptionTables();
@@ -580,7 +636,14 @@ function subscriptionState() {
     usage: { ordersThisMonth, workers, carriersLinked },
     plans: SUBSCRIPTION_PLANS.map((p) => ({ ...p,
       prices: { 1: subscriptionPriceLyd(p, 1), 6: subscriptionPriceLyd(p, 6), 12: subscriptionPriceLyd(p, 12) } })),
-    durationsMonths: [1, 6, 12], currency: 'LYD', trialNoCard: true,
+    durationsMonths: [1, 6, 12], currency: 'LYD',
+    trialNoCard: sofizpayConfig().mode !== 'live',
+    payment: (() => { const c = sofizpayConfig(); return {
+      provider: 'sofizpay', mode: c.mode, currency: 'DZD',
+      monthlyDzd: c.monthlyDzd, sandboxAmountDzd: c.sandboxAmountDzd,
+      pricesDzd: Object.fromEntries(SUBSCRIPTION_PLANS.map((p) => [p.id,
+        { 1: sofizpayAmountDzd(c, p.id, 1), 6: sofizpayAmountDzd(c, p.id, 6),
+          12: sofizpayAmountDzd(c, p.id, 12) }])) }; })(),
     whatsapp: '+213777651022',
   };
 }
@@ -2057,6 +2120,8 @@ function enforceRate(res, key, limit, windowMs, message = 'طلبات كثيرة
 function validateMutationRequest(req, res, path) {
   if (!['POST','PUT','PATCH','DELETE'].includes(req.method)) return true;
   const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  // webhook SofizPay خادم-لخادم وتوقيعه RSA هو المصادقة، لا Origin.
+  if (path === '/api/webhooks/sofizpay') return true;
   if (fetchSite === 'cross-site') { fail(res, 403, 'طلب مرفوض: مصدر غير مطابق'); return false; }
   const origin = String(req.headers.origin || '');
   if (origin) {
@@ -2068,7 +2133,7 @@ function validateMutationRequest(req, res, path) {
   } else if (req.headers.referer && fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
     fail(res, 403, 'طلب مرفوض: مصدر غير مطابق'); return false;
   }
-  if (path !== '/api/webhooks/accuratess') {
+  if (path !== '/api/webhooks/accuratess' && path !== '/api/webhooks/sofizpay') {
     const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     const hasBody = Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding'];
     if ((hasBody || ['POST','PUT','PATCH'].includes(req.method)) && contentType !== 'application/json') {
@@ -2079,7 +2144,7 @@ function validateMutationRequest(req, res, path) {
 }
 function bodyLimitFor(path) {
   if (['/api/login','/api/signup','/api/logout'].includes(path)) return 32 * 1024;
-  if (path === '/api/webhooks/accuratess' || path === '/api/telegram/webhook') return 128 * 1024;
+  if (path === '/api/webhooks/accuratess' || path === '/api/telegram/webhook' || path === '/api/webhooks/sofizpay') return 128 * 1024;
   if (path === '/api/import/csv') return 10 * 1024 * 1024;
   if (path === '/api/account') return 1024 * 1024;
   if (path.startsWith('/api/orders/bulk') || path === '/api/orders/ship-bulk') return 2 * 1024 * 1024;
@@ -4256,6 +4321,49 @@ let channelSyncRunning = false;
 // الجلب يحدث بلا قفل قاعدة البيانات (لا يجمّد الواجهة ولا سحب
 // الشركة ولا تحديث البيانات)، والكتابة وحدها تحت القفل كالمعتاد.
 const fetchChannelRows = (channel) => fetchRowsViaAppsScript(channel.fetch_url, '', 'Sheet1');
+// v481 ميلود: طلبات المتجر لا تُحفظ في قاعدة البيانات لتوفير
+// المساحة؛ تُسحب من Google Sheet نفسه عند عرض لوحة المتجر.
+// كاش ذاكرة قصير فقط (30 ثانية) بلا أي تخزين في القاعدة.
+const storeSheetOrdersCache = new Map();
+function storeSheetConfig(workspaceId) {
+  const disabled = getSetting(db, 'storeSheetDisabled') === '1';
+  const passUrl = disabled ? ''
+    : decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverUrlEnc'))
+    || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
+    || getSetting(db, 'appsScriptUrl')
+    || (workspaceId === 1 ? envValue('APPS_SCRIPT_URL') : '');
+  const passToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverTokenEnc'))
+    || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
+    || getSetting(db, 'appsScriptToken')
+    || (workspaceId === 1 ? envValue('APPS_SCRIPT_TOKEN') : '');
+  // v481 ميلود: حقلان في بطاقة Google Sheet — تمرير الطلبات
+  // للشيت، وسحب الطلبات منه وعرضها في لوحة تحكم المتجر.
+  // بلا رابط سحب خاص يُستعمل رابط التمرير نفسه كما كان.
+  const pullUrl = disabled ? ''
+    : decryptSecret(APP_SECRET, getSetting(db, 'storeSheetPullUrlEnc'))
+    || passUrl;
+  const pullToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetPullTokenEnc'))
+    || passToken;
+  return { passUrl, passToken, pullUrl, pullToken,
+    url: pullUrl, token: pullToken,
+    sheetName: getSetting(db, 'sheetName', 'Sheet1') };
+}
+async function fetchStoreSheetOrders(workspaceId, cfg) {
+  if (!cfg.url) return { orders: [], error: '' };
+  const key = workspaceId + ':' + createHash('sha256').update(cfg.url).digest('hex');
+  const hit = storeSheetOrdersCache.get(key);
+  if (hit && Date.now() - hit.at < 30000) return hit.value;
+  try {
+    const rows = await fetchRowsViaAppsScript(cfg.url, cfg.token, cfg.sheetName);
+    const orders = channelRowsToOrders(rows,
+      { id: null, name: 'store', start_row: 2 });
+    const value = { orders, error: '' };
+    storeSheetOrdersCache.set(key, { at: Date.now(), value });
+    return value;
+  } catch (e) {
+    return { orders: [], error: e.message || 'تعذر سحب طلبات الشيت' };
+  }
+}
 function applyChannelRows(channel, rows, actor = 'auto') {
   // قناة حُذفت أثناء الجلب بلا قفل: لا تُدخل طلبياتها بعد حذفها
   if (!db.prepare('SELECT id FROM sales_channels WHERE id=?').get(channel.id)) {
@@ -5092,7 +5200,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 480,
+      return sendJson(res, 200, { ok: true, version: 482,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -5627,30 +5735,127 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/subscription/pay' && req.method === 'POST') {
       if (!need('admin')) return;
+      // الحي لا يعرف دفعًا تجريبيًا: fail-closed حتى لا تفعيل بلا بوابة.
+      if (sofizpayConfig().mode === 'live')
+        return fail(res, 403, 'الدفع عبر SofizPay فقط في الوضع الحي');
       const plan = SUBSCRIPTION_PLANS.find((p) => p.id === body.plan || p.name === body.plan);
       const months = Number(body.durationMonths);
       if (!plan) return fail(res, 400, 'اختر باقة صحيحة');
       if (![1, 6, 12].includes(months)) return fail(res, 400, 'اختر مدة صحيحة: شهر أو 6 أو 12');
-      ensureSubscriptionTables();
-      const now = new Date();
-      const renews = new Date(now); renews.setMonth(renews.getMonth() + months);
       const amount = subscriptionPriceLyd(plan, months);
-      db.exec('BEGIN');
-      try {
-        db.prepare(`INSERT INTO workspace_subscription(id,plan,status,duration_months,started_at,renews_at,updated_at)
-          VALUES(1,?,'active',?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET plan=excluded.plan,status='active',
-            duration_months=excluded.duration_months,started_at=excluded.started_at,
-            renews_at=excluded.renews_at,updated_at=excluded.updated_at`)
-          .run(plan.id, months, now.toISOString(), renews.toISOString(), now.toISOString());
-        db.prepare(`INSERT INTO subscription_payments(plan,duration_months,amount_lyd,mode,paid_at)
-          VALUES(?,?,?,'trial-no-card',?)`).run(plan.id, months, amount, now.toISOString());
-        db.exec('COMMIT');
-      } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      activateSubscription(plan, months, { amountLyd: amount, mode: 'trial-no-card' });
       logAudit(user, 'تفعيل اشتراك تجريبي بلا بطاقة', 'subscription', plan.id,
         `${plan.name} · ${months} شهرًا · ${amount} د.ل`);
       return sendJson(res, 200, { ok: true, paid: amount, currency: 'LYD',
         trialNoCard: true, ...subscriptionState() });
+    }
+    // v481 SofizPay checkout من الخادم: جلسة مركزية أولًا، ثم إنشاء
+    // معاملة عند البوابة؛ إن رفضت شبكة الخادم (403 من بيئة الاستضافة)
+    // يرجع رابط البوابة نفسه ليفتحه متصفح الزبون (redirect=yes)،
+    // والـwebhook الموقّع وحده يفعّل في الحالتين.
+    if (path === '/api/subscription/checkout' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const plan = SUBSCRIPTION_PLANS.find((p) => p.id === body.plan || p.name === body.plan);
+      const months = Number(body.durationMonths);
+      if (!plan) return fail(res, 400, 'اختر باقة صحيحة');
+      if (![1, 6, 12].includes(months)) return fail(res, 400, 'اختر مدة صحيحة: شهر أو 6 أو 12');
+      const config = sofizpayConfig();
+      const amountDzd = sofizpayAmountDzd(config, plan.id, months);
+      if (amountDzd == null || !(amountDzd > 0))
+        return fail(res, 503, 'أسعار SofizPay بالدينار الجزائري غير مهيأة بعد');
+      if (!config.account) return fail(res, 503, 'حساب استقبال SofizPay غير مهيأ');
+      const fullName = String(body.fullName || user.fullName || user.username || '').trim();
+      const phone = String(body.phone || user.phone || '').trim();
+      const email = String(body.email || user.email || '').trim();
+      if (!fullName || !phone || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+        return fail(res, 400, 'أكمل الاسم الكامل والهاتف والبريد الإلكتروني للدفع');
+      ensurePaymentSessions();
+      const ref = 'KX-' + randomBytes(9).toString('hex').toUpperCase();
+      const token = randomBytes(18).toString('hex');
+      const amountLyd = subscriptionPriceLyd(plan, months);
+      mainDb.prepare(`INSERT INTO payment_sessions
+        (ref,token,workspace_id,username,plan,duration_months,amount_dzd,amount_lyd,mode,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(ref, token, requestWorkspaceId, user.username || '', plan.id, months,
+          amountDzd, amountLyd, config.mode, nowIso(), nowIso());
+      const params = { amountDzd, fullName, phone, email,
+        returnUrl: `https://${PUBLIC_BASE_DOMAIN}/subscriptions?payment=return&ref=${ref}`,
+        webhookUrl: sofizpayWebhookUrl(token), invoiceId: ref,
+        memo: `KORVEX ${plan.id} ${months}m` };
+      const browserUrl = sofizpayCheckoutUrl(config, { ...params, redirect: 'yes' });
+      let checkoutUrl = browserUrl, viaBrowser = true, providerError = '';
+      releaseDbLockTemporarily();
+      try {
+        const r = await fetch(sofizpayCheckoutUrl(config, params),
+          { signal: AbortSignal.timeout(20000),
+            headers: { Accept: 'application/json' } });
+        const data = await r.json().catch(() => null);
+        if (r.ok && data?.payment_url) {
+          checkoutUrl = data.payment_url; viaBrowser = false;
+          await reacquireDbLock();
+          ensurePaymentSessions();
+          mainDb.prepare(`UPDATE payment_sessions SET provider_transaction_id=?,
+            order_number=?, updated_at=? WHERE ref=?`)
+            .run(String(data.transaction_id || ''), String(data.cib_transaction_id || ''),
+              nowIso(), ref);
+        } else providerError = `SofizPay ${r.status}`;
+      } catch (e) { providerError = e.message; }
+      finally { await reacquireDbLock(); }
+      logAudit(user, 'إنشاء جلسة دفع SofizPay', 'subscription', plan.id,
+        `${ref} · ${config.mode} · ${amountDzd} دج`);
+      return sendJson(res, 200, { ok: true, ref, mode: config.mode,
+        amountDzd, currency: 'DZD', checkoutUrl, viaBrowser,
+        ...(providerError ? { providerNote: providerError } : {}) });
+    }
+    // v481 webhook SofizPay: توقيع RSA + success + order_status=2 +
+    // عملة 012 + مطابقة مبلغ الجلسة، وانتقال حالة مرة واحدة.
+    // sandbox يوسم الجلسة مدفوعة اختبارًا ولا يفعّل اشتراكًا حقيقيًا.
+    if (path === '/api/webhooks/sofizpay' && req.method === 'POST') {
+      ensurePaymentSessions();
+      const token = String(url.searchParams.get('token') || '');
+      const session = token
+        ? mainDb.prepare('SELECT * FROM payment_sessions WHERE token=?').get(token) : null;
+      if (!session) return fail(res, 404, 'جلسة دفع غير معروفة');
+      const publicKey = session.mode === 'sandbox' && process.env.SOFIZPAY_PUBLIC_KEY_PEM
+        ? process.env.SOFIZPAY_PUBLIC_KEY_PEM : SOFIZPAY_PUBLIC_KEY_PEM;
+      if (!verifySofizpayWebhook(body, sofizpayWebhookUrl(token), publicKey))
+        return fail(res, 401, 'توقيع SofizPay غير صحيح');
+      const expectedCentimes = Math.round(Number(session.amount_dzd) * 100);
+      if (Number(body.amount) !== expectedCentimes)
+        return fail(res, 400, 'مبلغ الدفع لا يطابق جلسة الاشتراك');
+      if (session.order_number && String(body.order_number || '') !== String(session.order_number))
+        return fail(res, 400, 'رقم طلب الدفع لا يطابق الجلسة');
+      if (session.status === 'paid' || session.status === 'paid_sandbox')
+        return sendJson(res, 200, { ok: true, duplicate: true });
+      if (!sofizpayPaid(body)) {
+        mainDb.prepare(`UPDATE payment_sessions SET status='failed',
+          provider_transaction_id=COALESCE(provider_transaction_id,?),
+          order_number=COALESCE(order_number,?), updated_at=?
+          WHERE ref=? AND status IN ('pending','failed')`)
+          .run(String(body.transaction_id || ''), String(body.order_number || ''),
+            nowIso(), session.ref);
+        return sendJson(res, 200, { ok: true, paid: false });
+      }
+      const nextStatus = session.mode === 'live' ? 'paid' : 'paid_sandbox';
+      const upd = mainDb.prepare(`UPDATE payment_sessions SET status=?,
+        provider_transaction_id=?, order_number=?, paid_at=?, updated_at=?
+        WHERE ref=? AND status IN ('pending','failed')`)
+        .run(nextStatus, String(body.transaction_id || ''),
+          String(body.order_number || ''), nowIso(), nowIso(), session.ref);
+      if (!Number(upd.changes)) return sendJson(res, 200, { ok: true, duplicate: true });
+      if (session.mode === 'live') {
+        const plan = SUBSCRIPTION_PLANS.find((p) => p.id === session.plan);
+        try {
+          activateWorkspace(session.workspace_id);
+          activateSubscription(plan, Number(session.duration_months), {
+            amountLyd: Number(session.amount_lyd),
+            amountDzd: Number(session.amount_dzd),
+            mode: 'sofizpay-live', providerRef: session.ref });
+        } finally {
+          activateMainDb(); requestWorkspaceId = 1;
+        }
+      }
+      return sendJson(res, 200, { ok: true, paid: true, mode: session.mode });
     }
 
     // v409 ميلود: نبضة خادم مستقلة عن أي تبويب مفتوح — مهمة Muse
@@ -5726,6 +5931,14 @@ const server = createServer(async (req, res) => {
     if (path === '/api/store' && req.method === 'GET') {
       if (!need('admin')) return;
       seedStoreIfOwner(db, activeWorkspaceId, getSetting, setSetting);
+      const storeWsId = activeWorkspaceId;
+      const storeSheetCfg = storeSheetConfig(storeWsId);
+      let sheetOrders = { orders: [], error: '' };
+      if (storeSheetCfg.url) {
+        releaseDbLockTemporarily();
+        try { sheetOrders = await fetchStoreSheetOrders(storeWsId, storeSheetCfg); }
+        finally { await reacquireDbLock(30000); activateWorkspace(storeWsId); }
+      }
       const data = storeData(db, getSetting);
       return sendJson(res, 200, { ...data,
         zones: CANONICAL_ZONES.libya.zones.map((z) => ({
@@ -5743,23 +5956,20 @@ const server = createServer(async (req, res) => {
               && !['متجري', 'المتجر الليبي'].includes(data.settings.storeName))),
         linkedUsername: getSetting(db, 'storeDashboardLinkedUsername') || '',
         ownerUsername: workspaceOwnerUsername(activeWorkspaceId),
-        sheetLinked: getSetting(db, 'storeSheetDisabled') !== '1'
-          && !!(getSetting(db, 'storeSheetReceiverUrlEnc')
-          || getSetting(db, 'appsScriptUrlEnc') || getSetting(db, 'appsScriptUrl')
-          || (activeWorkspaceId === 1 && envValue('APPS_SCRIPT_URL'))),
-        // v472 ميلود: مبيعات المتجر من جدول طلبات المتجر المستقل
-        // وحده؛ لا طلب متجر يدخل طلبيات لوحة التحكم أبدًا، وقناة
-        // تمريره الوحيدة Google Sheet.
+        sheetLinked: !!storeSheetCfg.passUrl,
+        sheetPassLinked: !!storeSheetCfg.passUrl,
+        sheetPullLinked: !!storeSheetCfg.pullUrl,
+        // v481 ميلود: طلبات المتجر تُسحب من Google Sheet نفسه
+        // ولا تُحفظ في قاعدة البيانات؛ الإحصائيات وأحدث الطلبات
+        // من صفوف الشيت مباشرة، ولا طلب يمر للوحة المنصة.
+        sheetOrdersError: sheetOrders.error || '',
         ...(() => {
-          ensureStoreTables(db);
-          const rows = db.prepare(`SELECT product_name AS product, total, created_at
-            FROM store_orders WHERE sheet_status='sent'`).all();
-          const today = algiersToday(); // v450: «اليوم» بتوقيت الجزائر لا UTC
+          const rows = sheetOrders.orders || [];
+          const today = algiersToday();
           const revenue = rows.reduce((a, o) => a + (Number(o.total) || 0), 0);
           const daily = new Map(), top = new Map();
           for (const o of rows) {
-            const day = algiersDayOf(o.created_at);
-            if (day) daily.set(day, (daily.get(day) || 0) + 1);
+            if (o.day) daily.set(o.day, (daily.get(o.day) || 0) + 1);
             const t = top.get(o.product) || { product: o.product, orders: 0, revenue: 0 };
             t.orders++; t.revenue += Number(o.total) || 0; top.set(o.product, t);
           }
@@ -5769,7 +5979,7 @@ const server = createServer(async (req, res) => {
               activeProducts: data.products.filter((x) => x.active).length,
               categories: data.categories.length,
               storeOrders: rows.length,
-              ordersToday: rows.filter((o) => algiersDayOf(o.created_at) === today).length,
+              ordersToday: rows.filter((o) => o.day === today).length,
               revenue,
               avgOrder: rows.length ? Math.round(revenue / rows.length) : 0,
             },
@@ -5777,11 +5987,17 @@ const server = createServer(async (req, res) => {
             topProducts: [...top.values()].sort((a, b) => b.orders - a.orders).slice(0, 5),
           };
         })(),
-        recentOrders: db.prepare(`SELECT id, product_code, product_name AS product,
-          customer_name, phone, wilaya, commune, quantity, variant, color, size,
-          delivery_method, bundle_label, cross_sell_name, price, delevery,
-          total, sheet_status, created_at
-          FROM store_orders ORDER BY id DESC LIMIT 100`).all() });
+        recentOrders: [...(sheetOrders.orders || [])].reverse().slice(0, 100)
+          .map((o) => ({
+            id: o.sheet_row, product_code: '', product: o.product,
+            customer_name: o.customer_name, phone: o.phone,
+            wilaya: o.wilaya, commune: o.commune, quantity: o.quantity,
+            variant: o.variant, color: '', size: '',
+            delivery_method: '', bundle_label: o.offer || '',
+            cross_sell_name: '', price: o.price, delevery: o.delevery,
+            total: o.total, sheet_status: o.sheet_status || 'في الشيت',
+            created_at: o.date_raw || o.day || '',
+          })) });
     }
     // v472 ميلود: ربط لوحة التحكم مع المتجر بكود تحقق — الضغط
     // على «ربط» يولّد كودًا يظهر في البوب أب لينسخه، ثم يضعه مع
@@ -5946,27 +6162,45 @@ const server = createServer(async (req, res) => {
           return fail(res, 400, 'معرف بكسل غير صالح');
         }
       }
-      // v424 بطاقة Google Sheet: رابط مستقبِل Apps Script يُخزن مشفرًا
-      // كإعدادات الشيت نفسها، وربطه يوجّه طلبات المتجر للشيت فقط.
-      if (body.storeSheetReceiverUrl !== undefined) {
-        const url = String(body.storeSheetReceiverUrl || '').trim();
+      // v481 ميلود: بطاقة Google Sheet بحقلين — رابط تمرير
+      // الطلبات إلى الشيت، ورابط سحب الطلبات منه وعرضها في
+      // لوحة تحكم المتجر. يُخزنان مشفرين في قاعدة البيانات،
+      // والطلبات نفسها لا تُحفظ فيها أبدًا.
+      const validSheetScriptUrl = (url) => {
         const localTest = process.env.ALLOW_PRIVATE_INTEGRATION_URLS === '1'
           && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
-        if (url && !localTest) {
-          try {
-            const u = new URL(url);
-            if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'script.google.com'
-              || u.username || u.password) throw new Error('bad');
-          } catch { return fail(res, 400, 'رابط مستقبِل الشيت يجب أن يكون رابط نشر Google الرسمي https://script.google.com/.../exec'); }
+        if (!url || localTest) return true;
+        try {
+          const u = new URL(url);
+          return u.protocol === 'https:'
+            && u.hostname.toLowerCase() === 'script.google.com'
+            && !u.username && !u.password;
+        } catch { return false; }
+      };
+      if (body.storeSheetReceiverUrl !== undefined) {
+        const url = String(body.storeSheetReceiverUrl || '').trim();
+        if (!validSheetScriptUrl(url)) {
+          return fail(res, 400, 'رابط تمرير الطلبات يجب أن يكون رابط نشر Google الرسمي https://script.google.com/.../exec');
         }
-        // v433: مستقبِل شيت المتجر بمفاتيحه وحده؛ ربطه/فصله لا يمس
-        // رابط/توكن سحب المنصة أبدًا فلا تنكسر المزامنة.
         setSetting(db, 'storeSheetReceiverUrlEnc', url ? encryptSecret(APP_SECRET, url) : '');
         setSetting(db, 'storeSheetDisabled', url ? '0' : '1');
+        storeSheetOrdersCache.clear();
+      }
+      if (body.storeSheetPullUrl !== undefined) {
+        const url = String(body.storeSheetPullUrl || '').trim();
+        if (!validSheetScriptUrl(url)) {
+          return fail(res, 400, 'رابط سحب الطلبات يجب أن يكون رابط نشر Google الرسمي https://script.google.com/.../exec');
+        }
+        setSetting(db, 'storeSheetPullUrlEnc', url ? encryptSecret(APP_SECRET, url) : '');
+        storeSheetOrdersCache.clear();
       }
       if (body.storeSheetReceiverToken !== undefined) {
         const tok = String(body.storeSheetReceiverToken || '').trim();
         setSetting(db, 'storeSheetReceiverTokenEnc', tok ? encryptSecret(APP_SECRET, tok) : '');
+      }
+      if (body.storeSheetPullToken !== undefined) {
+        const tok = String(body.storeSheetPullToken || '').trim();
+        setSetting(db, 'storeSheetPullTokenEnc', tok ? encryptSecret(APP_SECRET, tok) : '');
       }
       // v423: الاسم والوصف يُخزنان في الميتا داتا نفسها.
       if (body.storeName !== undefined) setSetting(db, 'storeMetaTitle', String(body.storeName).trim());
@@ -6232,40 +6466,23 @@ const server = createServer(async (req, res) => {
             .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt); } catch { /* */ }
           guardClaim = null;
         };
-        // v472 ميلود: قناة واحدة فقط هي Google Sheet حرفيًا،
-        // بحقول الفورم المتفق عليها. لا تمرير مباشر من المتجر
-        // إلى لوحة التحكم أبدًا ولا إشعار منصة؛ البيع يظهر في
-        // واجهة المتجر من جدول طلبات المتجر المستقل وحده.
-        const sheetUrl = getSetting(db, 'storeSheetDisabled') === '1' ? ''
-          : decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverUrlEnc'))
-          || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptUrlEnc'))
-          || getSetting(db, 'appsScriptUrl')
-          || (wsId === 1 ? envValue('APPS_SCRIPT_URL') : '');
+        // v481 ميلود: قناة واحدة فقط هي Google Sheet حرفيًا،
+        // وطلب المتجر لا يُحفظ في قاعدة البيانات أبدًا لتوفير
+        // المساحة؛ يُعرض لاحقًا بسحبه من الشيت نفسه.
+        const storeCfg = storeSheetConfig(wsId);
+        const sheetUrl = storeCfg.passUrl;
         if (!sheetUrl) {
           releaseGuard();
           return fail(res, 503, 'المتجر غير جاهز لاستقبال الطلبات الآن، يرجى المحاولة لاحقًا');
         }
-        const sheetToken = decryptSecret(APP_SECRET, getSetting(db, 'storeSheetReceiverTokenEnc'))
-          || decryptSecret(APP_SECRET, getSetting(db, 'appsScriptTokenEnc'))
-          || getSetting(db, 'appsScriptToken')
-          || (wsId === 1 ? envValue('APPS_SCRIPT_TOKEN') : '');
-        ensureStoreTables(db);
-        const storeOrderInfo = db.prepare(`INSERT INTO store_orders(
-          product_code, product_name, customer_name, phone, wilaya, commune,
-          quantity, variant, color, size, delivery_method, bundle_label,
-          cross_sell_name, price, delevery, total, sheet_status, created_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-          product.code, orderName, name, phone, zone.name, subzone.name,
-          quantity, variant, colorIn, sizeIn, deliveryMethod,
-          bundle ? bundleLabel : '', cross ? cross.name : '',
-          itemsPrice, fee, itemsPrice + fee, 'pending', nowDate.toISOString());
-        const storeOrderId = Number(storeOrderInfo.lastInsertRowid);
+        const sheetToken = storeCfg.passToken;
+        const storeOrderRef = 'store-' + randomBytes(8).toString('hex');
         try {
           releaseDbLockTemporarily();
           try {
           await sendOrderToSheet(sheetUrl, sheetToken,
             getSetting(db, 'sheetName', 'Sheet1'), {
-              id: `store-${storeOrderId}`, date_raw: nowDate.toISOString(),
+              id: storeOrderRef, date_raw: nowDate.toISOString(),
               product: orderName, customer_name: name, phone,
               wilaya: zone.name, commune: subzone.name, quantity,
               variant: [variant, bundle ? bundleLabel : '', deliveryMethodLabel].filter(Boolean).join(' | '),
@@ -6277,18 +6494,15 @@ const server = createServer(async (req, res) => {
             }, deliveryZonesStatic.zones || []);
           } finally { await reacquireDbLock(30000); activateWorkspace(wsId); }
         } catch (e) {
-          try { db.prepare("UPDATE store_orders SET sheet_status='failed' WHERE id=?")
-            .run(storeOrderId); } catch { /* */ }
           releaseGuard();
           console.warn('تعذر إرسال طلب المتجر للشيت:', e.message);
           return fail(res, 502, 'تعذر إرسال الطلب، يرجى المحاولة مرة أخرى');
         }
-        db.prepare("UPDATE store_orders SET sheet_status='sent' WHERE id=?")
-          .run(storeOrderId);
-        if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='sheet', order_id=?
+        storeSheetOrdersCache.clear();
+        if (guardClaim) db.prepare(`UPDATE store_order_guard SET route='sheet', order_id=NULL
           WHERE phone_key=? AND product_code=? AND claimed_at=?`)
-          .run(storeOrderId, guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
-        return sendJson(res, 201, { ok: true, success: true, orderId: storeOrderId,
+          .run(guardClaim.phoneKey, guardClaim.code, guardClaim.claimedAt);
+        return sendJson(res, 201, { ok: true, success: true, orderId: null,
           routed: 'sheet', total: itemsPrice + fee, delevery: fee });
       }
     }
@@ -8705,7 +8919,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 480,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 482,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

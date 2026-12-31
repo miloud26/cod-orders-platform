@@ -26,8 +26,12 @@ ok(!app.includes('مسجل الدخول:'), 'اليوزر مخفي من جانب
 ok(app.includes('storeLogo') && storefront.includes('favicon.svg'),
   'شعار افتراضي واسم متجر حتى التخصيص');
 ok(!app.includes('أيقون المتجر') && !app.includes('كل المجموعات')
-  && !app.includes('تاب الطلبيات'), 'كلمات المتجر مصححة');
+  && !app.includes('الشحن والشيت'), 'كلمات المتجر مصححة');
 ok(serverJs.includes('storeDashboardLinkedAt'), 'الربط محفوظ في قاعدة البيانات');
+ok(!serverJs.includes('INSERT INTO store_orders')
+  && app.includes('رابط تمرير الطلبات إلى الشيت')
+  && app.includes('رابط سحب الطلبات من الشيت وعرضها في لوحة التحكم'),
+  'حقلا تمرير وسحب الشيت والطلبات لا تُحفظ في قاعدة البيانات');
 const storefrontJs = readFileSync(join(ROOT, 'public/storefront.js'), 'utf8');
 ok(storefrontJs.length > 1000, 'واجهة المتجر موجودة');
 ok(app.includes('data-store-order-details') && app.includes('تفاصيل الطلب'),
@@ -127,8 +131,18 @@ try {
   });
   await new Promise((res) => mock.listen(0, '127.0.0.1', res));
   const mockUrl = `http://127.0.0.1:${mock.address().port}/exec`;
+  const pullMock = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    const rows = [['Date','Product','full name','Phone','Wilaya','Commune',
+      'Quantity','Variant','price','delevery','total','حالة الطلب'],
+      ...sheetRows.map((x) => [x.date, x.product, x.name, x.phone, x.wilaya,
+        x.commune, x.quantity, x.variant, x.price, x.deleveryPrice, x.total, ''])];
+    res.end(JSON.stringify({ rows }));
+  });
+  await new Promise((res) => pullMock.listen(0, '127.0.0.1', res));
+  const pullUrl = `http://127.0.0.1:${pullMock.address().port}/exec`;
   r = await call('/api/store/settings', { method: 'PUT', body: JSON.stringify({
-    storeSheetReceiverUrl: mockUrl }) });
+    storeSheetReceiverUrl: mockUrl, storeSheetPullUrl: pullUrl }) });
   jar = '';
   r = await call('/api/storefront/seller472/order',
     { method: 'POST', body: JSON.stringify(orderBody) });
@@ -147,9 +161,10 @@ try {
     'البيع لا يصل لوحة التحكم أبدًا');
   r = await call('/api/store');
   ok(r.data.stats.storeOrders === 1 && r.data.recentOrders.length === 1
-    && r.data.recentOrders[0].sheet_status === 'sent'
+    && r.data.recentOrders[0].sheet_status === 'في الشيت'
+    && r.data.sheetPassLinked === true && r.data.sheetPullLinked === true
     && r.data.recentOrders[0].customer_name === 'زبون 472',
-    'البيع ظاهر في واجهة المتجر بتفاصيله');
-  mock.close();
+    'البيع يُسحب من الشيت ويظهر في لوحة المتجر بتفاصيله');
+  mock.close(); pullMock.close();
   console.log(`store-link-472: ${n} ok`);
 } finally { proc.kill(); }
