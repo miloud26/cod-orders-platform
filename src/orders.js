@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { nowIso, addEvent, actorSnapshot, getSetting, validCalendarDay, normalizeStoredDay } from './db.js';
 export { normalizeStoredDay };
-import { assignOrder, normalizePhone } from './workers.js';
+import { assignOrder, normalizePhone, algiersDay } from './workers.js';
 
 // الحالات القابلة للتعيين يدويًا/جماعيًا فقط. «مرفوعة لشركة التوصيل»
 // ليست منها: لا تُضبط إلا برفع فعلي عند الشركة أو مزامنة شحنة حقيقية،
@@ -236,15 +236,17 @@ export function parseSheetTimestamp(raw, { now = new Date(), timezone = 'Africa/
   if (!valid(year, mo, d, +h, +mi)) return null;
   return sheetZonedToUtc({ year, month: mo, day: d, hour: +h, minute: +mi }, timezone);
 }
-// قرار إشعار «طلب جديد من الشيت» وحده: أول سحب لأي قناة/ربط خط
-// أساس صامت مهما كان الطابع، وبعده يشعر فقط طابع كامل عمره
-// 0..60 دقيقة؛ القديم وبلا تاريخ صالح والمستقبلي يدخل بصمت.
+// قرار إشعار «طلب جديد من الشيت» وحده: يشعر فقط طابع كامل حديث
+// (قبل 60 دقيقة كحد أقصى، أو مستقبلي حتى ساعتين لانحراف ساعة جهاز
+// الزبون/السيت)؛ القديم وبلا تاريخ صالح يدخل بصمت. v475 ميلود:
+// خط الأساس الأول لم يعد يصمت الطازج — طلبية السيت التي دخلت مع
+// أول سحب بعد الربط/التصفير لم ترن، وفلتر الحداثة وحده يمنع فيضان
+// التاريخي فلا حاجة لصمت شامل.
 export function sheetOrderNotifyDecision({ baseline = false, dateRaw = '', now = new Date(), timezone = 'Africa/Algiers' } = {}) {
-  if (baseline) return false;
   const at = parseSheetTimestamp(dateRaw, { now, timezone });
   if (!at) return false;
   const ageMs = now.getTime() - at.getTime();
-  return ageMs >= 0 && ageMs <= 60 * 60 * 1000;
+  return ageMs >= -2 * 60 * 60 * 1000 && ageMs <= 60 * 60 * 1000;
 }
 
 // الأرقام العربية (٠١٢٣) تُحوَّل لغربية حتى لا تصفّر الأسعار/الكمية
@@ -1117,6 +1119,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   }
   const insertedIds = [];
   const statusChangedIds = [];
+  const duplicateFresh = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
   const findDeleted = db.prepare('SELECT dedupe_key, deleted_at FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
@@ -1251,8 +1254,25 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   // حقل آخر ودون نسبة التأكيد لمن سحب الشيت. الملغاة لا تُبعث،
   // والمؤكدة/المرفوعة أصلًا تبقى كما هي.
   const confirmSync = source === 'sheet' || source === 'channel';
+  // v475 ميلود: طلبية السيت الحديثة تدخل واردة أولًا لا مؤكدة.
+  // صف شيت طابعه حديث (≤60 دقيقة أو مستقبلي ≤ساعتين بانحراف ساعة
+  // الجهاز) وحالته «مؤكدة» لم يؤكدها أحد بعد — الحالة منسوخة/
+  // افتراضية في الشيت — فلا تُحسب مؤكدة ولا تحوّل موجودة بصمت.
+  const freshSheetOrder = (o) => confirmSync
+    && sheetOrderNotifyDecision({ dateRaw: o.date_raw });
   const confirmFromSheet = (existing, o) => {
     if (!confirmSync || !existing || !isConfirmedStatus(o.status)) return false;
+    if (freshSheetOrder(o)) {
+      // شاهد ملاحظة فقط: بلا هذا الختم كان السحب بعد ساعة يحوّلها
+      // مؤكدة تلقائيًا؛ الختم يجعل حارس «لم تتغير قيمة الشيت» يمنع
+      // الارتداد، والتأكيد الحقيقي يبقى فعلًا في المنصة.
+      if (existing.sheet_status !== (o.sheet_status || o.status)) {
+        db.prepare('UPDATE orders SET sheet_status=? WHERE id=?')
+          .run(o.sheet_status || o.status, existing.id);
+        existing.sheet_status = o.sheet_status || o.status;
+      }
+      return false;
+    }
     // قيمة الشيت لم تتغير عن آخر ملاحظة: لا ارتداد فوق إلغاء تأكيد
     // يدوي/جماعي لاحق. تُحدَّث الملاحظة فقط إن كانت الطلبية مؤكدة
     // أصلًا أو ملغاة، حتى لا يرتدّ تأكيد قديم بعد إلغاء التأكيد.
@@ -1361,7 +1381,14 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // قاعدة البيانات، وقاعدة البيانات تبقى كما هي حرفيًا — إلا
       // تأكيد الشيت وحده فيُحفظ مؤكدة كما أمر ميلود.
       if (sheetPull && pp && identityPool.has(pp)) {
-        confirmFromSheet(identityPool.get(pp), o);
+        const dupExisting = identityPool.get(pp);
+        confirmFromSheet(dupExisting, o);
+        // v475: محاولة طلب حديثة من السيت بنفس الهاتف والمنتج لا
+        // تدخل ثانية بهوية هاتف+منتج، لكنها طلب جديد فعليًا فيجب
+        // أن ترن — كان تحويلها الصامت لمؤكدة بلا إدخال يعني لا
+        // إشعار أبدًا. مفتاح ثابت بالمحاولة فإعادة السحب لا ترن ثانية.
+        if (freshSheetOrder(o)) duplicateFresh.push({ id: dupExisting.id,
+          dateRaw: o.date_raw, dedupeKey: `new-order-dup:${dupExisting.id}:${o.date_raw}` });
         duplicateSkipped++; skipped++;
         continue;
       }
@@ -1377,7 +1404,12 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
         const matched = sameRow >= 0 ? pool.splice(sameRow, 1)[0]
           : (sheetPull ? pool.shift() : null);
         if (matched) {
-          if (sheetPull) { confirmFromSheet(matched, o); skipped++; continue; }
+          if (sheetPull) {
+            confirmFromSheet(matched, o);
+            if (freshSheetOrder(o)) duplicateFresh.push({ id: matched.id,
+              dateRaw: o.date_raw, dedupeKey: `new-order-dup:${matched.id}:${o.date_raw}` });
+            skipped++; continue;
+          }
           handleExistingCsv(matched, o, key);
           continue;
         }
@@ -1386,13 +1418,18 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       // v419: created_at لحظة دخول النظام، وهي بديل confirmed_at
       // الوحيد عند غيابه؛ يوم الشيت day لا يُحسب به تأكيد أبدًا.
       const enteredAt = nowIso();
-      const confirmedAtOnEntry = !isConfirmedStatus(o.status) ? null : enteredAt;
-      // «مرفوعة/تم التسليم» في صف جديد بلا شحنة عندنا: تُحفظ مؤكدة
-      // بانتظار الرفع الفعلي، لا مرفوعة وهمية محبوسة مخفية.
-      const entryStatus = canonicalStatus(o.status) === UPLOADED_STATUS
+      // v475 ميلود: الحديثة من السيت واردة أولًا (بدون حالة) ولو
+      // كتب الشيت «مؤكدة»؛ التاريخية المؤكدة في الشيت تبقى مؤكدة
+      // كما أمر 2026-12-26. ويوم مستقبلي بانحراف ساعة الجهاز
+      // يُثبَّت ليوم الدخول بالجزائر فتدخل واردة اليوم لا غدًا.
+      const freshEntry = freshSheetOrder(o);
+      const entryStatus = freshEntry && isConfirmedStatus(o.status) ? ''
+        : canonicalStatus(o.status) === UPLOADED_STATUS
         || ['تم التسليم', 'مسلمة'].includes(String(o.status || '').trim())
         ? 'مؤكدة' : o.status;
-      const info = insert.run(key, o.sheet_row, o.date_raw, o.day, o.hour, o.product, o.customer_name,
+      const confirmedAtOnEntry = !isConfirmedStatus(entryStatus) ? null : enteredAt;
+      const entryDay = freshEntry && o.day && o.day > algiersDay() ? algiersDay() : o.day;
+      const info = insert.run(key, o.sheet_row, o.date_raw, entryDay, o.hour, o.product, o.customer_name,
         o.phone, o.wilaya, o.commune, o.quantity, o.variant || '', o.offer || '', o.price ?? null, o.delevery ?? null, o.total, entryStatus, o.calls, o.notes || '',
         o.signals || '', source, o.channel_id ?? null, o.channel_name || '', enteredAt, enteredAt,
         o.sheet_status || o.status || '', o.sheet_notes || '', o.sheet_data || '',
@@ -1417,7 +1454,7 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
     // لا إعادة حساب كاملة لكل طلبية واردة.
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, planSkipped, statusChanged, insertedIds, statusChangedIds, total: orders.length };
+  return { inserted, updated, skipped, deletedSkipped, duplicateSkipped, testSkipped, planSkipped, statusChanged, insertedIds, statusChangedIds, duplicateFresh, total: orders.length };
 }
 
 // --- CSV (استيراد/تصدير بديل عن الشيت) ---

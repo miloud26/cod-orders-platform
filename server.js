@@ -1716,22 +1716,27 @@ function checkDeferredDueNotifications(force = false) {
 // إشعار واحد لكل طلبية جديدة/مؤكدة من الشيت بمفتاح ثابت: إعادة
 // المزامنة مهما تكررت لا تُظهر نفس الطلبية «جديدة» عشر مرات.
 function notifySheetOrders(result, sourceLabel, { baseline = false } = {}) {
-  // v420: الإشعار لدخول الطلب لا لإدخاله في القاعدة. أول سحب لأي
-  // قناة/ربط خط أساس صامت كاملًا، وبعده يشعر فقط طابع شيت كامل
-  // (يوم+ساعة+دقيقة بمنطقة العمل) عمره ≤60 دقيقة؛ طلب أمس والقديم
-  // وبلا تاريخ صالح والمستقبلي يدخل بصمت مهما كان يوم إدخاله.
-  if (baseline) return;
+  // v420: الإشعار لدخول الطلب لا لإدخاله في القاعدة: يشعر فقط
+  // طابع شيت كامل حديث؛ طلب أمس والقديم وبلا تاريخ صالح يدخل
+  // بصمت. v475 ميلود: خط الأساس الأول لم يعد يصمت الحديثة (طلبية
+  // السيت مع أول سحب بعد الربط لم ترن)، ومحاولة حديثة بنفس
+  // الهاتف والمنتج ترن ولو لم تدخل ثانية بهوية هاتف+منتج.
   const timezone = getWorkMonitorConfig(db).timezone;
   const now = new Date();
-  for (const id of result.insertedIds || []) {
+  const attempts = [
+    ...(result.insertedIds || []).map((id) => ({ id, dateRaw: null, dedupeKey: `new-order:${id}` })),
+    ...(result.duplicateFresh || []),
+  ];
+  for (const attempt of attempts) {
+    const id = attempt.id;
     const o = db.prepare('SELECT customer_name, product, phone, day, date_raw FROM orders WHERE id=?').get(id);
     const realPhone = /^09\d{8}$/.test(String(o?.phone || '')) || /^9\d{8}$/.test(String(o?.phone || ''));
     if (!o || !realPhone || !String(o.product || '').trim()) continue;
-    if (!sheetOrderNotifyDecision({ dateRaw: o.date_raw, now, timezone })) continue;
+    if (!sheetOrderNotifyDecision({ baseline, dateRaw: attempt.dateRaw || o.date_raw, now, timezone })) continue;
     notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
       body: `طلبية #${id}${o?.customer_name ? ' — ' + o.customer_name : ''}${o?.product ? ' · ' + o.product : ''} (${sourceLabel})`,
       url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
-      dedupeKey: `new-order:${id}` });
+      dedupeKey: attempt.dedupeKey });
   }
   // أمر ميلود 2026-12-27 (v390): تغيير حالة الطلب لا يُرسل إشعارًا
   // أبدًا — لا مفردًا ولا جماعيًا ولا تأكيدًا من الشيت. الإشعارات
@@ -5088,7 +5093,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 474,
+      return sendJson(res, 200, { ok: true, version: 475,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -8586,7 +8591,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 474,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 475,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

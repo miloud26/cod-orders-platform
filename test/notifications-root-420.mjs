@@ -68,12 +68,12 @@ const ev = (db, now) => evaluateWorkMonitor(db, { now: new Date(now), user: admi
     '30/12 - 12H : 30M', // غدًا
   ];
   const baselineCount = six.filter((d) => sheetOrderNotifyDecision({ baseline: true, dateRaw: d, now, timezone: tz })).length;
-  ok(baselineCount === 0, `1) أول سحب خط أساس صامت: ${baselineCount} إشعار من 6 (قبل 5/5/5)`);
+  ok(baselineCount === 1, `1) v475 خط الأساس يرن للطازج وحده: ${baselineCount} إشعار من 6`);
   const later = six.filter((d) => sheetOrderNotifyDecision({ baseline: false, dateRaw: d, now, timezone: tz })).length;
-  ok(later === 1, `1) بعد خط الأساس الطازج وحده يشعر: ${later} من 6 (أمس/قديم/بلا تاريخ/مستقبلي صامت)`);
+  ok(later === 1, `1) الطازج وحده يشعر: ${later} من 6 (أمس/قديم/بلا تاريخ/غدًا صامت)`);
   ok(sheetOrderNotifyDecision({ dateRaw: '29/12 - 12H : 00M', now, timezone: tz }) === true, '1) عمر 60 دقيقة بالضبط يشعر');
   ok(sheetOrderNotifyDecision({ dateRaw: '29/12 - 11H : 59M', now, timezone: tz }) === false, '1) عمر 61 دقيقة صامت');
-  ok(sheetOrderNotifyDecision({ dateRaw: '29/12 - 13H : 01M', now, timezone: tz }) === false, '1) مستقبلي بدقيقة صامت');
+  ok(sheetOrderNotifyDecision({ dateRaw: '29/12 - 13H : 01M', now, timezone: tz }) === true, '1) v475 مستقبلي بدقيقة بانحراف ساعة الجهاز يشعر');
   ok(sheetOrderNotifyDecision({ dateRaw: '29/12', now, timezone: tz }) === false, '1) تاريخ بلا ساعة ودقيقة صامت');
   ok(sheetOrderNotifyDecision({ dateRaw: '2026-12-29T11:30:00.000Z', now, timezone: tz }) === true, '1) طابع ISO كامل قبل 30 دقيقة يشعر');
   ok(sheetOrderNotifyDecision({ dateRaw: '2026-12-29', now, timezone: tz }) === false, '1) ISO بلا وقت صامت');
