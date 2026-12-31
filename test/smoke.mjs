@@ -841,16 +841,17 @@ try {
       && appJsHide.includes('bulk-delete-btn') && appJsHide.includes('حذف المحددة')
       && appJsHide.includes("'/api/orders/bulk-delete'")
       && appJsHide.includes('hide-btn') && appJsHide.includes('🙈'));
-  // الحذف نهائي من قاعدة البيانات ولا تعود الطلبية مع إعادة الاستيراد/سحب القنوات
+  // v478 ميلود: الحذف نهائي من قاعدة البيانات، والمحذوفة ليست مكررة
+  // فإذا عادت مع إعادة الاستيراد/سحب القنوات تدخل عاديًا
   r = await call('/api/orders/bulk-delete', { method: 'POST', cookie: admin, body: { orderIds: [target.id] } });
   check('حذف جماعي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
   r = await call(`/api/orders/${target.id}/events`, { cookie: admin });
   check('هيستوري المحذوفة غير موجود بعد حذفها نهائيًا', r.status === 404, `status=${r.status}`);
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
-  check('المحذوفة لا تعود عند إعادة الاستيراد', r.data.inserted === 0 && r.data.deletedSkipped === 1,
+  check('المحذوفة نهائيًا تعود عند إعادة الاستيراد وتدخل عاديًا', r.data.inserted === 1 && !r.data.deletedSkipped,
     `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
   r = await call('/api/bootstrap', { cookie: admin });
-  check('المحذوفة غائبة من البيانات', r.data.orders.length === 4 && !r.data.orders.some((o) => o.id === target.id),
+  check('المحذوفة عادت بمعرف جديد لا بمعرفها القديم', r.data.orders.length === 5 && !r.data.orders.some((o) => o.id === target.id),
     `orders=${r.data.orders.length}`);
   const another = r.data.orders[0];
   r = await call(`/api/orders/${another.id}`, { method: 'PATCH', cookie: admin, body: { variant: 'أسود/xl' } });
@@ -859,9 +860,9 @@ try {
   r = await call(`/api/orders/${another.id}`, { method: 'DELETE', cookie: admin });
   check('حذف فردي فعلي', r.status === 200 && r.data.count === 1, `count=${r.data.count}`);
   r = await call('/api/import/csv', { method: 'POST', cookie: admin, body: { csv } });
-  check('المحذوفة فرديًا لا تعود أيضًا', r.data.inserted === 0 && r.data.deletedSkipped === 2,
+  check('المحذوفة فرديًا تعود أيضًا عند إعادة الاستيراد', r.data.inserted === 1 && !r.data.deletedSkipped,
     `inserted=${r.data.inserted} deletedSkipped=${r.data.deletedSkipped}`);
-  // محاكاة سحب قناة بيع: نفس الصفوف بعد الحذف لا تُدخل من جديد، وصف جديد يدخل
+  // محاكاة سحب قناة بيع: نفس الصف بعد الحذف النهائي يدخل من جديد عاديًا
   const { openDb, setSetting } = await import('../src/db.js');
   const { channelRowsToOrders, upsertOrders, deleteOrders, rowToOrder, csvToOrders,
     planDuplicateOrderCleanup, cleanupDuplicateOrders, CONFIRM_PHONE_ONCE_KEY,
@@ -877,12 +878,12 @@ try {
   const pull2 = upsertOrders(chDb, channelRowsToOrders([header, row1], channel), { source: 'channel', insertOnly: true });
   const left = chDb.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
   const tombstones = chDb.prepare('SELECT COUNT(*) AS n FROM deleted_orders').get().n;
-  check('سحب القناة لا يعيد المحذوفة', pull1.inserted === 1 && removed === 1 && pull2.inserted === 0
-    && pull2.deletedSkipped === 1 && left === 0 && tombstones === 3,
+  check('سحب القناة يعيد المحذوفة نهائيًا عاديًا', pull1.inserted === 1 && removed === 1 && pull2.inserted === 1
+    && !pull2.deletedSkipped && left === 1 && tombstones > 0,
     `pull2.inserted=${pull2.inserted} deletedSkipped=${pull2.deletedSkipped} left=${left} tombstones=${tombstones}`);
   const row2 = ['19/12 - 11H: 00M', 'منتج', 'زبون آخر', '0922222222', 'طرابلس', 'طرابلس', 2, 'أزرق/l', 120, 0, 120, 'مؤكدة'];
   const pull3 = upsertOrders(chDb, channelRowsToOrders([header, row1, row2], channel), { source: 'channel', insertOnly: true });
-  check('طلبية جديدة من القناة تدخل عاديًا', pull3.inserted === 1 && pull3.deletedSkipped === 1,
+  check('طلبية جديدة من القناة تدخل عاديًا والموجودة لا تتكرر', pull3.inserted === 1 && !pull3.deletedSkipped,
     `inserted=${pull3.inserted} deletedSkipped=${pull3.deletedSkipped}`);
   const chRow = chDb.prepare("SELECT variant, price, delevery, total, quantity, notes FROM orders WHERE phone = '0922222222'").get();
   check('أعمدة الشيت Variant/price/delevery/total تُقرأ وتُحفظ', chRow.variant === 'أزرق/l' && chRow.price === 120
@@ -892,7 +893,7 @@ try {
     channelRowsToOrders([header, row2, row1], { id: 99, name: 'قناة معاد ربطها', start_row: 2 }),
     { source: 'channel', insertOnly: true });
   const ghostBack = chDb.prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = '0911111111'").get().n;
-  check('المحذوفة لا تعود بتغيّر الصف أو إعادة ربط القناة', pull4.deletedSkipped === 1 && ghostBack === 0,
+  check('الموجودة لا تتكرر بتغيّر الصف أو إعادة ربط القناة', pull4.inserted === 0 && ghostBack === 1,
     `deletedSkipped=${pull4.deletedSkipped} ghostBack=${ghostBack}`);
   // انزياح صفوف الشيت لا يكرّر، ونفس الهاتف والمنتج لا يمر ثانية
   // أبدًا، والناقص لا يكتمل من سحب جديد: قاعدة البيانات كما هي
@@ -1869,8 +1870,8 @@ try {
       && !serverJs.includes('DELETE FROM company_paid_shipments')
       && !serverJs.includes('DELETE FROM payouts')
       && !serverJs.includes('DELETE FROM products'));
-  // تصفير شواهد الحذف مرة واحدة: صف الشيت المحذوف يعود بالسحب كاملًا
-  // بحالة العمود L، ثم حذف لاحق يمنع عودته من جديد كالمعتاد
+  // v478: صف الشيت المحذوف نهائيًا يعود بالسحب كاملًا بحالة العمود L
+  // عاديًا، وحذف لاحق لا يمنع عودته أيضًا لأنها ليست مكررة
   const tombDb = openDb(join(tmp, 'tombstone-reset.db'));
   const tombChannel = { id: 31, name: 'قناة شواهد', start_row: 2 };
   const tombHeader = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune', 'Quantity',
@@ -1890,13 +1891,13 @@ try {
   deleteOrders(tombDb, [backOrder.id], 'admin');
   const skippedAfter = upsertOrders(tombDb, channelRowsToOrders([tombHeader, tombRow], tombChannel),
     { source: 'channel', insertOnly: true });
-  check('الشواهد تمنع العودة وتصفيرها المؤرخ معطل لا يمسحها عند الإقلاع',
+  check('الشواهد سجل تدقيق لا تحجب العودة وتصفيرها المؤرخ معطل',
     serverJs.includes("clearDeletedOrdersTombstones20261223")
       && !serverJs.includes('DELETE FROM deleted_orders')
-      && skippedBefore.inserted === 0 && skippedBefore.deletedSkipped === 1
-      && tombstonesAfter === 0 && backPull.inserted === 1
+      && skippedBefore.inserted === 1 && !skippedBefore.deletedSkipped
+      && tombstonesAfter === 0 && backPull.inserted === 0
       && backOrder.status === 'مؤكدة' && backOrder.sheet_status === 'مؤكدة'
-      && skippedAfter.inserted === 0 && skippedAfter.deletedSkipped === 1,
+      && skippedAfter.inserted === 1 && !skippedAfter.deletedSkipped,
     `back=${backPull.inserted} status=${backOrder.status} skippedAfter=${skippedAfter.deletedSkipped}`);
   r = await call(`/api/products/${catalogId}`, { method: 'DELETE', cookie: viewer });
   check('المشاهد لا يحذف منتجًا', r.status === 403);

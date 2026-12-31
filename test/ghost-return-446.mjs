@@ -45,14 +45,14 @@ const tmp = mkdtempSync(join(tmpdir(), 'korvex-ghost446-'));
   deleteOrders(db, [r.insertedIds[0]], 'admin');
   const emptied = { ...full, product: '' }; emptied.dedupe_key = dedupeKey(emptied);
   r = upsertOrders(db, [emptied], { source: 'sheet', insertOnly: true });
-  ok(r.inserted === 0, 'محذوفة كاملة فُرّغ منتجها في الشيت لا تعود');
+  ok(r.inserted === 1, 'v478: محذوفة نهائيًا عادت من الشيت فدخلت عاديًا ولو فُرّغ منتجها');
   const inc = { ...base, sheet_row: 3, product: '', customer_name: 'زبون ناقص', phone: '0933333333' };
   inc.dedupe_key = dedupeKey(inc);
   r = upsertOrders(db, [inc], { source: 'sheet', insertOnly: true });
   deleteOrders(db, [r.insertedIds[0]], 'admin');
   const filled = { ...inc, product: 'منتج عبور' }; filled.dedupe_key = dedupeKey(filled);
   r = upsertOrders(db, [filled], { source: 'sheet', insertOnly: true });
-  ok(r.inserted === 0, 'محذوفة ناقصة مُلئ منتجها في الشيت لا تعود');
+  ok(r.inserted === 1, 'v478: محذوفة نهائيًا ناقصة مُلئ منتجها فدخلت عاديًا');
   db.close();
 }
 

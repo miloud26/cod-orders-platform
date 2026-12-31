@@ -4279,7 +4279,6 @@ function applyChannelRows(channel, rows, actor = 'auto') {
   const msg = `${result.inserted} جديد، ${result.skipped - (result.testSkipped || 0)} موجود مسبقًا`
     + (result.statusChanged ? `، ${result.statusChanged} مؤكدة حُفظت في قاعدة البيانات` : '')
     + (result.duplicateSkipped ? ` (منها ${result.duplicateSkipped} نفس الهاتف والمنتج)` : '')
-    + (result.deletedSkipped ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '')
     + (result.testSkipped ? `، ${result.testSkipped} باسم test تُجاهلت` : '');
   db.prepare('UPDATE sales_channels SET last_sync_at=?, last_result=?, baseline_done=1, updated_at=? WHERE id=?')
     .run(nowIso(), msg, nowIso(), channel.id);
@@ -5093,7 +5092,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 477,
+      return sendJson(res, 200, { ok: true, version: 478,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -7692,8 +7691,6 @@ const server = createServer(async (req, res) => {
       if (!result.inserted) {
         if (result.planSkipped)
           return fail(res, 400, 'وصلت حد طلبيات هذا الشهر في باقتك — رقِّ الباقة لإضافة طلبية جديدة');
-        if (result.deletedSkipped)
-          return fail(res, 409, 'طلبية بنفس الهاتف والمنتج حُذفت نهائيًا من قبل، فلا تعود بهوية هاتف+منتج');
         return fail(res, 409, 'طلبية بنفس الهاتف والمنتج موجودة أصلًا في المنصة، فلا تدخل مرة ثانية');
       }
       const id = result.insertedIds[0];
@@ -8212,8 +8209,7 @@ const server = createServer(async (req, res) => {
         const rejectedText = rejected.length
           ? `، رُفض ${rejected.length} صف غير مطابق (${rejected.map((x) => `صف ${x.row}: ${x.reason}`).join('؛ ')})`
           : '';
-        const deletedText = result.deletedSkipped
-          ? `، ${result.deletedSkipped} محذوفة سابقًا لم تعد` : '';
+        const deletedText = '';
         return sendJson(res, 200, { ...result, rejected,
           message: `استيراد خارجي: ${result.inserted} جديد، ${result.duplicateSkipped} مكرر هاتف+منتج لم يدخل، الموجود لم يتغير${result.planSkipped ? `، ${result.planSkipped} تجاوز حد طلبيات الباقة الشهري لم يدخل` : ''}${deletedText}${rejectedText}` });
       }
@@ -8709,7 +8705,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 477,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 478,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

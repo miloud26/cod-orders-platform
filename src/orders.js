@@ -438,7 +438,9 @@ export function dedupeKey(o) {
 }
 
 // شواهد الحذف (tombstone): عند حذف طلبية تُمسح نهائيًا من orders/events/shipments،
-// ويبقى فقط بصمة مفتاحها (hash) هنا حتى لا يعيد سحب قنوات البيع إدخالها من الشيت.
+// ويبقى فقط بصمة مفتاحها (hash) هنا سجلَّ تدقيق لمن حذف ومتى.
+// v478 ميلود: الشاهد لا يحجب إعادة الدخول — المحذوفة نهائيًا إذا عادت
+// من القنوات المعروفة أو يدويًا تدخل عاديًا لأنها ليست مكررة.
 // لا تُحفظ أي بيانات زبون في الشاهد.
 export function ensureDeletedOrdersTable(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS deleted_orders (
@@ -1121,7 +1123,6 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
   const statusChangedIds = [];
   const duplicateFresh = [];
   const find = db.prepare('SELECT * FROM orders WHERE dedupe_key = ?');
-  const findDeleted = db.prepare('SELECT dedupe_key, deleted_at FROM deleted_orders WHERE dedupe_key = ?');
   const insert = db.prepare(`INSERT INTO orders
     (dedupe_key, sheet_row, date_raw, day, hour, product, customer_name, phone, wilaya, commune,
      quantity, variant, offer, price, delevery, total, status, calls, notes, signals, source, channel_id, channel_name, created_at, updated_at,
@@ -1332,38 +1333,11 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const key = dedupeKey(o);
       const fp = orderFingerprint(o);
       const pp = phoneProductKey(o);
-      // محذوفة سابقًا نهائيًا: لا تعود أبدًا مع سحب الشيت أو إعادة
-      // الاستيراد، وإن وُجدت نسخة منها رغم الشاهد تُمسح فورًا.
-      // v433: طلب متجر جديد بعد حذف سابق طلبية مشروعة جديدة، لا
-      // صف شيت قديم يعود؛ شاهد الحذف لا يحجبه فيرى الزبون نجاحًا
-      // بلا طلبية. حماية تكرار المتجر 24 ساعة تحرس الازدواج.
-      const tomb = source === 'store' ? null
-        : findDeleted.get(key) || (fp && findDeleted.get(fp))
-        || (pp && findDeleted.get(pp))
-        || findDeleted.get(incompleteKey(o)) || findDeleted.get(incompleteOrderKeyLegacy(o))
-        || crossIdentityKeys(o).map((k) => findDeleted.get(k)).find(Boolean);
-      if (tomb) {
-        // الشبح قد يطابق بالهوية/البصمة ومفتاحه مختلف: يُمسح أيًّا كان
-        const ghosts = new Map();
-        const byKey = find.get(key);
-        if (byKey) ghosts.set(byKey.id, byKey);
-        if (pp && identityPool.has(pp)) ghosts.set(identityPool.get(pp).id, identityPool.get(pp));
-        for (const e of (fp ? fpPool.get(fp) || [] : [])) ghosts.set(e.id, e);
-        // شبح أُنشئ بعد شاهد الحذف طلبية جديدة مشروعة (متجر مثلًا
-        // بنفس الهاتف والمنتج): لا يمسحه سحب صف قديم من الشيت.
-        const tombAt = Date.parse(tomb.deleted_at || '') || 0;
-        for (const ghost of ghosts.values()) {
-          const ghostAt = Date.parse(ghost.created_at || '') || 0;
-          if (tombAt && ghostAt > tombAt) continue;
-          db.prepare('DELETE FROM order_events WHERE order_id = ?').run(ghost.id);
-          db.prepare('DELETE FROM shipments WHERE order_id = ?').run(ghost.id);
-          db.prepare('DELETE FROM orders WHERE id = ?').run(ghost.id);
-          removeFromPool(fp, ghost.id);
-          if (pp && identityPool.get(pp)?.id === ghost.id) identityPool.delete(pp);
-        }
-        deletedSkipped++;
-        continue;
-      }
+      // v478 ميلود: المحذوفة نهائيًا ليست مكررة — حُذفت لسبب ما،
+      // فإذا عادت من القنوات المعروفة أو الإضافة اليدوية تدخل عاديًا.
+      // شاهد الحذف سجل تدقيق فقط ولا يحجب إعادة الدخول أبدًا؛ منع
+      // التكرار الحقيقي وحده يبقى: طلبية موجودة بنفس الهاتف والمنتج
+      // (أو نفس مفتاح الصف/البصمة) لا تدخل ثانية كما في الأسفل.
       // المطابقة الدقيقة بمفتاح الصف أولًا: تأكيد الشيت يصيب صاحب
       // الصف نفسه لا نسخة قديمة بنفس الهاتف والمنتج في صف آخر.
       const existing = find.get(key);
