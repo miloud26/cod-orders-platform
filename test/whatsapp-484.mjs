@@ -62,11 +62,13 @@ r = await queueWhatsAppEvent(db, config, { event: 'delivered', orderId: 7,
 ok(r.status === 'disabled' && calls === 1, 'الحدث المعطل لا يُرسل');
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-ok(/version: 484/.test(server), 'النسخة 484');
+ok(/version: 485/.test(server), 'النسخة 485');
 for (const hook of ["queueCustomerWhatsApp('order_received'", "queueCustomerWhatsApp('order_uploaded'",
   'whatsappEventForCarrierStatus(r.status.code)', 'whatsappEventForCarrierStatus(body.shipmentStatusCode)',
   'whatsappEventForCarrierStatus(statusCode)', "'/api/apps/whatsapp'"])
   ok(server.includes(hook), 'خطاف موجود: ' + hook);
 const front = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 ok(front.includes('whatsapp-form') && front.includes('واتساب الزبائن'), 'بطاقة واتساب في الواجهة المخدومة');
+ok(server.includes('listMetaConnections(db).find') && server.includes('decryptSecret(APP_SECRET, metaConn.token_enc)'), 'نفس توكن تطبيق إطلاق الإعلانات المخزن');
+ok(!front.includes('wa-token'), 'لا حقل توكن واتساب منفصل');
 console.log(`whatsapp-484: ${n}/${n}`);

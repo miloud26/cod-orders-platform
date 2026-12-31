@@ -14,7 +14,7 @@ ok(app.includes('korvexDueAvailRows') && app.includes('!e.paid_to_customer'),
 ok(app.includes('kpi-num-small">${Pe(Oe)}'), 'الكلي حسب الفترة صغيرًا تحت المتاح');
 ok(server.includes("['sheet', 'channel'].includes(siteOrder.source)"),
   'المسار الزمني لطلبات السيت فقط');
-ok(/version: 484/.test(server), 'النسخة 484');
+ok(/version: 485/.test(server), 'النسخة 485');
 // نتيجة الهاتف تبقى بعد غياب الشحنة/رجوعها لحالة وسيطة
 const db = new DatabaseSync(':memory:');
 db.exec(`CREATE TABLE orders(id INTEGER PRIMARY KEY, phone TEXT, customer_name TEXT, product TEXT,

@@ -1620,7 +1620,11 @@ function workMonitorState(user = null) {
 // توكن/رقم/قالب معتمد لا يُرسل شيء ويُسجَّل السبب. قاعدة المساحة
 // والإعدادات تُحجز لحظة الحدث حتى لا يختلط إرسال متأخر بمساحة أخرى.
 function whatsappConfigNow() {
-  const token = decryptSecret(APP_SECRET, getSetting(db, 'whatsappTokenEnc'))
+  // ميلود: نفس تطبيق إطلاق الإعلانات ونفس التوكن المخزن، لا تطبيق
+  // ولا توكن منفصل لواتساب. أول اتصال Meta Ads نشط بتوكن محفوظ.
+  const metaConn = listMetaConnections(db).find((c) => c.active && c.token_enc)
+    || listMetaConnections(db).find((c) => c.token_enc);
+  const token = (metaConn ? decryptSecret(APP_SECRET, metaConn.token_enc) : '')
     || (activeWorkspaceId === 1 ? envValue('WHATSAPP_TOKEN') || envValue('WHATSAPP_ACCESS_TOKEN') || '' : '');
   return whatsappConfig(getSetting, db, { token,
     envPhoneNumberId: activeWorkspaceId === 1 ? envValue('WHATSAPP_PHONE_NUMBER_ID') || '' : '' });
@@ -5267,7 +5271,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 484,
+      return sendJson(res, 200, { ok: true, version: 485,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -7645,7 +7649,7 @@ const server = createServer(async (req, res) => {
       if (!need('admin')) return;
       const config = whatsappConfigNow();
       if (!config.token || !config.phoneNumberId)
-        return fail(res, 400, 'واتساب غير مهيأ: أدخل التوكن ومعرف رقم واتساب أولًا');
+        return fail(res, 400, 'واتساب غير مهيأ: اربط تطبيق Meta Ads بتوكنه وأدخل معرف رقم واتساب أولًا');
       const to = normalizeWhatsAppPhone(body.phone, config.countryCode);
       if (!to) return fail(res, 400, 'رقم هاتف الاختبار غير صالح');
       const event = String(body.event || 'order_received');
@@ -9024,7 +9028,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 484,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 485,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
