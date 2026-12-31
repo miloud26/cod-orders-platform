@@ -5092,7 +5092,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 479,
+      return sendJson(res, 200, { ok: true, version: 480,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -8705,7 +8705,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 479,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 480,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
