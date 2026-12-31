@@ -2,23 +2,34 @@
 // الإرسال خارج نافذة 24 ساعة يكون بقوالب معتمدة فقط، لذلك كل حدث
 // مربوط باسم قالب قابل للضبط من التطبيقات، وبلا توكن/رقم/قالب لا
 // يُرسل شيء (fail-closed) ويُسجَّل السبب في سجل الإرسال.
+// ميلود v486: ثلاث رسائل فقط حرفيًا، كل واحدة مرة واحدة للطلبية:
+// دخول الطلب، وصول الشحنة لمدينته، وعدم القدرة على التواصل هاتفيًا.
+// لا رسالة رفع ولا تعذر تسليم ولا تسليم.
 export const WHATSAPP_EVENTS = Object.freeze([
   { id: 'order_received', label: 'عند دخول الطلبية', template: 'korvex_order_received' },
-  { id: 'order_uploaded', label: 'عند رفع الطلبية لشركة الشحن', template: 'korvex_order_uploaded' },
-  { id: 'out_for_delivery', label: 'عند وصولها لمدينته وخروجها لتصله', template: 'korvex_out_for_delivery' },
-  { id: 'delivery_failed', label: 'عند تعذر الاتصال أو التسليم', template: 'korvex_delivery_failed' },
-  { id: 'delivered', label: 'بعد تأكيد التسليم له', template: 'korvex_delivered' },
+  { id: 'arrived_city', label: 'عند وصول الشحنة لمدينته', template: 'korvex_arrived_city' },
+  { id: 'contact_unreachable', label: 'عند عدم القدرة على التواصل عبر الهاتف', template: 'korvex_contact_unreachable' },
 ]);
 export const WHATSAPP_EVENT_IDS = WHATSAPP_EVENTS.map((e) => e.id);
 
-// حالات شركة التوصيل التي تطلق حدث واتساب للزبون. الوصول للفرع
-// والخروج للتوصيل حدث واحد بمفتاح منع تكرار واحد، فلا رسالتان.
+// حالات شركة التوصيل التي تطلق واتساب: الوصول لفرع مدينته فقط.
+// إن فاتت BMR ورُصدت الشحنة أول مرة عند المندوب/خارجة للتوصيل فهي
+// الرسالة نفسها وبمفتاح منع تكرار واحد، فلا تتكرر أبدًا. DEX تعذر
+// تسليم وDTR تسليم: لا رسالة لهما بأمر ميلود.
 export function whatsappEventForCarrierStatus(statusCode) {
   const code = String(statusCode || '').trim().toUpperCase();
-  if (['BMR', 'STD', 'OTD', 'OFD'].includes(code)) return 'out_for_delivery';
-  if (code === 'DEX') return 'delivery_failed';
-  if (code === 'DTR') return 'delivered';
+  if (['BMR', 'STD', 'OTD', 'OFD'].includes(code)) return 'arrived_city';
   return null;
+}
+
+// عدم القدرة على التواصل عبر الهاتف من حالات التأكيد نفسها، لا من
+// تعذر التسليم عند الشركة.
+export const CONTACT_UNREACHABLE_STATUSES = Object.freeze([
+  'لم يتم الرد', 'مغلق', 'خارج التغطية', 'خارج الخدمة',
+]);
+export function whatsappEventForOrderStatus(status) {
+  return CONTACT_UNREACHABLE_STATUSES.includes(String(status || '').trim())
+    ? 'contact_unreachable' : null;
 }
 
 // تطبيع رقم الزبون لصيغة واتساب الدولية بلا +: ليبيا 09xxxxxxxx
@@ -66,7 +77,7 @@ export function whatsappConfig(getSetting, db, { token = '', envPhoneNumberId = 
   const events = {};
   const templates = {};
   for (const e of WHATSAPP_EVENTS) {
-    events[e.id] = eventsRaw[e.id] !== false; // مفعّل افتراضيًا بأمر ميلود
+    events[e.id] = (eventsRaw[e.id] ?? (e.id === 'arrived_city' ? eventsRaw.out_for_delivery : undefined)) !== false; // مفعّل افتراضيًا بأمر ميلود
     templates[e.id] = String(templatesRaw[e.id] || e.template).trim();
   }
   return {

@@ -22,7 +22,7 @@ import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from 
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS, STORE_TEMPLATES, STORE_PROTECTION_KEYS } from './src/store.js';
 import { sofizpayConfig, sofizpayAmountDzd, sofizpayCheckoutUrl, verifySofizpayWebhook, sofizpayPaid, SOFIZPAY_PUBLIC_KEY_PEM } from './src/sofizpay.js';
-import { whatsappConfig, publicWhatsAppConfig, saveWhatsAppConfig, queueWhatsAppEvent, whatsappEventForCarrierStatus, recentWhatsAppMessages, normalizeWhatsAppPhone, sendWhatsAppTemplate } from './src/whatsapp.js';
+import { whatsappConfig, publicWhatsAppConfig, saveWhatsAppConfig, queueWhatsAppEvent, whatsappEventForCarrierStatus, whatsappEventForOrderStatus, recentWhatsAppMessages, normalizeWhatsAppPhone, sendWhatsAppTemplate } from './src/whatsapp.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -1614,8 +1614,9 @@ function workMonitorState(user = null) {
       telegramConfigured: false, telegram: telegramStatus(activeWorkspaceId) };
   }
 }
-// واتساب الزبائن (v484 ميلود): رسالة قالب عند دخول الطلبية ورفعها
-// ووصولها لمدينته/خروجها وتعذر التسليم وبعد التسليم. الإعدادات في
+// واتساب الزبائن (v486 ميلود): ثلاث رسائل فقط، كل واحدة مرة واحدة:
+// دخول الطلبية، وصول الشحنة لمدينته، وعدم القدرة على التواصل هاتفيًا.
+// لا رفع ولا تعذر تسليم ولا تسليم. الإعدادات في
 // التطبيقات، والتوكن مشفر في قاعدة المساحة ولا يظهر أبدًا، وبلا
 // توكن/رقم/قالب معتمد لا يُرسل شيء ويُسجَّل السبب. قاعدة المساحة
 // والإعدادات تُحجز لحظة الحدث حتى لا يختلط إرسال متأخر بمساحة أخرى.
@@ -2688,8 +2689,6 @@ async function shipOrderAlmayar(order, params, actor, lockHooks = null) {
     try { db.exec('ROLLBACK'); } catch {}
     throw e;
   }
-  queueCustomerWhatsApp('order_uploaded', { orderId: order.id, tracking: code,
-    extra: `${zoneName} / ${subzoneName}`, dedupeKey: `order_uploaded:${order.id}` });
   return db.prepare('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1').get(order.id);
 }
 // v433: مزامنة وحذف المعيار عبر API المعيار نفسها، لا عبر عميل
@@ -2762,9 +2761,7 @@ async function syncAlmayarShipments() {
         orderId: refMatch ? Number(refMatch[1]) : null,
         phone: prevAlmayar.recipient_mobile || '', name: prevAlmayar.recipient_name || '',
         tracking: code, extra: prevAlmayar.recipient_zone || '',
-        dedupeKey: waEvent === 'delivery_failed'
-          ? `delivery_failed:${code}:${item?.updated_at || item?.attempts || ''}`
-          : `${waEvent}:${code}` });
+        dedupeKey: `${waEvent}:${code}` });
     }
     if (refMatch) {
       const attempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?')
@@ -3229,9 +3226,6 @@ async function shipOrderInner(order, params, actor, lockHooks = null) {
   // حالة إنشاء الشحنة عند الشركة (غالبًا PKR طلب شحن) متزامنة مع
   // تيليغرام بخاصية «تغيّرت حالة شحنة عند الشركة» إن فعّلها صاحب
   // البزنس، بلا بانر داخل المنصة لفعل قام به هو للتو.
-  if (created?.code) queueCustomerWhatsApp('order_uploaded', { orderId: order.id,
-    tracking: created.code, extra: `${zoneName} / ${subzoneName}`,
-    dedupeKey: `order_uploaded:${order.id}` });
   if (created?.code) {
     const ev = carrierStatusEvent(statusCode, created?.status?.name);
     if (ev) notifyEvent({ type: ev.type, telegramFeature: ev.feature, telegramOnly: true,
@@ -3819,9 +3813,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           if (waEvent) queueCustomerWhatsApp(waEvent, { orderId: ordId,
             phone: r.recipientMobile || '', name: r.recipientName || '',
             tracking: r.code, extra: r.recipientZone?.name || '',
-            dedupeKey: waEvent === 'delivery_failed'
-              ? `delivery_failed:${r.code}:${r.updatedAt || r.attempts || ''}`
-              : `${waEvent}:${r.code}` });
+            dedupeKey: `${waEvent}:${r.code}` });
           if (ev) notifyEvent({
             type: ev.type, telegramFeature: ev.feature, title: ev.title,
             body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${SHIPMENT_STATUS_AR[existingCompany.status_code] || existingCompany.status_code || '—'} ← ${ev.name} (${ev.code})${r.recipientName ? ' — ' + r.recipientName : ''}${r.recipientZone?.name ? ' · ' + r.recipientZone.name + (r.recipientSubzone?.name ? ' / ' + r.recipientSubzone.name : '') : ''}${r.attempts != null ? ' · محاولات الاتصال: ' + r.attempts : ''}${r.branch?.name ? ' · الفرع: ' + r.branch.name : ''}`,
@@ -5271,7 +5263,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 485,
+      return sendJson(res, 200, { ok: true, version: 486,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -6927,9 +6919,7 @@ const server = createServer(async (req, res) => {
         if (waEvent) queueCustomerWhatsApp(waEvent, {
           orderId: shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null,
           tracking: whCode,
-          dedupeKey: waEvent === 'delivery_failed'
-            ? `delivery_failed:${whCode}:${body.updatedAt || body.eventId || body.event_id || ''}`
-            : `${waEvent}:${whCode}` });
+          dedupeKey: `${waEvent}:${whCode}` });
         const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
         if (ev) notifyEvent({
           type: ev.type, telegramFeature: ev.feature, title: ev.title,
@@ -8087,6 +8077,9 @@ const server = createServer(async (req, res) => {
       } db.exec('COMMIT'); }
       catch (e) { db.exec('ROLLBACK'); throw e; }
       logAudit(user, 'تغيير حالة جماعي', 'orders', ids.join(','), `إلى: ${status || 'بدون حالة'} (${count})`);
+      if (whatsappEventForOrderStatus(status)) for (const o of changed)
+        queueCustomerWhatsApp('contact_unreachable', { orderId: o.id,
+          dedupeKey: `contact_unreachable:${o.id}` });
       // v390: تغيير الحالة الجماعي بلا إشعار (انظر notifySheetOrders).
       // كتابة الشيت كالمفرد: طلبات الشيت الرئيسي فقط وبمعرف هاتفها
       releaseDbLockTemporarily();
@@ -8351,6 +8344,10 @@ const server = createServer(async (req, res) => {
       markWorked(db, order.id, user, status, confirmTransition); scheduleCallback(db,db.prepare('SELECT * FROM orders WHERE id=?').get(order.id),status);
       db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      if (whatsappEventForOrderStatus(status)
+        && (status !== order.status || calls !== order.calls))
+        queueCustomerWhatsApp('contact_unreachable', { orderId: order.id,
+          dedupeKey: `contact_unreachable:${order.id}` });
       // v390: تغيير الحالة المفرد بلا إشعار (انظر notifySheetOrders).
       // v436: ملف الهاتف يُعاد حسابه عند الإرفاق أسفلًا ببصمة كاش.
       releaseDbLockTemporarily();
@@ -9028,7 +9025,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 485,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 486,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
