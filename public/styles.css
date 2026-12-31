@@ -2098,6 +2098,11 @@ body.dark .final-delete-chip{background:#C92A2A;border-color:#E05252;color:#fff}
 body.dark .drovia-current-page .page-title-icon{background:rgba(217,72,15,.18);color:#FFB59D}
 .drovia-current-page h1{font-size:26px;font-weight:900;letter-spacing:0;line-height:1.3}
 .drovia-current-page #page-subtitle{font-size:13px;font-weight:700}
+.orders-add-manual{margin-inline-start:auto;display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border:1px solid #C2410C;border-radius:999px;background:#C2410C;color:#fff;font:inherit;font-size:13.5px;font-weight:900;cursor:pointer;box-shadow:var(--shadow-xs);transition:background .18s ease,transform .12s ease}
+.orders-add-manual:hover{background:#9A3412}
+.orders-add-manual:active{transform:scale(.97)}
+.orders-add-manual[hidden]{display:none}
+.drovia-current-page:has(.orders-add-manual:not([hidden])) .orders-instant-refresh{margin-inline-start:8px}
 .orders-instant-refresh{margin-inline-start:auto;display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 16px;border:1px solid #F3C6AC;border-radius:999px;background:#FDECE4;color:#C2410C;font:inherit;font-size:13.5px;font-weight:900;cursor:pointer;box-shadow:var(--shadow-xs);transition:background .18s ease,transform .12s ease}
 .orders-instant-refresh:hover:not(:disabled){background:#FBE0D2}
 .orders-instant-refresh:active:not(:disabled){transform:scale(.97)}
