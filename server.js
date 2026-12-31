@@ -22,6 +22,7 @@ import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from 
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS, STORE_TEMPLATES, STORE_PROTECTION_KEYS } from './src/store.js';
 import { sofizpayConfig, sofizpayAmountDzd, sofizpayCheckoutUrl, verifySofizpayWebhook, sofizpayPaid, SOFIZPAY_PUBLIC_KEY_PEM } from './src/sofizpay.js';
+import { whatsappConfig, publicWhatsAppConfig, saveWhatsAppConfig, queueWhatsAppEvent, whatsappEventForCarrierStatus, recentWhatsAppMessages, normalizeWhatsAppPhone, sendWhatsAppTemplate } from './src/whatsapp.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -1613,6 +1614,36 @@ function workMonitorState(user = null) {
       telegramConfigured: false, telegram: telegramStatus(activeWorkspaceId) };
   }
 }
+// واتساب الزبائن (v484 ميلود): رسالة قالب عند دخول الطلبية ورفعها
+// ووصولها لمدينته/خروجها وتعذر التسليم وبعد التسليم. الإعدادات في
+// التطبيقات، والتوكن مشفر في قاعدة المساحة ولا يظهر أبدًا، وبلا
+// توكن/رقم/قالب معتمد لا يُرسل شيء ويُسجَّل السبب. قاعدة المساحة
+// والإعدادات تُحجز لحظة الحدث حتى لا يختلط إرسال متأخر بمساحة أخرى.
+function whatsappConfigNow() {
+  const token = decryptSecret(APP_SECRET, getSetting(db, 'whatsappTokenEnc'))
+    || (activeWorkspaceId === 1 ? envValue('WHATSAPP_TOKEN') || envValue('WHATSAPP_ACCESS_TOKEN') || '' : '');
+  return whatsappConfig(getSetting, db, { token,
+    envPhoneNumberId: activeWorkspaceId === 1 ? envValue('WHATSAPP_PHONE_NUMBER_ID') || '' : '' });
+}
+function queueCustomerWhatsApp(event, { orderId = null, phone = '', name = '', product = '',
+  tracking = '', extra = '', dedupeKey = '' } = {}) {
+  try {
+    const capturedDb = db;
+    const config = whatsappConfigNow();
+    if (config.events[event] === false) return;
+    let o = null;
+    if (orderId) o = capturedDb.prepare('SELECT customer_name, product, phone, total, wilaya, commune FROM orders WHERE id=?').get(orderId);
+    void queueWhatsAppEvent(capturedDb, config, {
+      event, orderId,
+      phone: phone || o?.phone || '',
+      params: [name || o?.customer_name || 'زبوننا', product || o?.product || 'طلبك',
+        tracking || (orderId ? `#${orderId}` : '—'),
+        extra || (o?.total != null ? `${o.total} د.ل` : [o?.wilaya, o?.commune].filter(Boolean).join(' / ') || '—')],
+      dedupeKey: dedupeKey || `${event}:${orderId || phone}`,
+      nowIso,
+    }).catch((e) => console.warn('تعذر إرسال واتساب للزبون:', e.message));
+  } catch (e) { console.warn('تعذر تجهيز واتساب للزبون:', e.message); }
+}
 async function notifyAllChannels(event){
   createNotification(db,{userId:event.userId||null,role:event.role||'',type:event.type||'info',title:event.title,body:event.body||'',url:event.url||'/overview',entity:event.entity||'',entityId:event.entityId||'',dedupeKey:event.dedupeKey||''});
   // الإشعارات داخل المنصة فقط بأمر ميلود: لا Push على الحاسوب أبدًا.
@@ -1796,6 +1827,7 @@ function notifySheetOrders(result, sourceLabel, { baseline = false } = {}) {
     const realPhone = /^09\d{8}$/.test(String(o?.phone || '')) || /^9\d{8}$/.test(String(o?.phone || ''));
     if (!o || !realPhone || !String(o.product || '').trim()) continue;
     if (!sheetOrderNotifyDecision({ baseline, dateRaw: attempt.dateRaw || o.date_raw, now, timezone })) continue;
+    queueCustomerWhatsApp('order_received', { orderId: id, dedupeKey: `order_received:${id}` });
     notifyEvent({ type: 'new_order', title: 'طلب جديد من الشيت',
       body: `طلبية #${id}${o?.customer_name ? ' — ' + o.customer_name : ''}${o?.product ? ' · ' + o.product : ''} (${sourceLabel})`,
       url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
@@ -1911,6 +1943,7 @@ function publicSettings() {
     workMonitorTimezones: WORK_MONITOR_TIMEZONES,
     tracking: getTrackingConfig(db),
     telegram: telegramStatus(activeWorkspaceId),
+    whatsapp: publicWhatsAppConfig(whatsappConfigNow()),
     metaConfigured: !!((activeWorkspaceId === 1 && (envValue('MetaToken') || envValue('META_ACCESS_TOKEN')))
       || metaApps.some((a) => a.active && a.tokenSaved && a.adAccounts.length)),
   };
@@ -2651,6 +2684,8 @@ async function shipOrderAlmayar(order, params, actor, lockHooks = null) {
     try { db.exec('ROLLBACK'); } catch {}
     throw e;
   }
+  queueCustomerWhatsApp('order_uploaded', { orderId: order.id, tracking: code,
+    extra: `${zoneName} / ${subzoneName}`, dedupeKey: `order_uploaded:${order.id}` });
   return db.prepare('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1').get(order.id);
 }
 // v433: مزامنة وحذف المعيار عبر API المعيار نفسها، لا عبر عميل
@@ -2707,6 +2742,7 @@ async function syncAlmayarShipments() {
         changed++;
       }
     }
+    const prevAlmayar = db.prepare('SELECT status_code, recipient_mobile, recipient_name, recipient_zone FROM company_shipments WHERE code=?').get(code);
     for (const table of ['shipments', 'company_shipments']) {
       const info = db.prepare(`UPDATE ${table} SET status_code=?, status_name=?,
         raw_json=?, updated_at=? WHERE code=?
@@ -2715,6 +2751,16 @@ async function syncAlmayarShipments() {
           JSON.stringify({ ...(item || {}), _korvexCompany: 'almayar' }), nowIso(), code,
           statusCode, statusName);
       changed += info.changes || 0;
+    }
+    if (prevAlmayar && prevAlmayar.status_code !== statusCode) {
+      const waEvent = whatsappEventForCarrierStatus(statusCode);
+      if (waEvent) queueCustomerWhatsApp(waEvent, {
+        orderId: refMatch ? Number(refMatch[1]) : null,
+        phone: prevAlmayar.recipient_mobile || '', name: prevAlmayar.recipient_name || '',
+        tracking: code, extra: prevAlmayar.recipient_zone || '',
+        dedupeKey: waEvent === 'delivery_failed'
+          ? `delivery_failed:${code}:${item?.updated_at || item?.attempts || ''}`
+          : `${waEvent}:${code}` });
     }
     if (refMatch) {
       const attempt = db.prepare('SELECT * FROM shipment_attempts WHERE order_id=?')
@@ -3179,6 +3225,9 @@ async function shipOrderInner(order, params, actor, lockHooks = null) {
   // حالة إنشاء الشحنة عند الشركة (غالبًا PKR طلب شحن) متزامنة مع
   // تيليغرام بخاصية «تغيّرت حالة شحنة عند الشركة» إن فعّلها صاحب
   // البزنس، بلا بانر داخل المنصة لفعل قام به هو للتو.
+  if (created?.code) queueCustomerWhatsApp('order_uploaded', { orderId: order.id,
+    tracking: created.code, extra: `${zoneName} / ${subzoneName}`,
+    dedupeKey: `order_uploaded:${order.id}` });
   if (created?.code) {
     const ev = carrierStatusEvent(statusCode, created?.status?.name);
     if (ev) notifyEvent({ type: ev.type, telegramFeature: ev.feature, telegramOnly: true,
@@ -3762,6 +3811,13 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           // تعذر تُشعِر كل مرة، وإعادة نفس المزامنة لا تُشعِر ثانية.
           const ev = carrierStatusEvent(r.status.code, r.status?.name);
           const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
+          const waEvent = whatsappEventForCarrierStatus(r.status.code);
+          if (waEvent) queueCustomerWhatsApp(waEvent, { orderId: ordId,
+            phone: r.recipientMobile || '', name: r.recipientName || '',
+            tracking: r.code, extra: r.recipientZone?.name || '',
+            dedupeKey: waEvent === 'delivery_failed'
+              ? `delivery_failed:${r.code}:${r.updatedAt || r.attempts || ''}`
+              : `${waEvent}:${r.code}` });
           if (ev) notifyEvent({
             type: ev.type, telegramFeature: ev.feature, title: ev.title,
             body: `${ordId ? 'طلبية #' + ordId + ' · ' : ''}${r.code}: ${SHIPMENT_STATUS_AR[existingCompany.status_code] || existingCompany.status_code || '—'} ← ${ev.name} (${ev.code})${r.recipientName ? ' — ' + r.recipientName : ''}${r.recipientZone?.name ? ' · ' + r.recipientZone.name + (r.recipientSubzone?.name ? ' / ' + r.recipientSubzone.name : '') : ''}${r.attempts != null ? ' · محاولات الاتصال: ' + r.attempts : ''}${r.branch?.name ? ' · الفرع: ' + r.branch.name : ''}`,
@@ -5211,7 +5267,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 483,
+      return sendJson(res, 200, { ok: true, version: 484,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -6863,6 +6919,13 @@ const server = createServer(async (req, res) => {
       if (whCode && body.shipmentStatusCode && !replayRegression
           && whPrevCode !== body.shipmentStatusCode) {
         const ev = carrierStatusEvent(body.shipmentStatusCode);
+        const waEvent = whatsappEventForCarrierStatus(body.shipmentStatusCode);
+        if (waEvent) queueCustomerWhatsApp(waEvent, {
+          orderId: shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null,
+          tracking: whCode,
+          dedupeKey: waEvent === 'delivery_failed'
+            ? `delivery_failed:${whCode}:${body.updatedAt || body.eventId || body.event_id || ''}`
+            : `${waEvent}:${whCode}` });
         const whOrderId = shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null;
         if (ev) notifyEvent({
           type: ev.type, telegramFeature: ev.feature, title: ev.title,
@@ -7564,6 +7627,36 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { apps: listMetaConnections(db).map(publicMetaConnection),
         settings: publicSettings() });
     }
+    if (path === '/api/apps/whatsapp' && req.method === 'GET') {
+      if (!need('admin')) return;
+      return sendJson(res, 200, { whatsapp: publicWhatsAppConfig(whatsappConfigNow()),
+        messages: recentWhatsAppMessages(db, 20), settings: publicSettings() });
+    }
+    if (path === '/api/apps/whatsapp' && req.method === 'POST') {
+      if (!need('admin')) return;
+      try {
+        saveWhatsAppConfig(setSetting, db, body, {
+          encryptToken: (t) => encryptSecret(APP_SECRET, t) });
+      } catch (e) { return fail(res, e.status || 400, e.message); }
+      return sendJson(res, 200, { whatsapp: publicWhatsAppConfig(whatsappConfigNow()),
+        messages: recentWhatsAppMessages(db, 20), settings: publicSettings() });
+    }
+    if (path === '/api/apps/whatsapp/test' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const config = whatsappConfigNow();
+      if (!config.token || !config.phoneNumberId)
+        return fail(res, 400, 'واتساب غير مهيأ: أدخل التوكن ومعرف رقم واتساب أولًا');
+      const to = normalizeWhatsAppPhone(body.phone, config.countryCode);
+      if (!to) return fail(res, 400, 'رقم هاتف الاختبار غير صالح');
+      const event = String(body.event || 'order_received');
+      const template = config.templates[event];
+      if (!template) return fail(res, 400, 'حدث واتساب غير معروف');
+      try {
+        const r = await sendWhatsAppTemplate(config, { phone: to, template,
+          params: ['زبوننا', 'طلبك', '#0', '—'] });
+        return sendJson(res, 200, { ok: true, messageId: r.messageId });
+      } catch (e) { return fail(res, e.status || 502, e.message); }
+    }
     if (path === '/api/apps/meta-ads' && req.method === 'POST') {
       if (!need('admin')) return;
       if (body.token !== undefined && typeof body.token !== 'string') return fail(res, 400, 'توكن Meta Ads يجب أن يكون نصًا');
@@ -7927,6 +8020,7 @@ const server = createServer(async (req, res) => {
           subzone?.name || '', id);
       invalidateBootstrapCache();
       logAudit(user, 'إضافة طلب يدويًا', 'order', id, `${customerName} · ${product}`);
+      queueCustomerWhatsApp('order_received', { orderId: id, dedupeKey: `order_received:${id}` });
       notifyEvent({ type: 'new_order', title: 'طلب جديد',
         body: `طلبية #${id} — ${customerName} · ${product} (أُضيفت يدويًا)`,
         url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
@@ -8930,7 +9024,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 483,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 484,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
