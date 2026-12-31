@@ -22,7 +22,7 @@ import { CANONICAL_ZONES, lyCanonicalFromCompanyPair, resolveLyCanonical } from 
 import { getWorkMonitorConfig, saveWorkMonitorConfig, normalizeWorkMonitorConfig, evaluateWorkMonitor, claimWorkMonitorTelegram, workMonitorTelegramSent, planWorkMonitorTelegram, recordWorkMonitorTelegramSent, filterTelegramEventForFeatures, WORK_MONITOR_TIMEZONES, getTrackingConfig, saveTrackingConfig, normalizeTrackingConfig } from './src/work-monitor.js';
 import { ensureStoreTables, seedStoreIfOwner, storeData, saveStoreProduct, saveStoreShipping, storeZoneFees, STORE_SETTING_KEYS, STORE_TEMPLATES, STORE_PROTECTION_KEYS } from './src/store.js';
 import { sofizpayConfig, sofizpayAmountDzd, sofizpayCheckoutUrl, verifySofizpayWebhook, sofizpayPaid, SOFIZPAY_PUBLIC_KEY_PEM } from './src/sofizpay.js';
-import { whatsappConfig, publicWhatsAppConfig, saveWhatsAppConfig, queueWhatsAppEvent, whatsappEventForCarrierStatus, whatsappEventForOrderStatus, recentWhatsAppMessages, normalizeWhatsAppPhone, sendWhatsAppTemplate } from './src/whatsapp.js';
+import { whatsappConfig, publicWhatsAppConfig, saveWhatsAppConfig, queueWhatsAppEvent, whatsappEventForCarrierStatus, whatsappEventForOrderStatus, recentWhatsAppMessages, normalizeWhatsAppPhone, sendWhatsAppTemplate, whatsappTemplateParams, WHATSAPP_SENDER } from './src/whatsapp.js';
 import { ensureTelegramTables, telegramBotUsername, createTelegramLinkCode, telegramLinkForWorkspace, telegramLinkForChat, consumeTelegramLinkCode, unlinkTelegramWorkspace, unlinkTelegramChat, markTelegramChatInactive, linkedTelegramWorkspaceIds, publicTelegramStatus, telegramFeatureEnabled, telegramFeaturesForWorkspace, normalizeTelegramFeatures, escTelegram, tgBold, tgCode, formatTelegramMessage, telegramRefCard } from './src/telegram.js';
 // قائمة أسعار العميل المدعومة فقط (133 منطقة / 481 فرعية): المناطق
 // الداخلية عند الشركة («دخل الشركة»…) ليست في قائمة العميل، فلا تظهر
@@ -1614,7 +1614,7 @@ function workMonitorState(user = null) {
       telegramConfigured: false, telegram: telegramStatus(activeWorkspaceId) };
   }
 }
-// واتساب الزبائن (v486 ميلود): ثلاث رسائل فقط، كل واحدة مرة واحدة:
+// واتساب الزبائن (v487 ميلود): ثلاث رسائل فقط، كل واحدة مرة واحدة:
 // دخول الطلبية، وصول الشحنة لمدينته، وعدم القدرة على التواصل هاتفيًا.
 // لا رفع ولا تعذر تسليم ولا تسليم. الإعدادات في
 // التطبيقات، والتوكن مشفر في قاعدة المساحة ولا يظهر أبدًا، وبلا
@@ -1628,7 +1628,8 @@ function whatsappConfigNow() {
   const token = (metaConn ? decryptSecret(APP_SECRET, metaConn.token_enc) : '')
     || (activeWorkspaceId === 1 ? envValue('WHATSAPP_TOKEN') || envValue('WHATSAPP_ACCESS_TOKEN') || '' : '');
   return whatsappConfig(getSetting, db, { token,
-    envPhoneNumberId: activeWorkspaceId === 1 ? envValue('WHATSAPP_PHONE_NUMBER_ID') || '' : '' });
+    // رقم الإرسال Oranos المسجل بأمر ميلود للمنصة الأصلية.
+    envPhoneNumberId: activeWorkspaceId === 1 ? WHATSAPP_SENDER.phoneNumberId : '' });
 }
 function queueCustomerWhatsApp(event, { orderId = null, phone = '', name = '', product = '',
   tracking = '', extra = '', dedupeKey = '' } = {}) {
@@ -1641,10 +1642,12 @@ function queueCustomerWhatsApp(event, { orderId = null, phone = '', name = '', p
     void queueWhatsAppEvent(capturedDb, config, {
       event, orderId,
       phone: phone || o?.phone || '',
-      params: [name || o?.customer_name || 'زبوننا', product || o?.product || 'طلبك',
-        tracking || (orderId ? `#${orderId}` : '—'),
-        extra || (o?.total != null ? `${o.total} د.ل` : [o?.wilaya, o?.commune].filter(Boolean).join(' / ') || '—')],
-      dedupeKey: dedupeKey || `${event}:${orderId || phone}`,
+      params: whatsappTemplateParams(event, {
+        name: name || o?.customer_name || '', product: product || o?.product || '',
+        total: extra && event === 'order_received' ? extra
+          : (o?.total != null ? `${o.total} د.ل` : '') }),
+      // مفتاح واحد بالطلبية دائمًا: لا تتكرر الرسالة بتغير الشحنة.
+      dedupeKey: orderId ? `${event}:${orderId}` : (dedupeKey || `${event}:${phone}`),
       nowIso,
     }).catch((e) => console.warn('تعذر إرسال واتساب للزبون:', e.message));
   } catch (e) { console.warn('تعذر تجهيز واتساب للزبون:', e.message); }
@@ -2756,7 +2759,7 @@ async function syncAlmayarShipments() {
       changed += info.changes || 0;
     }
     if (prevAlmayar && prevAlmayar.status_code !== statusCode) {
-      const waEvent = whatsappEventForCarrierStatus(statusCode);
+      const waEvent = whatsappEventForCarrierStatus(statusCode, `${statusName} ${item?.notes || ''} ${item?.admin_notes || ''}`);
       if (waEvent) queueCustomerWhatsApp(waEvent, {
         orderId: refMatch ? Number(refMatch[1]) : null,
         phone: prevAlmayar.recipient_mobile || '', name: prevAlmayar.recipient_name || '',
@@ -3809,7 +3812,7 @@ async function syncCompanyShipments(actor = 'auto', { dueOnly = false, collectCo
           // تعذر تُشعِر كل مرة، وإعادة نفس المزامنة لا تُشعِر ثانية.
           const ev = carrierStatusEvent(r.status.code, r.status?.name);
           const ordId = Number(/^ORD-(\d+)$/.exec(r.refNumber || '')?.[1] || 0) || null;
-          const waEvent = whatsappEventForCarrierStatus(r.status.code);
+          const waEvent = whatsappEventForCarrierStatus(r.status.code, `${r.status?.name || ''} ${r.notes || ''} ${r.adminNotes || ''}`);
           if (waEvent) queueCustomerWhatsApp(waEvent, { orderId: ordId,
             phone: r.recipientMobile || '', name: r.recipientName || '',
             tracking: r.code, extra: r.recipientZone?.name || '',
@@ -5263,7 +5266,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 486,
+      return sendJson(res, 200, { ok: true, version: 487,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -6915,7 +6918,7 @@ const server = createServer(async (req, res) => {
       if (whCode && body.shipmentStatusCode && !replayRegression
           && whPrevCode !== body.shipmentStatusCode) {
         const ev = carrierStatusEvent(body.shipmentStatusCode);
-        const waEvent = whatsappEventForCarrierStatus(body.shipmentStatusCode);
+        const waEvent = whatsappEventForCarrierStatus(body.shipmentStatusCode, `${body.shipmentStatusName || ''} ${body.notes || ''} ${body.adminNotes || ''}`);
         if (waEvent) queueCustomerWhatsApp(waEvent, {
           orderId: shipment?.order_id || Number(/^ORD-(\d+)$/.exec(String(body.refNumber || ''))?.[1] || 0) || null,
           tracking: whCode,
@@ -7647,7 +7650,7 @@ const server = createServer(async (req, res) => {
       if (!template) return fail(res, 400, 'حدث واتساب غير معروف');
       try {
         const r = await sendWhatsAppTemplate(config, { phone: to, template,
-          params: ['زبوننا', 'طلبك', '#0', '—'] });
+          params: whatsappTemplateParams(event, { name: 'زبوننا', product: 'طلبك', total: '—' }) });
         return sendJson(res, 200, { ok: true, messageId: r.messageId });
       } catch (e) { return fail(res, e.status || 502, e.message); }
     }
@@ -9025,7 +9028,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 486,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 487,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
