@@ -359,7 +359,7 @@ button.is-busy{opacity:.65}
 .kpi-panel{display:flex;flex-direction:column;gap:10px;min-width:0}
 .dashboard-top .kpi-wide{width:100%;box-sizing:border-box;align-items:center}
 
-.dashboard-top .kpi-cost-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%}
+.dashboard-top .kpi-cost-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%}
 .dashboard-top .kpi-cost-card{padding:14px 16px;align-items:center;box-sizing:border-box}
 .dashboard-top .kpi-cost-card .kpi-chip{width:40px;height:40px;border-radius:11px;font-size:20px}
 .dashboard-top .kpi-cost-card .kpi-num{font-size:28px}
@@ -747,7 +747,11 @@ body.dark .drovia-tutorials{box-shadow:0 18px 38px rgba(0,0,0,.42),0 4px 12px rg
   .drovia-custom-range input{height:40px;font-size:12px}
   .drovia-home .dashboard-top .grid.kpi.kpi-masonry{grid-template-columns:1fr}
   .drovia-home .dashboard-top .grid.kpi.kpi-masonry>.kpi-card{grid-column:1/-1;width:100%}
-  .drovia-home .dashboard-top .kpi-cost-row{grid-template-columns:1fr}
+  .drovia-home .dashboard-top .kpi-cost-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .drovia-home .dashboard-top .kpi-cost-card{padding:10px 8px;gap:6px}
+  .drovia-home .dashboard-top .kpi-cost-card .kpi-chip{width:30px;height:30px;border-radius:9px;font-size:15px}
+  .drovia-home .dashboard-top .kpi-cost-card .kpi-num{font-size:18px}
+  .drovia-home .dashboard-top .kpi-cost-card .kpi-label{font-size:11px;line-height:1.4}
   .drovia-home .grid.two{grid-template-columns:1fr}
   .drovia-home .donut-wrap{align-items:center}
   .drovia-home .legend{min-width:0;overflow-wrap:anywhere}

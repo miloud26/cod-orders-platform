@@ -84,6 +84,6 @@ ok(o.status === '' && o.day === today, 'الحديثة بلا حالة وارد�
 const server = readFileSync(join(ROOT, 'server.js'), 'utf8');
 ok(server.includes('duplicateFresh') && !server.includes('if (baseline) return;'),
   'الخادم: إشعار المكررة الحديثة وبلا صمت خط أساس شامل');
-ok(server.includes('version: 475'), 'النسخة 475');
+ok(/version: (47[5-9]|4[8-9]\d|[5-9]\d\d)/.test(server), 'النسخة 475 فأعلى');
 
 console.log(`\n${n} فحصًا ناجحًا`);
