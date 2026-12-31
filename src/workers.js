@@ -874,9 +874,9 @@ export function syncPhoneOutcomeHistory(db) {
   for (const key of orderKeysToMerge) {
     if (existingOutcomes.has(key)) recorded += del.run(key).changes;
   }
-  for (const key of presentNonOutcome) {
-    if (existingOutcomes.has(key)) recorded += del.run(key).changes;
-  }
+  // v483 ميلود: نتيجة الهاتف المسجلة (مسلّمة/مرتجعة) تبقى محفوظة
+  // لتقييم الرقم فيما بعد، حتى لو حذفت فقاعتها أو غابت الشحنة أو
+  // رجعت لحالة وسيطة؛ تصحيح الشركة لنتيجة أخرى يحدّثها فقط.
   for (const args of candidates.values()) {
     const [key, phone, outcome, statusCode] = args;
     const old = existingOutcomes.get(key);

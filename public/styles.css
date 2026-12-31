@@ -3295,3 +3295,5 @@ body.store-dashboard-mode #event-banner-root{display:none!important}
 .store-order-details h2{margin:0 0 12px}
 .store-order-details .store-step{gap:12px;padding:8px 0}
 .store-tpl-preview{font-size:30px;letter-spacing:8px;text-align:center;padding:12px;background:rgba(3,26,56,.05);border-radius:12px}
+
+.kpi-num-small{font-size:.45em;font-weight:700;opacity:.65;line-height:1.2;margin-top:2px}

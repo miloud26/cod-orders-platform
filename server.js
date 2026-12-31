@@ -4027,7 +4027,18 @@ function saveCompanyShipmentFullDetail(code, detail) {
       detail.createdAt || null, detail.updatedAt || null, JSON.stringify(detail), nowIso());
   saveCompanyShipmentFees(code, detail);
   const notes = courierNotesOf(detail);
-  const history = Array.isArray(detail.history) ? detail.history : [];
+  // v483 ميلود: لا يُسجَّل أي مسار زمني (سجل حالات الشركة) إلا
+  // لطلبية دخلت من السيت حرفيًا (مصدرها sheet/channel ومرتبطة
+  // بمرجع ORD أو شحنة محلية)؛ شحنات الشركة وحدها بلا مسار محفوظ.
+  const siteOrderId = Number(/^ORD-([1-9]\d*)$/.exec(String(detail.refNumber || ''))?.[1] || 0)
+    || Number(db.prepare('SELECT order_id FROM shipments WHERE code=?').get(code)?.order_id || 0);
+  const siteOrder = siteOrderId
+    ? db.prepare('SELECT source FROM orders WHERE id=?').get(siteOrderId) : null;
+  const recordTimeline = !!siteOrder && ['sheet', 'channel'].includes(siteOrder.source);
+  const history = recordTimeline && Array.isArray(detail.history) ? detail.history : [];
+  if (!recordTimeline) {
+    try { db.prepare('DELETE FROM company_shipment_history WHERE code=?').run(code); } catch { /* */ }
+  }
   let historyInserted = 0;
   const insHistory = db.prepare(`INSERT INTO company_shipment_history
     (code, history_key, status_code, status_name, notes, admin_notes,
@@ -4095,7 +4106,7 @@ function saveCompanyShipmentFullDetail(code, detail) {
     detail.description || '', detail.description || '',
     notes.courier, notes.courier, notes.admin, notes.admin,
     detail.cancellationReasonId ?? null,
-    JSON.stringify(detail), JSON.stringify(history),
+    JSON.stringify(recordTimeline ? detail : { ...detail, history: [] }), JSON.stringify(history),
     nowIso(), detail.status?.code || '', nowIso(), detail.status?.code || '',
     nowIso(), detail.status?.code || '', nowIso(), nowIso(), code);
   for (const table of ['shipments']) {
@@ -5200,7 +5211,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 482,
+      return sendJson(res, 200, { ok: true, version: 483,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -8919,7 +8930,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 482,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 483,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
