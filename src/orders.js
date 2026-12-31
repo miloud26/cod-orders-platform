@@ -1437,7 +1437,8 @@ export function upsertOrders(db, orders, { source = 'sheet', actor = '', insertO
       const newId = Number(info.lastInsertRowid);
       addEvent(db, newId, {
         type: 'created', to: entryStatus || 'جديد', source, actor,
-        note: source === 'sheet' || source === 'channel' ? 'طلب جديد من Google Sheet' : 'طلب مستورد',
+        note: source === 'sheet' || source === 'channel' ? 'طلب جديد من Google Sheet'
+          : source === 'manual' ? 'طلب جديد أُضيف يدويًا من صفحة الطلبيات' : 'طلب مستورد',
       });
       if (pp && !identityPool.has(pp)) identityPool.set(pp, { ...o, id: newId });
       if (!pp) incompletePool.add(incompleteKey(o));

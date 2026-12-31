@@ -5093,7 +5093,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 476,
+      return sendJson(res, 200, { ok: true, version: 477,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -7595,6 +7595,124 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    // v477 ميلود: زر «إضافة طلب» في صفحة الطلبيات — بوب أب بنفس
+    // تفاصيل جدول/شيت الطلبيات، والمنتج دروب داون من منتجات المنصة
+    // المتاحة (قسم المنتجات + منتجات الطلبيات الموجودة) يختار منها،
+    // وتتسجل كأنها جاءت من الشيت نفسه: نفس صف الشيت حرفيًا يمر
+    // بمسار channelRowsToOrders/upsertOrders الوحيد (هوية هاتف+منتج،
+    // إسناد، حد باقة، واردة اليوم) مع إشعار طلب جديد. للمدير فقط
+    // ككل التعديلات الجديدة ما لم يسمِّ ميلود دورًا آخر.
+    if (path === '/api/orders/manual' && req.method === 'POST') {
+      if (!need('admin')) return;
+      const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+      const catalog = listCatalog(db);
+      const available = [...new Set([
+        ...catalog.map((p) => String(p.sheet_name || '').trim()),
+        ...db.prepare("SELECT DISTINCT product FROM orders WHERE TRIM(COALESCE(product,''))<>''")
+          .all().map((r) => String(r.product || '').trim()),
+      ].filter(Boolean))];
+      const product = text(body.product);
+      if (!available.length)
+        return fail(res, 400, 'لا منتجات متاحة في المنصة بعد — أضف منتجًا من قسم المنتجات أولًا');
+      if (!available.includes(product))
+        return fail(res, 400, 'اختر المنتج من قائمة منتجات المنصة المتاحة');
+      const customerName = text(body.customer_name);
+      if (!customerName) return fail(res, 400, 'أدخل اسم الزبون');
+      if (customerName.toLowerCase() === 'test')
+        return fail(res, 400, 'اسم الزبون «test» لا يُسجل في المنصة');
+      const phone = normalizePhone(text(body.phone, 40));
+      if (!/^09\d{8}$/.test(phone))
+        return fail(res, 400, 'أدخل رقم هاتف ليبي صحيحًا بصيغة 09xxxxxxxx');
+      const quantity = Number(body.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000)
+        return fail(res, 400, 'الكمية يجب أن تكون رقمًا صحيحًا من 1 إلى 1000');
+      const money = (v) => (v === '' || v == null ? null : Number(v));
+      const price = money(body.price);
+      if (price === null || !Number.isFinite(price) || price < 0 || price > 1000000)
+        return fail(res, 400, 'أدخل سعر المنتج رقمًا غير سالب');
+      let delevery = money(body.delevery);
+      if (delevery !== null && (!Number.isFinite(delevery) || delevery < 0 || delevery > 1000000))
+        return fail(res, 400, 'سعر التوصيل يجب أن يكون رقمًا غير سالب');
+      // المنطقة/الفرعية من قائمة أسعار العميل وحدها بمعرفاتها؛
+      // الأسماء تُؤخذ من القائمة لا من العميل.
+      let zone = null, subzone = null;
+      if (body.zoneId !== '' && body.zoneId != null) {
+        zone = CUSTOMER_PRICE_ZONES.find((z) => String(z.id) === String(body.zoneId)) || null;
+        if (!zone) return fail(res, 400, 'المنطقة المختارة غير موجودة في قائمة المناطق');
+        if (body.subzoneId !== '' && body.subzoneId != null) {
+          subzone = (zone.subzones || []).find((x) => String(x.id) === String(body.subzoneId)) || null;
+          if (!subzone) return fail(res, 400, 'المنطقة الفرعية لا تتبع المنطقة المختارة');
+        }
+      } else if (body.subzoneId !== '' && body.subzoneId != null) {
+        return fail(res, 400, 'اختر المنطقة أولًا ثم الفرعية');
+      }
+      if (delevery === null)
+        delevery = subzone && Number.isFinite(Number(subzone.fee)) ? Number(subzone.fee) : 0;
+      const total = price + delevery;
+      const status = text(body.status, 60) === 'بدون حالة' ? '' : text(body.status, 60);
+      const manualStatuses = PRE_SHIPMENT_STATUSES.filter((s) =>
+        ![CONFIRMED_DEFERRED_STATUS, 'مؤجلة', MANUAL_UPLOADED_STATUS].includes(s));
+      if (status !== '' && !manualStatuses.includes(status))
+        return fail(res, 400, 'حالة الطلب غير معروفة');
+      const calls = text(body.calls, 20);
+      if (!['', '1 لا يرد', '2 لا يرد', '3 لا يرد', '4 لا يرد', '5 لا يرد'].includes(calls))
+        return fail(res, 400, 'عدد الاتصالات غير معروف');
+      // المتغير: من متغيرات المنتج المسجلة إن اختير بمعرفه (يُحفظ
+      // variant:<id> كما في الجدول)، أو نص لون/مقاس في عمود Variant.
+      let variantText = text(body.variant);
+      let variantNote = '';
+      if (body.variantId !== '' && body.variantId != null) {
+        const owner = catalog.find((p) => String(p.sheet_name || '').trim() === product);
+        const variant = (owner?.variants || [])
+          .find((v) => String(v.id) === String(body.variantId)) || null;
+        if (!variant) return fail(res, 400, 'المتغير المختار لا يتبع هذا المنتج');
+        variantText = String(variant.variant_name || '').trim() || variantText;
+        variantNote = `variant:${variant.id}`;
+      }
+      const notes = text(body.notes, 2000);
+      // طابع الشيت نفسه بتوقيت الجزائر لحظة الإضافة: تدخل واردة اليوم.
+      const alg = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Africa/Algiers', day: '2-digit', month: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+      const dateRaw = `${Number(alg.day)}/${Number(alg.month)} - ${Number(alg.hour)}H : ${Number(alg.minute)}M`;
+      const header = ['Date', 'Product', 'full name', 'Phone', 'Wilaya', 'Commune',
+        'Quantity', 'Variant', 'price', 'delevery', 'total', 'حالة الطلب',
+        'عدد الاتصالات', 'ملاحظات'];
+      const row = [dateRaw, product, customerName, phone, zone?.name || '',
+        subzone?.name || '', quantity, variantText, price, delevery, total,
+        status, calls, notes];
+      const orders = channelRowsToOrders([header, row],
+        { id: null, name: '', start_row: 2 });
+      if (!orders.length) return fail(res, 400, 'تعذر تسجيل الطلبية — تحقق من الحقول');
+      orders[0].sheet_row = null;
+      orders[0].notes = variantNote;
+      const result = upsertOrders(db, orders,
+        { source: 'manual', actor: user, insertOnly: true, ...planOrderOpts() });
+      if (!result.inserted) {
+        if (result.planSkipped)
+          return fail(res, 400, 'وصلت حد طلبيات هذا الشهر في باقتك — رقِّ الباقة لإضافة طلبية جديدة');
+        if (result.deletedSkipped)
+          return fail(res, 409, 'طلبية بنفس الهاتف والمنتج حُذفت نهائيًا من قبل، فلا تعود بهوية هاتف+منتج');
+        return fail(res, 409, 'طلبية بنفس الهاتف والمنتج موجودة أصلًا في المنصة، فلا تدخل مرة ثانية');
+      }
+      const id = result.insertedIds[0];
+      db.prepare(`UPDATE orders SET order_notes=?, zone_id=?, subzone_id=?,
+        canonical_zone_id=?, canonical_subzone_id=?,
+        subzone_name=? WHERE id=?`)
+        .run(notes, zone?.id ?? null, subzone?.id ?? null,
+          zone?.canonicalId ?? null, subzone?.canonicalId ?? null,
+          subzone?.name || '', id);
+      invalidateBootstrapCache();
+      logAudit(user, 'إضافة طلب يدويًا', 'order', id, `${customerName} · ${product}`);
+      notifyEvent({ type: 'new_order', title: 'طلب جديد',
+        body: `طلبية #${id} — ${customerName} · ${product} (أُضيفت يدويًا)`,
+        url: '/orders', tag: `new-order-${id}`, entity: 'order', entityId: id,
+        dedupeKey: `new-order:${id}` });
+      const order = shapeOrdersForUser(
+        [db.prepare('SELECT * FROM orders WHERE id=?').get(id)], user)[0];
+      return sendJson(res, 201, { ok: true, order });
+    }
     if (path === '/api/orders/bulk-status' && req.method === 'POST') {
       if (!need('confirm')) return;
       if (!Array.isArray(body.orderIds)) return fail(res, 400, 'orderIds يجب أن تكون مصفوفة');
@@ -8591,7 +8709,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 476,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 477,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),

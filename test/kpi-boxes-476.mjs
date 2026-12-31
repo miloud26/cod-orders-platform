@@ -55,5 +55,5 @@ ok(css.includes('.dashboard-top .kpi-cost-row{display:grid;'
 ok(css.includes('.drovia-home .dashboard-top .kpi-cost-row{'
   + 'grid-template-columns:repeat(3,minmax(0,1fr))'),
   'الغريد ثلاثي بجنب بعضه في الهاتف أيضًا');
-ok(server.includes('version: 476'), 'النسخة 476');
+ok(/version: (47[6-9]|4[8-9]\d|[5-9]\d\d)/.test(server), 'النسخة 476 فأعلى');
 console.log(`\nkpi-boxes-476: ${n}/${n}`);
