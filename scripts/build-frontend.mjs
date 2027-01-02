@@ -13,7 +13,9 @@ const OUT = join(ROOT, 'public');
 const JS = ['app.js', 'boot-route.js', 'boot-skeleton.js', 'bootstrap-early.js',
   'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js', 'storefront.js', 'winning-products.js'];
 const CSS = ['styles.css', 'brand.css', 'brand-dark.css'];
-const HTML = ['index.html', 'landing.html', 'pricing.html', 'privacy.html', 'signup.html', 'storefront.html', 'winning-products.html'];
+const HTML = ['index.html', 'landing.html', 'pricing.html', 'privacy.html', 'signup.html', 'storefront.html'];
+// v494: المنتجات المربحة للمشترك صاحب الجلسة فقط؛ ملفها في private/
+// لا public/ حتى لا يخدمه Vercel كرابط ثابت عام.
 // v312: إصدار الأصول يتبع إصدار الخادم دائمًا؛ بقاء ?v= قديم مع
 // immutable cache كان يخفي أزرارًا جديدة رغم دفعها (زر حذف الشركة).
 const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
@@ -79,6 +81,12 @@ for (const file of HTML) {
   const out = stampAssets(html.replace(/<!--[\s\S]*?-->/g, ''));
   writeFileSync(join(OUT, file), out);
   console.log(`${file}: ${html.length} -> ${out.length}`);
+}
+{
+  const html = readFileSync(join(SRC, 'winning-products.html'), 'utf8');
+  const out = stampAssets(html.replace(/<!--[\s\S]*?-->/g, ''));
+  writeFileSync(join(ROOT, 'private', 'winning-products.html'), out);
+  console.log(`private/winning-products.html: ${html.length} -> ${out.length}`);
 }
 // مناطق التوصيل خلف مصادقة الآن (/api/delivery/zones?full=1)؛
 // الملف العام القديم يبقى فارغًا لأن snapshot push لا يحذف ملفات.

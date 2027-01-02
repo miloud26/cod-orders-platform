@@ -782,6 +782,32 @@ function safeHomeForUser(user) {
   const prefix = personalPathForWorkspace(Number(user?.workspaceId) || 1);
   return `${prefix}/${user?.role === 'confirmation' ? 'orders' : 'overview'}`;
 }
+// v494 ميلود: المنتجات المربحة ليست رابطًا عامًا؛ مربوطة بجلسة
+// المستخدم ومساحة عمله واشتراكه هو. مساحة صاحب المنصة (1) معفاة
+// كما في effectivePlanLimits، وغيرها يحتاج اشتراكًا نشطًا غير منتهٍ
+// في قاعدة مساحته نفسها. القراءة من نسخة قاعدة المستأجر دون تبديل
+// قاعدة طلب آخر جارٍ.
+function winningProductsSubscribed(workspaceId) {
+  const id = Number(workspaceId) || 1;
+  if (id <= 1) return true;
+  let probe = null;
+  try {
+    let row = null;
+    if (activeWorkspaceId === id && tenantDb) {
+      row = tenantDb.prepare('SELECT plan, status, renews_at FROM workspace_subscription WHERE id=1').get();
+    } else {
+      const blob = reconstructTenantBuffer(id);
+      if (!blob) return false;
+      probe = new DatabaseSync(':memory:');
+      probe.deserialize(blob);
+      row = probe.prepare('SELECT plan, status, renews_at FROM workspace_subscription WHERE id=1').get();
+    }
+    const plan = SUBSCRIPTION_PLANS.find((p) => p.id === row?.plan || p.name === row?.plan);
+    return !!plan && row?.status === 'active'
+      && !!row?.renews_at && Date.parse(row.renews_at) > Date.now();
+  } catch { return false; }
+  finally { try { probe?.close(); } catch { /* مغلقة */ } }
+}
 function routeAccess(req, view, workspaceId = null) {
   const sessionUser = sessionUserFromRequest(mainDb, req);
   // v407 ميلود: وهو مسجل الدخول، أي رابط دخول/تسجيل جديد يوجّهه
@@ -802,6 +828,14 @@ function routeAccess(req, view, workspaceId = null) {
     return { status: 403, user: sessionUser, title: 'ليس لديك حق الوصول إلى هذه الصفحة',
       message: 'هذا الرابط مخصص لدور آخر، ولم تُعرض أي بيانات منه. ارجع إلى صفحتك الآمنة.',
       links: [{ href: safeHomeForUser(sessionUser), label: 'الرجوع إلى صفحتي' }, { href: '/', label: 'الصفحة الرئيسية', secondary: true }] };
+  }
+  if (view === 'winning-products'
+    && !winningProductsSubscribed(Number(sessionUser.workspaceId) || 1)) {
+    const prefix = personalPathForWorkspace(Number(sessionUser.workspaceId) || 1);
+    return { status: 403, user: sessionUser, title: 'المنتجات المربحة للمشتركين',
+      message: 'هذه الصفحة مربوطة بحسابك واشتراكك أنت، واشتراك مساحتك غير مفعّل أو منتهٍ، لذلك لم تُعرض أي منتجات. فعّل اشتراكك ثم ارجع إليها من لوحتك.',
+      links: [{ href: `${prefix}/subscriptions`, label: 'الاشتراكات' },
+        { href: safeHomeForUser(sessionUser), label: 'الرجوع إلى لوحتي', secondary: true }] };
   }
   return { status: 200, user: sessionUser };
 }
@@ -5232,13 +5266,22 @@ const server = createServer(async (req, res) => {
       // v409: واجهة متجر الزبائن العامة /shop/<username> وصفحة
       // منتجه /shop/<username>/product/<code> بلا تسجيل دخول.
       const isShop = isSubShop || (seg === 'shop' && decodedSegs.length >= 2 && !!decodedSegs[1]);
-      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/privacy' || path === '/privacy/' ? 'privacy.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : seg === 'winning-products' ? 'winning-products.html' : isSpa ? 'index.html' : staticFile);
-      const full = resolve(join(publicDir, file));
-      if (!(full === publicDir || full.startsWith(publicDir + sep))
+      // v494: صفحة المنتجات المربحة خارج public/ أصلًا حتى لا يخدمها
+      // Vercel كملف ثابت عام؛ لا تصل إلا بعد حارس الجلسة والاشتراك أعلاه،
+      // من الرابط العام لحساب صاحب الجلسة أو من رابطه الشخصي المخصص.
+      const isWinning = seg === 'winning-products'
+        || (tenantRoute && decodedSegs[1] === 'winning-products');
+      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/privacy' || path === '/privacy/' ? 'privacy.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isWinning ? 'winning-products.html' : isSpa ? 'index.html' : staticFile);
+      const full = isWinning && !authFile
+        ? resolve(join(ROOT, 'private', 'winning-products.html'))
+        : resolve(join(publicDir, file));
+      const privateWinning = resolve(join(ROOT, 'private', 'winning-products.html'));
+      if (!((full === publicDir || full.startsWith(publicDir + sep)) || full === privateWinning)
         || !existsSync(full) || !statSync(full).isFile()) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      const cacheControl = url.searchParams.has('v')
+      const cacheControl = isWinning && !authFile ? 'private, no-store'
+        : url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
         : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'privacy.html' || file === 'signup.html' || file === 'storefront.html' || file === 'winning-products.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
@@ -5266,7 +5309,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 488,
+      return sendJson(res, 200, { ok: true, version: 494,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -5288,8 +5331,10 @@ const server = createServer(async (req, res) => {
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const pageHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : view === 'winning-products' ? 'winning-products.html' : 'index.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      const pageHtml = view === 'winning-products'
+        ? readFileSync(join(ROOT, 'private', 'winning-products.html'))
+        : readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': view === 'winning-products' ? 'private, no-store' : 'no-cache' });
       return res.end(pageHtml);
     }
     if (path === '/api/tenant-page') {
@@ -5326,8 +5371,10 @@ const server = createServer(async (req, res) => {
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const tenantHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : view === 'winning-products' ? 'winning-products.html' : 'index.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      const tenantHtml = view === 'winning-products'
+        ? readFileSync(join(ROOT, 'private', 'winning-products.html'))
+        : readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': view === 'winning-products' ? 'private, no-store' : 'no-cache' });
       return res.end(tenantHtml);
     }
 
@@ -9028,7 +9075,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 488,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 494,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
