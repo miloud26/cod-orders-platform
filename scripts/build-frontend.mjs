@@ -11,9 +11,9 @@ const SRC = join(ROOT, 'frontend-src');
 const OUT = join(ROOT, 'public');
 
 const JS = ['app.js', 'boot-route.js', 'boot-skeleton.js', 'bootstrap-early.js',
-  'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js', 'storefront.js'];
+  'login-early.js', 'pricing.js', 'signup.js', 'cache-hourly.js', 'sw.js', 'storefront.js', 'winning-products.js'];
 const CSS = ['styles.css', 'brand.css', 'brand-dark.css'];
-const HTML = ['index.html', 'landing.html', 'pricing.html', 'privacy.html', 'signup.html', 'storefront.html'];
+const HTML = ['index.html', 'landing.html', 'pricing.html', 'privacy.html', 'signup.html', 'storefront.html', 'winning-products.html'];
 // v312: إصدار الأصول يتبع إصدار الخادم دائمًا؛ بقاء ?v= قديم مع
 // immutable cache كان يخفي أزرارًا جديدة رغم دفعها (زر حذف الشركة).
 const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
@@ -21,7 +21,7 @@ const VERSION = readFileSync(join(ROOT, 'server.js'), 'utf8')
 if (!VERSION) throw new Error('server version not found');
 const stampAssets = (s) => s
   .replaceAll('__KORVEX_VERSION__', VERSION)
-  .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup|cache-hourly|storefront)\.js\?v=)\d+/g, `$1${VERSION}`)
+  .replace(/((?:app|boot-route|boot-skeleton|login-early|bootstrap-early|pricing|signup|cache-hourly|storefront|winning-products)\.js\?v=)\d+/g, `$1${VERSION}`)
   .replace(/((?:styles|brand|brand-dark|fonts)\.css\?v=)\d+/g, `$1${VERSION}`)
   .replace(/korvex-shell-v\d+/g, `korvex-shell-v${VERSION}`);
 

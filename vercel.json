@@ -95,7 +95,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src https://www.rednote.com"
         },
         {
           "key": "X-Content-Type-Options",
@@ -132,6 +132,22 @@
     "fra1"
   ],
   "rewrites": [
+    {
+      "source": "/winning-products",
+      "destination": "/api/app-page?view=winning-products"
+    },
+    {
+      "source": "/winning-products/",
+      "destination": "/api/app-page?view=winning-products"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/winning-products",
+      "destination": "/api/tenant-page?tenant=:tenant&view=winning-products"
+    },
+    {
+      "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/winning-products/",
+      "destination": "/api/tenant-page?tenant=:tenant&view=winning-products"
+    },
     {
       "source": "/:tenant((?!api/)[A-Za-z0-9][A-Za-z0-9-]*)/store/",
       "destination": "/api/tenant-page?tenant=:tenant&view=store"

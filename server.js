@@ -739,7 +739,7 @@ function workspaceIdForOwner(username) {
   // مساحة المنصة الأصلية قد يكون سجلها قديمًا فارغًا؛ صاحبها أول مدير.
   return workspaceOwnerUsername(1).toLowerCase() === wanted ? 1 : 0;
 }
-const ADMIN_VIEWS = ['store','overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies'];
+const ADMIN_VIEWS = ['store','overview','products','product','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','winning-products'];
 const CONFIRMATION_VIEWS = ['orders','search','shipments','earnings','settings','annonces'];
 const SHARED_VIEWS = ['orders','search','shipments','settings','annonces'];
 function escapeHtml(value) {
@@ -5127,8 +5127,8 @@ const server = createServer(async (req, res) => {
   // تبقى مغلقة كما كانت. كانت CSP تحجب Meta/TikTok تمامًا فلا حدث يصل.
   const isStorefrontPage = /^\/(shop\/|product\/|storefront\.html)/.test(String(req.url || '').split('?')[0]);
   res.setHeader('Content-Security-Policy', isStorefrontPage
-    ? "default-src 'self'; script-src 'self' https://connect.facebook.net https://analytics.tiktok.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://www.facebook.com https://connect.facebook.net https://analytics.tiktok.com https://*.tiktok.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
-    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    ? "default-src 'self'; script-src 'self' https://connect.facebook.net https://analytics.tiktok.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://www.facebook.com https://connect.facebook.net https://analytics.tiktok.com https://*.tiktok.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src https://www.rednote.com"
+    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src https://www.rednote.com");
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -5144,7 +5144,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/api/')) {
       // روابط نظيفة بلا #: /overview و/orders و/product/… تخدم هيكل
       // المنصة نفسه، فيعمل التحديث والفتح المباشر والرجوع/التقدم.
-      const SPA_ROUTES = ['login','store','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings','annonces'];
+      const SPA_ROUTES = ['login','store','overview','orders','search','earnings','products','shipments','fees','inventory','payouts','channels','apps','members','subscriptions','delivery-companies','settings','annonces','winning-products'];
       const rawSegs = path.replace(/^\//, '').split('/');
       const segs = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '' ? rawSegs.slice(0, -1) : rawSegs;
       let decodedSegs;
@@ -5226,13 +5226,13 @@ const server = createServer(async (req, res) => {
       if (/\.(map|env|ya?ml|toml|lock|md|mjs|cjs|ts|tsx|jsx)$/i.test(staticFile) || staticFile.startsWith('.')) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
-      if (['index.html','landing.html','pricing.html','privacy.html','signup.html','storefront.html'].includes(staticFile)) {
+      if (['index.html','landing.html','pricing.html','privacy.html','signup.html','storefront.html','winning-products.html'].includes(staticFile)) {
         return sendStatusPage(res, 404, 'الصفحة غير موجودة', 'هذه الصفحة غير موجودة. تأكد من الرابط أو ارجع إلى الصفحة الرئيسية.');
       }
       // v409: واجهة متجر الزبائن العامة /shop/<username> وصفحة
       // منتجه /shop/<username>/product/<code> بلا تسجيل دخول.
       const isShop = isSubShop || (seg === 'shop' && decodedSegs.length >= 2 && !!decodedSegs[1]);
-      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/privacy' || path === '/privacy/' ? 'privacy.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : isSpa ? 'index.html' : staticFile);
+      const file = authFile || (isShop ? 'storefront.html' : path === '/' ? 'landing.html' : path === '/pricing' || path === '/pricing/' ? 'pricing.html' : path === '/privacy' || path === '/privacy/' ? 'privacy.html' : path === '/signup' || path === '/signup/' ? 'signup.html' : seg === 'winning-products' ? 'winning-products.html' : isSpa ? 'index.html' : staticFile);
       const full = resolve(join(publicDir, file));
       if (!(full === publicDir || full.startsWith(publicDir + sep))
         || !existsSync(full) || !statSync(full).isFile()) {
@@ -5240,7 +5240,7 @@ const server = createServer(async (req, res) => {
       }
       const cacheControl = url.searchParams.has('v')
         ? 'public, max-age=31536000, immutable'
-        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'privacy.html' || file === 'signup.html' || file === 'storefront.html' ? 'no-cache' : 'public, max-age=3600';
+        : file === 'index.html' || file === 'landing.html' || file === 'pricing.html' || file === 'privacy.html' || file === 'signup.html' || file === 'storefront.html' || file === 'winning-products.html' ? 'no-cache' : 'public, max-age=3600';
       // كاش ذاكرة + gzip للأصول النصية: لا قراءة قرص ولا بايتات زائدة
       // عند كل فتح، خاصة app.js وbrand.css الكبيرين.
       let entry = staticCache.get(full);
@@ -5266,7 +5266,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 487,
+      return sendJson(res, 200, { ok: true, version: 488,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -5288,7 +5288,7 @@ const server = createServer(async (req, res) => {
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const pageHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
+      const pageHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : view === 'winning-products' ? 'winning-products.html' : 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(pageHtml);
     }
@@ -5326,7 +5326,7 @@ const server = createServer(async (req, res) => {
       }
       if (access.status === 302) return sendRedirect(res, access.location);
       if (access.status !== 200) return sendStatusPage(res, access.status, access.title, access.message, access.links);
-      const tenantHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : 'index.html'));
+      const tenantHtml = readFileSync(join(ROOT, 'public', view === 'signup' ? 'signup.html' : view === 'winning-products' ? 'winning-products.html' : 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(tenantHtml);
     }
@@ -9028,7 +9028,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 487,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 488,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
