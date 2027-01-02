@@ -782,7 +782,7 @@ function safeHomeForUser(user) {
   const prefix = personalPathForWorkspace(Number(user?.workspaceId) || 1);
   return `${prefix}/${user?.role === 'confirmation' ? 'orders' : 'overview'}`;
 }
-// v494 ميلود: المنتجات المربحة ليست رابطًا عامًا؛ مربوطة بجلسة
+// v495 ميلود: المنتجات المربحة ليست رابطًا عامًا؛ مربوطة بجلسة
 // المستخدم ومساحة عمله واشتراكه هو. مساحة صاحب المنصة (1) معفاة
 // كما في effectivePlanLimits، وغيرها يحتاج اشتراكًا نشطًا غير منتهٍ
 // في قاعدة مساحته نفسها. القراءة من نسخة قاعدة المستأجر دون تبديل
@@ -5266,7 +5266,7 @@ const server = createServer(async (req, res) => {
       // v409: واجهة متجر الزبائن العامة /shop/<username> وصفحة
       // منتجه /shop/<username>/product/<code> بلا تسجيل دخول.
       const isShop = isSubShop || (seg === 'shop' && decodedSegs.length >= 2 && !!decodedSegs[1]);
-      // v494: صفحة المنتجات المربحة خارج public/ أصلًا حتى لا يخدمها
+      // v495: صفحة المنتجات المربحة خارج public/ أصلًا حتى لا يخدمها
       // Vercel كملف ثابت عام؛ لا تصل إلا بعد حارس الجلسة والاشتراك أعلاه،
       // من الرابط العام لحساب صاحب الجلسة أو من رابطه الشخصي المخصص.
       const isWinning = seg === 'winning-products'
@@ -5309,7 +5309,7 @@ const server = createServer(async (req, res) => {
           phones: Number(parsed.phones) || 0,
           outcomes: Number(parsed.outcomes) || 0 };
       } catch { /* علامة النسب إضافية في health */ }
-      return sendJson(res, 200, { ok: true, version: 494,
+      return sendJson(res, 200, { ok: true, version: 495,
         turso: tursoConfigured(), sync: lastTursoSyncDiag, phoneRatios });
     }
     if (path === '/api/not-found') {
@@ -9075,7 +9075,7 @@ const server = createServer(async (req, res) => {
       // v434: إشعار أنشأته النبضة يجب أن يُحفظ دائمًا ويُرفع إصداره،
       // وإلا محته استعادة نسخة أخرى وأُعيد إنشاؤه فيظهر مقروءًا عائدًا.
       if (notifSig() !== notifSigBeforePresence) presenceDurableChange = true;
-      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 494,
+      return sendJson(res, 200, { ok: true, serverNow: Date.now(), version: 495,
         // v420: النبضة تحمل إصدار البيانات وهوية الجلسة؛ الواجهة تجلب
         // Ba(true) عند تغيّر الإصدار فتصل تحديثات الطرف الآخر خلال ~15ث.
         dbVersion: getDbVersionSafe(),
